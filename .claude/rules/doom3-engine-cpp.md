@@ -106,6 +106,13 @@ file keeps only what most engine edits need.
 - `idStrPool::FreeString` moves the pool's last string into the freed slot (a tag: id's renumbered
   every later index, quadratic over a map's entity pairs, 3.85 s for mars_city1). Never read the
   pool by index expecting allocation order.
+- **md5 animations read their frames on first use** (2026-11-29, tagged in `Anim.cpp`): `GetAnim`
+  keeps a `.bMD5anim`'s header, joints and base frame; `UseFrames` reads the bounds and frames when a
+  pose, origin or bounds needs them, and `ps2_animCache` (KB) unloads the least recently used. Only
+  an `idMD5Anim` method may touch `bounds` or `componentFrames`, and none may keep a pointer into
+  them past its call: the next load can unload them. The file must still be mounted when a frame is
+  read (a map's container holds its animations); `ps2_mapspawn MAP N verifyanims` compares them all
+  with id's whole read.
 - Window GUIs (in-world screens) load from the map's retail `.bgui` (`uiManager->Preload`); their
   fonts are logical (`idFont( name, logical_t )`, no glyphs) outside the cooked UI profile or before a
   UI owner exists. With `s_noSound` every sample is the default one, read from no file. The static

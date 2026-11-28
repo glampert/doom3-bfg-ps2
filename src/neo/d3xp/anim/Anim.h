@@ -206,6 +206,43 @@ private:
 	idVec3					totaldelta;
 	mutable int				ref_count;
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: a binary anim keeps its header resident and reads its frames (bounds and
+	// componentFrames, nine tenths of a map's animation bytes) on first use; a cache unloads the
+	// least recently used past ps2_animCache. Offsets are into the .bMD5anim; boundsOffset -1 keeps
+	// the frames resident (a text load).
+	int						boundsOffset;
+	int						framesOffset;
+	int						numFileBounds;
+	int						numFileFloats;		// componentFrames' count, its pad included
+	bool					deltaRead;			// totaldelta, which follows the frames in the file
+	mutable idMD5Anim *		cacheNewer;
+	mutable idMD5Anim *		cacheOlder;
+
+	static idMD5Anim *		cacheNewest;
+	static idMD5Anim *		cacheOldest;
+	static int				cacheBytes;
+	static int				cacheLoads;
+	static int				cacheUnloads;
+
+	bool					LoadBinaryHeader( const char * generatedFileName, ID_TIME_T sourceTimeStamp );
+	void					UseFrames() const;
+	void					ReadFrames();
+	void					UnloadFrames();
+	void					ReadDelta();
+	void					GeneratedFileName( idStr & fileName ) const;
+	int						FrameBytes() const;
+
+public:
+	// Frames loaded now and their bytes, and the loads and unloads since startup.
+	static void				FrameCacheStats( int & resident, int & bytes, int & loads, int & unloads );
+#if PS2_D3BFG_DEBUG
+	// Compares the header and the frames read on demand with LoadBinary's whole read of the same
+	// file; false when that read fails. 'differences' counts the values that differ.
+	bool					VerifyFrames( int & differences ) const;
+#endif
+#endif
+
 public:
 							idMD5Anim();
 							~idMD5Anim();
@@ -588,6 +625,11 @@ public:
 
 	void						ClearAnimsInUse();
 	void						FlushUnusedAnims();
+
+#if defined( ID_PS2 ) && PS2_D3BFG_DEBUG
+	// [PS2_D3BFG]: idMD5Anim::VerifyFrames over every loaded anim (ps2_mapspawn's verifyanims).
+	void						VerifyFrames( int & anims, int & differences, int & failures ) const;
+#endif
 
 private:
 	idHashTable<idMD5Anim *>	animations;

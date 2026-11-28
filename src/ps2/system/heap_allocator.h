@@ -23,8 +23,13 @@ namespace ps2::system::heap
 static constexpr std::uint32_t kPageShift = 12;
 static constexpr std::uint32_t kPageBytes = 1u << kPageShift;
 
-// Page indices are 16 bits and the small-page bitmap is a fixed array.
-static constexpr std::uint32_t kMaxArenaBytes = 32u * 1024u * 1024u;
+// Page indices are 16 bits and the small-page bitmap is a fixed array. The Makefile's
+// HEAP_ARENA_MB raises the cap for a debug measurement build, run with PCSX2's ExtraMemory.
+#if !defined(PS2_D3BFG_HEAP_ARENA_MB)
+    #define PS2_D3BFG_HEAP_ARENA_MB 32
+#endif // !PS2_D3BFG_HEAP_ARENA_MB
+static_assert(PS2_D3BFG_HEAP_ARENA_MB >= 32 && PS2_D3BFG_HEAP_ARENA_MB <= 128, "the arena cap is 32 to 128 MB");
+static constexpr std::uint32_t kMaxArenaBytes = static_cast<std::uint32_t>(PS2_D3BFG_HEAP_ARENA_MB) * 1024u * 1024u;
 static constexpr std::uint32_t kMaxPages = kMaxArenaBytes >> kPageShift;
 
 // Every large payload, and every small class whose size is a multiple of 16, is 16-aligned.

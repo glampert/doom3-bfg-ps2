@@ -581,6 +581,12 @@ Common frame (`heap::CheckStack`) and print the untouched headroom in `STACK` li
 Nothing allocates before `main`, so every executable starts and ends at a 0 / 0 / 0
 tagged ledger and the shutdown tests require exactly that.
 
+The arena takes at most 32 MB (`kMaxArenaBytes`; page indices are 16 bits). `make
+HEAP_ARENA_MB=N` (33 to 128) builds a debug production variant in `build/debug-heapN` whose cap
+is N MB, for measuring a map that does not fit yet in PCSX2 with `ExtraMemory` on; nothing else
+builds with it, and `src/tools/scripts/run_mapspawn.py --heap N` runs it
+([production.md](testing/production.md#measuring-a-map-that-does-not-fit-run_mapspawnpy)).
+
 Per-tag (tracking builds) and total reports track current and peak requested/backing bytes.
 Backing is the slot's class size or the block's size, header included. `GetArenaStats` adds
 the tiers: commitment (the arena less the gap between them), free pages, borrowed pages, the

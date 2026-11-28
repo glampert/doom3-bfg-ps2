@@ -45,6 +45,11 @@ have not been re-measured.
   `ps2_keyboard` cvar's 144 bytes more than 2026-11-25's).
   Clear queued console history before a final release checkpoint (its echo adds a
   transient 64-byte string). Real-time animation leaves a few KB of varying script state.
+- **A map that does not fit yet** is measured with `make HEAP_ARENA_MB=128` (debug production in
+  `build/debug-heap128`) and `src/tools/scripts/run_mapspawn.py --heap 128`, which sets PCSX2's
+  `ExtraMemory` for the one run and restores the shared ini ([production.md](../../docs/testing/production.md#measuring-a-map-that-does-not-fit-run_mapspawnpy)).
+  mars_city1's spawn: 65.7 MB (2026-11-28), 49.8 MB with the md5 animation frames on first use
+  (2026-11-29).
 - Production loads the host-cooked script program (2026-11-18): `SCRIPT` at retail
   `startup-game` is 1.62 MB in 5 allocations debug (196 KB of it the debug-only lines), against
   4.93 MB in 33,714 when the compiler ran at boot. Ledgers from 2026-10-30 to 2026-11-17 hold
@@ -194,5 +199,5 @@ heading:
 | Executable size, Script program storage on the heap, Smaller static buffers, Multiplayer code compiled out, Release console commands, Debug-only tools, BSS cuts and developer cvars | section GC, `-O2`/`-Os` experiments; script arrays moved to `TAG_SCRIPT`; console/command/scratch buffers and the measurement backlog; multiplayer strip by step; release command set (2026-10-30); debug-only tools and developer prints, BSS cuts, event maps and developer cvars (2026-10-31) |
 | Cooked script program | 2026-11-18: what the compiler left resident against what the image keeps; same-day compile-at-boot and cooked ledgers, debug and release |
 | Declaration text on demand | 2026-11-24: retail ledgers before and after, debug and release; the read cost |
-| Retail map game data | 2026-11-27: mars_city1's container, cooked entities, collision and AAS step by step (M3.1); the text `.map` parse it replaced; 2026-11-28: the `.bcm` streamed and the AAS cooked (peak 14.33 → 9.69 MB above NOMAP), the free time traced to `idStrPool::FreeString` |
+| Retail map game data | 2026-11-27: mars_city1's container, cooked entities, collision and AAS step by step (M3.1); the text `.map` parse it replaced; 2026-11-28: the `.bcm` streamed and the AAS cooked (peak 14.33 → 9.69 MB above NOMAP), the free time traced to `idStrPool::FreeString`; the M3.2 spawn survey (65.7 MB); 2026-11-29: md5 animation frames on first use (49.8 MB) |
 | Quake II reference | allocator and accounting notes |

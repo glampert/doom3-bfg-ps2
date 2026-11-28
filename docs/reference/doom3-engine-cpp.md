@@ -861,4 +861,31 @@ M3.2's survey (`ps2_mapspawn`, debug) found, in the order the spawn reaches them
   set) for bytes it never stores, and `FreeStaticData` resets the counters.
 - **md5 animations** load whole and eagerly: `idDeclModelDef::ParseAnim` loads each model's anims
   as its declaration parses (`idAnimManager::GetAnim`), each file read whole into `TAG_TEMP` first
-  (1.48 MB for the largest seen).
+  (1.48 MB for the largest seen). Since 2026-11-29 the PS2 reads only their headers there (below).
+
+## md5 animation frames on first use (2026-11-29)
+
+A `.bMD5anim` is a big-endian header (magic, an 8-byte timestamp, frame count, rate, length, joint
+and component counts), the per-frame bounds (big-endian, 24 bytes each), the joints (a name, parent,
+bits and first component), the base frame (28 bytes each), the frames' floats (little-endian, one pad
+float more than the count says) and the movement delta (three little-endian floats). Over the 380
+animations in mars_city1's container the frames are 14.43 MB and the bounds 1.35 MB of 16.74 MB;
+the joints and base frame 0.88 MB.
+
+- `idMD5Anim::LoadBinaryHeader` reads what `LoadBinary` reads but the bounds, the frames and the
+  delta, through an 8 KB streamed window (`OpenStreamed( name, windowBytes )`): 417 reads for the
+  380 files and 2.99 MB read (a host count), against 388 reads and 7.79 MB with 32 KB windows and 16.74 MB whole. It checks the counts against the file's length, so a
+  malformed file falls back to id's path and its refusal.
+- `UseFrames` is called by `GetOrigin`, `GetOriginRotation` (each after its base-frame-only early
+  return), `GetBounds`, `GetInterpolatedFrame` and `GetSingleFrame` (after theirs: a static anim and
+  frame 0, the default pose, never load). The first use reads the bounds and the frames, with the
+  delta after them, by two `ReadFileRange` calls straight into the lists; the delta alone is read
+  when `TotalMovementDelta` is asked first (AI script events).
+- Every loaded anim sits in one list, newest use first; a load unloads from the oldest end while the
+  frames would pass `ps2_animCache` KB. Methods are const and read the frames only within their call,
+  so unloading between calls is safe; `Free` unloads first.
+- A text load (`parser.LoadFile`) keeps its frames resident, outside the cache.
+- `ps2_mapspawn MAP N verifyanims` (debug) holds each anim's header, bounds, frames and delta to
+  `LoadBinary`'s whole read of the same file, byte for byte. It must run before the map's container
+  is unmounted: after `UnloadMapResources` 366 of mars_city1's 414 files are no longer readable, and
+  the headers stay in `animationLib` until a level load flushes them.

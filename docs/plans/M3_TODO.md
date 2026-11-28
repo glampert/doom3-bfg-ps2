@@ -139,7 +139,7 @@ into Common's, `InitFromNewMap`, the frames, `MapShutdown`, with the ledgers aft
       animations 2.85 MB and counting (408 loaded), the containers' tables 1.90 MB, the script
       1.62 MB, the AAS 1.45 MB, declarations 1.39 MB, hashes and lists 1.95 MB. The render world adds
       7.67 MB (the D3WD 5.78 MB, its area models and surfaces). Measured whole with PCSX2's 128 MB
-      (`ExtraMemory`, a 128 MB heap cap in a build never committed): after `InitFromNewMap` the
+      (`ExtraMemory`, a 128 MB heap cap; since 2026-11-29 `make HEAP_ARENA_MB=128`): after `InitFromNewMap` the
       ledger is **65.7 MB**, against the console's 27.2 MB arena. md5 animations 16.98 MB (1,656
       loaded), collision 9.43, the render world 6.29, entity objects (`TAG_IDCLASS`) 4.64, window
       GUIs (`TAG_OLD_UI`) 4.47 in 49,183 allocations, md5 mesh geometry 4.6 (1.7 of it silhouette
@@ -188,7 +188,7 @@ spawn now needs 59.9 MB above it.
 
 | Owner | Now | Lever | Left | Size |
 | --- | --- | --- | --- | --- |
-| md5 animations (1,656 allocations) | 17.0 | load each on first play, read through the streamed file, an LRU budget unloads the oldest; later 16-bit frames | 2.5 | medium |
+| md5 animations (1,656 allocations) | 17.0 | load each on first play, read through the streamed file, an LRU budget unloads the oldest; later 16-bit frames (done 2026-11-29: 1.05 after the spawn, 2.0 with 60 frames) | 2.5 | medium |
 | Collision (`.bcm` 5.8, 183 entity `.bcmodel`s 3.8) | 9.4 | host-cooked compact models without id's per-trace scratch fields; entity models loaded with their entity, not the whole preload manifest | 4.5 | large |
 | Render world (VU1 packets 3.8 of the D3WD) | 6.3 | packets streamed per area as the textures are | 3.0 | large |
 | Window GUIs (149 instances, 49,183 allocations) | 4.5 | load an entity's GUI when its area is near (the game keeps the entity's state and named events) | 1.0 | medium |
@@ -249,12 +249,19 @@ also cost a full restart each way (IOP reset, the declaration scan, the script p
 first; each is re-measured with `ps2_mapspawn`. The choice between paging and sections is made when
 their remainder is known.
 
-- [ ] 0. A measurement build: a Makefile knob (`HEAP_ARENA_MB=128`, debug only) for the 128 MB
-      heap cap, and the `ExtraMemory` recipe in docs/testing; `ps2_mapspawn` prints its ledgers by
-      tag at the spawn checkpoint. Until the map fits, the gate's figures come from this build.
-- [ ] 1. md5 animations on first play, streamed, with an LRU budget (17.0 to about 2.5 MB). The
-      spawn's 17.9 s of EE time should fall with it. Risk: a hitch the first time an animation
-      plays; the background loader can take the reads later.
+- [x] 0. A measurement build (2026-11-29): `make HEAP_ARENA_MB=128` builds `build/debug-heap128`
+      (debug production only) with the heap's cap raised, and `src/tools/scripts/run_mapspawn.py
+      --heap 128` stages it, sets PCSX2's `ExtraMemory` for the run and restores the ini, and prints
+      each checkpoint's ledger, the animation cache and the spawn's largest tags (production.md,
+      "Measuring a map that does not fit"). Until the map fits, the figures come from this build.
+- [x] 1. md5 animations' frames on first use (2026-11-29): `GetAnim` reads a `.bMD5anim`'s header,
+      joints and base frame through an 8 KB window; its bounds and frames are read the first time a
+      pose, origin or bounds needs them, and the least recently used unload past `ps2_animCache`
+      (2 MB). `TAG_MD5_ANIM` after the spawn: **17.01 → 1.05 MB** (13 animations' frames loaded);
+      the spawn **65.68 → 49.75 MB** requested, its EE time 17.9 → 13.0 s; 60 frames load 55
+      animations (0.95 MB), no unload. `ps2_mapspawn ... verifyanims` holds all 414 to id's whole
+      read: no value differs, with a 256 KB cache that unloaded 689 times. Still open: the reads
+      are synchronous (the background loader could take a hitch's read), and 16-bit frames.
 - [ ] 2. md5 meshes without shadow data (−1.7 MB).
 - [ ] 3. Container tables in a string block (−1.5 MB).
 - [ ] 4. Window GUIs loaded when their area is near (−3.5 MB).

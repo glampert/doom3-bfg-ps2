@@ -32,7 +32,25 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "../Game_local.h"
 
+#if defined( ID_PS2 )
+#include "ps2/system/streamed_file.h"
+#endif
+
 idCVar binaryLoadAnim( "binaryLoadAnim", "1", 0, "enable binary load/write of idMD5Anim" );
+
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: the frames a map's animations may keep loaded; the oldest used unload past it.
+idCVar ps2_animCache( "ps2_animCache", "2048", CVAR_GAME | CVAR_INTEGER, "KB of md5 animation frames kept loaded", 0, 65536 );
+
+// A header is read through a window this size: most of mars_city1's are smaller.
+static const int ANIM_HEADER_WINDOW_BYTES = 8 * 1024;
+
+idMD5Anim *	idMD5Anim::cacheNewest = NULL;
+idMD5Anim *	idMD5Anim::cacheOldest = NULL;
+int			idMD5Anim::cacheBytes = 0;
+int			idMD5Anim::cacheLoads = 0;
+int			idMD5Anim::cacheUnloads = 0;
+#endif
 
 static const byte B_ANIM_MD5_VERSION = 101;
 static const unsigned int B_ANIM_MD5_MAGIC = ( 'B' << 24 ) | ( 'M' << 16 ) | ( 'D' << 8 ) | B_ANIM_MD5_VERSION;
@@ -60,6 +78,15 @@ idMD5Anim::idMD5Anim() {
 	animLength	= 0;
 	numAnimatedComponents = 0;
 	totaldelta.Zero();
+#if defined( ID_PS2 )
+	boundsOffset	= -1;
+	framesOffset	= -1;
+	numFileBounds	= 0;
+	numFileFloats	= 0;
+	deltaRead		= true;
+	cacheNewer		= NULL;
+	cacheOlder		= NULL;
+#endif
 }
 
 /*
@@ -77,6 +104,17 @@ idMD5Anim::Free
 ====================
 */
 void idMD5Anim::Free() {
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: loaded frames leave the cache first.
+	if ( boundsOffset >= 0 && componentFrames.Num() != 0 ) {
+		UnloadFrames();
+	}
+	boundsOffset	= -1;
+	framesOffset	= -1;
+	numFileBounds	= 0;
+	numFileFloats	= 0;
+	deltaRead		= true;
+#endif
 	numFrames	= 0;
 	numJoints	= 0;
 	frameRate	= 24;
@@ -124,6 +162,12 @@ idMD5Anim::TotalMovementDelta
 =====================
 */
 const idVec3 &idMD5Anim::TotalMovementDelta() const {
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: the delta follows the frames in the file, read with them or alone.
+	if ( !deltaRead ) {
+		const_cast< idMD5Anim * >( this )->ReadDelta();
+	}
+#endif
 	return totaldelta;
 }
 
@@ -176,6 +220,18 @@ bool idMD5Anim::LoadAnim( const char * filename ) {
 
 	// Get the timestamp on the original file, if it's newer than what is stored in binary model, regenerate it
 	ID_TIME_T sourceTimeStamp = fileSystem->GetTimestamp( filename );
+
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: the binary file's header alone; its frames are read on first use. A refused
+	// header leaves nothing behind for id's whole read.
+	if ( binaryLoadAnim.GetBool() ) {
+		if ( LoadBinaryHeader( generatedFileName, sourceTimeStamp ) ) {
+			name = filename;
+			return true;
+		}
+		Free();
+	}
+#endif
 
 	idFileLocal file( fileSystem->OpenFileReadMemory( generatedFileName ) );
 	if ( binaryLoadAnim.GetBool() && LoadBinary( file, sourceTimeStamp ) ) {
@@ -441,6 +497,310 @@ bool idMD5Anim::LoadBinary( idFile * file, ID_TIME_T sourceTimeStamp ) {
 	return true;
 }
 
+#if defined( ID_PS2 )
+/*
+========================
+idMD5Anim::LoadBinaryHeader
+
+[PS2_D3BFG]: LoadBinary without the frames: the header, the joints and the base frame are read
+through a small window and the bounds skipped; the offsets of the bounds and the frames are kept
+for ReadFrames. False for a file LoadBinary would refuse or one whose sizes disagree with its length.
+========================
+*/
+bool idMD5Anim::LoadBinaryHeader( const char * generatedFileName, ID_TIME_T sourceTimeStamp ) {
+	idFileLocal file( ps2::system::fs::OpenStreamed( generatedFileName, ANIM_HEADER_WINDOW_BYTES ) );
+	if ( file == NULL ) {
+		return false;
+	}
+
+	unsigned int magic = 0;
+	file->ReadBig( magic );
+	if ( magic != B_ANIM_MD5_MAGIC ) {
+		return false;
+	}
+
+	ID_TIME_T loadedTimeStamp;
+	file->ReadBig( loadedTimeStamp );
+	if ( !fileSystem->InProductionMode() && sourceTimeStamp != loadedTimeStamp ) {
+		return false;
+	}
+
+	file->ReadBig( numFrames );
+	file->ReadBig( frameRate );
+	file->ReadBig( animLength );
+	file->ReadBig( numJoints );
+	file->ReadBig( numAnimatedComponents );
+
+	int num = -1;
+	file->ReadBig( num );
+	if ( num < numFrames || numFrames < 1 || num > file->Length() / (int)sizeof( idBounds ) ) {
+		return false;
+	}
+	numFileBounds = num;
+	boundsOffset = file->Tell();
+	if ( file->Seek( numFileBounds * (int)sizeof( idBounds ), FS_SEEK_CUR ) != 0 ) {
+		return false;
+	}
+
+	num = -1;
+	file->ReadBig( num );
+	if ( num < 0 || num > file->Length() / 16 ) {
+		return false;
+	}
+	jointInfo.SetNum( num );
+	for ( int i = 0; i < num; i++ ) {
+		jointAnimInfo_t & j = jointInfo[i];
+
+		idStr jointName;
+		file->ReadString( jointName );
+		if ( jointName.IsEmpty() ) {
+			j.nameIndex = -1;
+		} else {
+			j.nameIndex = animationLib.JointIndex( jointName.c_str() );
+		}
+
+		file->ReadBig( j.parentNum );
+		file->ReadBig( j.animBits );
+		file->ReadBig( j.firstComponent );
+	}
+
+	num = -1;
+	file->ReadBig( num );
+	if ( num < 0 || num > file->Length() / 28 ) {
+		return false;
+	}
+	baseFrame.SetNum( num );
+	for ( int i = 0; i < num; i++ ) {
+		idJointQuat & j = baseFrame[i];
+		file->ReadBig( j.q.x );
+		file->ReadBig( j.q.y );
+		file->ReadBig( j.q.z );
+		file->ReadBig( j.q.w );
+		file->ReadVec3( j.t );
+		j.w = 0.0f;
+	}
+
+	num = -1;
+	file->ReadBig( num );
+	framesOffset = file->Tell();
+	const int remaining = file->Length() - framesOffset - (int)sizeof( idVec3 );
+	if ( num < 0 || remaining < 0 || remaining / (int)sizeof( float ) != num + JOINT_FRAME_PAD ||
+			remaining % (int)sizeof( float ) != 0 || numAnimatedComponents < 0 ||
+			(int64)numAnimatedComponents * numFrames > num ) {
+		return false;
+	}
+	numFileFloats = num + JOINT_FRAME_PAD;
+	deltaRead = false;
+	return true;
+}
+
+/*
+========================
+idMD5Anim::GeneratedFileName
+========================
+*/
+void idMD5Anim::GeneratedFileName( idStr & fileName ) const {
+	fileName = "generated/anim/";
+	fileName.AppendPath( name );
+	fileName.SetFileExtension( ".bMD5anim" );
+}
+
+/*
+========================
+idMD5Anim::FrameBytes
+========================
+*/
+int idMD5Anim::FrameBytes() const {
+	return numFileBounds * (int)sizeof( idBounds ) + numFileFloats * (int)sizeof( float );
+}
+
+/*
+========================
+idMD5Anim::UseFrames
+
+[PS2_D3BFG]: makes the frames resident and the newest in the cache.
+========================
+*/
+void idMD5Anim::UseFrames() const {
+	if ( boundsOffset < 0 ) {
+		return;
+	}
+
+	idMD5Anim * self = const_cast< idMD5Anim * >( this );
+	if ( componentFrames.Num() == 0 ) {
+		self->ReadFrames();
+		return;
+	}
+
+	if ( cacheNewest == this ) {
+		return;
+	}
+
+	// unlink, then relink at the newest end
+	cacheNewer->cacheOlder = cacheOlder;
+	if ( cacheOlder != NULL ) {
+		cacheOlder->cacheNewer = cacheNewer;
+	} else {
+		cacheOldest = cacheNewer;
+	}
+	cacheOlder = cacheNewest;
+	cacheNewer = NULL;
+	cacheNewest->cacheNewer = self;
+	cacheNewest = self;
+}
+
+/*
+========================
+idMD5Anim::ReadFrames
+
+[PS2_D3BFG]: the bounds (stored big-endian) and the frames with the delta after them (little-endian,
+as the EE) straight into their lists, after unloading the oldest frames past the cache's budget.
+========================
+*/
+void idMD5Anim::ReadFrames() {
+	const int bytes = FrameBytes();
+	const int budget = ps2_animCache.GetInteger() * 1024;
+	while ( cacheOldest != NULL && cacheBytes + bytes > budget ) {
+		cacheOldest->UnloadFrames();
+	}
+
+	idStr fileName;
+	GeneratedFileName( fileName );
+
+	bounds.SetNum( numFileBounds );
+	componentFrames.SetNum( numFileFloats + 3 );
+	const bool read = fileSystem->ReadFileRange( fileName, boundsOffset, bounds.Ptr(), numFileBounds * (int)sizeof( idBounds ) ) &&
+		fileSystem->ReadFileRange( fileName, framesOffset, componentFrames.Ptr(), ( numFileFloats + 3 ) * (int)sizeof( float ) );
+	if ( !read ) {
+		common->FatalError( "Couldn't read the frames of anim '%s'", name.c_str() );
+	}
+
+	idSwap::BigArray( bounds[0].ToFloatPtr(), numFileBounds * 6 );
+	if ( !deltaRead ) {
+		const float * const delta = componentFrames.Ptr() + numFileFloats;
+		totaldelta.Set( LittleFloat( delta[0] ), LittleFloat( delta[1] ), LittleFloat( delta[2] ) );
+		deltaRead = true;
+	}
+	componentFrames.SetNum( numFileFloats );
+
+	cacheNewer = NULL;
+	cacheOlder = cacheNewest;
+	if ( cacheNewest != NULL ) {
+		cacheNewest->cacheNewer = this;
+	} else {
+		cacheOldest = this;
+	}
+	cacheNewest = this;
+	cacheBytes += bytes;
+	cacheLoads++;
+}
+
+/*
+========================
+idMD5Anim::UnloadFrames
+========================
+*/
+void idMD5Anim::UnloadFrames() {
+	if ( cacheNewer != NULL ) {
+		cacheNewer->cacheOlder = cacheOlder;
+	} else {
+		cacheNewest = cacheOlder;
+	}
+	if ( cacheOlder != NULL ) {
+		cacheOlder->cacheNewer = cacheNewer;
+	} else {
+		cacheOldest = cacheNewer;
+	}
+	cacheNewer = NULL;
+	cacheOlder = NULL;
+
+	cacheBytes -= FrameBytes();
+	cacheUnloads++;
+	bounds.Clear();
+	componentFrames.Clear();
+}
+
+/*
+========================
+idMD5Anim::ReadDelta
+========================
+*/
+void idMD5Anim::ReadDelta() {
+	idStr fileName;
+	GeneratedFileName( fileName );
+
+	float delta[3];
+	if ( !fileSystem->ReadFileRange( fileName, framesOffset + numFileFloats * (int)sizeof( float ), delta, (int)sizeof( delta ) ) ) {
+		common->FatalError( "Couldn't read the movement delta of anim '%s'", name.c_str() );
+	}
+	totaldelta.Set( LittleFloat( delta[0] ), LittleFloat( delta[1] ), LittleFloat( delta[2] ) );
+	deltaRead = true;
+}
+
+/*
+========================
+idMD5Anim::FrameCacheStats
+========================
+*/
+void idMD5Anim::FrameCacheStats( int & resident, int & bytes, int & loads, int & unloads ) {
+	resident = 0;
+	for ( const idMD5Anim * anim = cacheNewest; anim != NULL; anim = anim->cacheOlder ) {
+		resident++;
+	}
+	bytes = cacheBytes;
+	loads = cacheLoads;
+	unloads = cacheUnloads;
+}
+
+#if PS2_D3BFG_DEBUG
+/*
+========================
+idMD5Anim::VerifyFrames
+========================
+*/
+static int CountDifferences( const void * a, const void * b, int count, int size ) {
+	int differences = 0;
+	for ( int i = 0; i < count; i++ ) {
+		if ( memcmp( (const byte *)a + i * size, (const byte *)b + i * size, size ) != 0 ) {
+			differences++;
+		}
+	}
+	return differences;
+}
+
+bool idMD5Anim::VerifyFrames( int & differences ) const {
+	differences = 0;
+	if ( boundsOffset < 0 ) {
+		return true;
+	}
+
+	idStr fileName;
+	GeneratedFileName( fileName );
+	idMD5Anim full;
+	idFileLocal file( fileSystem->OpenFileReadMemory( fileName ) );
+	if ( !full.LoadBinary( file, fileSystem->GetTimestamp( name ) ) ) {
+		return false;
+	}
+
+	UseFrames();
+	const idVec3 delta = TotalMovementDelta();
+	differences += ( numFrames != full.numFrames ) + ( frameRate != full.frameRate ) + ( animLength != full.animLength ) +
+		( numJoints != full.numJoints ) + ( numAnimatedComponents != full.numAnimatedComponents );
+	differences += CountDifferences( &delta, &full.totaldelta, 1, sizeof( idVec3 ) );
+	if ( jointInfo.Num() != full.jointInfo.Num() || baseFrame.Num() != full.baseFrame.Num() ||
+			bounds.Num() != full.bounds.Num() || componentFrames.Num() != full.componentFrames.Num() ) {
+		differences++;
+		return true;
+	}
+	differences += CountDifferences( jointInfo.Ptr(), full.jointInfo.Ptr(), jointInfo.Num(), sizeof( jointAnimInfo_t ) );
+	differences += CountDifferences( baseFrame.Ptr(), full.baseFrame.Ptr(), baseFrame.Num(), sizeof( idJointQuat ) );
+	differences += CountDifferences( bounds.Ptr(), full.bounds.Ptr(), bounds.Num(), sizeof( idBounds ) );
+	differences += CountDifferences( componentFrames.Ptr(), full.componentFrames.Ptr(), componentFrames.Num(), sizeof( float ) );
+	return true;
+}
+#endif
+#endif
+
 /*
 ========================
 idMD5Anim::WriteBinary
@@ -609,6 +969,10 @@ void idMD5Anim::GetOrigin( idVec3 &offset, int time, int cyclecount ) const {
 		return;
 	}
 
+#if defined( ID_PS2 )
+	UseFrames();	// [PS2_D3BFG]: frames on first use
+#endif
+
 	frameBlend_t frame;
 	ConvertTimeToFrame( time, cyclecount, frame );
 
@@ -648,6 +1012,10 @@ void idMD5Anim::GetOriginRotation( idQuat &rotation, int time, int cyclecount ) 
 		rotation = baseFrame[ 0 ].q;
 		return;
 	}
+
+#if defined( ID_PS2 )
+	UseFrames();	// [PS2_D3BFG]: frames on first use
+#endif
 
 	frameBlend_t frame;
 	ConvertTimeToFrame( time, cyclecount, frame );
@@ -755,6 +1123,10 @@ idMD5Anim::GetBounds
 ====================
 */
 void idMD5Anim::GetBounds( idBounds &bnds, int time, int cyclecount ) const {
+#if defined( ID_PS2 )
+	UseFrames();	// [PS2_D3BFG]: frames on first use
+#endif
+
 	frameBlend_t frame;
 	ConvertTimeToFrame( time, cyclecount, frame );
 
@@ -864,6 +1236,10 @@ void idMD5Anim::GetInterpolatedFrame( frameBlend_t &frame, idJointQuat *joints, 
 		return;
 	}
 
+#if defined( ID_PS2 )
+	UseFrames();	// [PS2_D3BFG]: frames on first use
+#endif
+
 	idJointQuat * blendJoints = (idJointQuat *)_alloca16( baseFrame.Num() * sizeof( blendJoints[ 0 ] ) );
 	int * lerpIndex = (int *)_alloca16( baseFrame.Num() * sizeof( lerpIndex[ 0 ] ) );
 
@@ -939,6 +1315,10 @@ void idMD5Anim::GetSingleFrame( int framenum, idJointQuat *joints, const int *in
 		// just use the base frame
 		return;
 	}
+
+#if defined( ID_PS2 )
+	UseFrames();	// [PS2_D3BFG]: frames on first use
+#endif
 
 	const float * frame = &componentFrames[framenum * numAnimatedComponents];
 
@@ -1068,6 +1448,35 @@ void idAnimManager::Preload( const idPreloadManifest &manifest ) {
 		common->Printf( "----------------------------------------\n" );
 	}
 }
+
+#if defined( ID_PS2 ) && PS2_D3BFG_DEBUG
+/*
+================
+idAnimManager::VerifyFrames
+================
+*/
+void idAnimManager::VerifyFrames( int & anims, int & differences, int & failures ) const {
+	anims = 0;
+	differences = 0;
+	failures = 0;
+	for ( int i = 0; i < animations.Num(); i++ ) {
+		idMD5Anim * const * animptr = animations.GetIndex( i );
+		if ( animptr == NULL || *animptr == NULL ) {
+			continue;
+		}
+
+		int animDifferences = 0;
+		anims++;
+		if ( !( *animptr )->VerifyFrames( animDifferences ) ) {
+			failures++;
+			common->Printf( "verifyanims: could not read %s whole\n", ( *animptr )->Name() );
+		} else if ( animDifferences != 0 ) {
+			common->Printf( "verifyanims: %s differs in %d values\n", ( *animptr )->Name(), animDifferences );
+		}
+		differences += animDifferences;
+	}
+}
+#endif
 
 /*
 ================

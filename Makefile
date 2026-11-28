@@ -156,7 +156,26 @@ ifeq ($(SCRIPT_PROBE),1)
 		$(error the production link requires the ordinary campaign object tree, not SCRIPT_PROBE=1)
 	endif
 endif
-OUTPUT_DIR = build/$(BUILD)$(if $(filter 1,$(SCRIPT_PROBE)),-script,)$(if $(filter 1,$(SCRIPT_CHECK)),-scriptcheck,)
+# HEAP_ARENA_MB=N (33 to 128) builds a debug production variant (build/debug-heapN) whose heap takes
+# up to N MB, for measuring what does not fit in the console's 32 yet: run it in PCSX2 with
+# ExtraMemory on (src/tools/scripts/run_mapspawn.py does both).
+HEAP_ARENA_MB ?= 32
+HEAP_ARENA_VALID := $(filter $(HEAP_ARENA_MB),$(shell seq 32 128))
+ifeq ($(HEAP_ARENA_VALID),)
+  $(error HEAP_ARENA_MB must be a number from 32 to 128)
+endif
+ifneq ($(HEAP_ARENA_MB),32)
+  ifneq ($(BUILD),debug)
+    $(error HEAP_ARENA_MB is a debug measurement build: make HEAP_ARENA_MB=$(HEAP_ARENA_MB))
+  endif
+  ifneq ($(filter-out all,$(or $(MAKECMDGOALS),all)),)
+    $(error HEAP_ARENA_MB builds production only: make HEAP_ARENA_MB=$(HEAP_ARENA_MB))
+  endif
+  ifneq ($(SCRIPT_CHECK)$(SCRIPT_PROBE),00)
+    $(error HEAP_ARENA_MB cannot be combined with SCRIPT_CHECK or SCRIPT_PROBE)
+  endif
+endif
+OUTPUT_DIR = build/$(BUILD)$(if $(filter 1,$(SCRIPT_PROBE)),-script,)$(if $(filter 1,$(SCRIPT_CHECK)),-scriptcheck,)$(if $(filter-out 32,$(HEAP_ARENA_MB)),-heap$(HEAP_ARENA_MB),)
 # Select the core-stage provider without another test-enable compiler define.
 ifeq ($(CORE_BOOT),0)
 	CORE_TEST_DRIVER_CXX_SRC += $(PLATFORM_TEST_CXX_SRC)
@@ -200,7 +219,7 @@ endif
 # "Profile build").
 INSTRUMENT_DEFS = -DPS2_D3BFG_FRAME_LOG=1 -DPS2_D3BFG_GPU_SAMPLER=1
 
-COMMON_DEFS = -DPS2_D3BFG $(CONFIG_DEFS) $(INSTRUMENT_DEFS)$(if $(filter 1,$(SCRIPT_CHECK)), -DID_SCRIPT_COMPILER -DID_SCRIPT_CHECK,)
+COMMON_DEFS = -DPS2_D3BFG $(CONFIG_DEFS) $(INSTRUMENT_DEFS)$(if $(filter 1,$(SCRIPT_CHECK)), -DID_SCRIPT_COMPILER -DID_SCRIPT_CHECK,)$(if $(filter-out 32,$(HEAP_ARENA_MB)), -DPS2_D3BFG_HEAP_ARENA_MB=$(HEAP_ARENA_MB),)
 LANGFLAGS = -std=gnu++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-strict-aliasing
 SDK_INCS = -isystem $(PS2SDK)/ee/include -isystem $(PS2SDK)/common/include
 # build/vu holds the VU programs' generated headers (VU_HEADERS), which ps2/renderer/vu.h

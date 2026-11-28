@@ -8,7 +8,8 @@
 // through id's text parse, and compares every table. ps2_mapspawn MAP [FRAMES] runs the map change
 // ExecuteMapChange makes (the cooked render world into Common's, then InitFromNewMap, which spawns
 // every entity and the player), runs game frames with empty usercmds and shuts the map down, with
-// the ledgers after each step. Debug builds only: they measure and check, and the game's own load
+// the ledgers after each step; with verifyanims it compares the md5 animations' frames, read on first
+// use, with id's whole read. Debug builds only: they measure and check, and the game's own load
 // replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -504,15 +505,61 @@ PS2_COLD_FUNC void VerifyAas(const idCmdArgs & args)
 
 static constexpr int kDefaultSpawnFrames = 60;
 
-// ps2_mapspawn MAP [FRAMES [noworld]]: ExecuteMapChange's load (without the renderer's and sound
-// system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then MapShutdown.
-// noworld spawns into Common's empty render world, to measure the game side alone.
+// A mapspawn checkpoint, with the md5 animation frames loaded (ps2_animCache) at that point.
+PS2_COLD_FUNC void SpawnCheckpoint(const char * step, int startMs)
+{
+    int resident = 0;
+    int bytes = 0;
+    int loads = 0;
+    int unloads = 0;
+    idMD5Anim::FrameCacheStats(resident, bytes, loads, unloads);
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] ANIMS mapspawn-%s resident=%d bytes=%d loads=%d unloads=%d\n", step, resident,
+             bytes, loads, unloads);
+
+    Checkpoint(step, startMs, "mapspawn", "MAPSPAWN");
+}
+
+// Every loaded md5 animation's header and frames, as read on demand, against id's whole read of the
+// same .bMD5anim; while the map's container is mounted, which holds most of them.
+PS2_COLD_FUNC void VerifyAnims()
+{
+    int anims = 0;
+    int differences = 0;
+    int failures = 0;
+    animationLib.VerifyFrames(anims, differences, failures);
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] ANIM_VERIFY anims=%d differences=%d failures=%d\n", anims, differences,
+             failures);
+}
+
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims]]: ExecuteMapChange's load (without the renderer's
+// and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
+// MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
+// verifyanims checks the md5 animations' frames after the game frames.
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
-    const bool noWorld = args.Argc() == 4 && idStr::Icmp(args.Argv(3), "noworld") == 0;
-    if ((args.Argc() != 2 && args.Argc() != 3 && !noWorld)) [[unlikely]]
+    bool noWorld = false;
+    bool verifyAnims = false;
+    bool usage = args.Argc() < 2;
+    for (int i = 3; i < args.Argc(); ++i)
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld]] (as the map command names it, such as game/mars_city1)\n");
+        if (idStr::Icmp(args.Argv(i), "noworld") == 0)
+        {
+            noWorld = true;
+        }
+        else if (idStr::Icmp(args.Argv(i), "verifyanims") == 0)
+        {
+            verifyAnims = true;
+        }
+        else
+        {
+            usage = true;
+        }
+    }
+
+    if (usage) [[unlikely]]
+    {
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims]] (as the map command names it, such as "
+                       "game/mars_city1)\n");
         return;
     }
 
@@ -534,13 +581,13 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     int start = Sys_Milliseconds();
     fileSystem->BeginLevelLoad(args.Argv(1), nullptr, 0);
     fileSystem->EndLevelLoad();
-    Checkpoint("container", start, "mapspawn", "MAPSPAWN");
+    SpawnCheckpoint("container", start);
 
     // The map's window GUIs, tokenized (generated/guis/<map>.bgui), as renderSystem->Preload has
     // uiManager load them before the render world.
     start = Sys_Milliseconds();
     uiManager->Preload(args.Argv(1));
-    Checkpoint("preload", start, "mapspawn", "MAPSPAWN");
+    SpawnCheckpoint("preload", start);
 
     // The render world first, as ExecuteMapChange loads it.
     start = Sys_Milliseconds();
@@ -551,14 +598,14 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         return;
     }
 
-    Checkpoint("world", start, "mapspawn", "MAPSPAWN");
+    SpawnCheckpoint("world", start);
 
     // LoadMap (the cooked entities, collision, AAS, PVS), the map's script, every entity, the player.
     start = Sys_Milliseconds();
     game->InitFromNewMap(fullMapName.c_str(), common->RW(), common->SW(), GAME_SP, 0);
     const int entities = gameLocal.num_entities;
     const idPlayer * const player = gameLocal.GetLocalPlayer();
-    Checkpoint("spawn", start, "mapspawn", "MAPSPAWN");
+    SpawnCheckpoint("spawn", start);
 
     // Game frames with an empty usercmd, as ExecuteMapChange's settling frames run.
     start = Sys_Milliseconds();
@@ -580,7 +627,12 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     delete commands;
     const int frameMs = Sys_Milliseconds() - start;
-    Checkpoint("frames", start, "mapspawn", "MAPSPAWN");
+    SpawnCheckpoint("frames", start);
+
+    if (verifyAnims)
+    {
+        VerifyAnims();
+    }
 
     ps2::Log(ps2::LogLevel::Info,
              "[D3BFG] MAPSPAWN map=%s entities=%d spawned=%d player=%d player_origin=%.1f,%.1f,%.1f frames=%d frame_ms=%d\n",
@@ -592,12 +644,12 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     start = Sys_Milliseconds();
     game->MapShutdown();
-    Checkpoint("shutdown", start, "mapspawn", "MAPSPAWN");
+    SpawnCheckpoint("shutdown", start);
 
     start = Sys_Milliseconds();
     common->RW()->InitFromMap(nullptr);
     fileSystem->UnloadMapResources(mapName);
-    Checkpoint("end", start, "mapspawn", "MAPSPAWN");
+    SpawnCheckpoint("end", start);
 }
 
 } // namespace

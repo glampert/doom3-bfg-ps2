@@ -6903,3 +6903,36 @@ HDD (`pfs0:/D3`, NTSC 640 32/32, release). Every log is complete (7,244 frames);
   (31.3), 553 a clipper call (1,008, −45%), and an empty call about the same as a call that sends a
   fan (511). Over the tour the clipper's calls take 5.67 s of VU1 instead of 10.3 s. The list entry's
   3 cycles are world_lm's, which oxide-vcl's new optimizations reschedule at the same size.
+
+## md5 animations' frames on first use, and the measurement build (2026-11-29)
+
+The memory plan's first two steps (M3_TODO, "Order"), the user's go.
+- **Step 0, the measurement build.** `make HEAP_ARENA_MB=N` (33 to 128, debug production only)
+  builds `build/debug-heapN` with the heap's cap raised (`PS2_D3BFG_HEAP_ARENA_MB`, default 32), and
+  `src/tools/scripts/run_mapspawn.py --heap N` stages the retail headless package with the map's
+  cooked data and D3WD, sets PCSX2's `ExtraMemory` for the one run and restores the shared ini, and
+  prints the checkpoints, the animation cache and the spawn's largest tags (production.md,
+  "Measuring a map that does not fit"). It replaces the uncommitted header edit of 2026-11-28.
+- **Step 1, the animations.** `idMD5Anim::LoadBinaryHeader` reads a `.bMD5anim`'s header, joints and
+  base frame through an 8 KB streamed window (`OpenStreamed` takes a window size now); the bounds,
+  frames and movement delta are read with two `ReadFileRange` calls when a pose, origin or bounds
+  first needs them (`UseFrames`, tagged in five methods after their base-frame-only returns), and
+  `ps2_animCache` (KB, 2048) unloads the least recently used. A refused header falls back to id's
+  whole read; text loads stay resident.
+- **Results** (debug, 128 MB, mars_city1 with the render world): 49,751,190 bytes requested after
+  the spawn (65,683,006), `MD5_ANIM` 1,033,380 (16,976,932); after 60 frames 51,672,602 with 55
+  animations' frames loaded (952,624 bytes), no unload; the spawn's EE time 13.0 s (17.9). The same
+  2,118 entities, 2,111 spawned, and the same warnings as the survey. `ps2_mapspawn ... verifyanims`
+  holds all 414 animations to `LoadBinary`'s whole read with no value differing, at 2048 KB and at
+  256 KB (689 unloads).
+- Open: the reads are synchronous on the main thread (a first play can hitch; the loader could take
+  them), frames in 16 bits, and the file must stay mounted: after `UnloadMapResources` the map's
+  animation headers remain until a level load flushes them, and reading their frames then would be
+  fatal.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game`, `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-host`, `test-headless-retail`, `test-game`, `test-map` (debug) | Passed |
+| `run_mapspawn.py --heap 128 --verify-anims` (2048 KB, and 256 KB) | Completed; `differences=0 failures=0` |
+

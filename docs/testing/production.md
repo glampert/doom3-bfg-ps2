@@ -50,6 +50,28 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   the image the cook's writer makes of the EE compile must be the host cook's byte for byte.
   2026-11-18: 1,531,584 bytes, `aca1421d` (`20261118T032312Z_headless_230e8d44faa6`).
 
+## Measuring a map that does not fit (`run_mapspawn.py`)
+
+Not a gate: a survey of what a retail map needs while it is larger than the console's heap (M3's
+memory plan). `make HEAP_ARENA_MB=128` builds a debug production variant in `build/debug-heap128`
+whose heap takes up to 128 MB (32 to 128; debug and production only, the normal trees untouched).
+PCSX2 gives the EE 128 MB only with `[EmuCore] ExtraMemory = true`, which the shared `PCSX2.ini`
+must not keep: `python3 src/tools/scripts/run_mapspawn.py --heap 128` refuses a running PCSX2, sets
+it for the one run and writes the file back as it found it once the emulator is gone. It stages the
+retail headless package with the map's cooked game data (`make map-cook-retail`) and, when they
+exist, its D3WD and D3TX (`make world-cook-retail`), runs `ps2_mapspawn MAP FRAMES`, and prints
+each checkpoint's `MEMORY` ledger with its time, the md5 animation cache (`ANIMS`) and the largest
+tags after the spawn. `--noworld` skips the render world, `--verify-anims` holds every loaded
+animation's frames, read on first use, to id's whole read of its file (`ANIM_VERIFY ... differences=0
+failures=0`), `--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the
+cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
+the ordinary debug build, where mars_city1 runs out of memory.
+
+2026-11-29, mars_city1 with the render world and 60 frames: 49.75 MB requested after the spawn
+(65.68 before the animations' frames waited for their first use), 13.0 s of spawn; the same 2,118
+entities, 2,111 spawned, and the same warnings as the 2026-11-28 survey; `ANIM_VERIFY anims=414
+differences=0 failures=0` with a 256 KB cache.
+
 ## Input devices
 
 - Every visible package brings up the pad at presentation startup and logs `[D3BFG] INPUT

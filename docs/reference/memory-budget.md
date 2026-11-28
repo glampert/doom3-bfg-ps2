@@ -1361,7 +1361,7 @@ host-cooked D3AS (`mars_city1.aas48.d3as`, 956,444 bytes) streamed straight into
 
   | Tag | After the spawn | Left after `MapShutdown` |
   | --- | --- | --- |
-  | `MD5_ANIM` (1,656 animations) | 16,976,932 | 16,976,932 |
+  | `MD5_ANIM` (414 animations, 1,656 allocations) | 16,976,932 | 16,976,932 |
   | `COLLISION` | 9,426,908 | 0 |
   | `RENDER` (the D3WD) | 6,294,520 | 6,294,520 |
   | `IDCLASS` (entity objects, 2,335) | 4,641,456 | 1,248 |
@@ -1380,3 +1380,27 @@ host-cooked D3AS (`mars_city1.aas48.d3as`, 956,444 bytes) streamed straight into
   | `PHYSICS_AF` | 828,736 | 0 |
   | `PARTICLE` | 680,260 | 680,260 |
   | `TRI_INDEXES`, `TRI_SIL_INDEXES` | 488,466 each | 488,466 each |
+
+### md5 animation frames on first use (2026-11-29)
+
+The memory plan's steps 0 and 1 (M3_TODO). `make HEAP_ARENA_MB=128` now builds the survey's
+128 MB debug variant (`build/debug-heap128`; its `PT_LOAD` is 5,202,617, the larger page bitmap),
+and `src/tools/scripts/run_mapspawn.py --heap 128` runs it with `ExtraMemory` set for the one run.
+An md5 animation keeps its header, joints and base frame from `GetAnim` on and reads its bounds
+and frames the first time they are needed; `ps2_animCache` (2048 KB) unloads the least recently
+used (doom3-engine-cpp reference, "md5 animation frames on first use"). mars_city1 with the render
+world, debug (requested):
+
+| Checkpoint | Before (2026-11-28) | After | `MD5_ANIM` after |
+| --- | --- | --- | --- |
+| After the spawn | 65,683,006 | **49,751,190** (−15.93 MB) | 1,033,380 in 854 (16,976,932 in 1,656 before) |
+| After 60 frames | 66,728,546 | 51,672,602 | 1,909,252 in 938 |
+
+- The spawn uses 13 animations' frames (77,256 bytes); 60 frames 55 (952,624 bytes), no unload. The
+  414 headers hold about 0.96 MB. `InitFromNewMap` takes 13,025 ms (17,866): most of the saving is
+  the frames no longer read.
+- With `ps2_animCache 256` the frames load 289 times and unload 260 in 60 frames, 21 ms each
+  against 16; after the frames the ledger is 0.71 MB lower.
+- `verifyanims` holds all 414 to `LoadBinary`'s whole read: no value differs (at either budget).
+- What the spawn still needs above the 27.2 MB arena: about 22.5 MB, the plan's later steps.
+

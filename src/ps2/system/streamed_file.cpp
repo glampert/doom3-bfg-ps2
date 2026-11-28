@@ -20,9 +20,19 @@ namespace
 class StreamedFile final : public idFile
 {
 public:
-    StreamedFile(const char * name, int length) : m_name(name), m_length(length)
+    StreamedFile(const char * name, int length, int windowBytes)
+        : m_name(name), m_length(length), m_windowCapacity(windowBytes),
+          m_window(new (TAG_TEMP) byte[static_cast<size_t>(windowBytes)])
     {
     }
+
+    ~StreamedFile() override
+    {
+        delete[] m_window;
+    }
+
+    StreamedFile(const StreamedFile &) = delete;
+    StreamedFile & operator=(const StreamedFile &) = delete;
 
     const char * GetName() const override
     {
@@ -59,7 +69,8 @@ private:
     int m_position = 0;
     int m_windowStart = 0;
     int m_windowBytes = 0;
-    byte m_window[kStreamedWindowBytes];
+    int m_windowCapacity = 0;
+    byte * m_window = nullptr;
 };
 
 int StreamedFile::Read(void * buffer, int len)
@@ -91,7 +102,7 @@ int StreamedFile::Read(void * buffer, int len)
             continue;
         }
 
-        if (wanted >= kStreamedWindowBytes)
+        if (wanted >= m_windowCapacity)
         {
             if (!fileSystem->ReadFileRange(m_name.c_str(), m_position, output + copied, wanted)) [[unlikely]]
             {
@@ -103,7 +114,7 @@ int StreamedFile::Read(void * buffer, int len)
             continue;
         }
 
-        const int fill = m_length - m_position < kStreamedWindowBytes ? m_length - m_position : kStreamedWindowBytes;
+        const int fill = m_length - m_position < m_windowCapacity ? m_length - m_position : m_windowCapacity;
         if (!fileSystem->ReadFileRange(m_name.c_str(), m_position, m_window, fill)) [[unlikely]]
         {
             m_windowBytes = 0;
@@ -142,8 +153,9 @@ int StreamedFile::Seek(long offset, fsOrigin_t origin)
 
 } // namespace
 
-PS2_COLD_FUNC idFile * OpenStreamed(const char * relativePath)
+PS2_COLD_FUNC idFile * OpenStreamed(const char * relativePath, int windowBytes)
 {
+    PS2_Assert(windowBytes > 0);
     const int length = fileSystem->GetFileLength(relativePath);
 
     if (length < 0)
@@ -151,7 +163,7 @@ PS2_COLD_FUNC idFile * OpenStreamed(const char * relativePath)
         return nullptr;
     }
 
-    return new (TAG_TEMP) StreamedFile(relativePath, length);
+    return new (TAG_TEMP) StreamedFile(relativePath, length, windowBytes);
 }
 
 } // namespace ps2::system::fs
