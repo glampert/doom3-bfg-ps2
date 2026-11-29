@@ -193,7 +193,7 @@ spawn now needs 59.9 MB above it.
 | Render world (VU1 packets 3.8 of the D3WD) | 6.3 | packets streamed per area as the textures are | 3.0 | large |
 | Window GUIs (149 instances, 49,183 allocations) | 4.5 | load an entity's GUI when its area is near (the game keeps the entity's state and named events) | 1.0 | medium |
 | Entity objects (2,111) | 4.6 | measure by class; fold unnamed, unscripted `func_static`s whose geometry the D3WD merged into the world's collision | 3.5 | medium |
-| md5 mesh geometry | 4.6 | no silhouette edges, silhouette indexes or duplicate vertices (no stencil shadows on the PS2: 1.7) | 2.9 | small |
+| md5 mesh geometry | 4.6 | no silhouette edges, silhouette indexes or duplicate vertices (no stencil shadows on the PS2: 1.7; done 2026-11-29: −1.58) | 2.9 | small |
 | Hash tables and lists | 4.2 | measure owners; `idDict` hashes sized to their pairs, lists sized exactly | 2.2 | small |
 | Container tables | 1.9 | entry names in one string block | 0.4 | small |
 | Smoke particles | 0.7 | the pool sized to what the map uses | 0.2 | small |
@@ -262,7 +262,12 @@ their remainder is known.
       animations (0.95 MB), no unload. `ps2_mapspawn ... verifyanims` holds all 414 to id's whole
       read: no value differs, with a 256 KB cache that unloaded 689 times. Still open: the reads
       are synchronous (the background loader could take a hitch's read), and 16-bit frames.
-- [ ] 2. md5 meshes without shadow data (−1.7 MB).
+- [x] 2. md5 meshes without shadow data (2026-11-29): the binary model loaders (`.bmd5mesh` and
+      the static `.bmodel`s) skip the silhouette indexes, duplicate vertices and silhouette edges,
+      which only stencil shadows read, and md5 meshes no longer build their shadow vertices to hand
+      the static cache (it stores nothing). The spawn **49.75 → 48.18 MB** requested (−1,575,946,
+      exactly those three tags' share of the binaries). The 425 surfaces that still carry them are
+      default boxes: the inline brush models the D3WD does not register yet (M3.2's open item).
 - [ ] 3. Container tables in a string block (−1.5 MB).
 - [ ] 4. Window GUIs loaded when their area is near (−3.5 MB).
 - [ ] 5. Hash, list and pool sizing (−2.5 MB).

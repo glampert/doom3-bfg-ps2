@@ -1404,3 +1404,21 @@ world, debug (requested):
 - `verifyanims` holds all 414 to `LoadBinary`'s whole read: no value differs (at either budget).
 - What the spawn still needs above the 27.2 MB arena: about 22.5 MB, the plan's later steps.
 
+### Binary models without silhouette data (2026-11-29)
+
+The memory plan's step 2. The binary model loaders skip what only stencil shadows read
+(doom3-engine-cpp reference, "Binary models without silhouette data"). mars_city1 with the render
+world, debug, 128 MB (requested):
+
+| Tag after the spawn | Before | After |
+| --- | --- | --- |
+| `TRI_SIL_EDGE` | 1,014,832 in 1,074 | 61,200 in 425 |
+| `TRI_SIL_INDEXES` | 488,466 in 1,076 | 30,600 in 425 |
+| `TRI_DUP_VERT` | 218,848 in 802 | 54,400 in 425 |
+| **The spawn** | 49,751,190 | **48,175,244** (−1,575,946) |
+
+- After 60 frames 50,096,656 (51,672,602); `InitFromNewMap` 12,787 ms (13,025). The same entities.
+- What is left of the three tags is 425 copies of id's default box (12 triangles): model names
+  without an extension (the inline `func_static_N` brush models) that `FindModel` cannot load make
+  default models without a warning.
+

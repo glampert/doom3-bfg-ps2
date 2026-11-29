@@ -863,6 +863,16 @@ M3.2's survey (`ps2_mapspawn`, debug) found, in the order the spawn reaches them
   as its declaration parses (`idAnimManager::GetAnim`), each file read whole into `TAG_TEMP` first
   (1.48 MB for the largest seen). Since 2026-11-29 the PS2 reads only their headers there (below).
 
+## Binary models without silhouette data (2026-11-29)
+
+A binary model's surfaces (`idRenderModelStatic::LoadBinaryModel`, and `idRenderModelMD5`'s mesh
+deform infos) carry silhouette indexes, duplicate-vertex pairs and silhouette edges, which only the
+stencil shadow volumes read (the shadow jobs, `tr_frontend_addmodels.cpp`, none compiled on the PS2).
+The PS2 loaders seek past them and leave their counts zero (tagged). Tangent derivation reads the
+duplicate vertices, but only at load from source (`R_CleanupTriangles`, `R_BuildDeformInfo`), and
+binary surfaces arrive derived; the text paths keep id's data. md5 meshes hand the static vertex
+cache a null shadow buffer instead of building one: the PS2's static set stores nothing.
+
 ## md5 animation frames on first use (2026-11-29)
 
 A `.bMD5anim` is a big-endian header (magic, an 8-byte timestamp, frame count, rate, length, joint

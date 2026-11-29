@@ -6936,3 +6936,23 @@ The memory plan's first two steps (M3_TODO, "Order"), the user's go.
 | `make test-host`, `test-headless-retail`, `test-game`, `test-map` (debug) | Passed |
 | `run_mapspawn.py --heap 128 --verify-anims` (2048 KB, and 256 KB) | Completed; `differences=0 failures=0` |
 
+## Binary models without silhouette data (2026-11-29)
+
+The memory plan's step 2, the user's go. The binary model loaders (`.bmd5mesh` and the static
+`.bmodel`s) seek past the silhouette indexes, duplicate vertices and silhouette edges, which only
+stencil shadows read, and md5 meshes no longer build shadow vertices for the static cache, which
+stores nothing (doom3-engine-cpp reference, "Binary models without silhouette data").
+- **Results** (debug, 128 MB, mars_city1 with the render world): 48,175,244 bytes requested after
+  the spawn (49,751,190, −1,575,946: `TRI_SIL_EDGE`, `TRI_SIL_INDEXES` and `TRI_DUP_VERT` less
+  their binary surfaces' share); 50,096,656 after 60 frames. The same 2,118 entities, 2,111
+  spawned, and the same warnings.
+- Found on the way: 425 default box models, one per inline brush model name (`func_static_N`) that
+  `FindModel` cannot load yet, which id makes without a warning (M3.2's open item on the D3WD's
+  inline models).
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game`, `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed |
+| `run_mapspawn.py --heap 128` | Completed |
+

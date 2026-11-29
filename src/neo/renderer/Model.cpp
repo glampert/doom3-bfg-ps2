@@ -405,10 +405,16 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 				file->ReadBigArray( tri.indexes, tri.numIndexes );
 			}
 			file->ReadBig( numInFile );
+#if defined( ID_PS2 )	// [PS2_D3BFG]: No stencil shadows: skip the silhouette indexes, duplicate verts and silhouette edges.
+			if ( numInFile > 0 ) {
+				file->Seek( tri.numIndexes * sizeof( triIndex_t ), FS_SEEK_CUR );
+			}
+#else
 			if ( numInFile > 0 ) {
 				R_AllocStaticTriSurfSilIndexes( &tri, tri.numIndexes );
 				file->ReadBigArray( tri.silIndexes, tri.numIndexes );
 			}
+#endif
 
 			file->ReadBig( tri.numMirroredVerts );
 			tri.mirroredVerts = NULL;
@@ -419,13 +425,22 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 
 			file->ReadBig( tri.numDupVerts );
 			tri.dupVerts = NULL;
+#if defined( ID_PS2 )	// [PS2_D3BFG]: Skipped (above).
+			file->Seek( tri.numDupVerts * 2 * sizeof( tri.dupVerts[0] ), FS_SEEK_CUR );
+			tri.numDupVerts = 0;
+#else
 			if ( tri.numDupVerts > 0 ) {
 				R_AllocStaticTriSurfDupVerts( &tri, tri.numDupVerts );
 				file->ReadBigArray( tri.dupVerts, tri.numDupVerts * 2 );
 			}
+#endif
 
 			file->ReadBig( tri.numSilEdges );
 			tri.silEdges = NULL;
+#if defined( ID_PS2 )	// [PS2_D3BFG]: Skipped (above).
+			file->Seek( tri.numSilEdges * sizeof( silEdge_t ), FS_SEEK_CUR );
+			tri.numSilEdges = 0;
+#else
 			if ( tri.numSilEdges > 0 ) {
 				R_AllocStaticTriSurfSilEdges( &tri, tri.numSilEdges );
 				assert( tri.silEdges != NULL );
@@ -436,6 +451,7 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 					file->ReadBig( tri.silEdges[j].v2 );
 				}
 			}
+#endif
 
 			file->ReadBig( temp );
 			tri.dominantTris = NULL;

@@ -721,6 +721,14 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 			file->ReadBigArray( deform.verts, deform.numOutputVerts );
 		}
 
+#if defined( ID_PS2 )	// [PS2_D3BFG]: No stencil shadows: skip the silhouette indexes, duplicate verts and silhouette edges.
+		if ( deform.numIndexes > 0 ) {
+			R_AllocStaticTriSurfIndexes( &tri, deform.numIndexes );
+			deform.indexes = tri.indexes;
+			file->ReadBigArray( deform.indexes, deform.numIndexes );
+			file->Seek( deform.numIndexes * sizeof( triIndex_t ), FS_SEEK_CUR );
+		}
+#else
 		if ( deform.numIndexes > 0 ) {
 			R_AllocStaticTriSurfIndexes( &tri, deform.numIndexes );
 			R_AllocStaticTriSurfSilIndexes( &tri, deform.numIndexes );
@@ -729,6 +737,7 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 			file->ReadBigArray( deform.indexes, deform.numIndexes );
 			file->ReadBigArray( deform.silIndexes, deform.numIndexes );
 		}
+#endif
 		
 		if ( deform.numMirroredVerts > 0 ) {
 			R_AllocStaticTriSurfMirroredVerts( &tri, deform.numMirroredVerts );
@@ -736,6 +745,11 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 			file->ReadBigArray( deform.mirroredVerts, deform.numMirroredVerts );
 		}
 
+#if defined( ID_PS2 )	// [PS2_D3BFG]: Skipped (above).
+		file->Seek( deform.numDupVerts * 2 * sizeof( int ) + deform.numSilEdges * sizeof( silEdge_t ), FS_SEEK_CUR );
+		deform.numDupVerts = 0;
+		deform.numSilEdges = 0;
+#else
 		if ( deform.numDupVerts > 0 ) {
 			R_AllocStaticTriSurfDupVerts( &tri, deform.numDupVerts );
 			deform.dupVerts = tri.dupVerts;
@@ -753,7 +767,13 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 				file->ReadBig( deform.silEdges[j].v2 );
 			}
 		}
+#endif
 
+#if defined( ID_PS2 )	// [PS2_D3BFG]: The static caches store nothing (handles only), and no shadow is drawn.
+		deform.staticAmbientCache = vertexCache.AllocStaticVertex( deform.verts, ALIGN( deform.numOutputVerts * sizeof( idDrawVert ), VERTEX_CACHE_ALIGN ) );
+		deform.staticIndexCache = vertexCache.AllocStaticIndex( deform.indexes, ALIGN( deform.numIndexes * sizeof( triIndex_t ), INDEX_CACHE_ALIGN ) );
+		deform.staticShadowCache = vertexCache.AllocStaticVertex( NULL, ALIGN( deform.numOutputVerts * 2 * sizeof( idShadowVertSkinned ), VERTEX_CACHE_ALIGN ) );
+#else
 		idShadowVertSkinned * shadowVerts = (idShadowVertSkinned *) Mem_Alloc( ALIGN( deform.numOutputVerts * 2 * sizeof( idShadowVertSkinned ), 16 ), TAG_MODEL );
 		idShadowVertSkinned::CreateShadowCache( shadowVerts, deform.verts, deform.numOutputVerts );
 
@@ -762,6 +782,7 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 		deform.staticShadowCache = vertexCache.AllocStaticVertex( shadowVerts, ALIGN( deform.numOutputVerts * 2 * sizeof( idShadowVertSkinned ), VERTEX_CACHE_ALIGN ) );
 
 		Mem_Free( shadowVerts );
+#endif
 
 		file->ReadBig( meshes[i].surfaceNum );
 	}

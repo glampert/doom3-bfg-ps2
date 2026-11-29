@@ -113,6 +113,10 @@ file keeps only what most engine edits need.
   them past its call: the next load can unload them. The file must still be mounted when a frame is
   read (a map's container holds its animations); `ps2_mapspawn MAP N verifyanims` compares them all
   with id's whole read.
+- **Binary models load without silhouette data** (2026-11-29, tagged in `Model.cpp` and
+  `Model_md5.cpp`): no silhouette indexes, duplicate vertices or silhouette edges, which only
+  stencil shadows read. Code that needs them (a future shadow, run-time tangents) must not assume
+  them on a binary surface. Model names `FindModel` cannot load become default boxes silently.
 - Window GUIs (in-world screens) load from the map's retail `.bgui` (`uiManager->Preload`); their
   fonts are logical (`idFont( name, logical_t )`, no glyphs) outside the cooked UI profile or before a
   UI owner exists. With `s_noSound` every sample is the default one, read from no file. The static
