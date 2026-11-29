@@ -212,7 +212,11 @@ policy boots into the menu (`make stage-ui-menu`;
   ([record](PORT_STATUS.md#campaign-and-settings-screens-2026-10-24)); the screens below
   them (New Game, Load, Controls, Game Options, System Options) come next, each as a
   reviewed subset with its text sizes cooked. A move into an unbound screen fails by
-  name until then.
+  name until then. Entering Credits (its list read from `base/credits.txt`) draws and
+  scrolls in release builds (PCSX2, 2026-11-29), but debug builds stop on the owner's
+  "ancestor widget refresh unavailable" check: `updateCredits` rewrites `menuCredits` from
+  a script running inside it, which the admission does not allow yet. Its text sizes
+  are not cooked either (`prerendered=no`).
 - **Keyboard and pad.** Done on 2026-10-24 (`src/ps2/input/`): the pad posts `K_JOY*` and
   stick keys, the debug USB keyboard posts keys and characters; polled as `quake2-ps2`'s
   keyboard is. Verified by bring-up logs in the console gate; typing and pad presses in

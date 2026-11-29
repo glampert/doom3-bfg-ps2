@@ -1,5 +1,6 @@
 # Local game assets:
-/base/
+/base/*
+!/base/credits.txt
 /gamedata/
 
 # Build artifacts not submitted:

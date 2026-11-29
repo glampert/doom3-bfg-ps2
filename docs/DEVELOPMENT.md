@@ -189,7 +189,10 @@ game/world/console shutdown followed by Common shutdown at the frame boundary.
 
 `make stage-headless` packages the production ELF and small authored boot data from
 `src/tests/data/headless/` under `build/<config>/headless/`. It preserves an existing packaged
-`base/d3bfg.cfg` and leaves local `base/` assets alone. The package root has
+`base/d3bfg.cfg` and leaves local `base/` assets alone. Every package also takes the port's
+game data from the repository's `base/` (`GAME_BASE_FILES` in `stage_headless.py`): `credits.txt`,
+which the shell's Credits screen reads at menu startup (an entry a line, `# `, `## ` and `### ` the
+heading levels, an empty line a spacer). The package root has
 `presentation.cfg`, read before Common initialization: `headless`, `ntsc` or `pal`,
 with an optional final newline. `ntsc menu` or `pal menu` also opens the native shell
 menu at startup (`make stage-ui-menu`). A missing file selects headless; invalid content is
@@ -661,8 +664,8 @@ The standalone symbolization helper lives in `src/tools/scripts/`.
 ## Local data and reference knowledge
 
 Retail data under `gamedata/d3_bfg/` and `gamedata/d3_roe/` remains local and ignored.
-The root `base/` retains tracked source-release configuration/render programs; new
-retail files there are ignored. Synthetic tests use authored data and do not depend on
+The root `base/` retains tracked source-release configuration/render programs and the
+port's `credits.txt`; new retail files there are ignored. Synthetic tests use authored data and do not depend on
 either game installation.
 
 [AGENTS.md](../AGENTS.md) describes working conventions. [reuse inventory](REUSE.md)

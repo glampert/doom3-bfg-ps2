@@ -1,0 +1,635 @@
+# DOOM 3 BFG EDITION
+
+## DEVELOPMENT TEAM
+
+### Executive Producer
+Eric Webb
+
+### Lead Programmer
+Brian Harris
+
+### Lead Designer
+Jerry Keehan
+
+### Programming
+Curtis Arink
+Robert Duffy
+Jeff Farrand
+Ryan Gerleve
+Billy Khan
+Gloria Kennickell
+Mike Maynard
+John Roberts
+Steven Serafin
+Jan Paul Van Waveren
+
+### Design
+Steve Rescoe
+Chris Voss
+David Vargo
+
+### Art
+Kevin Cloud
+Andy Chang
+Pat Duffy
+
+### Audio
+Christian Antkow
+Chris Hite
+
+### Additional Support
+Roger Berrones
+Brad Bramlett
+John Casey
+Jeremy Cook
+Chris Hays
+Matt Hooper
+Danny Keys
+Jason Kim
+Brian Kowalczyk
+Dustin Land
+Stephane Lebrun
+Matt Nelson
+John Pollard
+Alan Rogers
+Jah Raphael
+Jarrod Showers
+Shale Williams
+
+### Studio Director
+Tim Willits
+
+### Studio President
+Todd Hollenshead
+
+### Technical Director
+John Carmack
+
+### Human Resources
+Carrie Barcroft
+
+### id Mom
+Donna Jackson
+
+### id Software IT
+Duncan Welch
+Michael Cave
+Josh Shoemate
+Michael Musick
+Alex Brandt
+
+# DOOM 3 DEVELOPED BY
+
+## id Software
+
+### Technical Director
+John Carmack
+
+### Lead Programmer
+Robert A. Duffy
+
+### Lead Designer
+Tim Willits
+
+### Lead Artist
+Kenneth Scott
+
+### Animation
+James Houska
+Fredrik Nilsson
+Eric Webb
+
+### Art
+Adrian Carmack
+Andy Chang
+Kevin Cloud
+Seneca Menard
+Patrick Thomas
+
+### Design
+Mal Blackwell
+Matt Hooper
+Jerry Keehan
+Steve Rescoe
+
+### UI Artist
+Pat Duffy
+
+### Programming
+Timothee Besset
+Jim Dose
+Jan Paul van Waveren
+Jonathan Wright
+Brian Harris
+
+### Sound Design
+Christian Antkow
+
+### Dir. Business Development
+Marty Stratton
+
+### Development Assistant
+Eric Webb
+
+## 3rd PARTY
+
+### DOOM 3: Ressurection of Evil Developed by
+Nerve Software
+
+### Additional Sound Design
+Ed Lima
+Danetracks, Inc.
+Defacto Sound
+
+### Theme for DOOM 3 Produced by
+Chris Vrenna
+
+### Theme for DOOM 3 Composed by
+Clint Walsh
+
+### Additional Story and Dialog
+Matthew J. Costello
+
+### Casting and Voice Direction
+Margaret Tang - Womb Music
+
+### Voice Editorial and Post
+Rik Schaffer - Womb Music
+
+### Voice Recording
+Womb Music
+
+### Voice Performers
+Paul Eiding
+Jim Cummings
+Liam O'Brien
+Nicholas Guest
+Vanessa Marshall
+Neill Ross
+Phillip Clarke
+Andy Chanley
+Charles Dennis
+Grey Delisle
+Jennifer Hale
+Grant Albrecht
+Dee Baker
+Michael Bell
+Steve Blum
+S. Scott Bullock
+Cam Clarke
+Robin Atkin Downes
+Keith Ferguson
+Jay Gordon
+Michael Gough
+Bill Harper
+Nick Jameson
+David Kaye
+Phil La Marr
+Scott Menville
+Jim Meskimen
+Matt Morton
+Daran Norris
+Rob Paulsen
+Phil Proctor
+Rino Romoano
+Andre Sogliuzzo
+Jim Ward
+Wally Wingert
+Edward Yin
+Keone Young
+Ryun Yu
+
+### Additional User Interface
+Double-Action Design
+
+### Motion Capture Services
+Janimation
+
+### UAC Promotional Videos
+Six Foot Studios
+
+### Additional Multiplayer Design
+Splash Damage, Ltd.
+
+### Additional Programming
+Graeme Devine
+
+### Localization Services
+Synthesis
+
+
+# BETHESDA SOFTWORKS
+
+### Senior Producer
+Laffy Taylor
+
+### Sr. Producer, Submissions
+Timothy Beggs
+
+### VP, Product Development
+Todd Vaughn
+
+### External Technical Director
+Jonathan Williams
+
+### President
+Vlatko Andonov
+
+### VP, Public Relations and Marketing
+Pete Hines
+
+### Director of Global Marketing
+Steve Perkins
+
+### Director of Global PR
+Tracey Thompson
+
+### Senior Brand Manager
+Rakhi Gupta
+
+### Associate Brand Manager
+David Clayman
+
+### Event and Trade Show Director
+Henry Mobley
+
+### Senior Community Manager
+Matthew Grandstaff
+
+### Community Manager
+Nick Breckon
+
+### Senior PR Coordinator
+Angela Ramsey-Chapman
+
+### Marketing Assistant
+Jenny McWhorter
+
+### Video Production
+Matt Killmon
+Sal Goldenburg
+
+### Graphic Design
+Michael Wagner
+Lindsay Westcott
+
+### VP, Sales
+Ron Seger
+
+### Operations Director
+Todd Curtis
+
+### Sales and Operations Manager
+Jill Bralove
+
+### Sales Account Manager
+Michelle Ferrara
+
+### Regional Sales Manager
+Michael Donnellan
+
+### Channel Marketing Manager
+Michelle Burgess
+
+### Sales Assistants
+Sara Simpson
+Jason Snead
+Jessica Williams
+
+### Operations Assistant
+Scott Mills
+
+### Director of Quality Assurance
+Darren Manes
+
+### Quality Assurance Manager
+Rob Gray
+
+### Quality Assurance Leads
+Terry Dunn
+Matt Weil
+
+### Quality Assurance
+Dan Silva
+Alan Webb
+Cory Andrews
+George Churchill
+Jonathan DeVriendt
+Spencer Gottlieb
+Gary Powell
+Samuel Papke
+Amanda Sheehan
+Philip Spangrud
+Larry Waldman
+Donald Anderson
+James Audet
+Hunter Calvert
+Max Cameron
+Donald Harris
+Peter Garcia
+Joseph Lopatta
+Scott LoPresti
+Collin Mackett
+Gerard Nagy
+William Pegus
+Angela Rupinen
+Gabriel Scaringello
+Drew Slotkin
+Kyle Wallace
+Patrick Walsh
+John Welkner
+Jason Wilkin
+John Benoit
+Jacob Clayman
+Colin McInerney
+
+### Additional QA
+James Costantino
+Chris Krietz
+Joseph Mueller
+Andrew Scharf
+Jen Tonon
+Justin McSweeney
+Sean Palomino
+Erica Stead
+Wil Cookman
+Garrett Hohl
+Tim Hartgrave
+Heath Hollenshead
+Brandon Korbel
+Daniel Korecki
+Max Morrison
+Doug Ransley
+Mauricio Rivera
+Aaron Walsh
+Daniel Wathen
+
+### Special Thanks
+Jason Bergman
+Darren Chukitus
+Matt Dickenson
+Will Noble
+
+
+# ZENIMAX MEDIA
+
+### Chairman & CEO
+Robert Altman
+
+### President
+Ernie Del
+
+### EVP & COO
+Jamie Leder
+
+### EVP & CFO
+Cindy Tallent
+
+### EVP Legal & Secretary
+Grif Lesher
+
+### SVP Finance & Controller
+Denise Kidd
+
+### Legal Lead
+Joshua Gillespie
+
+### Legal
+Diana Bender
+Adam Carter
+Candice Garner-Groves
+Marcia Mitnick
+Amy Yeung
+
+### VP, Information Technology
+Steve Bloom
+
+### Information Technology
+Rob Havlovick
+Nicholas Lea
+Drew McCartney
+Josh Mosby
+Joseph Owens
+Paul Tuttle
+Keelian Wardle
+
+### Director of Global HR
+Tammy Boyd-Shumway
+
+### Human Resources
+Michelle Cool
+Andrea Glinski
+Katrina Lang
+Valery Ridore
+
+### Administration
+Melissa Ayala
+Brittany Bezawada-Joseph
+Rosanna Campanile
+Katherine Edwards
+Douglas Fredrick
+Jon Freund
+Ken Garcia
+Gerard Garnica
+Betty Kouatelay
+Ho Joong Lee
+Barb Manning
+Stephane Marquis
+Michael Masciola
+Tanuja Mistry
+Rissa Monzano
+Patrick Nolan
+Patti Pulupa
+Dave Rasmussen
+Heather Spurrier
+Claudia Umana
+Melissa Washabaugh
+Eric Weis
+
+### Administrative Assistants
+Bernice Guice
+Paula Kasey
+Shana Reed
+
+### Executive Chef
+Kenny McDonald
+
+# ZENIMAX EUROPE
+
+### European Managing Director
+Sean Brennan
+
+### European Marketing & PR Director
+Sarah Seaby
+
+### European Sales Director
+Paul Oughton
+
+### Sales Director
+Greg Baverstock
+
+### Finance Director
+Robert Ford
+
+### European Brand Marketing Manager
+Thach Quach
+
+### European Brand Marketing Manager
+Alex Price
+
+### European PR Manager
+Alistair Hatch
+
+### European Assistant PR Manager
+Nicholas Heller
+
+### International Marketing Manager
+Rosemarie Dalton
+
+### Manager Trade Shows/Events
+Gareth Swann
+
+### UK Marketing Manager
+Gregory Weller
+
+### UK Sales Manager
+Gethyn Deakins
+
+### Creative Services Artist
+Morgan Gibbons
+
+### Legal Counsel
+Adam Carter
+
+### Localisation Director
+Harald Simon
+
+### Localisation Project Manager
+Ruth Granados Garcia
+
+### Sales Administrator
+Heather Clarke
+
+### Operations Manager
+Isabelle Midrouillet
+
+### Operations Coordinator
+David Gordon
+
+### Financial Controller
+Paul New
+
+### Accounts Assistant
+Charlotte Ovens
+
+### Contracts Administrator/Paralegal
+Katie Brooks
+
+### IT Manager
+Joseph Owens
+
+### Office Manager
+Angela Clement
+
+# ZENIMAX FRANCE
+
+### General Manager
+Julie Chalmette
+
+### Sales Manager
+Yvan Rault
+
+### Key Account Manager
+Gaelle Gombert
+
+### Trade Marketing Manager
+Laurent Chatain
+
+### Marketing Manager
+Geraldine Mazot
+
+### PR Manager
+Jerome Firon
+
+### Finance Manager
+Cecile De Freitas
+
+### Finance Assistant
+Adeline Nonis
+
+# ZENIMAX GERMANY
+
+### Managing Director
+Frank Matzke
+
+### Sales Director
+Thomas Huber
+
+### Head of Marketing & PR
+Marcel Jung
+
+### Product Marketing Manager
+Stefan Dettmering
+
+### PR Manager
+Peter Langhofer
+
+### Trade Marketing Manager
+Andrea Reuth
+
+### Key Account Manager
+Juergen Pahl
+
+### Finance Manager
+Joern Hoehling
+
+### Sales and Office Administrator
+Christiane Jauss
+
+# ZENIMAX BENELUX
+
+### General Manager
+Menno Eijck
+
+### Sales Manager
+Stefan Koppers
+
+### Marketing Manager
+Jurgen Stirnweis
+
+### PR Manager
+Maikel van Dijk
+
+### Sales and Marketing Administrator
+Pam van Griethuysen
+
+
+# ZENIMAX ASIA
+
+### General Manager
+Tetsu Takahashi
+
+### Localization Producer
+Kei Iwamoto
+
+### Associate Producer
+Takayuki Tanaka
+
+### Product Manager
+Seigen Ko
+
+### Localization Programmer
+Masayuki Nagahashi
+
+### Marketing and PR Manager
+Eiichi Yaji
+
+### Sales Manager
+Hiroaki Yanagiguchi
+
+### Office Manager
+Myongsuk Rim
+
+### Web Director
+Tanaka Keisuke
+Kosuke Fujita

@@ -15,6 +15,10 @@ import shutil
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BOOT_ROOT = REPO_ROOT / "src/tests/data/headless"
 RETAIL_ROOT = REPO_ROOT / "src/tests/data/retail_boot"
+# The port's own game data in the repository's base/, which every package carries: the credits the
+# shell menu's Credits screen reads.
+GAME_BASE_ROOT = REPO_ROOT / "base"
+GAME_BASE_FILES = ("credits.txt",)
 SCRIPT_COOK_ROOT = REPO_ROOT / "build/script"
 PRESENTATIONS = ("headless", "ntsc", "pal")
 # The debug keyboard's IOP modules, which a visible package carries beside the ELF; the pad uses
@@ -132,7 +136,7 @@ def stage(build: str, output: Path, presentation: str = "headless", retail_data:
         if json.loads((REPO_ROOT / name).read_text()) != expected:
             raise ValueError(f"production report does not match {name}; rebuild before staging")
     output = output.resolve()
-    roots = (BOOT_ROOT, RETAIL_ROOT) + ((retail_data,) if retail_data is not None else ())
+    roots = (BOOT_ROOT, RETAIL_ROOT, GAME_BASE_ROOT) + ((retail_data,) if retail_data is not None else ())
     if output == source.resolve() or any(output.is_relative_to(root.resolve()) or root.resolve().is_relative_to(output) for root in roots):
         raise ValueError("headless staging must use a separate package directory")
     output.mkdir(parents=True, exist_ok=True)
@@ -147,6 +151,8 @@ def stage(build: str, output: Path, presentation: str = "headless", retail_data:
         # Preserve the user's port settings across rebuilds of the runnable package.
         if path.name != "d3bfg.cfg" or not target.exists():
             shutil.copy2(path, target)
+    for name in GAME_BASE_FILES:
+        shutil.copy2(GAME_BASE_ROOT / name, output / "base" / name)
     if presentation != "headless":
         # Bound at call time: the retail staging module imports this one.
         from stage_retail_ui import stage_catalog
