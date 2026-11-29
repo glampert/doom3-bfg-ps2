@@ -6974,3 +6974,31 @@ is now fatal by name at mount.
 | `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 4,503,657 / 4,508,904 bytes in 22,923 (5,407,509 / 5,412,712 in 22,921) |
 | `run_mapspawn.py --heap 128` | Completed |
 
+
+## Window GUIs paged by distance (2026-11-29)
+
+The memory plan's step 4, the user's go. An entity's window GUI keeps its windows only while the
+entity is within two portal hops of the player; past three it frees them and keeps its state dict,
+and the windows' saved state (id's `WriteToSaveGame` image) if a window script ran on them
+(`ps2/game/gui_residency.cpp`, tagged in `UserInterface.cpp`, `ps2_guiPaging`). Any call that needs
+the windows (a named event, a trigger, input, a draw, a save) builds them again from the map's
+`.bgui` first, so game code and scripts work on every GUI wherever it is. GUIs far from the player
+start page out as their entities spawn, so the spawn's peak holds only the near ones; a frame loads at
+most one. Building a GUI's windows took 30 to 100 ms of EE time in PCSX2; a quarter of it was a 4 KB
+copy of the expression parser's register flags around every child window, now only the parent's own
+(tagged in `Window.cpp`).
+- **Results** (debug, 128 MB, mars_city1 with the render world, from the player start): `TAG_OLD_UI`
+  829,668 after the spawn (4,469,984), 24 of 96 GUIs loaded; the spawn 42,787,744 requested
+  (46,668,876, −3.88 MB) in 123,889 allocations (168,647); 12,314 ms (12,798). Building the 69
+  sources once takes 1.35 s (1.89). The same entities and warnings.
+- Every GUI pages out and in both ways and saves the same image as before (`ps2_mapspawn ... guis`:
+  `GUI_PAGING rebuilt=96 restored=96 differences=0`).
+- Still open: a page-in costs 20 ms of EE on average, a dropped frame or two when the player walks
+  into range; cooked windows would make it a read (M3_TODO).
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game` (both), `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-host` | Passed |
+| `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 4,503,801 / 4,509,048 bytes in 22,924 (4,503,657 / 4,508,904 in 22,923: the `ps2_guiPaging` cvar) |
+| `run_mapspawn.py --heap 128 --guis` | Completed, `differences=0` |

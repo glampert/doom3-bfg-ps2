@@ -63,14 +63,20 @@ exist, its D3WD and D3TX (`make world-cook-retail`), runs `ps2_mapspawn MAP FRAM
 each checkpoint's `MEMORY` ledger with its time, the md5 animation cache (`ANIMS`) and the largest
 tags after the spawn. `--noworld` skips the render world, `--verify-anims` holds every loaded
 animation's frames, read on first use, to id's whole read of its file (`ANIM_VERIFY ... differences=0
-failures=0`), `--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the
+failures=0`), `--guis` lists the window GUIs after the frames (`GUI_RESIDENCY`
+loaded and paged-out counts, a `GUI` line each, each source's heap cost and build time) and pages
+every one out and in both ways, which must leave its save image unchanged (`GUI_PAGING ...
+differences=0`; it leaves them all loaded, so the shutdown checkpoints that follow count every GUI),
+`--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the
 cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
 the ordinary debug build, where mars_city1 runs out of memory.
 
 2026-11-29, mars_city1 with the render world and 60 frames: 49.75 MB requested after the spawn
 (65.68 before the animations' frames waited for their first use), 13.0 s of spawn; the same 2,118
 entities, 2,111 spawned, and the same warnings as the 2026-11-28 survey; `ANIM_VERIFY anims=414
-differences=0 failures=0` with a 256 KB cache.
+differences=0 failures=0` with a 256 KB cache. With the window GUIs paged by distance (later the same
+day): 42.79 MB, 24 of 96 GUIs loaded at the player start, `GUI_PAGING rebuilt=96 restored=96
+differences=0`.
 
 ## Input devices
 

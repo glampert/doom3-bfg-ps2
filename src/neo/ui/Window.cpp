@@ -1678,8 +1678,19 @@ idWindow::SaveExpressionParseState
 ================
 */
 void idWindow::SaveExpressionParseState() {
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A window reads only its own registers' flags, and its register count does not
+	// change while a child parses: saving those alone keeps the result. All 4,096 cost every child
+	// window a 4 KB allocation and two copies, a quarter of a GUI's load.
+	const int count = expressionRegisters.Num();
+	saveTemps = count > 0 ? (bool*)Mem_Alloc(count * sizeof(bool), TAG_CRAP) : NULL;
+	if ( count > 0 ) {
+		memcpy(saveTemps, registerIsTemporary, count * sizeof(bool));
+	}
+#else
 	saveTemps = (bool*)Mem_Alloc(MAX_EXPRESSION_REGISTERS * sizeof(bool), TAG_CRAP);
 	memcpy(saveTemps, registerIsTemporary, MAX_EXPRESSION_REGISTERS * sizeof(bool));
+#endif
 }
 
 /*
@@ -1688,8 +1699,18 @@ idWindow::RestoreExpressionParseState
 ================
 */
 void idWindow::RestoreExpressionParseState() {
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The flags SaveExpressionParseState kept, for this window's registers.
+	const int count = expressionRegisters.Num();
+	if ( count > 0 ) {
+		memcpy(registerIsTemporary, saveTemps, count * sizeof(bool));
+	}
+	Mem_Free(saveTemps);
+	saveTemps = NULL;
+#else
 	memcpy(registerIsTemporary, saveTemps, MAX_EXPRESSION_REGISTERS * sizeof(bool));
 	Mem_Free(saveTemps);
+#endif
 }
 
 /*

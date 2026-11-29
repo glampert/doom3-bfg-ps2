@@ -9,7 +9,8 @@
 // ExecuteMapChange makes (the cooked render world into Common's, then InitFromNewMap, which spawns
 // every entity and the player), runs game frames with empty usercmds and shuts the map down, with
 // the ledgers after each step; with verifyanims it compares the md5 animations' frames, read on first
-// use, with id's whole read. Debug builds only: they measure and check, and the game's own load
+// use, with id's whole read, and with guis it lists the window GUIs and checks that paging one out
+// and in leaves it unchanged. Debug builds only: they measure and check, and the game's own load
 // replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -18,6 +19,7 @@
 
 #if PS2_D3BFG_DEBUG
 
+#include "ps2/game/gui_residency.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/lifecycle.h"
 #include "ps2/system/log.h"
@@ -26,6 +28,8 @@
 // Kept after precompiled.h, which declares the AAS file's base class and the game's types.
 #include <aas/AASFile_local.h>
 #include <d3xp/Game_local.h>
+#include <ui/Window.h>
+#include <ui/UserInterfaceLocal.h>
 
 #include <cstring>
 
@@ -531,14 +535,138 @@ PS2_COLD_FUNC void VerifyAnims()
              failures);
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims]]: ExecuteMapChange's load (without the renderer's
+// A GUI's WriteToSaveGame, which holds its state dict and every window's state.
+PS2_COLD_FUNC void SaveImage(idUserInterfaceLocal & gui, idFile_Memory & image)
+{
+    gui.WriteToSaveGame(&image);
+}
+
+PS2_COLD_FUNC bool SameImage(const idFile_Memory & a, const idFile_Memory & b)
+{
+    return a.Length() == b.Length() && memcmp(a.GetDataPtr(), b.GetDataPtr(), static_cast<size_t>(a.Length())) == 0;
+}
+
+// The window GUIs uiManager holds, after the frames: the residency's counts, each GUI's estimate
+// (idUserInterfaceLocal::Size) and saved state, and each source's heap cost, measured by loading
+// one more copy. Then every GUI pages out and in both ways (rebuilt from the .bgui and its dict when
+// no window script ran, and from its windows' saved state), and each must save the same image as
+// before.
+PS2_COLD_FUNC void ReportGuis()
+{
+    const ps2::game::guis::ResidencyStats residency = ps2::game::guis::GetResidencyStats();
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] GUI_RESIDENCY resident=%d paged_out=%d image_bytes=%d page_ins=%d page_outs=%d\n",
+             residency.resident, residency.pagedOut, residency.imageBytes, residency.pageIns, residency.pageOuts);
+
+    const idList<idUserInterfaceLocal *> & guis = static_cast<idUserInterfaceManagerLocal *>(uiManager)->GetGuis();
+    const int count = guis.Num();
+    idList<idStr> sources;
+    idList<int> instances;
+    size_t sizeTotal = 0;
+    size_t saveTotal = 0;
+    int interactive = 0;
+    int changed = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        idUserInterfaceLocal * const gui = guis[i];
+        const bool pagedOut = gui->IsPagedOut();
+        idFile_Memory save;
+        SaveImage(*gui, save);
+        const size_t size = gui->Size();
+        sizeTotal += size;
+        saveTotal += static_cast<size_t>(save.Length());
+        interactive += gui->IsInteractive() ? 1 : 0;
+        changed += gui->WindowsChanged() ? 1 : 0;
+        ps2::Log(ps2::LogLevel::Info,
+                 "[D3BFG] GUI %s paged_out=%d changed=%d interactive=%d uniqued=%d refs=%d size=%d save=%d state=%d\n",
+                 gui->GetSourceFile(), pagedOut ? 1 : 0, gui->WindowsChanged() ? 1 : 0, gui->IsInteractive() ? 1 : 0,
+                 gui->IsUniqued() ? 1 : 0, gui->GetRefs(), static_cast<int>(size), save.Length(),
+                 gui->State().GetNumKeyVals());
+
+        const int index = sources.FindIndex(idStr(gui->GetSourceFile()));
+        if (index < 0)
+        {
+            sources.Append(gui->GetSourceFile());
+            instances.Append(1);
+        }
+        else
+        {
+            ++instances[index];
+        }
+    }
+
+    size_t heapTotal = 0;
+    int loadUs = 0;
+    for (int i = 0; i < sources.Num(); ++i)
+    {
+        const ps2::system::heap::Stats before = ps2::system::heap::GetStats(TAG_OLD_UI);
+        const int startUs = static_cast<int>(Sys_Microseconds());
+        idUserInterface * const gui = uiManager->Alloc();
+        gui->InitFromFile(sources[i]);
+        const int us = static_cast<int>(Sys_Microseconds()) - startUs;
+        const ps2::system::heap::Stats after = ps2::system::heap::GetStats(TAG_OLD_UI);
+        uiManager->DeAlloc(gui);
+        loadUs += us;
+        const size_t bytes = after.requestedBytes - before.requestedBytes;
+        heapTotal += bytes * static_cast<size_t>(instances[i]);
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] GUI_SOURCE %s instances=%d bytes=%d allocations=%d load_us=%d\n",
+                 sources[i].c_str(), instances[i], static_cast<int>(bytes),
+                 static_cast<int>(after.allocationCount - before.allocationCount), us);
+    }
+
+    ps2::Log(ps2::LogLevel::Info,
+             "[D3BFG] GUIS instances=%d sources=%d interactive=%d changed=%d size=%d save=%d heap=%d load_us=%d\n", count,
+             sources.Num(), interactive, changed, static_cast<int>(sizeTotal), static_cast<int>(saveTotal),
+             static_cast<int>(heapTotal), loadUs);
+
+    int rebuilt = 0;
+    int restored = 0;
+    int differences = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        idUserInterfaceLocal * const gui = guis[i];
+        idFile_Memory before;
+        SaveImage(*gui, before);
+        if (!gui->WindowsChanged())
+        {
+            gui->PageOut();
+            gui->PageIn();
+            idFile_Memory after;
+            SaveImage(*gui, after);
+            ++rebuilt;
+            if (!SameImage(before, after)) [[unlikely]]
+            {
+                ++differences;
+                ps2::Log(ps2::LogLevel::Warning, "[D3BFG] GUI_PAGING %s rebuilt differs (%d bytes, %d before)\n",
+                         gui->GetSourceFile(), after.Length(), before.Length());
+            }
+        }
+
+        gui->PageOut(true);
+        gui->PageIn();
+        idFile_Memory after;
+        SaveImage(*gui, after);
+        ++restored;
+        if (!SameImage(before, after)) [[unlikely]]
+        {
+            ++differences;
+            ps2::Log(ps2::LogLevel::Warning, "[D3BFG] GUI_PAGING %s restored differs (%d bytes, %d before)\n",
+                     gui->GetSourceFile(), after.Length(), before.Length());
+        }
+    }
+
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] GUI_PAGING rebuilt=%d restored=%d differences=%d\n", rebuilt, restored,
+             differences);
+}
+
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
-// verifyanims checks the md5 animations' frames after the game frames.
+// verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs.
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
     bool verifyAnims = false;
+    bool guis = false;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
     {
@@ -550,6 +678,10 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             verifyAnims = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "guis") == 0)
+        {
+            guis = true;
+        }
         else
         {
             usage = true;
@@ -558,7 +690,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -632,6 +764,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     if (verifyAnims)
     {
         VerifyAnims();
+    }
+
+    if (guis)
+    {
+        ReportGuis();
     }
 
     ps2::Log(ps2::LogLevel::Info,

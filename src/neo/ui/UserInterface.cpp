@@ -188,7 +188,7 @@ void idUserInterfaceManagerLocal::ListGuis() const {
 		} else {
 			copies++;
 		}
-		common->Printf( "%6.1fk %4i (%s) %s ( %i transitions )\n", sz / 1024.0f, guis[i]->GetRefs(), isUnique ? "unique" : "copy", guis[i]->GetSourceFile(), guis[i]->desktop->NumTransitions() );
+		common->Printf( "%6.1fk %4i (%s) %s ( %i transitions )\n", sz / 1024.0f, guis[i]->GetRefs(), isUnique ? "unique" : "copy", guis[i]->GetSourceFile(), guis[i]->desktop != NULL ? guis[i]->desktop->NumTransitions() : 0 );	// [PS2_D3BFG]: A paged-out GUI has no windows.
 		total += sz;
 	}
 	common->Printf( "===========\n  %i total Guis ( %i copies, %i unique ), %.2f total Mbytes", c, copies, unique, total / ( 1024.0f * 1024.0f ) );
@@ -291,11 +291,22 @@ idUserInterfaceLocal::idUserInterfaceLocal() {
 	//so the reg eval in gui parsing doesn't get bogus values
 	time = 0;
 	refs = 1;
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: Paging state.
+	pagedOut = false;
+	windowsChanged = false;
+	desktopInteractive = false;
+	pagedImage = NULL;
+	pagedImageLength = 0;
+#endif
 }
 
 idUserInterfaceLocal::~idUserInterfaceLocal() {
 	delete desktop;
 	desktop = NULL;
+#if defined( ID_PS2 )
+	FreePagedImage();	// [PS2_D3BFG]
+#endif
 }
 
 const char *idUserInterfaceLocal::Name() const {
@@ -323,6 +334,12 @@ bool idUserInterfaceLocal::InitFromFile( const char *qpath, bool rebuild, bool c
 	int sz = sizeof( idWindow );
 	sz = sizeof( idSimpleWindow );
 	loading = true;
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The windows are built anew: whatever was paged out is gone.
+	FreePagedImage();
+	pagedOut = false;
+	windowsChanged = false;
+#endif
 
 	if ( rebuild ) {
 		delete desktop;
@@ -394,6 +411,10 @@ bool idUserInterfaceLocal::InitFromFile( const char *qpath, bool rebuild, bool c
 const char *idUserInterfaceLocal::HandleEvent( const sysEvent_t *event, int _time, bool *updateVisuals ) {
 
 	time = _time;
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first, and keep their state when paged out again.
+	windowsChanged = true;
+#endif
 
 	if ( bindHandler && event->evType == SE_KEY && event->evValue2 == 1 ) {
 		const char *ret = bindHandler->HandleEvent( event, updateVisuals );
@@ -421,6 +442,10 @@ const char *idUserInterfaceLocal::HandleEvent( const sysEvent_t *event, int _tim
 }
 
 void idUserInterfaceLocal::HandleNamedEvent ( const char* eventName ) {
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first, and keep their state when paged out again.
+	windowsChanged = true;
+#endif
 	desktop->RunNamedEvent( eventName );
 }
 
@@ -428,6 +453,12 @@ void idUserInterfaceLocal::Redraw( int _time, bool hud ) {
 #if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG	// [PS2_D3BFG]: Developer cvars are debug-only on the PS2.
 	if ( r_skipGuiShaders.GetInteger() > 5 ) {
 		return;
+	}
+#endif
+#if defined( ID_PS2 )
+	if ( !loading ) {
+		EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first; drawing runs their timelines.
+		windowsChanged = true;
 	}
 #endif
 	if ( !loading && desktop ) {
@@ -439,6 +470,9 @@ void idUserInterfaceLocal::Redraw( int _time, bool hud ) {
 }
 
 void idUserInterfaceLocal::DrawCursor() {
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first.
+#endif
 	if ( !desktop || desktop->GetFlags() & WIN_MENUGUI ) {
 		dc->DrawCursor(&cursorX, &cursorY, 32.0f );
 	} else {
@@ -498,13 +532,21 @@ void idUserInterfaceLocal::StateChanged( int _time, bool redraw ) {
 		if (desktop) {
 			interactive = desktop->Interactive();
 		} else {
+#if defined( ID_PS2 )
+			interactive = pagedOut && desktopInteractive;	// [PS2_D3BFG]: Paged-out windows keep their interactivity.
+#else
 			interactive = false;
+#endif
 		}
 	}
 }
 
 const char *idUserInterfaceLocal::Activate(bool activate, int _time) {
 	time = _time;
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first, and keep their state when paged out again.
+	windowsChanged = true;
+#endif
 	active = activate;
 	if ( desktop ) {
 		activateStr = "";
@@ -516,6 +558,10 @@ const char *idUserInterfaceLocal::Activate(bool activate, int _time) {
 
 void idUserInterfaceLocal::Trigger(int _time) {
 	time = _time;
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first, and keep their state when paged out again.
+	windowsChanged = true;
+#endif
 	if ( desktop ) {
 		desktop->Trigger();
 	}
@@ -523,6 +569,10 @@ void idUserInterfaceLocal::Trigger(int _time) {
 
 void idUserInterfaceLocal::ReadFromDemoFile( class idDemoFile *f ) {
 	idStr work;
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first, and keep their state when paged out again.
+	windowsChanged = true;
+#endif
 	f->ReadDict( state );
 	source = state.GetString("name");
 
@@ -555,6 +605,9 @@ void idUserInterfaceLocal::ReadFromDemoFile( class idDemoFile *f ) {
 
 void idUserInterfaceLocal::WriteToDemoFile( class idDemoFile *f ) {
 	idStr work;
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first.
+#endif
 	f->WriteDict( state );
 	if (desktop) {
 		desktop->WriteToDemoFile(f);
@@ -568,6 +621,10 @@ bool idUserInterfaceLocal::WriteToSaveGame( idFile *savefile ) const {
 	int len;
 	const idKeyValue *kv;
 	const char *string;
+
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first.
+#endif
 
 	int num = state.GetNumKeyVals();
 	savefile->Write( &num, sizeof( num ) );
@@ -613,6 +670,11 @@ bool idUserInterfaceLocal::ReadFromSaveGame( idFile * savefile ) {
 	idStr key;
 	idStr value;
 
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first, and keep their state when paged out again.
+	windowsChanged = true;
+#endif
+
 	savefile->Read( &num, sizeof( num ) );
 
 	state.Clear();
@@ -656,6 +718,9 @@ size_t idUserInterfaceLocal::Size() {
 	if ( desktop ) {
 		sz += desktop->Size();
 	}
+#if defined( ID_PS2 )
+	sz += pagedImageLength;	// [PS2_D3BFG]
+#endif
 	return sz;
 }
 
@@ -681,6 +746,9 @@ idUserInterfaceLocal::SetKeyBindingNames
 ==============
 */
 void idUserInterfaceLocal::SetKeyBindingNames() {
+#if defined( ID_PS2 )
+	EnsureWindows();	// [PS2_D3BFG]: Paged-out windows come back first.
+#endif
 	if ( !desktop ) {
 		return;
 	}
@@ -698,3 +766,88 @@ void idUserInterfaceLocal::SetCursor( float x, float y ) {
 	cursorY = y;
 }
 
+#if defined( ID_PS2 )
+/*
+==============
+idUserInterfaceLocal::PageOut
+
+[PS2_D3BFG]: Frees the windows. They keep their saved state if a window script ran since they
+were built (or keepWindowState asks): otherwise the .bgui and the state dict rebuild the same
+windows.
+==============
+*/
+void idUserInterfaceLocal::PageOut( bool keepWindowState ) {
+	if ( pagedOut || desktop == NULL ) {
+		return;
+	}
+
+	if ( windowsChanged || keepWindowState ) {
+		idFile_Memory image;
+		desktop->WriteToSaveGame( &image );
+		pagedImageLength = image.Length();
+		pagedImage = static_cast<char *>( Mem_Alloc( pagedImageLength, TAG_OLD_UI ) );
+		memcpy( pagedImage, image.GetDataPtr(), pagedImageLength );
+	}
+
+	desktopInteractive = desktop->Interactive();
+	delete desktop;
+	desktop = NULL;
+	bindHandler = NULL;
+	pagedOut = true;
+}
+
+/*
+==============
+idUserInterfaceLocal::PageIn
+
+[PS2_D3BFG]: Builds the windows again as InitFromFile does, then gives back the state dict the
+game left (parsing writes defaults into it) and the windows' saved state.
+==============
+*/
+void idUserInterfaceLocal::PageIn() {
+	if ( !pagedOut ) {
+		return;
+	}
+
+	char * image = pagedImage;
+	const int imageLength = pagedImageLength;
+	pagedImage = NULL;
+	pagedImageLength = 0;
+
+	const idDict kept = state;
+	const idStr path = source;
+	InitFromFile( path );
+	state = kept;
+
+	if ( image != NULL ) {
+		idFile_Memory file( "pagedGui", static_cast<const char *>( image ), imageLength );
+		desktop->ReadFromSaveGame( &file );
+		Mem_Free( image );
+		windowsChanged = true;
+	}
+
+	StateChanged( time, false );
+}
+
+/*
+==============
+idUserInterfaceLocal::EnsureWindows
+==============
+*/
+void idUserInterfaceLocal::EnsureWindows() const {
+	if ( pagedOut ) {
+		const_cast< idUserInterfaceLocal * >( this )->PageIn();
+	}
+}
+
+/*
+==============
+idUserInterfaceLocal::FreePagedImage
+==============
+*/
+void idUserInterfaceLocal::FreePagedImage() {
+	Mem_Free( pagedImage );
+	pagedImage = NULL;
+	pagedImageLength = 0;
+}
+#endif

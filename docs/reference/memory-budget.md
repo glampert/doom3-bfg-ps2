@@ -1440,3 +1440,24 @@ mars_city1 with the render world, debug, 128 MB (requested):
 - `TAG_IDLIB_HASH` is unchanged: the hash's index is sized to the entries once (`ResizeIndex`),
   which is where id's growth ended too. The same entities and warnings.
 
+### Window GUIs paged by distance (2026-11-29)
+
+The memory plan's step 4 (doom3-engine-cpp reference, "Window GUIs paged by distance"): an entity's
+GUI keeps its windows only within two portal hops of the player and frees them past three, keeping
+its state dict. mars_city1 with the render world, debug, 128 MB, from the player start (requested):
+
+| Checkpoint | Before | After | `TAG_OLD_UI` after |
+| --- | --- | --- | --- |
+| After the spawn | 46,668,876 in 168,647 | **42,787,744** in 123,889 (−3,881,132) | 829,668 in 9,155 (4,469,984 in 49,183) |
+| After 60 frames | 48,590,288 | 44,812,776 | 924,104 in 9,568 |
+
+- 24 GUIs stay loaded at the start (the 22 near screens and panels and two weapons' screens), 72 are
+  paged out, none with a windows image: no window script ran on them. The frames' passes page 6 in
+  that spawned far from the start (bound entities move at the first frame). The other 0.24 MB of the
+  spawn's saving are allocations the windows made outside `TAG_OLD_UI` (`TAG_CRAP` parse state among
+  them) and the heap's slack.
+- The spawn takes 12,314 ms (12,798): fewer windows built, and each build a third cheaper.
+- What paging keeps: the map's `.bgui` tokens (431,918 bytes from `uiManager->Preload`), which a
+  page-in parses again, stay for the whole map, as id kept them. NOMAP is 144 bytes more (4,939,518),
+  the `ps2_guiPaging` cvar.
+

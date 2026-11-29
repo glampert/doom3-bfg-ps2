@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 // [PS2_D3BFG]: Static storage for globals constructed after main.
 #if defined( ID_PS2 )
 #include "ps2/deferred_object.h"
+#include "ps2/game/gui_residency.h"
 #endif
 
 // [PS2_D3BFG]: Allow explicitly selected playerless fixtures to tick without presentation.
@@ -1567,6 +1568,10 @@ void idGameLocal::MapShutdown() {
 
 	MapClear( true );
 
+#if defined( ID_PS2 )
+	ps2::game::guis::ResetResidency();	// [PS2_D3BFG]: Window GUIs stay loaded only near the player.
+#endif
+
 	common->UpdateLevelLoadPacifier();
 
 	// reset the script to the state it was before the map was started
@@ -2539,6 +2544,11 @@ void idGameLocal::RunFrame( idUserCmdMgr & cmdMgr, gameReturn_t & ret ) {
 
 		// free the player pvs
 		FreePlayerPVS();
+
+#if defined( ID_PS2 )
+		// [PS2_D3BFG]: Window GUIs stay loaded only near the player.
+		ps2::game::guis::UpdateResidency();
+#endif
 
 		// do multiplayer related stuff
 		// [PS2_D3BFG]: Multiplayer game state does not exist on the PS2.
@@ -3631,6 +3641,10 @@ void idGameLocal::SpawnMapEntities() {
 	num = 1;
 	inhibit = 0;
 
+#if defined( ID_PS2 )
+	ps2::game::guis::BeginSpawn( *mapFile );	// [PS2_D3BFG]: Far GUIs page out as their entities spawn.
+#endif
+
 	for ( i = 1 ; i < numEntities ; i++ ) {
 		common->UpdateLevelLoadPacifier();
 
@@ -3642,7 +3656,15 @@ void idGameLocal::SpawnMapEntities() {
 			// precache any media specified in the map entity
 			CacheDictionaryMedia( &args );
 
+#if defined( ID_PS2 )
+			// [PS2_D3BFG]: Far GUIs page out as their entities spawn.
+			idEntity * spawned = NULL;
+			if ( SpawnEntityDef( args, &spawned ) && spawned != NULL ) {
+				ps2::game::guis::EntitySpawned( *spawned );
+			}
+#else
 			SpawnEntityDef( args );
+#endif
 			num++;
 		} else {
 			inhibit++;

@@ -91,7 +91,29 @@ public:
 	idStr						&GetPendingCmd() { return pendingCmd; };
 	idStr						&GetReturnCmd() { return returnCmd; };
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A GUI whose entities are far from the player frees its windows (ps2/game/gui_residency).
+	// Its state dict, flags and cursor stay. PageIn rebuilds the windows from the map's .bgui and
+	// restores the windows' saved state if a window script ran since they were built; otherwise the
+	// rebuilt windows and the dict give the same GUI.
+	bool						IsPagedOut() const { return pagedOut; }
+	bool						WindowsChanged() const { return windowsChanged; }
+	void						PageOut( bool keepWindowState = false );
+	void						PageIn();
+	int							PagedImageBytes() const { return pagedImageLength; }
+#endif
+
 private:
+#if defined( ID_PS2 )
+	void						EnsureWindows() const;
+	void						FreePagedImage();
+
+	bool						pagedOut;
+	bool						windowsChanged;		// a window script ran since the windows were built
+	bool						desktopInteractive;	// the windows' own interactivity, while paged out
+	char *						pagedImage;			// the windows' WriteToSaveGame, while paged out
+	int							pagedImageLength;
+#endif
 	bool						active;
 	bool						loading;
 	bool						interactive;
@@ -140,6 +162,10 @@ public:
 	virtual	idListGUI *			AllocListGUI() const;
 	virtual void				FreeListGUI( idListGUI *listgui );
 	idTokenParser &				GetBinaryParser() { return mapParser; }
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The PS2's map tools list the loaded GUIs.
+	const idList<idUserInterfaceLocal*> & GetGuis() const { return guis; }
+#endif
 private:
 	idRectangle					screenRect;
 	idDeviceContext				dcOld;

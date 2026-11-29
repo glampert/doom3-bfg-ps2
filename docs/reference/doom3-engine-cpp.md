@@ -906,3 +906,34 @@ the joints and base frame 0.88 MB.
   `LoadBinary`'s whole read of the same file, byte for byte. It must run before the map's container
   is unmounted: after `UnloadMapResources` 366 of mars_city1's 414 files are no longer readable, and
   the headers stay in `animationLib` until a level load flushes them.
+
+## Window GUIs paged by distance (2026-11-29)
+
+An `idUserInterfaceLocal` is its state dict, a few flags and strings, and `desktop`, the window tree
+(`idWindow`, `idSimpleWindow`, their `idWinVar`s, scripts, expressions and events): mars_city1's 96
+GUIs (69 sources, 24 interactive) are 4,469,984 bytes in 49,183 allocations, and the dicts and the
+objects are a small part. Game code reaches a GUI only through `idUserInterface` (`SetState*`,
+`GetState*`, `StateChanged`, `HandleNamedEvent`, `Trigger`, `Activate`, `HandleEvent`, `Redraw`, the
+saves); scripts through the entity's events (`setGuiParm`, `guiNamedEvent`). So the PS2 frees the
+tree and keeps the object (tagged in `UserInterface.cpp`):
+- `PageOut` deletes the windows and remembers their interactivity; `StateChanged` keeps `interactive`
+  right without them (the dict's `noninteractive` still wins). If a window script ran since the tree
+  was built (`HandleEvent`, `HandleNamedEvent`, `Activate`, `Trigger`, a draw, a restore), it first
+  keeps the windows' `WriteToSaveGame` image, which saves every window variable, transition and
+  timeline (35 % of the tree's bytes for mars_city1's).
+- `PageIn` runs `InitFromFile` on the source again (the map's `.bgui` tokens stay loaded until the
+  next map's preload), puts back the dict the game left (parsing writes window defaults into it),
+  reads the windows' image if there is one, and calls `StateChanged`. Every method that needs the
+  windows pages in first; the state methods never do. `InitFromFile` (a reload, a purge's reuse)
+  drops what was paged out.
+- `ps2_mapspawn MAP N guis` (debug) pages every GUI out and in both ways and compares the GUI's whole
+  save image before and after: 96 of 96 identical, rebuilt and restored.
+- `ps2/game/gui_residency.cpp` decides, after the entities think each game frame. Hops are counted
+  from the player's area over every portal, open or closed; an entity's hops are the fewest over the
+  areas its bounds touch (a level-sized one counts as near; `BoundsInAreas` asserts below 10,000
+  units). mars_city1's `info_player_start` lies outside every area, so a player box there stands in.
+- Building a GUI's windows cost 30 to 100 ms of EE in PCSX2 (69 sources, 1.89 s). Most of it is the
+  parse itself (`ParseRegEntry` and the expressions under it); a quarter was `SaveExpressionParseState`,
+  which copied all 4,096 `registerIsTemporary` flags into a new 4 KB block around every child window's
+  parse. A window reads only its own registers' flags and its count does not change while a child
+  parses, so the PS2 saves those alone (tagged in `Window.cpp`): 1.35 s for the 69.

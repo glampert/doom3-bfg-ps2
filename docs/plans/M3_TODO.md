@@ -191,7 +191,7 @@ spawn now needs 59.9 MB above it.
 | md5 animations (1,656 allocations) | 17.0 | load each on first play, read through the streamed file, an LRU budget unloads the oldest; later 16-bit frames (done 2026-11-29: 1.05 after the spawn, 2.0 with 60 frames) | 2.5 | medium |
 | Collision (`.bcm` 5.8, 183 entity `.bcmodel`s 3.8) | 9.4 | host-cooked compact models without id's per-trace scratch fields; entity models loaded with their entity, not the whole preload manifest | 4.5 | large |
 | Render world (VU1 packets 3.8 of the D3WD) | 6.3 | packets streamed per area as the textures are | 3.0 | large |
-| Window GUIs (149 instances, 49,183 allocations) | 4.5 | load an entity's GUI when its area is near (the game keeps the entity's state and named events) | 1.0 | medium |
+| Window GUIs (149 instances, 49,183 allocations) | 4.5 | load an entity's GUI when its area is near (the game keeps the entity's state and named events) (done 2026-11-29: 96 instances, 0.83 after the spawn) | 1.0 | medium |
 | Entity objects (2,111) | 4.6 | measure by class; fold unnamed, unscripted `func_static`s whose geometry the D3WD merged into the world's collision | 3.5 | medium |
 | md5 mesh geometry | 4.6 | no silhouette edges, silhouette indexes or duplicate vertices (no stencil shadows on the PS2: 1.7; done 2026-11-29: −1.58) | 2.9 | small |
 | Hash tables and lists | 4.2 | measure owners; `idDict` hashes sized to their pairs, lists sized exactly | 2.2 | small |
@@ -272,7 +272,19 @@ their remainder is known.
       and length (12 bytes against 300), the names in one block per container. `TAG_RESOURCE` after
       the spawn **1,895,700 → 389,320**; the spawn **48.18 → 46.67 MB** requested, NOMAP 5.84 →
       4.94 MB (−0.90 MB at every boot).
-- [ ] 4. Window GUIs loaded when their area is near (−3.5 MB).
+- [x] 4. Window GUIs loaded when their area is near (2026-11-29): a GUI held by an entity more than
+      three portal hops from the player frees its windows (`idUserInterfaceLocal::PageOut`) and keeps
+      its state dict, and the windows' saved state if a window script ran; within two it is built
+      again from the `.bgui`, one a frame, and any call that needs the windows builds them at once
+      (`ps2/game/gui_residency.cpp`, `ps2_guiPaging`). GUIs far from the player start page out as
+      their entities spawn. `TAG_OLD_UI` after the spawn **4.47 → 0.83 MB** (24 of 96 GUIs loaded);
+      the spawn **46.67 → 42.79 MB** requested (−3.88 MB). Every GUI saves the same image after a round trip
+      either way (`ps2_mapspawn ... guis`). A GUI's windows took 30 to 100 ms to build in PCSX2; each
+      child window copied all 4,096 expression register flags around its parse, and copying only its
+      parent's registers' cut the 69 sources from 1.89 to 1.35 s.
+- [ ] A GUI still takes 20 ms of EE on average to build (`ParseRegEntry` and its expressions most of
+      it): cooked windows (a binary image of the parsed tree, as the script program is) would make a
+      page-in a read, and could replace the `.bgui` tokens (431 KB) id keeps for the whole map.
 - [ ] 5. Hash, list and pool sizing (−2.5 MB).
 - [ ] 6. Cooked compact collision, entity models with their entities (−4.9 MB).
 - [ ] 7. Unscripted merged `func_static`s folded into the world (−1 MB or more).

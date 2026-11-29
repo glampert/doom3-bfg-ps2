@@ -117,6 +117,12 @@ file keeps only what most engine edits need.
   `Model_md5.cpp`): no silhouette indexes, duplicate vertices or silhouette edges, which only
   stencil shadows read. Code that needs them (a future shadow, run-time tangents) must not assume
   them on a binary surface. Model names `FindModel` cannot load become default boxes silently.
+- **Window GUIs page out far from the player** (2026-11-29, `ps2/game/gui_residency.cpp`, tagged in
+  `UserInterface.cpp`): past three portal hops a GUI frees its windows (`desktop` null) and keeps its
+  state dict, and their `WriteToSaveGame` image if a window script ran. Any method that needs the
+  windows pages them back in; new code that reads `desktop` or holds a window pointer across frames
+  must do the same (`EnsureWindows`) or pin the GUI. A page-in parses the map's `.bgui` again, so the
+  tokens must stay loaded for the map.
 - Window GUIs (in-world screens) load from the map's retail `.bgui` (`uiManager->Preload`); their
   fonts are logical (`idFont( name, logical_t )`, no glyphs) outside the cooked UI profile or before a
   UI owner exists. With `s_noSound` every sample is the default one, read from no file. The static
@@ -190,4 +196,5 @@ compiler, casts); Native SWF and font loading; Staged Common and offline profile
 Portable logical sound; Resident link findings (removed JPEG/zlib, renderSystem binding); Initial
 native game fixture; Native collision fixture; Native player-physics fixture; Bounded native
 player fixture; Scoped retail execution; Native shell menu; Native edit-text drawing; Native
-BSWF atlas records; Cooked script program; Retail map game data.
+BSWF atlas records; Cooked script program; Retail map game data; The map's spawn; Binary models
+without silhouette data; md5 animation frames on first use; Window GUIs paged by distance.
