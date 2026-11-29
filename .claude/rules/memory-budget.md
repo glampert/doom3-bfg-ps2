@@ -49,7 +49,8 @@ have not been re-measured.
   `build/debug-heap128`) and `src/tools/scripts/run_mapspawn.py --heap 128`, which sets PCSX2's
   `ExtraMemory` for the one run and restores the shared ini ([production.md](../../docs/testing/production.md#measuring-a-map-that-does-not-fit-run_mapspawnpy)).
   mars_city1's spawn: 65.7 MB (2026-11-28), 49.8 MB with the md5 animation frames on first use
-  (2026-11-29), 48.2 MB with binary models loaded without silhouette data (2026-11-29).
+  (2026-11-29), 48.2 MB with binary models loaded without silhouette data, 46.7 MB with compact
+  container tables (both 2026-11-29).
 - Production loads the host-cooked script program (2026-11-18): `SCRIPT` at retail
   `startup-game` is 1.62 MB in 5 allocations debug (196 KB of it the debug-only lines), against
   4.93 MB in 33,714 when the compiler ran at boot. Ledgers from 2026-10-30 to 2026-11-17 hold
@@ -159,8 +160,9 @@ have not been re-measured.
   multi-megabyte scratch for tiny models (8.2 MB peak, about 12 MB arena). PS2 scratch is
   bounded by `max(1, min(numIndexes, MAX_SIL_EDGES))`.
 - `_ordered.resources` is streamed, not read wholesale (it was 11.3 MB).
-  `idResourceCacheEntry` holds a 256-byte `idStrStatic` name, about 300 bytes for each of
-  3,598 entries (1.08 MB of tables).
+  `idResourceCacheEntry` held a 256-byte `idStrStatic` name, about 300 bytes for each of
+  3,598 entries (1.08 MB of tables); since 2026-11-29 the PS2's table keeps 12 bytes an entry and
+  the names in one block per container (176 KB at boot).
 - `idGameLocal::Init` preallocates `idSmokeParticles` (680 KB) before any map; most
   declaration text arrives during game startup.
 - `ClearDictionary` alone retained 1.6 MB above baseline; use the explicit full-release
@@ -199,5 +201,5 @@ heading:
 | Executable size, Script program storage on the heap, Smaller static buffers, Multiplayer code compiled out, Release console commands, Debug-only tools, BSS cuts and developer cvars | section GC, `-O2`/`-Os` experiments; script arrays moved to `TAG_SCRIPT`; console/command/scratch buffers and the measurement backlog; multiplayer strip by step; release command set (2026-10-30); debug-only tools and developer prints, BSS cuts, event maps and developer cvars (2026-10-31) |
 | Cooked script program | 2026-11-18: what the compiler left resident against what the image keeps; same-day compile-at-boot and cooked ledgers, debug and release |
 | Declaration text on demand | 2026-11-24: retail ledgers before and after, debug and release; the read cost |
-| Retail map game data | 2026-11-27: mars_city1's container, cooked entities, collision and AAS step by step (M3.1); the text `.map` parse it replaced; 2026-11-28: the `.bcm` streamed and the AAS cooked (peak 14.33 → 9.69 MB above NOMAP), the free time traced to `idStrPool::FreeString`; the M3.2 spawn survey (65.7 MB); 2026-11-29: md5 animation frames on first use (49.8 MB), binary models without silhouette data (48.2 MB) |
+| Retail map game data | 2026-11-27: mars_city1's container, cooked entities, collision and AAS step by step (M3.1); the text `.map` parse it replaced; 2026-11-28: the `.bcm` streamed and the AAS cooked (peak 14.33 → 9.69 MB above NOMAP), the free time traced to `idStrPool::FreeString`; the M3.2 spawn survey (65.7 MB); 2026-11-29: md5 animation frames on first use (49.8 MB), binary models without silhouette data (48.2 MB), compact container tables (46.7 MB) |
 | Quake II reference | allocator and accounting notes |

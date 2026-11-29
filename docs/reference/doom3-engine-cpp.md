@@ -125,7 +125,14 @@ before touching that subsystem.
 - `idResourceContainer::Init` reads `_ordered.resources` wholesale through
   `OpenFileReadMemory` (11.3 MB); on PS2 a tagged change opens it as a stream like
   the others. Each `idResourceCacheEntry` holds an `idStrStatic<256>` name, so the
-  3,598 retail entries cost 1.08 MB of tables.
+  3,598 retail entries cost 1.08 MB of tables. Since 2026-11-29 the PS2's container keeps
+  `idResourceTableEntry`s instead (tagged, `File_Resource.h`): a name pointer, offset and length,
+  12 bytes, with the names lowercased with forward slashes in one block per container
+  (175,540 bytes for the boot's two, 389,320 with mars_city1's). `idResourceTableName` reads as the
+  `idStr` did (`Length`, `c_str`, `[]`, a `const char *`), so id's `ListFiles` and
+  `GetResourceCacheEntry` are unchanged but their two `auto &` and one `c_str()`.
+  `GetResourceCacheEntry` still fills a whole `idResourceCacheEntry`, and its container index is the
+  search's, so the table keeps none. A malformed table is fatal by name at mount.
 - `USE_COMPRESSED_DECLS` kept every declaration's Huffman-compressed text resident
   from `declManager->Init` onward, parsed or not: 4.25 MB requested for 11,947 retail
   declarations. `idGameLocal::Init` registers the `def`, `fx`, `particles`, `af` and

@@ -1976,7 +1976,7 @@ int idFileSystemLocal::GetFileList( const char *relativePath, const idStrList &e
 		int idx = resourceFiles.Num() - 1;
 		while ( idx >= 0 ) {
 			for ( int i = 0; i < resourceFiles[ idx ]->cacheTable.Num(); i++ ) {
-				idResourceCacheEntry & rt = resourceFiles[ idx ]->cacheTable[ i ];
+				auto & rt = resourceFiles[ idx ]->cacheTable[ i ];	// [PS2_D3BFG]: The PS2's table holds compact entries.
 				// if the name is not long anough to at least contain the path
 
 				if ( rt.filename.Length() <= pathLength ) {
@@ -2873,9 +2873,9 @@ bool idFileSystemLocal::GetResourceCacheEntry( const char *fileName, idResourceC
 	while ( idx >= 0 ) {
 		const int key = resourceFiles[ idx ]->cacheHash.GenerateKey( canonical, false );
 		for ( int index = resourceFiles[ idx ]->cacheHash.GetFirst( key ); index != idHashIndex::NULL_INDEX; index = resourceFiles[ idx ]->cacheHash.GetNext( index ) ) {
-			idResourceCacheEntry & rt = resourceFiles[ idx ]->cacheTable[ index ];
+			auto & rt = resourceFiles[ idx ]->cacheTable[ index ];	// [PS2_D3BFG]: The PS2's table holds compact entries.
 			if ( idStr::Icmp( rt.filename, canonical ) == 0 ) {
-				rc.filename = rt.filename;
+				rc.filename = rt.filename.c_str();	// [PS2_D3BFG]: Reads either table's name.
 				rc.length = rt.length;
 				rc.containerIndex = idx;
 				rc.offset = rt.offset;

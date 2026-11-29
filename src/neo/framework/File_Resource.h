@@ -67,6 +67,28 @@ public:
 	uint8				containerIndex;
 };
 
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: A container's table keeps 12 bytes a file and its names in one block (a 256-byte
+// idStrStatic each was 300 bytes a file: 1.9 MB for mars_city1's three containers). The name reads
+// as the idStr did where id's code reads the table.
+class idResourceTableName {
+public:
+	const char *		c_str() const { return name; }
+	operator const char *() const { return name; }
+	int					Length() const { return idStr::Length( name ); }
+	char				operator[]( int index ) const { return name[ index ]; }
+
+	const char *		name;							// into the container's name block
+};
+
+class idResourceTableEntry {
+public:
+	idResourceTableName	filename;
+	int					offset;							// into the resource file
+	int 				length;
+};
+#endif
+
 static const uint32 RESOURCE_FILE_MAGIC = 0xD000000D;
 class idResourceContainer {
 	friend class	idFileSystemLocal;
@@ -78,10 +100,16 @@ public:
 		tableLength = 0;
 		resourceMagic = 0;
 		numFileResources = 0;
+#if defined( ID_PS2 )	// [PS2_D3BFG]: The table's names (above).
+		names = NULL;
+#endif
 	}
 	~idResourceContainer() {
 		delete resourceFile;
 		cacheTable.Clear();
+#if defined( ID_PS2 )	// [PS2_D3BFG]
+		Mem_Free( names );
+#endif
 	}
 	bool Init( const char * fileName, uint8 containerIndex );
 	static void WriteResourceFile( const char *fileName, const idStrList &manifest, const bool &_writeManifest );
@@ -102,7 +130,12 @@ private:
 	int		tableLength;			// table length
 	int		resourceMagic;			// magic
 	int		numFileResources;		// number of file resources in this container
+#if defined( ID_PS2 )	// [PS2_D3BFG]: The compact table (above).
+	idList< idResourceTableEntry, TAG_RESOURCE>	cacheTable;
+	char *		names;					// every entry's name, NUL-terminated, in table order
+#else
 	idList< idResourceCacheEntry, TAG_RESOURCE>	cacheTable;
+#endif
 	idHashIndex	cacheHash;
 };
 

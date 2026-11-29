@@ -91,6 +91,47 @@ bool idResourceContainer::Init( const char *_fileName, uint8 containerIndex ) {
 	// by the game.
 	memFile.ReadBig( numFileResources );
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The compact table: size the name block in a first pass, then read each name into it.
+	// A name is an int length and its characters, then the big-endian offset and length.
+	int nameBytes = 0;
+	for ( int i = 0; i < numFileResources; i++ ) {
+		int nameLength = -1;
+		memFile.ReadInt( nameLength );
+		if ( nameLength < 0 || nameLength > MAX_OSPATH || memFile.Length() - memFile.Tell() < nameLength + 8 ) {
+			Mem_Free( buf );
+			idLib::FatalError( "%s: malformed resource table", _fileName );
+		}
+		memFile.Seek( nameLength + 8, FS_SEEK_CUR );
+		nameBytes += nameLength + 1;
+	}
+
+	memFile.Seek( 4, FS_SEEK_SET );
+	names = (char *)Mem_Alloc( nameBytes, TAG_RESOURCE );
+	cacheTable.SetNum( numFileResources );
+	cacheHash.ResizeIndex( numFileResources );
+
+	char * name = names;
+	for ( int i = 0; i < numFileResources; i++ ) {
+		idResourceTableEntry &rt = cacheTable[ i ];
+		int nameLength = 0;
+		memFile.ReadInt( nameLength );
+		memFile.Read( name, nameLength );
+		name[ nameLength ] = '\0';
+		for ( int j = 0; j < nameLength; j++ ) {
+			name[ j ] = ( name[ j ] == '\\' ) ? '/' : idStr::ToLower( name[ j ] );
+		}
+		memFile.ReadBig( rt.offset );
+		memFile.ReadBig( rt.length );
+		rt.filename.name = name;
+		name += nameLength + 1;
+
+		cacheHash.Add( cacheHash.GenerateKey( rt.filename, false ), i );
+	}
+	Mem_Free( buf );
+
+	return true;
+#else
 	cacheTable.SetNum( numFileResources );
 
 	for ( int i = 0; i < numFileResources; i++ ) {
@@ -117,6 +158,7 @@ bool idResourceContainer::Init( const char *_fileName, uint8 containerIndex ) {
 	Mem_Free( buf );
 
 	return true;
+#endif
 }
 
 
@@ -295,9 +337,11 @@ idResourceContainer::ExtractResourceFile
 ========================
 */ 
 void idResourceContainer::SetContainerIndex( const int & _idx ) {
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The compact table has no index: GetResourceCacheEntry gives the container's.
 	for ( int i = 0; i < cacheTable.Num(); i++ ) {
 		cacheTable[ i ].containerIndex = _idx;
 	}
+#endif
 }
 
 /*

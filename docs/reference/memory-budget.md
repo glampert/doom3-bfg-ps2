@@ -1422,3 +1422,21 @@ world, debug, 128 MB (requested):
   without an extension (the inline `func_static_N` brush models) that `FindModel` cannot load make
   default models without a warning.
 
+### Compact container tables (2026-11-29)
+
+The memory plan's step 3 (doom3-engine-cpp reference, "Retail containers"): each container's table
+keeps 12 bytes an entry and the names in one block, instead of a 300-byte `idResourceCacheEntry`.
+mars_city1 with the render world, debug, 128 MB (requested):
+
+| Checkpoint | Before | After | `TAG_RESOURCE` after |
+| --- | --- | --- | --- |
+| NOMAP (`mapspawn-begin`) | 5,843,226 | **4,939,374** (−903,852) | 175,540 in 4 (1,079,400 in 2) |
+| After the spawn | 48,175,244 | **46,668,876** (−1,506,368) | 389,320 in 6 (1,895,700 in 3) |
+| After 60 frames | 50,096,656 | 48,590,288 | |
+| `end` | 22,616,364 | 21,712,512 | 175,540 |
+
+- The retail headless gate's `startup-game` (debug): 4,503,657 requested / 4,508,904 backing in
+  22,923 allocations (5,407,509 / 5,412,712 in 22,921).
+- `TAG_IDLIB_HASH` is unchanged: the hash's index is sized to the entries once (`ResizeIndex`),
+  which is where id's growth ended too. The same entities and warnings.
+

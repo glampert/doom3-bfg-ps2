@@ -6956,3 +6956,21 @@ stores nothing (doom3-engine-cpp reference, "Binary models without silhouette da
 | `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed |
 | `run_mapspawn.py --heap 128` | Completed |
 
+## Compact container tables (2026-11-29)
+
+The memory plan's step 3, the user's go. A container's table entry on the PS2 is a name pointer,
+offset and length (`idResourceTableEntry`, 12 bytes) with every name in one block, where id kept an
+`idResourceCacheEntry` with a 256-byte name (300 bytes). A name type that reads as the `idStr` did
+keeps id's listing and lookup code; `FileSystem.cpp` changes in three tagged lines. A malformed table
+is now fatal by name at mount.
+- **Results** (debug, 128 MB, mars_city1 with the render world): `TAG_RESOURCE` 389,320 after the
+  spawn (1,895,700); the spawn 46,668,876 requested (48,175,244, −1.51 MB); NOMAP 4,939,374
+  (5,843,226, −0.90 MB, every boot). The same entities and warnings.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game`, `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-host` | Passed |
+| `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 4,503,657 / 4,508,904 bytes in 22,923 (5,407,509 / 5,412,712 in 22,921) |
+| `run_mapspawn.py --heap 128` | Completed |
+

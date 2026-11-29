@@ -195,7 +195,7 @@ spawn now needs 59.9 MB above it.
 | Entity objects (2,111) | 4.6 | measure by class; fold unnamed, unscripted `func_static`s whose geometry the D3WD merged into the world's collision | 3.5 | medium |
 | md5 mesh geometry | 4.6 | no silhouette edges, silhouette indexes or duplicate vertices (no stencil shadows on the PS2: 1.7; done 2026-11-29: −1.58) | 2.9 | small |
 | Hash tables and lists | 4.2 | measure owners; `idDict` hashes sized to their pairs, lists sized exactly | 2.2 | small |
-| Container tables | 1.9 | entry names in one string block | 0.4 | small |
+| Container tables | 1.9 | entry names in one string block (done 2026-11-29: 0.39) | 0.4 | small |
 | Smoke particles | 0.7 | the pool sized to what the map uses | 0.2 | small |
 | Declarations, script, AAS, strings, anim tables, models, physics, the rest | 11.5 | purged at level load (M3.3); measured again after | 11.0 | — |
 | **Total** | **65.7** | | **~31** | |
@@ -268,7 +268,10 @@ their remainder is known.
       the static cache (it stores nothing). The spawn **49.75 → 48.18 MB** requested (−1,575,946,
       exactly those three tags' share of the binaries). The 425 surfaces that still carry them are
       default boxes: the inline brush models the D3WD does not register yet (M3.2's open item).
-- [ ] 3. Container tables in a string block (−1.5 MB).
+- [x] 3. Container tables in a string block (2026-11-29): a table entry is a name pointer, offset
+      and length (12 bytes against 300), the names in one block per container. `TAG_RESOURCE` after
+      the spawn **1,895,700 → 389,320**; the spawn **48.18 → 46.67 MB** requested, NOMAP 5.84 →
+      4.94 MB (−0.90 MB at every boot).
 - [ ] 4. Window GUIs loaded when their area is near (−3.5 MB).
 - [ ] 5. Hash, list and pool sizing (−2.5 MB).
 - [ ] 6. Cooked compact collision, entity models with their entities (−4.9 MB).
