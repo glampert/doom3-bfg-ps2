@@ -311,7 +311,13 @@ their remainder is known.
   - [x] Model files with their entities: measured and dropped (2026-11-29). Without the preload
         manifest 8 models (53 KB) wait for first use, and `CacheDictionaryMedia` loads 58 more (182 KB,
         dropped items and shrapnel); either would read a file mid-fight for 0.24 MB.
-  - [ ] The compact cook: id's structures without the per-trace caches (about −2.7 MB now).
+  - [x] Vertices and edges without their per-trace state (2026-11-29): `checkcount`, `side` and
+        `sideSet` in the manager's arrays (sized by the world: 0.92 MB), edges with 16-bit vertex
+        indexes; read straight from id's files, no cooked format needed. `TAG_COLLISION` **8.29 →
+        7.40 MB**, the spawn **39.87 → 38.97 MB**; every model's answers to 370,200 tests hash the same.
+  - [ ] Still possible, all exact: the per-trace arrays as a per-trace table (about −0.85 MB, a lookup
+        on every access); polygons' contents and material as a 16-bit index and a 16-bit edge count
+        (about −0.29 MB); node references as arrays (about −0.27 MB).
 - [ ] 7. Unscripted merged `func_static`s folded into the world (−1 MB or more).
 - [ ] 8. Render world packets streamed by area (−3.3 MB).
 - [ ] 9. Re-measure, then choose: paging by area, or sections.

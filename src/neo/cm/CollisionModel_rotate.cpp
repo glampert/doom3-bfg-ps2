@@ -509,7 +509,7 @@ void idCollisionModelManagerLocal::RotateTrmEdgeThroughPolygon( cm_traceWork_t *
 		edge = tw->model->edges + abs(edgeNum);
 
 		// if this edge is already checked
-		if ( edge->checkcount == idCollisionModelManagerLocal::checkCount ) {
+		if ( CM_EDGE_TRACE( tw->model, edge )->checkcount == idCollisionModelManagerLocal::checkCount ) {	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 			continue;
 		}
 
@@ -1161,12 +1161,13 @@ bool idCollisionModelManagerLocal::RotateTrmThroughPolygon( cm_traceWork_t *tw, 
 		for ( i = 0; i < p->numEdges; i++ ) {
 			edgeNum = p->edges[i];
 			e = tw->model->edges + abs(edgeNum);
+			cm_edgeTrace_t *eTrace = CM_EDGE_TRACE( tw->model, e );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 
-			if ( e->checkcount == idCollisionModelManagerLocal::checkCount ) {
+			if ( eTrace->checkcount == idCollisionModelManagerLocal::checkCount ) {
 				continue;
 			}
 			// set edge check count
-			e->checkcount = idCollisionModelManagerLocal::checkCount;
+			eTrace->checkcount = idCollisionModelManagerLocal::checkCount;
 			// can never collide with internal edges
 			if ( e->internal ) {
 				continue;
@@ -1175,13 +1176,14 @@ bool idCollisionModelManagerLocal::RotateTrmThroughPolygon( cm_traceWork_t *tw, 
 			for ( k = 0; k < 2; k++ ) {
 
 				v = tw->model->vertices + e->vertexNum[k ^ INT32_SIGNBITSET( edgeNum )];
+				cm_vertexTrace_t *vTrace = CM_VERTEX_TRACE( tw->model, v );
 
 				// if this vertex is already checked
-				if ( v->checkcount == idCollisionModelManagerLocal::checkCount ) {
+				if ( vTrace->checkcount == idCollisionModelManagerLocal::checkCount ) {
 					continue;
 				}
 				// set vertex check count
-				v->checkcount = idCollisionModelManagerLocal::checkCount;
+				vTrace->checkcount = idCollisionModelManagerLocal::checkCount;
 
 				// if the vertex is outside the trm rotation bounds
 				if ( !tw->bounds.ContainsPoint( v->p ) ) {
@@ -1294,6 +1296,12 @@ void idCollisionModelManagerLocal::Rotation180( trace_t *results, const idVec3 &
 	assert( tw.angle > -180.0f && tw.angle < 180.0f );
 	tw.maxTan = initialTan = idMath::Fabs( idMath::Tan( ( idMath::PI / 360.0f ) * tw.angle ) );	// [PS2_D3BFG]: idMath wrapper.
 	tw.model = idCollisionModelManagerLocal::models[model];
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: the per-trace state must reach every vertex and edge of the model.
+	if ( tw.model->maxVertices > maxVertexTraceCaches || tw.model->maxEdges > maxEdgeTraceCaches ) {
+		GrowTraceCaches( tw.model );
+	}
+#endif
 	tw.start = start - modelOrigin;
 	// rotation axis, axis is assumed to be normalized
 	tw.axis = axis;

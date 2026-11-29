@@ -8,7 +8,7 @@
 
 """Stages the debug production ELF (build/debug, or build/debug-heapN from make HEAP_ARENA_MB=N)
 as the retail headless package with the map's cooked game data and, when they exist, its cooked
-D3WD and D3TX (make world-cook-retail), then runs `ps2_mapspawn MAP FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision]` in PCSX2 and
+D3WD and D3TX (make world-cook-retail), then runs `ps2_mapspawn MAP FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash]` in PCSX2 and
 stops at the shutdown marker or the first fatal error. --verify-anims has the command compare every
 md5 animation's frames, as read on first use, with id's whole read of the same file.
 
@@ -78,6 +78,8 @@ def main() -> int:
                         help="list the collision models after the frames: each one's structures and entity users")
     parser.add_argument("--verify-collision", action="store_true",
                         help="load id's collision trees (ps2_cmLeafItems 0), then trace each before and after collapsing it")
+    parser.add_argument("--collision-hash", action="store_true",
+                        help="hash every collision model's answers to fixed tests after the frames, to compare two builds")
     parser.add_argument("--heap", type=int, default=32, help="the build's HEAP_ARENA_MB (above 32: build/debug-heapN)")
     parser.add_argument("--before", default="", help="console lines (\\n-separated) run before ps2_mapspawn")
     parser.add_argument("--after", default="", help="console lines run after ps2_mapspawn")
@@ -112,7 +114,7 @@ def main() -> int:
     after = args.after.replace("\\n", "\n")
     mode = (" noworld" if args.noworld else "") + (" verifyanims" if args.verify_anims else "") + (
         " guis" if args.guis else "") + (" collision" if args.collision else "") + (
-        " verifycollision" if args.verify_collision else "")
+        " verifycollision" if args.verify_collision else "") + (" collisionhash" if args.collision_hash else "")
     if args.verify_collision:
         before = "ps2_cmLeafItems 0\n" + before
     (output / "base/d3bfg.cfg").write_text(f"{before}\nps2_mapspawn {args.map} {args.frames}{mode}\n{after}\nps2_maxFrames 2\n")

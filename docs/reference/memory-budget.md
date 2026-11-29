@@ -1546,3 +1546,30 @@ and brushes becomes one leaf (`CollapseTree`, `ps2_cmLeafItems`). A host model o
   would read a file in the middle of play when first used (an item dropped, a weapon fired), 12 to 33 ms
   a read on a console, for 0.24 MB. id's preload and precache stay.
 
+### Collision per-trace state apart from the models (2026-11-29)
+
+id's vertex (24 bytes) and edge (36) carry a trace's working state: `checkcount` (touched in this
+trace), `side` and `sideSet` (sidedness against the trace model, cached for the trace). On the PS2 that
+state lives in two manager arrays indexed by element (`cm_traceCache_t`, 12 bytes an entry), shared by
+every model since a trace runs against one model and stamps with the trace's `checkCount`; they grow at
+a trace's start to the model's vertex and edge counts and are freed with the map. A vertex is its point
+(12 bytes) and an edge 20 (16-bit vertex indexes). No cooked format: id's `.bcm`/`.bcmodel` hold
+everything, and the loader skips the serialized state.
+
+| mars_city1 after the spawn (debug, 128 MB) | Before | After |
+| --- | ---: | ---: |
+| Vertices (43,259) | 1,038,216 | 519,108 |
+| Edges (80,846) | 2,910,456 | 1,616,920 |
+| Per-trace arrays (the world's 27,642 vertices and 48,939 edges) | — | 918,972 |
+| `TAG_COLLISION` | 8,292,540 | **7,397,956** (−894,584) |
+| The spawn, requested | 39,865,884 | **38,971,300** |
+
+- Every model answers the same: `ps2_mapspawn ... collisionhash` hashes 370,200 tests (translations,
+  rotations, contents, contacts) over all 608 models, and both builds give `76b1eb81`, model for model.
+  The tests take 15.51 s instead of 15.25 in PCSX2 (+1.7%: an element's index computed from its pointer).
+- The world sizes the arrays. Shrinking them further needs a per-trace table keyed by element, which
+  must never lose an entry within a trace (contacts would repeat): about 0.85 MB more, for a lookup on
+  every access. Other exact levers left: a polygon's contents and material as a 16-bit index into a
+  model table and a 16-bit edge count (36,475 polygons, about 0.29 MB); node references as arrays of
+  pointers instead of lists (about 0.27 MB).
+

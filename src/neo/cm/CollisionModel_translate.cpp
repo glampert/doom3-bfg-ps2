@@ -206,7 +206,8 @@ CM_SetVertexSidedness
   stores for the given model vertex at which side of one of the trm edges it passes
 ================
 */
-ID_INLINE void CM_SetVertexSidedness( cm_vertex_t *v, const idPluecker &vpl, const idPluecker &epl, const int bitNum ) {
+// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+ID_INLINE void CM_SetVertexSidedness( cm_vertexTrace_t *v, const idPluecker &vpl, const idPluecker &epl, const int bitNum ) {
 	const int mask = 1 << bitNum;
 	if ( ( v->sideSet & mask ) == 0 ) {
 		const float fl = vpl.PermutedInnerProduct( epl );
@@ -222,7 +223,8 @@ CM_SetEdgeSidedness
   stores for the given model edge at which side one of the trm vertices
 ================
 */
-ID_INLINE void CM_SetEdgeSidedness( cm_edge_t *edge, const idPluecker &vpl, const idPluecker &epl, const int bitNum ) {
+// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+ID_INLINE void CM_SetEdgeSidedness( cm_edgeTrace_t *edge, const idPluecker &vpl, const idPluecker &epl, const int bitNum ) {
 	const int mask = 1 << bitNum;
 	if ( ( edge->sideSet & mask ) == 0 ) {
 		const float fl = vpl.PermutedInnerProduct( epl );
@@ -248,8 +250,9 @@ void idCollisionModelManagerLocal::TranslateTrmEdgeThroughPolygon( cm_traceWork_
 	for ( i = 0; i < poly->numEdges; i++) {
 		edgeNum = poly->edges[i];
 		edge = tw->model->edges + abs(edgeNum);
+		cm_edgeTrace_t *edgeTrace = CM_EDGE_TRACE( tw->model, edge );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 		// if this edge is already checked
-		if ( edge->checkcount == idCollisionModelManagerLocal::checkCount ) {
+		if ( edgeTrace->checkcount == idCollisionModelManagerLocal::checkCount ) {
 			continue;
 		}
 		// can never collide with internal edges
@@ -258,19 +261,21 @@ void idCollisionModelManagerLocal::TranslateTrmEdgeThroughPolygon( cm_traceWork_
 		}
 		pl = &tw->polygonEdgePlueckerCache[i];
 		// get the sides at which the trm edge vertices pass the polygon edge
-		CM_SetEdgeSidedness( edge, *pl, tw->vertices[trmEdge->vertexNum[0]].pl, trmEdge->vertexNum[0] );
-		CM_SetEdgeSidedness( edge, *pl, tw->vertices[trmEdge->vertexNum[1]].pl, trmEdge->vertexNum[1] );
+		CM_SetEdgeSidedness( edgeTrace, *pl, tw->vertices[trmEdge->vertexNum[0]].pl, trmEdge->vertexNum[0] );
+		CM_SetEdgeSidedness( edgeTrace, *pl, tw->vertices[trmEdge->vertexNum[1]].pl, trmEdge->vertexNum[1] );
 		// if the trm edge start and end vertex do not pass the polygon edge at different sides
-		if ( !(((edge->side >> trmEdge->vertexNum[0]) ^ (edge->side >> trmEdge->vertexNum[1])) & 1) ) {
+		if ( !(((edgeTrace->side >> trmEdge->vertexNum[0]) ^ (edgeTrace->side >> trmEdge->vertexNum[1])) & 1) ) {
 			continue;
 		}
 		// get the sides at which the polygon edge vertices pass the trm edge
 		v1 = tw->model->vertices + edge->vertexNum[INT32_SIGNBITSET( edgeNum )];
-		CM_SetVertexSidedness( v1, tw->polygonVertexPlueckerCache[i], trmEdge->pl, trmEdge->bitNum );
+		cm_vertexTrace_t *v1Trace = CM_VERTEX_TRACE( tw->model, v1 );
+		CM_SetVertexSidedness( v1Trace, tw->polygonVertexPlueckerCache[i], trmEdge->pl, trmEdge->bitNum );
 		v2 = tw->model->vertices + edge->vertexNum[INT32_SIGNBITNOTSET( edgeNum )];
-		CM_SetVertexSidedness( v2, tw->polygonVertexPlueckerCache[i+1], trmEdge->pl, trmEdge->bitNum );
+		cm_vertexTrace_t *v2Trace = CM_VERTEX_TRACE( tw->model, v2 );
+		CM_SetVertexSidedness( v2Trace, tw->polygonVertexPlueckerCache[i+1], trmEdge->pl, trmEdge->bitNum );
 		// if the polygon edge start and end vertex do not pass the trm edge at different sides
-		if ( !((v1->side ^ v2->side) & (1<<trmEdge->bitNum)) ) {
+		if ( !((v1Trace->side ^ v2Trace->side) & (1<<trmEdge->bitNum)) ) {
 			continue;
 		}
 		// if there is no possible collision between the trm edge and the polygon edge
@@ -375,8 +380,9 @@ void idCollisionModelManagerLocal::TranslateTrmVertexThroughPolygon( cm_traceWor
 		for ( i = 0; i < poly->numEdges; i++ ) {
 			edgeNum = poly->edges[i];
 			edge = tw->model->edges + abs(edgeNum);
-			CM_SetEdgeSidedness( edge, tw->polygonEdgePlueckerCache[i], v->pl, bitNum );
-			if ( INT32_SIGNBITSET( edgeNum ) ^ ( ( edge->side >> bitNum ) & 1 ) ) {
+			cm_edgeTrace_t *edgeTrace = CM_EDGE_TRACE( tw->model, edge );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+			CM_SetEdgeSidedness( edgeTrace, tw->polygonEdgePlueckerCache[i], v->pl, bitNum );
+			if ( INT32_SIGNBITSET( edgeNum ) ^ ( ( edgeTrace->side >> bitNum ) & 1 ) ) {
 				return;
 			}
 		}
@@ -419,17 +425,18 @@ void idCollisionModelManagerLocal::TranslatePointThroughPolygon( cm_traceWork_t 
 		for ( i = 0; i < poly->numEdges; i++ ) {
 			edgeNum = poly->edges[i];
 			edge = tw->model->edges + abs(edgeNum);
+			cm_edgeTrace_t *edgeTrace = CM_EDGE_TRACE( tw->model, edge );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 			// if we didn't yet calculate the sidedness for this edge
-			if ( edge->checkcount != idCollisionModelManagerLocal::checkCount ) {
+			if ( edgeTrace->checkcount != idCollisionModelManagerLocal::checkCount ) {
 				float fl;
-				edge->checkcount = idCollisionModelManagerLocal::checkCount;
+				edgeTrace->checkcount = idCollisionModelManagerLocal::checkCount;
 				pl.FromLine(tw->model->vertices[edge->vertexNum[0]].p, tw->model->vertices[edge->vertexNum[1]].p);
 				fl = v->pl.PermutedInnerProduct( pl );
-				edge->side = ( fl < 0.0f );
+				edgeTrace->side = ( fl < 0.0f );
 			}
 			// if the point passes the edge at the wrong side
 			//if ( (edgeNum > 0) == edge->side ) {
-			if ( INT32_SIGNBITSET( edgeNum ) ^ edge->side ) {
+			if ( INT32_SIGNBITSET( edgeNum ) ^ edgeTrace->side ) {
 				return;
 			}
 		}
@@ -472,8 +479,9 @@ void idCollisionModelManagerLocal::TranslateVertexThroughTrmPolygon( cm_traceWor
 			edgeNum = trmpoly->edges[i];
 			edge = tw->edges + abs(edgeNum);
 
-			CM_SetVertexSidedness( v, pl, edge->pl, edge->bitNum );
-			if ( INT32_SIGNBITSET( edgeNum ) ^ ( ( v->side >> edge->bitNum ) & 1 ) ) {
+			cm_vertexTrace_t *vTrace = CM_VERTEX_TRACE( tw->model, v );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+			CM_SetVertexSidedness( vTrace, pl, edge->pl, edge->bitNum );
+			if ( INT32_SIGNBITSET( edgeNum ) ^ ( ( vTrace->side >> edge->bitNum ) & 1 ) ) {
 				return;
 			}
 		}
@@ -572,18 +580,20 @@ bool idCollisionModelManagerLocal::TranslateTrmThroughPolygon( cm_traceWork_t *t
 		for ( i = 0; i < p->numEdges; i++ ) {
 			edgeNum = p->edges[i];
 			e = tw->model->edges + abs(edgeNum);
+			cm_edgeTrace_t *eTrace = CM_EDGE_TRACE( tw->model, e );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 			// reset sidedness cache if this is the first time we encounter this edge during this trace
-			if ( e->checkcount != idCollisionModelManagerLocal::checkCount ) {
-				e->sideSet = 0;
+			if ( eTrace->checkcount != idCollisionModelManagerLocal::checkCount ) {
+				eTrace->sideSet = 0;
 			}
 			// pluecker coordinate for edge
 			tw->polygonEdgePlueckerCache[i].FromLine( tw->model->vertices[e->vertexNum[0]].p,
 														tw->model->vertices[e->vertexNum[1]].p );
 
 			v = &tw->model->vertices[e->vertexNum[INT32_SIGNBITSET( edgeNum )]];
+			cm_vertexTrace_t *vTrace = CM_VERTEX_TRACE( tw->model, v );
 			// reset sidedness cache if this is the first time we encounter this vertex during this trace
-			if ( v->checkcount != idCollisionModelManagerLocal::checkCount ) {
-				v->sideSet = 0;
+			if ( vTrace->checkcount != idCollisionModelManagerLocal::checkCount ) {
+				vTrace->sideSet = 0;
 			}
 			// pluecker coordinate for vertex movement vector
 			tw->polygonVertexPlueckerCache[i].FromRay( v->p, -tw->dir );
@@ -611,12 +621,13 @@ bool idCollisionModelManagerLocal::TranslateTrmThroughPolygon( cm_traceWork_t *t
 		for ( i = 0; i < p->numEdges; i++ ) {
 			edgeNum = p->edges[i];
 			e = tw->model->edges + abs(edgeNum);
+			cm_edgeTrace_t *eTrace = CM_EDGE_TRACE( tw->model, e );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 
-			if ( e->checkcount == idCollisionModelManagerLocal::checkCount ) {
+			if ( eTrace->checkcount == idCollisionModelManagerLocal::checkCount ) {
 				continue;
 			}
 			// set edge check count
-			e->checkcount = idCollisionModelManagerLocal::checkCount;
+			eTrace->checkcount = idCollisionModelManagerLocal::checkCount;
 			// can never collide with internal edges
 			if ( e->internal ) {
 				continue;
@@ -625,12 +636,13 @@ bool idCollisionModelManagerLocal::TranslateTrmThroughPolygon( cm_traceWork_t *t
 			for ( k = 0; k < 2; k++ ) {
 
 				v = tw->model->vertices + e->vertexNum[k ^ INT32_SIGNBITSET( edgeNum )];
+				cm_vertexTrace_t *vTrace = CM_VERTEX_TRACE( tw->model, v );
 				// if this vertex is already checked
-				if ( v->checkcount == idCollisionModelManagerLocal::checkCount ) {
+				if ( vTrace->checkcount == idCollisionModelManagerLocal::checkCount ) {
 					continue;
 				}
 				// set vertex check count
-				v->checkcount = idCollisionModelManagerLocal::checkCount;
+				vTrace->checkcount = idCollisionModelManagerLocal::checkCount;
 
 				// if the vertex is outside the trace bounds
 				if ( !tw->bounds.ContainsPoint( v->p ) ) {
@@ -805,6 +817,12 @@ void idCollisionModelManagerLocal::Translation( trace_t *results, const idVec3 &
 	tw.maxContacts = idCollisionModelManagerLocal::maxContacts;
 	tw.numContacts = 0;
 	tw.model = idCollisionModelManagerLocal::models[model];
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: the per-trace state must reach every vertex and edge of the model.
+	if ( tw.model->maxVertices > maxVertexTraceCaches || tw.model->maxEdges > maxEdgeTraceCaches ) {
+		GrowTraceCaches( tw.model );
+	}
+#endif
 	tw.start = start - modelOrigin;
 	tw.end = end - modelOrigin;
 	tw.dir = end - start;

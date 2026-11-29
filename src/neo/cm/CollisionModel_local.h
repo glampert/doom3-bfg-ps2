@@ -78,6 +78,34 @@ Collision model
 ===============================================================================
 */
 
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: A vertex's and an edge's per-trace state, apart from the model. A trace runs against
+// one model and stamps what it touches with checkCount, so one array an element index, as long as
+// the largest loaded model's, serves every model (idCollisionModelManagerLocal::vertexTraceCaches,
+// edgeTraceCaches); the vertex keeps its point (12 bytes, not 24) and the edge 20 bytes (not 36).
+typedef struct cm_traceCache_s {
+	int						checkcount;			// for multi-check avoidance
+	unsigned long			side;				// each bit tells at which side of a trace model edge or vertex it passes
+	unsigned long			sideSet;			// each bit tells if that sidedness has been calculated yet
+} cm_traceCache_t;
+
+typedef struct cm_vertex_s {
+	idVec3					p;					// vertex point
+} cm_vertex_t;
+
+typedef struct cm_edge_s {
+	unsigned short			internal;			// a trace model can never collide with internal edges
+	unsigned short			numUsers;			// number of polygons using this edge
+	unsigned short			vertexNum[2];		// start and end point of edge (a model holds at most 65,535 vertices)
+	idVec3					normal;				// edge normal
+} cm_edge_t;
+
+typedef cm_traceCache_t cm_vertexTrace_t;
+typedef cm_traceCache_t cm_edgeTrace_t;
+
+compile_time_assert( sizeof( cm_vertex_t ) == 12 );
+compile_time_assert( sizeof( cm_edge_t ) == 20 );
+#else
 typedef struct cm_vertex_s {
 	idVec3					p;					// vertex point
 	int						checkcount;			// for multi-check avoidance
@@ -94,6 +122,10 @@ typedef struct cm_edge_s {
 	int						vertexNum[2];		// start and end point of edge
 	idVec3					normal;				// edge normal
 } cm_edge_t;
+
+typedef cm_vertex_t cm_vertexTrace_t;
+typedef cm_edge_t cm_edgeTrace_t;
+#endif
 
 typedef struct cm_polygonBlock_s {
 	int						bytesRemaining;
@@ -459,6 +491,9 @@ private:			// CollisionMap_load.cpp
 	cm_model_t *	AllocModel();
 	cm_node_t *		AllocNode( cm_model_t *model, int blockSize );
 #if defined( ID_PS2 )
+					// [PS2_D3BFG]: the per-trace state as long as the model's vertex and edge arrays
+	void			GrowTraceCaches( const cm_model_t *model );
+	void			FreeTraceCaches();
 					// [PS2_D3BFG]: subtrees of few polygons and brushes made leaves, after a load
 	void			CollapseTree( cm_model_t *model, int leafItems );
 	void			CollapseTree_r( cm_model_t *model, const cm_node_t *from, cm_node_t *to, int leafItems,
@@ -540,6 +575,15 @@ private:			// collision map data
 	int				loaded;
 					// for multi-check avoidance
 	int				checkCount;
+#if defined( ID_PS2 )
+					// [PS2_D3BFG]: the vertices' and edges' per-trace state (cm_traceCache_t)
+public:
+	cm_traceCache_t *vertexTraceCaches;
+	cm_traceCache_t *edgeTraceCaches;
+private:
+	int				maxVertexTraceCaches;
+	int				maxEdgeTraceCaches;
+#endif
 					// models
 	int				maxModels;
 	int				numModels;
@@ -557,6 +601,16 @@ private:			// collision map data
 	int				maxContacts;
 	int				numContacts;
 };
+
+// [PS2_D3BFG]: A model vertex's or edge's per-trace state (checkcount, side, sideSet): the element
+// itself on the PC, its entry in the manager's arrays on the PS2. Used in the manager's methods.
+#if defined( ID_PS2 )
+#define CM_VERTEX_TRACE( model, v )		( vertexTraceCaches + ( ( v ) - ( model )->vertices ) )
+#define CM_EDGE_TRACE( model, e )		( edgeTraceCaches + ( ( e ) - ( model )->edges ) )
+#else
+#define CM_VERTEX_TRACE( model, v )		( v )
+#define CM_EDGE_TRACE( model, e )		( e )
+#endif
 
 // for debugging
 DEV_CVAR( extern idCVar cm_debugCollision );	// [PS2_D3BFG]

@@ -10,9 +10,10 @@
 // every entity and the player), runs game frames with empty usercmds and shuts the map down, with
 // the ledgers after each step; with verifyanims it compares the md5 animations' frames, read on first
 // use, with id's whole read, with guis it lists the window GUIs and checks that paging one out
-// and in leaves it unchanged, with collision it reports the collision models, and with
-// verifycollision it checks collapsing their trees against id's. Debug builds only: they measure
-// and check, and the game's own load replaces them.
+// and in leaves it unchanged, with collision it reports the collision models, with
+// verifycollision it checks collapsing their trees against id's, and with collisionhash it hashes
+// every collision model's answers to fixed tests, to compare two builds. Debug builds only: they
+// measure and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -997,12 +998,138 @@ PS2_COLD_FUNC void VerifyCollision()
              contentsHitChanges, beforeUs, afterUs);
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision]]: ExecuteMapChange's load (without the renderer's
+// A hash of every collision model's answers to the same tests (translations, rotations, contents and
+// contacts), to compare two builds' collision code: the same models must give the same hash. A
+// material counts by name and a polygon feature by its offset in its model's polygon block, which
+// are the same in both builds where pointers are not.
+struct CollisionHash
+{
+    unsigned int value = 2166136261u;
+
+    void Bytes(const void * data, size_t count)
+    {
+        const unsigned char * const bytes = static_cast<const unsigned char *>(data);
+        for (size_t i = 0; i < count; ++i)
+        {
+            value = (value ^ bytes[i]) * 16777619u;
+        }
+    }
+
+    void Int(int number)
+    {
+        Bytes(&number, sizeof(number));
+    }
+
+    void Floats(const float * floats, int count)
+    {
+        Bytes(floats, static_cast<size_t>(count) * sizeof(float));
+    }
+};
+
+PS2_COLD_FUNC int PolygonFeature(const cm_model_t & model, int feature)
+{
+    if (model.polygonBlock == nullptr)
+    {
+        return feature;
+    }
+
+    const uintptr_t base = reinterpret_cast<uintptr_t>(model.polygonBlock + 1);
+    const uintptr_t address = static_cast<uintptr_t>(static_cast<unsigned int>(feature));
+    if (address >= base && address < base + static_cast<uintptr_t>(model.polygonMemory))
+    {
+        return static_cast<int>(address - base);
+    }
+
+    return feature;
+}
+
+PS2_COLD_FUNC void HashContact(CollisionHash & hash, const cm_model_t & model, const contactInfo_t & c)
+{
+    hash.Int(static_cast<int>(c.type));
+    hash.Floats(c.point.ToFloatPtr(), 3);
+    hash.Floats(c.normal.ToFloatPtr(), 3);
+    hash.Floats(&c.dist, 1);
+    hash.Int(c.contents);
+    const char * const material = c.material != nullptr ? c.material->GetName() : "";
+    hash.Bytes(material, strlen(material));
+    hash.Int(PolygonFeature(model, c.modelFeature));
+    hash.Int(c.trmFeature);
+}
+
+PS2_COLD_FUNC void HashCollision()
+{
+    const idCollisionModelManagerLocal & manager = *static_cast<idCollisionModelManagerLocal *>(collisionModelManager);
+    const idTraceModel box(idBounds(idVec3(-16.0f, -16.0f, 0.0f), idVec3(16.0f, 16.0f, 74.0f)));
+    CollisionChecks checks;
+    CollisionHash total;
+    int tests = 0;
+    const uint64 start = Sys_Microseconds();
+
+    for (int handle = 0; handle < manager.LoadedModelCount(); ++handle)
+    {
+        const cm_model_t * const model = manager.LoadedModel(handle);
+        if (model == nullptr)
+        {
+            continue;
+        }
+
+        idBounds bounds = model->bounds;
+        bounds.ExpandSelf(32.0f);
+        const int translations = idStr::Icmp(model->name, "worldMap") == 0 ? 4000 : 400;
+        RunCollisionChecks(handle, bounds, translations, checks);
+
+        CollisionHash hash;
+        for (int i = 0; i < checks.traces.Num(); ++i)
+        {
+            const trace_t & trace = checks.traces[i];
+            hash.Floats(&trace.fraction, 1);
+            hash.Floats(trace.endpos.ToFloatPtr(), 3);
+            hash.Floats(trace.endAxis.ToFloatPtr(), 9);
+            if (trace.fraction < 1.0f)
+            {
+                HashContact(hash, *model, trace.c);
+            }
+        }
+
+        for (int i = 0; i < checks.contents.Num(); ++i)
+        {
+            hash.Int(checks.contents[i]);
+        }
+
+        // Contacts of a box resting on whatever lies under random points.
+        unsigned int state = 0x85EBCA6Bu ^ static_cast<unsigned int>(handle * 7919 + 1);
+        contactInfo_t contacts[8];
+        const int queries = translations / 8;
+        for (int i = 0; i < queries; ++i)
+        {
+            const idVec3 point = RandomPoint(state, bounds);
+            const int count = collisionModelManager->Contacts(contacts, static_cast<int>(ps2::ArrayLength(contacts)), point,
+                                                              idVec6(0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f), 4.0f, &box,
+                                                              mat3_identity, -1, handle, vec3_origin, mat3_identity);
+            hash.Int(count);
+            for (int c = 0; c < count; ++c)
+            {
+                HashContact(hash, *model, contacts[c]);
+            }
+        }
+
+        const int modelTests = checks.traces.Num() + checks.contents.Num() + queries;
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] COLLISION_HASH index=%d tests=%d hash=%08x name=%s\n", handle, modelTests,
+                 hash.value, model->name.c_str());
+        total.Int(static_cast<int>(hash.value));
+        tests += modelTests;
+    }
+
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] COLLISION_HASH_TOTAL models=%d tests=%d hash=%08x us=%lld\n",
+             manager.LoadedModelCount(), tests, total.value, static_cast<long long>(Sys_Microseconds() - start));
+}
+
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
 // verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
 // collision the collision models, verifycollision checks collapsing their trees (load with
-// ps2_cmLeafItems 0).
+// ps2_cmLeafItems 0), collisionhash hashes every model's answers to fixed tests.
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
@@ -1010,6 +1137,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     bool guis = false;
     bool collision = false;
     bool verifyCollision = false;
+    bool hashCollision = false;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
     {
@@ -1033,6 +1161,10 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             verifyCollision = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "collisionhash") == 0)
+        {
+            hashCollision = true;
+        }
         else
         {
             usage = true;
@@ -1041,7 +1173,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -1130,6 +1262,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     if (verifyCollision)
     {
         VerifyCollision();
+    }
+
+    if (hashCollision)
+    {
+        HashCollision();
     }
 
     ps2::Log(ps2::LogLevel::Info,

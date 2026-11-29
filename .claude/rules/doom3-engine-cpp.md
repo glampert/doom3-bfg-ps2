@@ -125,6 +125,10 @@ file keeps only what most engine edits need.
   `.bcmodel` loads; the map's `.bcm` keeps id's. id's trace results depend on the order polygons are
   tested in (shared edges, first contents, rotations' chord walk), so compare tree changes with
   `ps2_mapspawn ... verifycollision`, not for bit equality.
+- **Collision vertices and edges carry no per-trace state** (2026-11-29): `checkcount`, `side` and
+  `sideSet` live in the manager's arrays; reach them only through `CM_VERTEX_TRACE`/`CM_EDGE_TRACE`, and
+  edges hold 16-bit vertex indexes. A change to collision code that should not change results is
+  checked with `ps2_mapspawn ... collisionhash` in both builds (the hashes must match).
 - **Window GUIs page out far from the player** (2026-11-29, `ps2/game/gui_residency.cpp`, tagged in
   `UserInterface.cpp`): past three portal hops a GUI frees its windows (`desktop` null) and keeps its
   state dict, and their `WriteToSaveGame` image if a window script ran. Any method that needs the
@@ -206,4 +210,4 @@ native game fixture; Native collision fixture; Native player-physics fixture; Bo
 player fixture; Scoped retail execution; Native shell menu; Native edit-text drawing; Native
 BSWF atlas records; Cooked script program; Retail map game data; The map's spawn; Binary models
 without silhouette data; md5 animation frames on first use; Window GUIs paged by distance; Dicts
-sized to their pairs; Collision trees collapsed.
+sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models.

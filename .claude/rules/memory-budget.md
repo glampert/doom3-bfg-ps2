@@ -51,8 +51,8 @@ have not been re-measured.
   mars_city1's spawn: 65.7 MB (2026-11-28), 49.8 MB with the md5 animation frames on first use
   (2026-11-29), 48.2 MB with binary models loaded without silhouette data, 46.7 MB with compact
   container tables, 42.8 MB with window GUIs paged out far from the player, 41.0 MB with dict hashes
-  sized to their pairs and a smaller smoke pool, 39.9 MB with model files' collision trees collapsed
-  (all 2026-11-29).
+  sized to their pairs and a smaller smoke pool, 39.9 MB with model files' collision trees collapsed, 39.0 MB with collision vertices and edges
+  without their per-trace state (all 2026-11-29).
 - Production loads the host-cooked script program (2026-11-18): `SCRIPT` at retail
   `startup-game` is 1.62 MB in 5 allocations debug (196 KB of it the debug-only lines), against
   4.93 MB in 33,714 when the compiler ran at boot. Ledgers from 2026-10-30 to 2026-11-17 hold
@@ -205,5 +205,5 @@ heading:
 | Executable size, Script program storage on the heap, Smaller static buffers, Multiplayer code compiled out, Release console commands, Debug-only tools, BSS cuts and developer cvars | section GC, `-O2`/`-Os` experiments; script arrays moved to `TAG_SCRIPT`; console/command/scratch buffers and the measurement backlog; multiplayer strip by step; release command set (2026-10-30); debug-only tools and developer prints, BSS cuts, event maps and developer cvars (2026-10-31) |
 | Cooked script program | 2026-11-18: what the compiler left resident against what the image keeps; same-day compile-at-boot and cooked ledgers, debug and release |
 | Declaration text on demand | 2026-11-24: retail ledgers before and after, debug and release; the read cost |
-| Retail map game data | 2026-11-27: mars_city1's container, cooked entities, collision and AAS step by step (M3.1); the text `.map` parse it replaced; 2026-11-28: the `.bcm` streamed and the AAS cooked (peak 14.33 → 9.69 MB above NOMAP), the free time traced to `idStrPool::FreeString`; the M3.2 spawn survey (65.7 MB); 2026-11-29: md5 animation frames on first use (49.8 MB), binary models without silhouette data (48.2 MB), compact container tables (46.7 MB), window GUIs paged by distance (42.8 MB), hash, list and pool sizing (41.0 MB), the collision survey (9.43 MB in 608 models), collision trees collapsed (39.9 MB) |
+| Retail map game data | 2026-11-27: mars_city1's container, cooked entities, collision and AAS step by step (M3.1); the text `.map` parse it replaced; 2026-11-28: the `.bcm` streamed and the AAS cooked (peak 14.33 → 9.69 MB above NOMAP), the free time traced to `idStrPool::FreeString`; the M3.2 spawn survey (65.7 MB); 2026-11-29: md5 animation frames on first use (49.8 MB), binary models without silhouette data (48.2 MB), compact container tables (46.7 MB), window GUIs paged by distance (42.8 MB), hash, list and pool sizing (41.0 MB), the collision survey (9.43 MB in 608 models), collision trees collapsed (39.9 MB), collision per-trace state apart from the models (39.0 MB) |
 | Quake II reference | allocator and accounting notes |

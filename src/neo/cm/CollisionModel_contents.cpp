@@ -132,12 +132,14 @@ CM_SetTrmEdgeSidedness
 CM_SetTrmPolygonSidedness
 ================
 */
-#define CM_SetTrmPolygonSidedness( v, plane, bitNum ) {						\
+// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+// The vertex gives the point and vTrace keeps the sides (the same vertex on the PC).
+#define CM_SetTrmPolygonSidedness( v, vTrace, plane, bitNum ) {				\
 	const int mask = 1 << bitNum;											\
-	if ( ( (v)->sideSet & mask ) == 0 ) {									\
+	if ( ( (vTrace)->sideSet & mask ) == 0 ) {								\
 		const float fl = plane.Distance( (v)->p );							\
-		(v)->side = ( (v)->side & ~mask ) | ( ( fl < 0.0f ) ? mask : 0 );		\
-		(v)->sideSet |= mask;												\
+		(vTrace)->side = ( (vTrace)->side & ~mask ) | ( ( fl < 0.0f ) ? mask : 0 );	\
+		(vTrace)->sideSet |= mask;											\
 	}																		\
 }
 
@@ -192,14 +194,14 @@ bool idCollisionModelManagerLocal::TestTrmInPolygon( cm_traceWork_t *tw, cm_poly
 			edgeNum = p->edges[i];
 			edge = tw->model->edges + abs(edgeNum);
 			// if this edge is already tested
-			if ( edge->checkcount == idCollisionModelManagerLocal::checkCount ) {
+			if ( CM_EDGE_TRACE( tw->model, edge )->checkcount == idCollisionModelManagerLocal::checkCount ) {	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 				continue;
 			}
 
 			for ( j = 0; j < 2; j++ ) {
 				v = &tw->model->vertices[edge->vertexNum[j]];
 				// if this vertex is already tested
-				if ( v->checkcount == idCollisionModelManagerLocal::checkCount ) {
+				if ( CM_VERTEX_TRACE( tw->model, v )->checkcount == idCollisionModelManagerLocal::checkCount ) {
 					continue;
 				}
 
@@ -234,19 +236,21 @@ bool idCollisionModelManagerLocal::TestTrmInPolygon( cm_traceWork_t *tw, cm_poly
 	for ( i = 0; i < p->numEdges; i++ ) {
 		edgeNum = p->edges[i];
 		edge = tw->model->edges + abs(edgeNum);
+		cm_edgeTrace_t *edgeTrace = CM_EDGE_TRACE( tw->model, edge );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
 		// reset sidedness cache if this is the first time we encounter this edge
-		if ( edge->checkcount != idCollisionModelManagerLocal::checkCount ) {
-			edge->sideSet = 0;
+		if ( edgeTrace->checkcount != idCollisionModelManagerLocal::checkCount ) {
+			edgeTrace->sideSet = 0;
 		}
 		// pluecker coordinate for edge
 		tw->polygonEdgePlueckerCache[i].FromLine( tw->model->vertices[edge->vertexNum[0]].p,
 													tw->model->vertices[edge->vertexNum[1]].p );
 		v = &tw->model->vertices[edge->vertexNum[INT32_SIGNBITSET( edgeNum )]];
+		cm_vertexTrace_t *vTrace = CM_VERTEX_TRACE( tw->model, v );
 		// reset sidedness cache if this is the first time we encounter this vertex
-		if ( v->checkcount != idCollisionModelManagerLocal::checkCount ) {
-			v->sideSet = 0;
+		if ( vTrace->checkcount != idCollisionModelManagerLocal::checkCount ) {
+			vTrace->sideSet = 0;
 		}
-		v->checkcount = idCollisionModelManagerLocal::checkCount;
+		vTrace->checkcount = idCollisionModelManagerLocal::checkCount;
 	}
 
 	// get side of polygon for each trm vertex
@@ -268,8 +272,9 @@ bool idCollisionModelManagerLocal::TestTrmInPolygon( cm_traceWork_t *tw, cm_poly
 			edgeNum = p->edges[j];
 			edge = tw->model->edges + abs(edgeNum);
 #if 1
-			CM_SetTrmEdgeSidedness( edge, tw->edges[i].pl, tw->polygonEdgePlueckerCache[j], i );
-			if ( INT32_SIGNBITSET( edgeNum ) ^ ( ( edge->side >> i ) & 1 ) ^ flip ) {
+			cm_edgeTrace_t *edgeTrace = CM_EDGE_TRACE( tw->model, edge );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+			CM_SetTrmEdgeSidedness( edgeTrace, tw->edges[i].pl, tw->polygonEdgePlueckerCache[j], i );
+			if ( INT32_SIGNBITSET( edgeNum ) ^ ( ( edgeTrace->side >> i ) & 1 ) ^ flip ) {
 				break;
 			}
 #else
@@ -307,22 +312,25 @@ bool idCollisionModelManagerLocal::TestTrmInPolygon( cm_traceWork_t *tw, cm_poly
 	for ( i = 0; i < p->numEdges; i++ ) {
 		edgeNum = p->edges[i];
 		edge = tw->model->edges + abs(edgeNum);
-		if ( edge->checkcount == idCollisionModelManagerLocal::checkCount ) {
+		cm_edgeTrace_t *edgeTrace = CM_EDGE_TRACE( tw->model, edge );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+		if ( edgeTrace->checkcount == idCollisionModelManagerLocal::checkCount ) {
 			continue;
 		}
-		edge->checkcount = idCollisionModelManagerLocal::checkCount;
+		edgeTrace->checkcount = idCollisionModelManagerLocal::checkCount;
 
 		for ( j = 0; j < tw->numPolys; j++ ) {
 #if 1
 			v1 = tw->model->vertices + edge->vertexNum[0];
-			CM_SetTrmPolygonSidedness( v1, tw->polys[j].plane, j );
+			cm_vertexTrace_t *v1Trace = CM_VERTEX_TRACE( tw->model, v1 );
+			CM_SetTrmPolygonSidedness( v1, v1Trace, tw->polys[j].plane, j );
 			v2 = tw->model->vertices + edge->vertexNum[1];
-			CM_SetTrmPolygonSidedness( v2, tw->polys[j].plane, j );
+			cm_vertexTrace_t *v2Trace = CM_VERTEX_TRACE( tw->model, v2 );
+			CM_SetTrmPolygonSidedness( v2, v2Trace, tw->polys[j].plane, j );
 			// if the polygon edge does not cross the trm polygon plane
-			if ( !(((v1->side ^ v2->side) >> j) & 1) ) {
+			if ( !(((v1Trace->side ^ v2Trace->side) >> j) & 1) ) {
 				continue;
 			}
-			flip = (v1->side >> j) & 1;
+			flip = (v1Trace->side >> j) & 1;
 #else
 			float d1, d2;
 
@@ -345,8 +353,8 @@ bool idCollisionModelManagerLocal::TestTrmInPolygon( cm_traceWork_t *tw, cm_poly
 				trmEdge = tw->edges + abs(trmEdgeNum);
 #if 1
 				bitNum = abs(trmEdgeNum);
-				CM_SetTrmEdgeSidedness( edge, trmEdge->pl, tw->polygonEdgePlueckerCache[i], bitNum );
-				if ( INT32_SIGNBITSET( trmEdgeNum ) ^ ( ( edge->side >> bitNum ) & 1 ) ^ flip ) {
+				CM_SetTrmEdgeSidedness( edgeTrace, trmEdge->pl, tw->polygonEdgePlueckerCache[i], bitNum );
+				if ( INT32_SIGNBITSET( trmEdgeNum ) ^ ( ( edgeTrace->side >> bitNum ) & 1 ) ^ flip ) {
 					break;
 				}
 #else
@@ -508,6 +516,12 @@ int idCollisionModelManagerLocal::ContentsTrm( trace_t *results, const idVec3 &s
 	tw.quickExit = false;
 	tw.numContacts = 0;
 	tw.model = idCollisionModelManagerLocal::models[model];
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: the per-trace state must reach every vertex and edge of the model.
+	if ( tw.model->maxVertices > maxVertexTraceCaches || tw.model->maxEdges > maxEdgeTraceCaches ) {
+		GrowTraceCaches( tw.model );
+	}
+#endif
 	tw.start = start - modelOrigin;
 	tw.end = tw.start;
 

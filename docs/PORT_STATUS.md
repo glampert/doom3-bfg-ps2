@@ -7049,3 +7049,24 @@ and references). The user chose the two smaller pieces first.
 | `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 3,962,621 / 3,967,860 bytes in 22,925 (3,962,477 / 3,967,716 in 22,924: the `ps2_cmLeafItems` cvar) |
 | `run_mapspawn.py --heap 128 --collision`, `--verify-collision` | Completed |
 | `make test-host` | Not run: no host code changed but `run_mapspawn.py` |
+
+## Collision per-trace state apart from the models (2026-11-29)
+
+The memory plan's step 6, its compact layout (the user's go). A collision vertex and edge carried a
+trace's working state (`checkcount`, `side`, `sideSet`: 12 bytes each); on the PS2 it lives in two
+manager arrays indexed by element, shared by every model, and id's code reaches it through
+`CM_VERTEX_TRACE`/`CM_EDGE_TRACE` (tagged in the collision sources). Edges hold 16-bit vertex indexes. A
+vertex is 12 bytes (24), an edge 20 (36). The loader reads id's `.bcm`/`.bcmodel` straight into them.
+- **Results** (debug, 128 MB, mars_city1): `TAG_COLLISION` 7,397,956 after the spawn (8,292,540,
+  with 918,972 of per-trace arrays); the spawn 38,971,300 requested (39,865,884, −0.89 MB).
+- **The same answers:** `run_mapspawn.py --collision-hash` hashes 370,200 translations, rotations,
+  contents tests and contacts over all 608 models; HEAD's collision code and the new give `76b1eb81`,
+  every model's hash the same. PCSX2 runs them in 15.51 s (15.25).
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game` (both), `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-headless-retail`, `test-game`, `test-map` (debug; `test-map` converts its authored map) | Passed |
+| `run_mapspawn.py --heap 128 --collision --collision-hash`, HEAD's collision code and the new | Completed, the same hashes |
+| `make test-host` | Not run: no host code changed but `run_mapspawn.py` |
+

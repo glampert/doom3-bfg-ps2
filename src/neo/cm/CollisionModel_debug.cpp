@@ -245,10 +245,11 @@ void idCollisionModelManagerLocal::DrawPolygon( cm_model_t *model, cm_polygon_t 
 		for ( i = 0; i < p->numEdges; i++ ) {
 			edgeNum = p->edges[i];
 			edge = model->edges + abs(edgeNum);
-			if ( edge->checkcount == checkCount ) {
+			cm_edgeTrace_t *edgeTrace = CM_EDGE_TRACE( model, edge );	// [PS2_D3BFG]: per-trace state apart from the model (CM_VERTEX_TRACE, CM_EDGE_TRACE)
+			if ( edgeTrace->checkcount == checkCount ) {
 				continue;
 			}
-			edge->checkcount = checkCount;
+			edgeTrace->checkcount = checkCount;
 			DrawEdge( model, edgeNum, origin, axis );
 		}
 	}
@@ -328,6 +329,12 @@ void idCollisionModelManagerLocal::DrawModel( cmHandle_t handle, const idVec3 &m
 	}
 
 	model = models[ handle ];
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: the per-trace state must reach every edge of the model.
+	if ( model->maxVertices > maxVertexTraceCaches || model->maxEdges > maxEdgeTraceCaches ) {
+		GrowTraceCaches( model );
+	}
+#endif
 	viewPos = (viewOrigin - modelOrigin) * modelAxis.Transpose();
 	checkCount++;
 	DrawNodePolygons( model, model->node, modelOrigin, modelAxis, viewPos, radius );

@@ -209,6 +209,10 @@ void idCollisionModelManagerLocal::Clear() {
 	contacts = NULL;
 	maxContacts = 0;
 	numContacts = 0;
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: checkCount starts again at 0, so a stamp of the old map's must not stay.
+	FreeTraceCaches();
+#endif
 }
 
 /*
@@ -444,6 +448,52 @@ void idCollisionModelManagerLocal::FreeMap() {
 
 	ShutdownHash();
 }
+
+#if defined( ID_PS2 )
+/*
+================
+[PS2_D3BFG]: idCollisionModelManagerLocal::GrowTraceCaches
+
+Before a trace against a model with more vertices or edges than the per-trace state covers. The
+model with the most is the world, which a map's first traces reach, so it grows once or twice a map.
+The new entries are zero: checkCount is above zero in every trace, so they read as untouched.
+================
+*/
+void idCollisionModelManagerLocal::GrowTraceCaches( const cm_model_t *model ) {
+	if ( model->maxVertices > maxVertexTraceCaches ) {
+		cm_traceCache_t *caches = (cm_traceCache_t *) Mem_ClearedAlloc( model->maxVertices * sizeof( cm_traceCache_t ), TAG_COLLISION );
+		if ( vertexTraceCaches != NULL ) {
+			memcpy( caches, vertexTraceCaches, maxVertexTraceCaches * sizeof( cm_traceCache_t ) );
+			Mem_Free( vertexTraceCaches );
+		}
+		vertexTraceCaches = caches;
+		maxVertexTraceCaches = model->maxVertices;
+	}
+	if ( model->maxEdges > maxEdgeTraceCaches ) {
+		cm_traceCache_t *caches = (cm_traceCache_t *) Mem_ClearedAlloc( model->maxEdges * sizeof( cm_traceCache_t ), TAG_COLLISION );
+		if ( edgeTraceCaches != NULL ) {
+			memcpy( caches, edgeTraceCaches, maxEdgeTraceCaches * sizeof( cm_traceCache_t ) );
+			Mem_Free( edgeTraceCaches );
+		}
+		edgeTraceCaches = caches;
+		maxEdgeTraceCaches = model->maxEdges;
+	}
+}
+
+/*
+================
+[PS2_D3BFG]: idCollisionModelManagerLocal::FreeTraceCaches
+================
+*/
+void idCollisionModelManagerLocal::FreeTraceCaches() {
+	Mem_Free( vertexTraceCaches );
+	Mem_Free( edgeTraceCaches );
+	vertexTraceCaches = NULL;
+	edgeTraceCaches = NULL;
+	maxVertexTraceCaches = 0;
+	maxEdgeTraceCaches = 0;
+}
+#endif
 
 /*
 ================
@@ -1039,7 +1089,7 @@ cmHandle_t idCollisionModelManagerLocal::SetupTrmModel( const idTraceModel &trm,
 	trmVert = trm.verts;
 	for ( i = 0; i < trm.numVerts; i++, vertex++, trmVert++ ) {
 		vertex->p = *trmVert;
-		vertex->sideSet = 0;
+		CM_VERTEX_TRACE( model, vertex )->sideSet = 0;	// [PS2_D3BFG]: per-trace state through CM_VERTEX_TRACE
 	}
 	// edges
 	model->numEdges = trm.numEdges;
@@ -1050,7 +1100,7 @@ cmHandle_t idCollisionModelManagerLocal::SetupTrmModel( const idTraceModel &trm,
 		edge->vertexNum[1] = trmEdge->v[1];
 		edge->normal = trmEdge->normal;
 		edge->internal = false;
-		edge->sideSet = 0;
+		CM_EDGE_TRACE( model, edge )->sideSet = 0;	// [PS2_D3BFG]: per-trace state through CM_EDGE_TRACE
 	}
 	// polygons
 	model->numPolygons = trm.numPolys;
@@ -2535,8 +2585,16 @@ int idCollisionModelManagerLocal::GetVertex( cm_model_t *model, const idVec3 &v,
 
 		cm_vertexHash->ResizeIndex( model->maxVertices );
 	}
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: Edges index their vertices in 16 bits.
+	if ( model->numVertices >= 65535 ) {
+		common->FatalError( "collision model %s: more than 65,535 vertices", model->name.c_str() );
+	}
+#endif
 	model->vertices[model->numVertices].p = vert;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: the per-trace state is the manager's (cm_traceCache_t)
 	model->vertices[model->numVertices].checkcount = 0;
+#endif
 	*vertexNum = model->numVertices;
 	// add vertice to hash
 	cm_vertexHash->Add( hashKey, model->numVertices );
@@ -2552,7 +2610,12 @@ idCollisionModelManagerLocal::GetEdge
 */
 int idCollisionModelManagerLocal::GetEdge( cm_model_t *model, const idVec3 &v1, const idVec3 &v2, int *edgeNum, int v1num ) {
 	int v2num, hashKey, e;
+#if defined( ID_PS2 )
+	int found;
+	const unsigned short *vertexNum;	// [PS2_D3BFG]: 16-bit vertex indexes in cm_edge_t
+#else
 	int found, *vertexNum;
+#endif
 
 	// the first edge is a dummy
 	if ( model->numEdges == 0 ) {
@@ -2620,7 +2683,9 @@ int idCollisionModelManagerLocal::GetEdge( cm_model_t *model, const idVec3 &v1, 
 	model->edges[model->numEdges].vertexNum[0] = v1num;
 	model->edges[model->numEdges].vertexNum[1] = v2num;
 	model->edges[model->numEdges].internal = false;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: the per-trace state is the manager's (cm_traceCache_t)
 	model->edges[model->numEdges].checkcount = 0;
+#endif
 	model->edges[model->numEdges].numUsers = 1; // used by one polygon atm
 	model->edges[model->numEdges].normal.Zero();
 	//
@@ -3087,7 +3152,12 @@ idCollisionModelManagerLocal::OptimizeArrays
 ==================
 */
 void idCollisionModelManagerLocal::OptimizeArrays( cm_model_t *model ) {
+#if defined( ID_PS2 )
+	int i, newNumVertices, newNumEdges;
+	unsigned short *v;	// [PS2_D3BFG]: 16-bit vertex indexes in cm_edge_t
+#else
 	int i, newNumVertices, newNumEdges, *v;
+#endif
 	int *remap;
 	cm_edge_t *oldEdges;
 	cm_vertex_t *oldVertices;
@@ -3222,6 +3292,12 @@ cm_model_t * idCollisionModelManagerLocal::LoadBinaryModelFromFile( idFile *file
 	file->ReadBig( model->numSharpEdges );
 	file->ReadBig( model->numRemovedPolys );
 	file->ReadBig( model->numMergedPolys );
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: Edges index their vertices in 16 bits.
+	if ( model->numVertices < 0 || model->numVertices > 65535 || model->numEdges < 0 ) {
+		common->FatalError( "collision model %s: %d vertices, %d edges", model->name.c_str(), model->numVertices, model->numEdges );
+	}
+#endif
 	// [PS2_D3BFG]: Allocation helpers increment counters already restored from the cache.
 #if defined( ID_PS2 ) || defined( ID_HOST_TEST )
 	const int numPolygons = model->numPolygons;
@@ -3235,18 +3311,49 @@ cm_model_t * idCollisionModelManagerLocal::LoadBinaryModelFromFile( idFile *file
 	model->vertices = (cm_vertex_t *) Mem_ClearedAlloc( model->maxVertices * sizeof(cm_vertex_t), TAG_COLLISION );
 	for ( int i = 0; i < model->numVertices; i++ ) {
 		file->ReadBig( model->vertices[i].p );
+#if defined( ID_PS2 )
+		// [PS2_D3BFG]: The serialized per-trace state is skipped: the manager keeps it (cm_traceCache_t).
+		int checkcount;
+		unsigned long side, sideSet;
+		file->ReadBig( checkcount );
+		file->ReadBig( side );
+		file->ReadBig( sideSet );
+#else
 		file->ReadBig( model->vertices[i].checkcount );
 		file->ReadBig( model->vertices[i].side );
 		file->ReadBig( model->vertices[i].sideSet );
 		// [PS2_D3BFG]: Serialized trace visitation/sidedness belongs to a previous query epoch.
-#if defined( ID_PS2 ) || defined( ID_HOST_TEST )
+#if defined( ID_HOST_TEST )
 		model->vertices[i].checkcount = model->vertices[i].side = model->vertices[i].sideSet = 0;
+#endif
 #endif
 	}
 
 	model->maxEdges = model->numEdges;
 	model->edges = (cm_edge_t *) Mem_ClearedAlloc( model->maxEdges * sizeof(cm_edge_t), TAG_COLLISION );
 	for ( int i = 0; i < model->numEdges; i++ ) {
+#if defined( ID_PS2 )
+		// [PS2_D3BFG]: The serialized per-trace state is skipped (cm_traceCache_t), and the vertex
+		// indexes are 16-bit (the model's vertex count is checked above).
+		int checkcount;
+		unsigned long side, sideSet;
+		int vertexNum[2];
+		file->ReadBig( checkcount );
+		file->ReadBig( model->edges[i].internal );
+		file->ReadBig( model->edges[i].numUsers );
+		file->ReadBig( side );
+		file->ReadBig( sideSet );
+		file->ReadBig( vertexNum[0] );
+		file->ReadBig( vertexNum[1] );
+		file->ReadBig( model->edges[i].normal );
+		// Edge 0 is a dummy whose indexes are 0, also in a model without vertices.
+		const int vertexLimit = Max( model->numVertices, 1 );
+		if ( vertexNum[0] < 0 || vertexNum[0] >= vertexLimit || vertexNum[1] < 0 || vertexNum[1] >= vertexLimit ) {
+			common->FatalError( "collision model %s: edge %d has vertex %d or %d of %d", model->name.c_str(), i, vertexNum[0], vertexNum[1], model->numVertices );
+		}
+		model->edges[i].vertexNum[0] = static_cast<unsigned short>( vertexNum[0] );
+		model->edges[i].vertexNum[1] = static_cast<unsigned short>( vertexNum[1] );
+#else
 		file->ReadBig( model->edges[i].checkcount );
 		file->ReadBig( model->edges[i].internal );
 		file->ReadBig( model->edges[i].numUsers );
@@ -3256,8 +3363,9 @@ cm_model_t * idCollisionModelManagerLocal::LoadBinaryModelFromFile( idFile *file
 		file->ReadBig( model->edges[i].vertexNum[1] );
 		file->ReadBig( model->edges[i].normal );
 		// [PS2_D3BFG]: Recompute runtime edge tests after binary model reload.
-#if defined( ID_PS2 ) || defined( ID_HOST_TEST )
+#if defined( ID_HOST_TEST )
 		model->edges[i].checkcount = model->edges[i].side = model->edges[i].sideSet = 0;
+#endif
 #endif
 	}
 
@@ -3440,6 +3548,27 @@ void idCollisionModelManagerLocal::WriteBinaryModelToFile( cm_model_t *model, id
 	file->WriteBig( model->numSharpEdges );
 	file->WriteBig( model->numRemovedPolys );
 	file->WriteBig( model->numMergedPolys );
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: id's layout, with zeros for the per-trace state the PS2 keeps apart.
+	const int zero = 0;
+	const unsigned long zeroBits = 0;
+	for ( int i = 0; i < model->numVertices; i++ ) {
+		file->WriteBig( model->vertices[i].p );
+		file->WriteBig( zero );
+		file->WriteBig( zeroBits );
+		file->WriteBig( zeroBits );
+	}
+	for ( int i = 0; i < model->numEdges; i++ ) {
+		file->WriteBig( zero );
+		file->WriteBig( model->edges[i].internal );
+		file->WriteBig( model->edges[i].numUsers );
+		file->WriteBig( zeroBits );
+		file->WriteBig( zeroBits );
+		file->WriteBig( static_cast<int>( model->edges[i].vertexNum[0] ) );
+		file->WriteBig( static_cast<int>( model->edges[i].vertexNum[1] ) );
+		file->WriteBig( model->edges[i].normal );
+	}
+#else
 	for ( int i = 0; i < model->numVertices; i++ ) {
 		file->WriteBig( model->vertices[i].p );
 		file->WriteBig( model->vertices[i].checkcount );
@@ -3456,6 +3585,7 @@ void idCollisionModelManagerLocal::WriteBinaryModelToFile( cm_model_t *model, id
 		file->WriteBig( model->edges[i].vertexNum[1] );
 		file->WriteBig( model->edges[i].normal );
 	}
+#endif
 	file->WriteBig( model->polygonMemory );
 	file->WriteBig( model->brushMemory );
 	struct local {

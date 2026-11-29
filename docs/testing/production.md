@@ -73,7 +73,9 @@ named after their entities, model files by path), `--verify-collision` loads the
 collision trees (`ps2_cmLeafItems 0`) and runs translations, rotations and contents tests against
 each model file's model before and after collapsing its tree (`COLLISION_VERIFY` a model,
 `COLLISION_VERIFY_TOTAL`: differences by kind, hits gained or lost, the largest end position change
-and the time of each set),
+and the time of each set), `--collision-hash` hashes every collision model's answers to fixed
+translations, rotations, contents and contacts tests (`COLLISION_HASH` a model, `COLLISION_HASH_TOTAL`)
+to compare two builds of the collision code,
 `--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the
 cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
 the ordinary debug build, where mars_city1 runs out of memory.

@@ -985,3 +985,19 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
   lose a hit). Rebuilding a one-leaf tree with only its references' order reversed produced
   differences too (a first run of the check, before trees with nothing to collapse were left alone).
 
+## Collision per-trace state apart from the models (2026-11-29)
+
+- A model vertex's and edge's `checkcount`, `side` and `sideSet` are per-trace state: a trace stamps
+  what it touches with `checkCount` (which grows from 0 and restarts at a map change) and caches
+  sidedness only for that trace. On the PS2 they live in `idCollisionModelManagerLocal::vertexTraceCaches`
+  and `edgeTraceCaches`, indexed by element; id's code reaches them through `CM_VERTEX_TRACE( model, v )`
+  and `CM_EDGE_TRACE( model, e )` (the element itself on the PC), in translate, rotate, contents and
+  debug drawing (tagged). `Translation`, `Rotation`, `ContentsTrm` and `DrawModel` grow the arrays to the
+  model's `maxVertices`/`maxEdges` before a trace; `Clear` frees them with the map.
+- Edges index vertices in 16 bits: the binary loader refuses a model past 65,535 vertices or an edge
+  whose vertex is out of range (edge 0, the dummy, is 0, 0 even in a model without vertices), and
+  `GetVertex` stops a conversion at 65,535. The binary writer writes id's layout with zeros for the state.
+- `ps2_mapspawn ... collisionhash` (`run_mapspawn.py --collision-hash`) hashes every model's answers to
+  fixed tests; a material counts by name and a polygon feature (`modelFeature` holds the polygon's
+  address) by its offset in its model's polygon block, so two builds compare model for model.
+
