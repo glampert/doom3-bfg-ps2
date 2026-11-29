@@ -46,7 +46,13 @@ If you have questions concerning this license or the applicable additional terms
 #include "GameBearShootWindow.h"
 #include "GameBustOutWindow.h"
 
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: A bit a register.
+compile_time_assert( MAX_EXPRESSION_REGISTERS % 32 == 0 );
+unsigned int idWindow::registerIsTemporary[MAX_EXPRESSION_REGISTERS / 32];
+#else
 bool idWindow::registerIsTemporary[MAX_EXPRESSION_REGISTERS];		// statics to assist during parsing
+#endif
 //float idWindow::shaderRegisters[MAX_EXPRESSION_REGISTERS];
 //wexpOp_t idWindow::shaderOps[MAX_EXPRESSION_OPS];
 
@@ -1682,10 +1688,11 @@ void idWindow::SaveExpressionParseState() {
 	// [PS2_D3BFG]: A window reads only its own registers' flags, and its register count does not
 	// change while a child parses: saving those alone keeps the result. All 4,096 cost every child
 	// window a 4 KB allocation and two copies, a quarter of a GUI's load.
-	const int count = expressionRegisters.Num();
-	saveTemps = count > 0 ? (bool*)Mem_Alloc(count * sizeof(bool), TAG_CRAP) : NULL;
-	if ( count > 0 ) {
-		memcpy(saveTemps, registerIsTemporary, count * sizeof(bool));
+	// The flags are bits: the words holding this window's registers.
+	const int words = ( expressionRegisters.Num() + 31 ) >> 5;
+	saveTemps = words > 0 ? (unsigned int*)Mem_Alloc(words * sizeof(unsigned int), TAG_CRAP) : NULL;
+	if ( words > 0 ) {
+		memcpy(saveTemps, registerIsTemporary, words * sizeof(unsigned int));
 	}
 #else
 	saveTemps = (bool*)Mem_Alloc(MAX_EXPRESSION_REGISTERS * sizeof(bool), TAG_CRAP);
@@ -1701,9 +1708,9 @@ idWindow::RestoreExpressionParseState
 void idWindow::RestoreExpressionParseState() {
 #if defined( ID_PS2 )
 	// [PS2_D3BFG]: The flags SaveExpressionParseState kept, for this window's registers.
-	const int count = expressionRegisters.Num();
-	if ( count > 0 ) {
-		memcpy(registerIsTemporary, saveTemps, count * sizeof(bool));
+	const int words = ( expressionRegisters.Num() + 31 ) >> 5;
+	if ( words > 0 ) {
+		memcpy(registerIsTemporary, saveTemps, words * sizeof(unsigned int));
 	}
 	Mem_Free(saveTemps);
 	saveTemps = NULL;
@@ -2626,7 +2633,11 @@ int idWindow::ExpressionConstant(float f) {
 	int		i;
 
 	for ( i = WEXP_REG_NUM_PREDEFINED ; i < expressionRegisters.Num() ; i++ ) {
+#if defined( ID_PS2 )
+		if ( !IsTemporaryRegister( i ) && expressionRegisters[i] == f ) {	// [PS2_D3BFG]: packed flags
+#else
 		if ( !registerIsTemporary[i] && expressionRegisters[i] == f ) {
+#endif
 			return i;
 		}
 	}
@@ -2644,7 +2655,11 @@ int idWindow::ExpressionConstant(float f) {
 	}
 
 	i = expressionRegisters.Append(f);
+#if defined( ID_PS2 )
+	SetTemporaryRegister( i, false );	// [PS2_D3BFG]: packed flags
+#else
 	registerIsTemporary[i] = false;
+#endif
 	return i;
 }
 
@@ -2659,7 +2674,11 @@ int idWindow::ExpressionTemporary() {
 		return 0;
 	}
 	int i = expressionRegisters.Num();
+#if defined( ID_PS2 )
+	SetTemporaryRegister( i, true );	// [PS2_D3BFG]: packed flags
+#else
 	registerIsTemporary[i] = true;
+#endif
 	i = expressionRegisters.Append(0);
 	return i;
 }

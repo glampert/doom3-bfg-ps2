@@ -937,6 +937,9 @@ tree and keeps the object (tagged in `UserInterface.cpp`):
   which copied all 4,096 `registerIsTemporary` flags into a new 4 KB block around every child window's
   parse. A window reads only its own registers' flags and its count does not change while a child
   parses, so the PS2 saves those alone (tagged in `Window.cpp`): 1.35 s for the 69.
+  The flags themselves are bits on the PS2 (`IsTemporaryRegister`/`SetTemporaryRegister` in
+  `Window.h`): 512 bytes of BSS against 4,096, and mars_city1's GUIs parse to the same sizes and save
+  images, with the same heap at every checkpoint.
 
 ## Dicts sized to their pairs (2026-11-29)
 

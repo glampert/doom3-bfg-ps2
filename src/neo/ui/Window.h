@@ -428,12 +428,31 @@ protected:
 	DEV_CVAR( static idCVar gui_edit );	// [PS2_D3BFG]
 
 	idGuiScriptList *scripts[SCRIPT_COUNT];
+#if defined( ID_PS2 )
+	unsigned int *saveTemps;	// [PS2_D3BFG]: words of registerIsTemporary's bits
+#else
 	bool *saveTemps;
+#endif
 
 	idList<idTimeLineEvent*, TAG_OLD_UI> timeLineEvents;
 	idList<idTransitionData, TAG_OLD_UI> transitions;
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The parse flags a bit a register: 512 bytes of BSS instead of 4,096.
+	static unsigned int registerIsTemporary[MAX_EXPRESSION_REGISTERS / 32]; // statics to assist during parsing
+	static bool IsTemporaryRegister( int i ) {
+		return ( registerIsTemporary[i >> 5] & ( 1u << ( i & 31 ) ) ) != 0;
+	}
+	static void SetTemporaryRegister( int i, bool temporary ) {
+		if ( temporary ) {
+			registerIsTemporary[i >> 5] |= 1u << ( i & 31 );
+		} else {
+			registerIsTemporary[i >> 5] &= ~( 1u << ( i & 31 ) );
+		}
+	}
+#else
 	static bool registerIsTemporary[MAX_EXPRESSION_REGISTERS]; // statics to assist during parsing
+#endif
 
 	idList<wexpOp_t, TAG_OLD_UI> ops;			   	// evaluate to make expressionRegisters
 	idList<float, TAG_OLD_UI> expressionRegisters;

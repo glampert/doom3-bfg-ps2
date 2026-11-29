@@ -894,7 +894,7 @@ names the format if a later slice exceeds 1 KB.
 | `gameLocal.entities` / `spawnIds` | 16,384 each | `MAX_GENTITIES` | peak entity count on the largest campaign map |
 | `EventPool` | 147,456 | `MAX_EVENTS` (4096 × 36) | peak queued events in campaign play |
 | `commonLocal.userCmdMgr`, `playerProfiles` | 5,640 + 3,392 | `MAX_INPUT_DEVICES`; the command ring is 128 frames × 1 player since 2026-10-31 | the device indexes that reach them in a menu-to-map session, and the peak queued commands |
-| `idWindow::EvalRegs::regs`, `registerIsTemporary` | 16,384 + 4,096 | `MAX_EXPRESSION_REGISTERS` | largest register count over every `.gui` the PS2 loads |
+| `idWindow::EvalRegs::regs`, `registerIsTemporary` | 16,384 + 512 | `MAX_EXPRESSION_REGISTERS`; the flags a bit a register since 2026-11-29 (4,096 before) | largest register count over every `.gui` the PS2 loads |
 | ~~script program storage (heap)~~ | 3,515,712 | `MAX_STATEMENTS` etc. | resolved 2026-11-18: production loads the cooked program, sized exactly ("Cooked script program") |
 
 Left as is after review: returned-pointer statics bounded by `MAX_STRING_CHARS` and
