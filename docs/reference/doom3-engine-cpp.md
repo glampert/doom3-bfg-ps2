@@ -963,3 +963,25 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
 - `idSmokeParticles` holds 2,048 smokes instead of 10,000 (tagged in `SmokeParticles.h`): a full pool
   drops new particles with `EmitSmoke`'s warning.
 
+## Collision trees collapsed (2026-11-29)
+
+- **id splits every collision node wider than `MIN_NODE_SIZE` (64 units) whatever it holds**
+  (`CM_FindSplitter` forces nothing below `MAX_NODE_POLYGONS` and stops only on size), so a large
+  model gets a node or two a polygon: `mc_outside.lwo` had 25,863 nodes and 20,192 polygon references
+  for 2,327 polygons. A polygon or brush is linked at the node closest to the root whose children all
+  hold it, and a trace tests the polygons at every node it visits; so moving a subtree's distinct
+  items into its root tests a superset. `CollapseTree` (tagged in `CollisionModel_load.cpp`) does
+  that for every model file's tree as it loads (`LoadBinaryModel`), stamping with negative
+  `checkcount`s (traces stamp with `checkCount`, which grows from 0) and resetting them to 0 after.
+- **id's results depend on the order polygons are tested in**, so no tree change is bit-exact:
+  - an edge shared by two polygons is tested once a trace, by the first polygon that reaches it
+    (`checkcount`), and a contents test returns the first contents it is stuck in;
+  - a rotation walks the tree along straight chords and prunes a node when the rotation's fraction
+    is below the segment's (`TraceThroughAxialBSPTree_r`, mixed units), and its step count is inverted
+    (`CIRCLE_APPROXIMATION_LENGTH / d` in `TraceThroughModel`), so it walks one chord from start to end.
+  `ps2_mapspawn ... verifycollision` measured mars_city1's 93 model files with id's trees and then
+  collapsed: translations 1 of 37,200 differ (0.00002 units, no hit gained or lost; 669 exact ties pick
+  another contact), contents 70 of 9,300 (none between empty and not), rotations 21 of 4,650 (5 gain or
+  lose a hit). Rebuilding a one-leaf tree with only its references' order reversed produced
+  differences too (a first run of the check, before trees with nothing to collapse were left alone).
+

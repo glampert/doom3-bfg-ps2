@@ -69,7 +69,11 @@ every one out and in both ways, which must leave its save image unchanged (`GUI_
 differences=0`; it leaves them all loaded, so the shutdown checkpoints that follow count every GUI),
 `--collision` lists the collision models after the frames (a `COLLISION_MODEL` line each: id's
 structure counts, bytes and the spawned entities' clip models using it; inline brush models are
-named after their entities, model files by path),
+named after their entities, model files by path), `--verify-collision` loads the map with id's
+collision trees (`ps2_cmLeafItems 0`) and runs translations, rotations and contents tests against
+each model file's model before and after collapsing its tree (`COLLISION_VERIFY` a model,
+`COLLISION_VERIFY_TOTAL`: differences by kind, hits gained or lost, the largest end position change
+and the time of each set),
 `--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the
 cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
 the ordinary debug build, where mars_city1 runs out of memory.

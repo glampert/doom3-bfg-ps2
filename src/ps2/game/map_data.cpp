@@ -10,8 +10,9 @@
 // every entity and the player), runs game frames with empty usercmds and shuts the map down, with
 // the ledgers after each step; with verifyanims it compares the md5 animations' frames, read on first
 // use, with id's whole read, with guis it lists the window GUIs and checks that paging one out
-// and in leaves it unchanged, and with collision it reports the collision models. Debug builds
-// only: they measure and check, and the game's own load replaces them.
+// and in leaves it unchanged, with collision it reports the collision models, and with
+// verifycollision it checks collapsing their trees against id's. Debug builds only: they measure
+// and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -800,17 +801,215 @@ PS2_COLD_FUNC void ReportCollision()
              static_cast<int>(sizeof(cm_model_t)));
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision]]: ExecuteMapChange's load (without the renderer's
+// Translations, rotations and contents tests against each model file's collision model, run on
+// id's tree, then again after collapsing it (CollapseTree) to leaves of 32. id's results depend on
+// the order polygons are tested in, so they are counted, not refused: a shared edge is tested once a
+// trace, by the first polygon that reaches it; a contents test returns the first contents it is
+// stuck in; a rotation walks the tree along one chord and prunes with the rotation's fraction. A
+// contact that differs where the fractions agree is an exact tie resolved by another polygon. The
+// map must load with ps2_cmLeafItems 0 so the trees are id's.
+struct CollisionChecks
+{
+    idList<trace_t> traces;
+    idList<int> contents;
+};
+
+PS2_COLD_FUNC float RandomUnit(unsigned int & state)
+{
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return static_cast<float>(state >> 8) * (1.0f / 16777216.0f);
+}
+
+PS2_COLD_FUNC idVec3 RandomPoint(unsigned int & state, const idBounds & bounds)
+{
+    return idVec3(bounds[0].x + RandomUnit(state) * (bounds[1].x - bounds[0].x),
+                  bounds[0].y + RandomUnit(state) * (bounds[1].y - bounds[0].y),
+                  bounds[0].z + RandomUnit(state) * (bounds[1].z - bounds[0].z));
+}
+
+// The same tests every call for one model and seed: point and box translations, box rotations about
+// the vertical axis, box contents.
+PS2_COLD_FUNC void RunCollisionChecks(int handle, const idBounds & bounds, int translations, CollisionChecks & out)
+{
+    const idTraceModel box(idBounds(idVec3(-16.0f, -16.0f, 0.0f), idVec3(16.0f, 16.0f, 74.0f)));
+    const float reach = Min(512.0f, (bounds[1] - bounds[0]).Length());
+    unsigned int state = 0x9E3779B9u ^ static_cast<unsigned int>(handle * 7919 + 1);
+    out.traces.SetNum(0);
+    out.contents.SetNum(0);
+
+    for (int i = 0; i < translations; ++i)
+    {
+        const idVec3 start = RandomPoint(state, bounds);
+        idVec3 dir(RandomUnit(state) - 0.5f, RandomUnit(state) - 0.5f, RandomUnit(state) - 0.5f);
+        dir.Normalize();
+        const idVec3 end = start + dir * (reach * RandomUnit(state));
+        trace_t trace{};
+        collisionModelManager->Translation(&trace, start, end, (i & 1) != 0 ? &box : nullptr, mat3_identity, -1, handle,
+                                           vec3_origin, mat3_identity);
+        out.traces.Append(trace);
+    }
+
+    for (int i = 0; i < translations / 8; ++i)
+    {
+        const idVec3 start = RandomPoint(state, bounds);
+        const idRotation rotation(start, idVec3(0.0f, 0.0f, 1.0f), 180.0f * RandomUnit(state));
+        trace_t trace{};
+        collisionModelManager->Rotation(&trace, start, rotation, &box, mat3_identity, -1, handle, vec3_origin, mat3_identity);
+        out.traces.Append(trace);
+    }
+
+    for (int i = 0; i < translations / 4; ++i)
+    {
+        out.contents.Append(collisionModelManager->Contents(RandomPoint(state, bounds), &box, mat3_identity, -1, handle,
+                                                            vec3_origin, mat3_identity));
+    }
+}
+
+PS2_COLD_FUNC bool SameFloats(const float * a, const float * b, int count)
+{
+    return memcmp(a, b, static_cast<size_t>(count) * sizeof(float)) == 0;
+}
+
+PS2_COLD_FUNC void VerifyCollision()
+{
+    idCollisionModelManagerLocal & manager = *static_cast<idCollisionModelManagerLocal *>(collisionModelManager);
+    CollisionChecks before;
+    CollisionChecks after;
+    int models = 0;
+    int traces = 0;
+    int differences = 0;
+    int contactDifferences = 0;
+    long long beforeUs = 0;
+    long long afterUs = 0;
+    float largestMove = 0.0f;
+    int hitChanges = 0;
+    int translationDifferences = 0;
+    int rotationDifferences = 0;
+    int rotationHitChanges = 0;
+    int contentsDifferences = 0;
+    int contentsHitChanges = 0;
+    int translationTests = 0;
+    int rotationTests = 0;
+    int contentsTests = 0;
+
+    for (int handle = 0; handle < manager.LoadedModelCount(); ++handle)
+    {
+        const cm_model_t * const model = manager.LoadedModel(handle);
+        // The world keeps id's tree (see LoadBinaryModel); only model files collapse.
+        if (model == nullptr || model->numNodes == 0 || model->name.Find('/') < 0)
+        {
+            continue;
+        }
+
+        idBounds bounds = model->bounds;
+        bounds.ExpandSelf(32.0f);
+        const int translations = 400;
+        const int nodesBefore = model->numNodes;
+        const int refsBefore = model->numPolygonRefs + model->numBrushRefs;
+
+        uint64 start = Sys_Microseconds();
+        RunCollisionChecks(handle, bounds, translations, before);
+        const long long modelBeforeUs = static_cast<long long>(Sys_Microseconds() - start);
+
+        manager.CollapseLoadedModel(handle, 32);
+
+        start = Sys_Microseconds();
+        RunCollisionChecks(handle, bounds, translations, after);
+        const long long modelAfterUs = static_cast<long long>(Sys_Microseconds() - start);
+        beforeUs += modelBeforeUs;
+        afterUs += modelAfterUs;
+
+        translationTests += translations;
+        rotationTests += before.traces.Num() - translations;
+        contentsTests += before.contents.Num();
+
+        int modelDifferences = 0;
+        int modelContacts = 0;
+        for (int i = 0; i < before.traces.Num(); ++i)
+        {
+            const trace_t & a = before.traces[i];
+            const trace_t & b = after.traces[i];
+            const bool rotation = i >= translations;
+            if (!SameFloats(&a.fraction, &b.fraction, 1) || !SameFloats(a.endpos.ToFloatPtr(), b.endpos.ToFloatPtr(), 3) ||
+                !SameFloats(a.endAxis.ToFloatPtr(), b.endAxis.ToFloatPtr(), 9))
+            {
+                const float moved = (a.endpos - b.endpos).Length();
+                if (rotation)
+                {
+                    ++rotationDifferences;
+                    rotationHitChanges += (a.fraction < 1.0f) != (b.fraction < 1.0f) ? 1 : 0;
+                }
+                else
+                {
+                    ++translationDifferences;
+                    largestMove = Max(largestMove, moved);
+                    hitChanges += (a.fraction < 1.0f) != (b.fraction < 1.0f) ? 1 : 0;
+                }
+
+                if (modelDifferences < 3)
+                {
+                    ps2::Log(ps2::LogLevel::Info,
+                             "[D3BFG] COLLISION_DIFFERENCE index=%d test=%d fraction=%.9g->%.9g moved=%.6g normal=%.4f,%.4f,%.4f->%.4f,%.4f,%.4f\n",
+                             handle, i, static_cast<double>(a.fraction), static_cast<double>(b.fraction), static_cast<double>(moved),
+                             static_cast<double>(a.c.normal.x), static_cast<double>(a.c.normal.y), static_cast<double>(a.c.normal.z),
+                             static_cast<double>(b.c.normal.x), static_cast<double>(b.c.normal.y), static_cast<double>(b.c.normal.z));
+                }
+
+                ++modelDifferences;
+            }
+            else if (a.fraction < 1.0f && !rotation &&
+                     (!SameFloats(a.c.normal.ToFloatPtr(), b.c.normal.ToFloatPtr(), 3) || !SameFloats(&a.c.dist, &b.c.dist, 1) ||
+                      !SameFloats(a.c.point.ToFloatPtr(), b.c.point.ToFloatPtr(), 3) || a.c.type != b.c.type ||
+                      a.c.contents != b.c.contents || a.c.material != b.c.material || a.c.modelFeature != b.c.modelFeature ||
+                      a.c.trmFeature != b.c.trmFeature))
+            {
+                ++modelContacts;
+            }
+        }
+
+        for (int i = 0; i < before.contents.Num(); ++i)
+        {
+            contentsDifferences += before.contents[i] != after.contents[i] ? 1 : 0;
+            contentsHitChanges += (before.contents[i] == 0) != (after.contents[i] == 0) ? 1 : 0;
+            modelDifferences += before.contents[i] != after.contents[i] ? 1 : 0;
+        }
+
+        ps2::Log(ps2::LogLevel::Info,
+                 "[D3BFG] COLLISION_VERIFY index=%d nodes=%d->%d refs=%d->%d tests=%d differences=%d contact_differences=%d "
+                 "us=%lld->%lld name=%s\n",
+                 handle, nodesBefore, model->numNodes, refsBefore, model->numPolygonRefs + model->numBrushRefs,
+                 before.traces.Num() + before.contents.Num(), modelDifferences, modelContacts, modelBeforeUs, modelAfterUs,
+                 model->name.c_str());
+        ++models;
+        traces += before.traces.Num() + before.contents.Num();
+        differences += modelDifferences;
+        contactDifferences += modelContacts;
+    }
+
+    ps2::Log(ps2::LogLevel::Info,
+             "[D3BFG] COLLISION_VERIFY_TOTAL models=%d tests=%d differences=%d translations=%d/%d hit_changes=%d largest_move=%.6g "
+             "contact_differences=%d rotations=%d/%d rotation_hit_changes=%d contents=%d/%d contents_hit_changes=%d "
+             "before_us=%lld after_us=%lld\n",
+             models, traces, differences, translationDifferences, translationTests, hitChanges, static_cast<double>(largestMove),
+             contactDifferences, rotationDifferences, rotationTests, rotationHitChanges, contentsDifferences, contentsTests,
+             contentsHitChanges, beforeUs, afterUs);
+}
+
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
 // verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
-// collision the collision models.
+// collision the collision models, verifycollision checks collapsing their trees (load with
+// ps2_cmLeafItems 0).
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
     bool verifyAnims = false;
     bool guis = false;
     bool collision = false;
+    bool verifyCollision = false;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
     {
@@ -830,6 +1029,10 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             collision = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "verifycollision") == 0)
+        {
+            verifyCollision = true;
+        }
         else
         {
             usage = true;
@@ -838,7 +1041,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -922,6 +1125,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     if (collision)
     {
         ReportCollision();
+    }
+
+    if (verifyCollision)
+    {
+        VerifyCollision();
     }
 
     ps2::Log(ps2::LogLevel::Info,

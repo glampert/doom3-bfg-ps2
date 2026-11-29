@@ -69,6 +69,19 @@ int								cm_vertexShift;
 
 idCVar preLoad_Collision( "preLoad_Collision", "1", CVAR_SYSTEM | CVAR_BOOL, "preload collision beginlevelload" );
 
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: The most distinct polygons and brushes a subtree may hold to become one leaf when
+// a model loads (CollapseTree). id splits every node wider than MIN_NODE_SIZE whatever it holds,
+// so a large mesh gets a node or two a polygon: mars_city1's outside mesh had 25,863 nodes for
+// 2,327 polygons. 0 keeps id's trees (debug builds, to compare them).
+#if PS2_D3BFG_DEBUG
+idCVar ps2_cmLeafItems( "ps2_cmLeafItems", "32", CVAR_SYSTEM | CVAR_INTEGER,
+	"most polygons and brushes a collision subtree may hold to become one leaf as a model loads; 0 keeps id's trees" );
+#else
+static const int CM_LEAF_ITEMS = 32;
+#endif
+#endif
+
 /*
 ===============================================================================
 
@@ -596,6 +609,212 @@ cm_node_t *idCollisionModelManagerLocal::AllocNode( cm_model_t *model, int block
 
 	return node;
 }
+
+#if defined( ID_PS2 )
+/*
+================
+[PS2_D3BFG]: Collapsing a model's tree
+
+A trace tests the polygons at every node it visits on its way down, so a subtree's polygons and
+brushes all moved into its root are a superset of what the subtree tested. id's results still
+depend on the order they are tested in (a shared edge is tested by the first polygon that reaches
+it, a contents test returns the first contents found, a rotation prunes along one chord), so a few
+results change; ps2_mapspawn ... verifycollision counts them. Stamps are negative, where traces
+stamp with idCollisionModelManagerLocal::checkCount, which only grows from 0.
+================
+*/
+static int cm_collapseStamp = 0;
+
+static void CM_StampSubtree_r( const cm_node_t *node, int stamp, int &numPolygons, int &numBrushes ) {
+	for ( cm_polygonRef_t *pref = node->polygons; pref; pref = pref->next ) {
+		if ( pref->p->checkcount != stamp ) {
+			pref->p->checkcount = stamp;
+			numPolygons++;
+		}
+	}
+	for ( cm_brushRef_t *bref = node->brushes; bref; bref = bref->next ) {
+		if ( bref->b->checkcount != stamp ) {
+			bref->b->checkcount = stamp;
+			numBrushes++;
+		}
+	}
+	if ( node->planeType != -1 ) {
+		CM_StampSubtree_r( node->children[0], stamp, numPolygons, numBrushes );
+		CM_StampSubtree_r( node->children[1], stamp, numPolygons, numBrushes );
+	}
+}
+
+// Whether a node becomes a leaf: a leaf already, or a subtree of at most leafItems distinct items.
+static bool CM_CollapsesToLeaf( const cm_node_t *node, int leafItems, int &numPolygons, int &numBrushes ) {
+	numPolygons = 0;
+	numBrushes = 0;
+	CM_StampSubtree_r( node, --cm_collapseStamp, numPolygons, numBrushes );
+	return node->planeType == -1 || numPolygons + numBrushes <= leafItems;
+}
+
+static void CM_CountCollapsed_r( const cm_node_t *node, int leafItems, int &numNodes, int &numPolygonRefs, int &numBrushRefs ) {
+	int numPolygons, numBrushes;
+	numNodes++;
+	if ( CM_CollapsesToLeaf( node, leafItems, numPolygons, numBrushes ) ) {
+		numPolygonRefs += numPolygons;
+		numBrushRefs += numBrushes;
+		return;
+	}
+	for ( cm_polygonRef_t *pref = node->polygons; pref; pref = pref->next ) {
+		numPolygonRefs++;
+	}
+	for ( cm_brushRef_t *bref = node->brushes; bref; bref = bref->next ) {
+		numBrushRefs++;
+	}
+	CM_CountCollapsed_r( node->children[0], leafItems, numNodes, numPolygonRefs, numBrushRefs );
+	CM_CountCollapsed_r( node->children[1], leafItems, numNodes, numPolygonRefs, numBrushRefs );
+}
+
+static int CM_CountNodes_r( const cm_node_t *node ) {
+	return node->planeType == -1 ? 1 : 1 + CM_CountNodes_r( node->children[0] ) + CM_CountNodes_r( node->children[1] );
+}
+
+static void CM_ResetStamps_r( const cm_node_t *node ) {
+	for ( cm_polygonRef_t *pref = node->polygons; pref; pref = pref->next ) {
+		pref->p->checkcount = 0;
+	}
+	for ( cm_brushRef_t *bref = node->brushes; bref; bref = bref->next ) {
+		bref->b->checkcount = 0;
+	}
+	if ( node->planeType != -1 ) {
+		CM_ResetStamps_r( node->children[0] );
+		CM_ResetStamps_r( node->children[1] );
+	}
+}
+
+/*
+================
+idCollisionModelManagerLocal::CollapseTree_r
+
+Builds the collapsed copy of from into to; the counts size the new blocks.
+================
+*/
+void idCollisionModelManagerLocal::CollapseTree_r( cm_model_t *model, const cm_node_t *from, cm_node_t *to, int leafItems,
+		int numNodes, int numPolygonRefs, int numBrushRefs ) {
+	int numPolygons, numBrushes;
+	if ( CM_CollapsesToLeaf( from, leafItems, numPolygons, numBrushes ) ) {
+		// Every distinct polygon and brush of the subtree, once.
+		struct local {
+			static void Gather_r( idCollisionModelManagerLocal &manager, cm_model_t *model, const cm_node_t *node, cm_node_t *leaf,
+					int stamp, int numPolygonRefs, int numBrushRefs ) {
+				for ( cm_polygonRef_t *pref = node->polygons; pref; pref = pref->next ) {
+					if ( pref->p->checkcount != stamp ) {
+						pref->p->checkcount = stamp;
+						cm_polygonRef_t *copy = manager.AllocPolygonReference( model, numPolygonRefs );
+						copy->p = pref->p;
+						copy->next = leaf->polygons;
+						leaf->polygons = copy;
+					}
+				}
+				for ( cm_brushRef_t *bref = node->brushes; bref; bref = bref->next ) {
+					if ( bref->b->checkcount != stamp ) {
+						bref->b->checkcount = stamp;
+						cm_brushRef_t *copy = manager.AllocBrushReference( model, numBrushRefs );
+						copy->b = bref->b;
+						copy->next = leaf->brushes;
+						leaf->brushes = copy;
+					}
+				}
+				if ( node->planeType != -1 ) {
+					Gather_r( manager, model, node->children[0], leaf, stamp, numPolygonRefs, numBrushRefs );
+					Gather_r( manager, model, node->children[1], leaf, stamp, numPolygonRefs, numBrushRefs );
+				}
+			}
+		};
+		to->planeType = -1;
+		to->planeDist = 0.0f;
+		local::Gather_r( *this, model, from, to, --cm_collapseStamp, numPolygonRefs, numBrushRefs );
+		return;
+	}
+	to->planeType = from->planeType;
+	to->planeDist = from->planeDist;
+	for ( cm_polygonRef_t *pref = from->polygons; pref; pref = pref->next ) {
+		cm_polygonRef_t *copy = AllocPolygonReference( model, numPolygonRefs );
+		copy->p = pref->p;
+		copy->next = to->polygons;
+		to->polygons = copy;
+	}
+	for ( cm_brushRef_t *bref = from->brushes; bref; bref = bref->next ) {
+		cm_brushRef_t *copy = AllocBrushReference( model, numBrushRefs );
+		copy->b = bref->b;
+		copy->next = to->brushes;
+		to->brushes = copy;
+	}
+	for ( int i = 0; i < 2; i++ ) {
+		to->children[i] = AllocNode( model, numNodes );
+		to->children[i]->parent = to;
+	}
+	CollapseTree_r( model, from->children[0], to->children[0], leafItems, numNodes, numPolygonRefs, numBrushRefs );
+	CollapseTree_r( model, from->children[1], to->children[1], leafItems, numNodes, numPolygonRefs, numBrushRefs );
+}
+
+/*
+================
+idCollisionModelManagerLocal::CollapseTree
+
+Makes every subtree of at most leafItems distinct polygons and brushes one leaf. The new tree is
+built in blocks of its exact size, then the old blocks are freed. The polygons and brushes stay.
+================
+*/
+void idCollisionModelManagerLocal::CollapseTree( cm_model_t *model, int leafItems ) {
+	if ( model == NULL || model->node == NULL || leafItems <= 0 ) {
+		return;
+	}
+	int numNodes = 0, numPolygonRefs = 0, numBrushRefs = 0;
+	CM_CountCollapsed_r( model->node, leafItems, numNodes, numPolygonRefs, numBrushRefs );
+	// A tree with nothing to collapse keeps its blocks and its references' order.
+	const int oldNodes = CM_CountNodes_r( model->node );
+	if ( numNodes == oldNodes ) {
+		CM_ResetStamps_r( model->node );
+		return;
+	}
+
+	cm_node_t *oldRoot = model->node;
+	cm_nodeBlock_t *oldNodeBlocks = model->nodeBlocks;
+	cm_polygonRefBlock_t *oldPolygonRefBlocks = model->polygonRefBlocks;
+	cm_brushRefBlock_t *oldBrushRefBlocks = model->brushRefBlocks;
+	model->nodeBlocks = NULL;
+	model->polygonRefBlocks = NULL;
+	model->brushRefBlocks = NULL;
+
+	model->node = AllocNode( model, numNodes );
+	CollapseTree_r( model, oldRoot, model->node, leafItems, numNodes, numPolygonRefs, numBrushRefs );
+	assert( model->nodeBlocks != NULL && model->nodeBlocks->next == NULL && model->nodeBlocks->nextNode == NULL );
+	assert( model->polygonRefBlocks == NULL || ( model->polygonRefBlocks->next == NULL && model->polygonRefBlocks->nextRef == NULL ) );
+	assert( model->brushRefBlocks == NULL || ( model->brushRefBlocks->next == NULL && model->brushRefBlocks->nextRef == NULL ) );
+
+	for ( cm_polygonRefBlock_t *block = oldPolygonRefBlocks, *next; block; block = next ) {
+		next = block->next;
+		Mem_Free( block );
+	}
+	for ( cm_brushRefBlock_t *block = oldBrushRefBlocks, *next; block; block = next ) {
+		next = block->next;
+		Mem_Free( block );
+	}
+	for ( cm_nodeBlock_t *block = oldNodeBlocks, *next; block; block = next ) {
+		next = block->next;
+		Mem_Free( block );
+	}
+
+	CM_ResetStamps_r( model->node );
+	// id's count may or may not include the root, depending on how the model was built.
+	model->numNodes -= oldNodes - numNodes;
+	model->numPolygonRefs = numPolygonRefs;
+	model->numBrushRefs = numBrushRefs;
+	model->usedMemory = model->numVertices * sizeof(cm_vertex_t) +
+		model->numEdges * sizeof(cm_edge_t) +
+		model->polygonMemory +
+		model->brushMemory +
+		model->numNodes * sizeof(cm_node_t) +
+		model->numPolygonRefs * sizeof(cm_polygonRef_t) +
+		model->numBrushRefs * sizeof(cm_brushRef_t);
+}
+#endif
 
 /*
 ================
@@ -3181,7 +3400,20 @@ cm_model_t * idCollisionModelManagerLocal::LoadBinaryModel( const char *fileName
 	if ( file == NULL ) {
 		return NULL;
 	}
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A model file's over-split tree collapses to leaves of a few polygons and brushes.
+	// The map's world keeps id's tree: collapsing it saved 0.24 MB of mars_city1 and made its traces
+	// half again as slow (PCSX2); its inline models are single leaves.
+	cm_model_t *model = LoadBinaryModelFromFile( file, sourceTimeStamp );
+#if PS2_D3BFG_DEBUG
+	CollapseTree( model, ps2_cmLeafItems.GetInteger() );
+#else
+	CollapseTree( model, CM_LEAF_ITEMS );
+#endif
+	return model;
+#else
 	return LoadBinaryModelFromFile( file, sourceTimeStamp );
+#endif
 }
 
 /*

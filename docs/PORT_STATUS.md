@@ -7022,3 +7022,30 @@ pairs a head at most), and the dicts that are done growing are condensed to thei
 | `make test-host` | Passed |
 | `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 3,962,477 / 3,967,716 bytes in 22,924 (4,503,801 / 4,509,048) |
 | `run_mapspawn.py --heap 128` | Completed |
+
+## The collision survey, and collision trees collapsed (2026-11-29)
+
+The memory plan's step 6 began with a survey (`ps2_mapspawn ... collision`, `run_mapspawn.py
+--collision`): mars_city1's 9.43 MB of collision after the spawn is the world (5.20 MB), 424 inline
+brush models (0.50) and 183 model files (3.59), three of them with over-split trees (1.3 MB of nodes
+and references). The user chose the two smaller pieces first.
+- **Trees collapsed:** as a model file's collision loads, every subtree of at most 32 distinct polygons
+  and brushes becomes one leaf (`CollapseTree`, tagged in `CollisionModel_load.cpp`; `ps2_cmLeafItems`
+  in debug). The world keeps id's tree: collapsed, its traces took half again as long in PCSX2 for
+  0.24 MB.
+- **Model files with their entities, dropped:** the preload manifest's extra models (53 KB) and
+  `CacheDictionaryMedia`'s precache of `model*` keys (182 KB) are what play needs on first use; loading
+  them then would read files mid-fight. id's preload and precache stay.
+- **Results** (debug, 128 MB, mars_city1): `TAG_COLLISION` 8,292,540 after the spawn (9,426,908); the
+  spawn 39,865,884 requested (41,000,108, −1.13 MB). The same entities and warnings.
+- **Checked against id's trees** (`run_mapspawn.py --verify-collision`, 93 model files): translations 1
+  of 37,200 differ, by 0.00002 units, with no hit gained or lost; contents 70 of 9,300, none between
+  empty and not; rotations 21 of 4,650, 5 gaining or losing a hit; the same trace time. id's results
+  depend on the order polygons are tested in (engine reference, "Collision trees collapsed").
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game` (both), `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 3,962,621 / 3,967,860 bytes in 22,925 (3,962,477 / 3,967,716 in 22,924: the `ps2_cmLeafItems` cvar) |
+| `run_mapspawn.py --heap 128 --collision`, `--verify-collision` | Completed |
+| `make test-host` | Not run: no host code changed but `run_mapspawn.py` |

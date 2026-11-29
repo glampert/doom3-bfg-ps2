@@ -120,6 +120,11 @@ file keeps only what most engine edits need.
   `Model_md5.cpp`): no silhouette indexes, duplicate vertices or silhouette edges, which only
   stencil shadows read. Code that needs them (a future shadow, run-time tangents) must not assume
   them on a binary surface. Model names `FindModel` cannot load become default boxes silently.
+- **Model files' collision trees are collapsed** (2026-11-29, `CollapseTree` in
+  `CollisionModel_load.cpp`): subtrees of at most 32 polygons and brushes become leaves as a
+  `.bcmodel` loads; the map's `.bcm` keeps id's. id's trace results depend on the order polygons are
+  tested in (shared edges, first contents, rotations' chord walk), so compare tree changes with
+  `ps2_mapspawn ... verifycollision`, not for bit equality.
 - **Window GUIs page out far from the player** (2026-11-29, `ps2/game/gui_residency.cpp`, tagged in
   `UserInterface.cpp`): past three portal hops a GUI frees its windows (`desktop` null) and keeps its
   state dict, and their `WriteToSaveGame` image if a window script ran. Any method that needs the
@@ -201,4 +206,4 @@ native game fixture; Native collision fixture; Native player-physics fixture; Bo
 player fixture; Scoped retail execution; Native shell menu; Native edit-text drawing; Native
 BSWF atlas records; Cooked script program; Retail map game data; The map's spawn; Binary models
 without silhouette data; md5 animation frames on first use; Window GUIs paged by distance; Dicts
-sized to their pairs.
+sized to their pairs; Collision trees collapsed.

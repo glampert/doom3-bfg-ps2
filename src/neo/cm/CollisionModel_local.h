@@ -359,10 +359,11 @@ public:
 	// list all loaded models
 	void			ListModels();
 #if defined( ID_PS2 ) && PS2_D3BFG_DEBUG
-	// [PS2_D3BFG]: The loaded models, for ps2_mapspawn's collision report.
+	// [PS2_D3BFG]: The loaded models, for ps2_mapspawn's collision report and check.
 	int				LoadedModelCount() const { return numModels; }
 	const cm_model_t *LoadedModel( int index ) const { return models[index]; }
 	int				ProcNodeCount() const { return numProcNodes; }
+	void			CollapseLoadedModel( int index, int leafItems ) { CollapseTree( models[index], leafItems ); }
 #endif
 	// write a collision model file for the map entity
 	bool			WriteCollisionModelForMapEntity( const idMapEntity *mapEnt, const char *filename, const bool testTraceModel = true );
@@ -457,6 +458,12 @@ private:			// CollisionMap_load.cpp
 					// creation of axial BSP tree
 	cm_model_t *	AllocModel();
 	cm_node_t *		AllocNode( cm_model_t *model, int blockSize );
+#if defined( ID_PS2 )
+					// [PS2_D3BFG]: subtrees of few polygons and brushes made leaves, after a load
+	void			CollapseTree( cm_model_t *model, int leafItems );
+	void			CollapseTree_r( cm_model_t *model, const cm_node_t *from, cm_node_t *to, int leafItems,
+								int numNodes, int numPolygonRefs, int numBrushRefs );
+#endif
 	cm_polygonRef_t*AllocPolygonReference( cm_model_t *model, int blockSize );
 	cm_brushRef_t *	AllocBrushReference( cm_model_t *model, int blockSize );
 	cm_polygon_t *	AllocPolygon( cm_model_t *model, int numEdges );

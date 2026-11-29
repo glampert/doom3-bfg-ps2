@@ -1521,3 +1521,28 @@ them `checkcount`, `side`, `sideSet`, per-trace caches), an edge 36 (the same 12
   every element: 9.38 → 6.16 MB, the world 5.20 → 3.51. Rebuilding the over-split trees and loading a
   model file with its first entity would take about 0.6 MB more.
 
+### Collision trees collapsed (2026-11-29)
+
+A model file's collision tree collapses as it loads: every subtree of at most 32 distinct polygons
+and brushes becomes one leaf (`CollapseTree`, `ps2_cmLeafItems`). A host model of the retail files
+(the trees read from the `.bcm` and `.bcmodel`s) gave the choice of leaf size:
+
+| Leaf size | Model files' nodes and references (152 in the map's container) | World's |
+| ---: | ---: | ---: |
+| id's trees | 1,342,872 | 786,812 |
+| 16 | 307,960 | 654,108 |
+| 32 | 208,504 | 542,188 |
+| 64 | 164,432 | 430,660 |
+
+- The world keeps id's tree: collapsed to 32 its traces took 1.46 s instead of 1.00 in PCSX2 for 0.24 MB.
+  The model files' traces took the same time (4.28 s, 4.29).
+- **Results** (debug, 128 MB, mars_city1): `TAG_COLLISION` after the spawn **9,426,908 → 8,292,540**
+  (−1,134,368, the host model's figure exactly), in the same 4,031 allocations; the spawn **41,000,108 →
+  39,865,884** requested; NOMAP and `end` +144 bytes (the debug cvar). `mc_outside.lwo` 25,862 nodes →
+  706, `hangar1b.lwo` 5,496 → 106, `mc_outside2.lwo` 3,552 → 92.
+- **Model files with their entities, measured and dropped:** without the preload manifest, 8 models
+  (53,408 bytes: weapons' and the flashlight's world models) wait for first use; 58 more (182,192 bytes:
+  dropped items, shrapnel) are loaded by `CacheDictionaryMedia`'s precache of every `model*` key. Either
+  would read a file in the middle of play when first used (an item dropped, a weapon fired), 12 to 33 ms
+  a read on a console, for 0.24 MB. id's preload and precache stay.
+

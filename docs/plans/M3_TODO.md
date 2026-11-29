@@ -303,6 +303,15 @@ their remainder is known.
       3.59 (66 of them used by no spawned entity, three with over-split node trees taking 1.3 MB).
       A compact layout estimates 6.16 MB; with the trees rebuilt and model files loaded with their
       entities, about 5.5.
+  - [x] Over-split trees collapsed (2026-11-29): a model file's subtrees of at most 32 polygons and
+        brushes become leaves as it loads; `TAG_COLLISION` after the spawn **9.43 → 8.29 MB**, the spawn
+        **41.00 → 39.87 MB**. The world keeps id's tree (0.24 MB for traces half again as slow). Checked
+        against id's trees with `ps2_mapspawn ... verifycollision` (memory-budget and engine references,
+        "Collision trees collapsed").
+  - [x] Model files with their entities: measured and dropped (2026-11-29). Without the preload
+        manifest 8 models (53 KB) wait for first use, and `CacheDictionaryMedia` loads 58 more (182 KB,
+        dropped items and shrapnel); either would read a file mid-fight for 0.24 MB.
+  - [ ] The compact cook: id's structures without the per-trace caches (about −2.7 MB now).
 - [ ] 7. Unscripted merged `func_static`s folded into the world (−1 MB or more).
 - [ ] 8. Render world packets streamed by area (−3.3 MB).
 - [ ] 9. Re-measure, then choose: paging by area, or sections.
