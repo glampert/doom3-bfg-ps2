@@ -67,6 +67,9 @@ failures=0`), `--guis` lists the window GUIs after the frames (`GUI_RESIDENCY`
 loaded and paged-out counts, a `GUI` line each, each source's heap cost and build time) and pages
 every one out and in both ways, which must leave its save image unchanged (`GUI_PAGING ...
 differences=0`; it leaves them all loaded, so the shutdown checkpoints that follow count every GUI),
+`--collision` lists the collision models after the frames (a `COLLISION_MODEL` line each: id's
+structure counts, bytes and the spawned entities' clip models using it; inline brush models are
+named after their entities, model files by path),
 `--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the
 cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
 the ordinary debug build, where mars_city1 runs out of memory.

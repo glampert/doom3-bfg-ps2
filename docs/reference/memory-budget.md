@@ -1494,3 +1494,30 @@ debug, 128 MB (requested):
   container and string pool tables, sized by id to 1,024 heads).
 - No smoke was emitted in the 60 frames (`no free smokes` never printed); a fight is the test of 2,048.
 
+### The collision survey (2026-11-29)
+
+`run_mapspawn.py --heap 128 --collision` after mars_city1's spawn and 60 frames: `TAG_COLLISION`
+holds 9,426,908 bytes in 4,031 allocations, 608 models. id's structures: a vertex 24 bytes (12 of
+them `checkcount`, `side`, `sideSet`, per-trace caches), an edge 36 (the same 12), a polygon 60 plus
+4 an edge, a brush 60 plus 16 a plane, a node 28, a polygon or brush reference 8, a model 160.
+
+| Models | Count | Bytes (id's `usedMemory`) | Vertices | Edges | Polygons | Brushes | Nodes | References |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| The world (`worldMap`, from the `.bcm`) | 1 | 5,198,388 | 27,642 | 48,939 | 19,886 | 3,966 | 12,149 | 55,830 |
+| Inline brush models (`func_static_N`, the `.bcm`) | 424 | 495,896 | 3,192 | 5,633 | 2,358 | 106 | 424 | 2,464 |
+| Model files (`.lwo`/`.ase`, their `.bcmodel`s) | 183 | 3,586,616 | 12,425 | 26,274 | 14,231 | 46 | 36,171 | 41,210 |
+
+- The world's bytes: edges 1.76 MB, polygons 1.43, vertices 0.66, brushes 0.56, references 0.45,
+  nodes 0.34.
+- 187 inline models are empty (no polygon or brush) and cost 42 KB with their headers.
+- 66 of the 183 model files have no spawned entity's clip model using them (236 KB): the map's
+  preload manifest loads them (gibs, debris, weapons' models among them).
+- **Over-split model trees:** `mc_outside.lwo` takes 1.23 MB for 2,327 polygons: 25,862 nodes and
+  20,192 polygon references, where most models have a node or a few. `hangar1b.lwo` (5,496 nodes) and
+  `mc_outside2.lwo` (3,552) are the same; the model files' nodes and references take 1.34 MB in all.
+- A compact layout (estimate): a vertex its 12-byte point, an edge 20 (u16 vertex indexes, normal,
+  flags), a polygon 52 plus 4 an edge, a brush 40 plus 16 a plane, a node 16 with index ranges, a
+  reference 2 or 4, the vertex and edge caches in a small table keyed by index and trace instead of
+  every element: 9.38 → 6.16 MB, the world 5.20 → 3.51. Rebuilding the over-split trees and loading a
+  model file with its first entity would take about 0.6 MB more.
+

@@ -9,9 +9,9 @@
 // ExecuteMapChange makes (the cooked render world into Common's, then InitFromNewMap, which spawns
 // every entity and the player), runs game frames with empty usercmds and shuts the map down, with
 // the ledgers after each step; with verifyanims it compares the md5 animations' frames, read on first
-// use, with id's whole read, and with guis it lists the window GUIs and checks that paging one out
-// and in leaves it unchanged. Debug builds only: they measure and check, and the game's own load
-// replaces them.
+// use, with id's whole read, with guis it lists the window GUIs and checks that paging one out
+// and in leaves it unchanged, and with collision it reports the collision models. Debug builds
+// only: they measure and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -27,6 +27,7 @@
 
 // Kept after precompiled.h, which declares the AAS file's base class and the game's types.
 #include <aas/AASFile_local.h>
+#include <cm/CollisionModel_local.h>
 #include <d3xp/Game_local.h>
 #include <ui/Window.h>
 #include <ui/UserInterfaceLocal.h>
@@ -658,15 +659,158 @@ PS2_COLD_FUNC void ReportGuis()
              differences);
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis]]: ExecuteMapChange's load (without the renderer's
+// The kind a collision model is: the map's world, one of its inline (brush entity) models, named
+// after the entity in the .bcm, or a model file's (.bcmodel), named by its path.
+PS2_COLD_FUNC const char * CollisionKind(const cm_model_t & model)
+{
+    if (idStr::Icmp(model.name, "worldMap") == 0)
+    {
+        return "world";
+    }
+
+    if (model.name.Find('/') < 0)
+    {
+        return "inline";
+    }
+
+    return "file";
+}
+
+// What each kind of collision model holds, in id's structures. COLLISION_MODEL lines give every
+// model with the spawned entities' clip models that collide with it (users); COLLISION_KIND sums a
+// kind; COLLISION sums them all.
+PS2_COLD_FUNC void ReportCollision()
+{
+    struct Totals
+    {
+        int models;
+        int unused;
+        int vertices;
+        int edges;
+        int internalEdges;
+        int polygons;
+        int polygonEdges;
+        int polygonMemory;
+        int brushes;
+        int brushPlanes;
+        int brushMemory;
+        int nodes;
+        int polygonRefs;
+        int brushRefs;
+        int used;
+    };
+
+    const idCollisionModelManagerLocal & manager = *static_cast<idCollisionModelManagerLocal *>(collisionModelManager);
+    const int count = manager.LoadedModelCount();
+
+    // Clip models of the spawned entities, by the collision model they collide with.
+    idList<int> users;
+    users.SetNum(count);
+    for (int i = 0; i < count; ++i)
+    {
+        users[i] = 0;
+    }
+
+    for (idEntity * entity = gameLocal.spawnedEntities.Next(); entity != nullptr; entity = entity->spawnNode.Next())
+    {
+        const idPhysics * const physics = entity->GetPhysics();
+        if (physics == nullptr)
+        {
+            continue;
+        }
+
+        for (int c = 0; c < physics->GetNumClipModels(); ++c)
+        {
+            const idClipModel * const clip = physics->GetClipModel(c);
+            const cmHandle_t handle = clip != nullptr ? clip->Handle() : -1;
+            if (handle >= 0 && handle < count)
+            {
+                ++users[handle];
+            }
+        }
+    }
+
+    static const char * const kKinds[] = {"world", "inline", "file"};
+    Totals totals[ps2::ArrayLength(kKinds)] = {};
+    for (int i = 0; i < count; ++i)
+    {
+        const cm_model_t * const model = manager.LoadedModel(i);
+        if (model == nullptr)
+        {
+            continue;
+        }
+
+        // Edge indexes the polygons hold, and planes the brushes hold, from their blocks' sizes.
+        const int polygonEdges = (model->polygonMemory - model->numPolygons * static_cast<int>(sizeof(cm_polygon_t) - sizeof(int))) /
+                                 static_cast<int>(sizeof(int));
+        const int brushPlanes = (model->brushMemory - model->numBrushes * static_cast<int>(sizeof(cm_brush_t) - sizeof(idPlane))) /
+                                static_cast<int>(sizeof(idPlane));
+        const char * const kind = CollisionKind(*model);
+        ps2::Log(ps2::LogLevel::Info,
+                 "[D3BFG] COLLISION_MODEL index=%d kind=%s users=%d vertices=%d edges=%d internal_edges=%d polygons=%d "
+                 "polygon_edges=%d polygon_bytes=%d brushes=%d brush_planes=%d brush_bytes=%d nodes=%d polygon_refs=%d "
+                 "brush_refs=%d used=%d name=%s\n",
+                 i, kind, users[i], model->numVertices, model->numEdges, model->numInternalEdges, model->numPolygons,
+                 polygonEdges, model->polygonMemory, model->numBrushes, brushPlanes, model->brushMemory, model->numNodes,
+                 model->numPolygonRefs, model->numBrushRefs, model->usedMemory, model->name.c_str());
+
+        for (int k = 0; k < static_cast<int>(ps2::ArrayLength(kKinds)); ++k)
+        {
+            if (idStr::Cmp(kind, kKinds[k]) != 0)
+            {
+                continue;
+            }
+
+            Totals & t = totals[k];
+            ++t.models;
+            t.unused += users[i] == 0 ? 1 : 0;
+            t.vertices += model->numVertices;
+            t.edges += model->numEdges;
+            t.internalEdges += model->numInternalEdges;
+            t.polygons += model->numPolygons;
+            t.polygonEdges += polygonEdges;
+            t.polygonMemory += model->polygonMemory;
+            t.brushes += model->numBrushes;
+            t.brushPlanes += brushPlanes;
+            t.brushMemory += model->brushMemory;
+            t.nodes += model->numNodes;
+            t.polygonRefs += model->numPolygonRefs;
+            t.brushRefs += model->numBrushRefs;
+            t.used += model->usedMemory;
+        }
+    }
+
+    for (int k = 0; k < static_cast<int>(ps2::ArrayLength(kKinds)); ++k)
+    {
+        const Totals & t = totals[k];
+        ps2::Log(ps2::LogLevel::Info,
+                 "[D3BFG] COLLISION_KIND kind=%s models=%d unused=%d vertices=%d edges=%d internal_edges=%d polygons=%d "
+                 "polygon_edges=%d polygon_bytes=%d brushes=%d brush_planes=%d brush_bytes=%d nodes=%d polygon_refs=%d "
+                 "brush_refs=%d used=%d\n",
+                 kKinds[k], t.models, t.unused, t.vertices, t.edges, t.internalEdges, t.polygons, t.polygonEdges,
+                 t.polygonMemory, t.brushes, t.brushPlanes, t.brushMemory, t.nodes, t.polygonRefs, t.brushRefs, t.used);
+    }
+
+    ps2::Log(ps2::LogLevel::Info,
+             "[D3BFG] COLLISION models=%d proc_nodes=%d sizes vertex=%d edge=%d polygon=%d brush=%d node=%d polygon_ref=%d "
+             "brush_ref=%d model=%d\n",
+             count, manager.ProcNodeCount(), static_cast<int>(sizeof(cm_vertex_t)), static_cast<int>(sizeof(cm_edge_t)),
+             static_cast<int>(sizeof(cm_polygon_t)), static_cast<int>(sizeof(cm_brush_t)), static_cast<int>(sizeof(cm_node_t)),
+             static_cast<int>(sizeof(cm_polygonRef_t)), static_cast<int>(sizeof(cm_brushRef_t)),
+             static_cast<int>(sizeof(cm_model_t)));
+}
+
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
-// verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs.
+// verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
+// collision the collision models.
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
     bool verifyAnims = false;
     bool guis = false;
+    bool collision = false;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
     {
@@ -682,6 +826,10 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             guis = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "collision") == 0)
+        {
+            collision = true;
+        }
         else
         {
             usage = true;
@@ -690,7 +838,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -769,6 +917,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     if (guis)
     {
         ReportGuis();
+    }
+
+    if (collision)
+    {
+        ReportCollision();
     }
 
     ps2::Log(ps2::LogLevel::Info,

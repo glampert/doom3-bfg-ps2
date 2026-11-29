@@ -298,6 +298,11 @@ their remainder is known.
       41.00 MB** requested (−1.79 MB) and NOMAP 4.94 → 4.40 MB (−0.54 MB at every boot). What is left
       of the lists is the dicts' exact pairs (0.84 MB) and the `.bgui` tokens (0.40 MB).
 - [ ] 6. Cooked compact collision, entity models with their entities (−4.9 MB).
+      Survey (2026-11-29, `run_mapspawn.py --collision`; memory-budget reference "The collision
+      survey"): 9.43 MB in 608 models, the world 5.20 MB, 424 inline models 0.50, 183 model files
+      3.59 (66 of them used by no spawned entity, three with over-split node trees taking 1.3 MB).
+      A compact layout estimates 6.16 MB; with the trees rebuilt and model files loaded with their
+      entities, about 5.5.
 - [ ] 7. Unscripted merged `func_static`s folded into the world (−1 MB or more).
 - [ ] 8. Render world packets streamed by area (−3.3 MB).
 - [ ] 9. Re-measure, then choose: paging by area, or sections.

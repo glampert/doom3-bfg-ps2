@@ -358,6 +358,12 @@ public:
 	void			ModelInfo( cmHandle_t model );
 	// list all loaded models
 	void			ListModels();
+#if defined( ID_PS2 ) && PS2_D3BFG_DEBUG
+	// [PS2_D3BFG]: The loaded models, for ps2_mapspawn's collision report.
+	int				LoadedModelCount() const { return numModels; }
+	const cm_model_t *LoadedModel( int index ) const { return models[index]; }
+	int				ProcNodeCount() const { return numProcNodes; }
+#endif
 	// write a collision model file for the map entity
 	bool			WriteCollisionModelForMapEntity( const idMapEntity *mapEnt, const char *filename, const bool testTraceModel = true );
 
