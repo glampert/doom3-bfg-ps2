@@ -1,6 +1,12 @@
-# DOOM 3 BFG EDITION
+# DOOM 3 BFG PS2 EDITION
 
 ## DEVELOPMENT TEAM
+
+### PS2 Port By
+Guilherme Lampert
+
+### PS2 Project Home
+github.com/glampert/doom3-bfg-ps2
 
 ### Executive Producer
 Eric Webb
