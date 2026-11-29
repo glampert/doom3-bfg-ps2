@@ -506,6 +506,7 @@ public:
 
 	void						SetupCreditList();
 	void						UpdateCredits();
+	void						LoadCreditList();	// [PS2_D3BFG]: base/credits.txt, while the screen shows
 
 private:
 	idMenuWidget_Button	*		btnBack;

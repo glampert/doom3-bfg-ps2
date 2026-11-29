@@ -60,9 +60,18 @@ void idMenuScreen_Shell_Credits::SetupCreditList() {
 	}
 
 
-	// [PS2_D3BFG]: The credits are read from base/credits.txt instead of 635 Append calls (about
-	// 23 KB of code): an entry a line, "# " a heading, "## " a subheading, "### " a title, a name
-	// as it is, and an empty line the default creditInfo_t spacer.
+	// [PS2_D3BFG]: The list is read from base/credits.txt when the screen shows (LoadCreditList)
+	// instead of 635 Append calls here, and freed when it hides: the in-game pause menu is this shell.
+}
+
+/*
+========================
+idMenuScreen_Shell_Credits::LoadCreditList
+========================
+*/
+void idMenuScreen_Shell_Credits::LoadCreditList() {
+	// [PS2_D3BFG]: An entry a line, "# " a heading, "## " a subheading, "### " a title, a name as
+	// it is, and an empty line the default creditInfo_t spacer.
 	creditList.Clear();
 	char * text = NULL;
 	const int length = fileSystem->ReadFile( "credits.txt", ( void ** )&text );
@@ -204,6 +213,9 @@ void idMenuScreen_Shell_Credits::ShowScreen( const mainMenuTransition_t transiti
 	}
 
 	idMenuScreen::ShowScreen( transitionType );
+#if defined( ID_PS2 )
+	LoadCreditList();	// [PS2_D3BFG]: read while the screen shows
+#endif
 	creditIndex = 0;
 	UpdateCredits();
 }
@@ -215,6 +227,9 @@ idMenuScreen_Shell_Credits::HideScreen
 */
 void idMenuScreen_Shell_Credits::HideScreen( const mainMenuTransition_t transitionType ) {
 	idMenuScreen::HideScreen( transitionType );
+#if defined( ID_PS2 )
+	creditList.Clear();	// [PS2_D3BFG]: read again when the screen shows
+#endif
 }
 
 /*

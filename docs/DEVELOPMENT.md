@@ -191,7 +191,7 @@ game/world/console shutdown followed by Common shutdown at the frame boundary.
 `src/tests/data/headless/` under `build/<config>/headless/`. It preserves an existing packaged
 `base/d3bfg.cfg` and leaves local `base/` assets alone. Every package also takes the port's
 game data from the repository's `base/` (`GAME_BASE_FILES` in `stage_headless.py`): `credits.txt`,
-which the shell's Credits screen reads at menu startup (an entry a line, `# `, `## ` and `### ` the
+which the shell's Credits screen reads when it opens and frees when it closes (an entry a line, `# `, `## ` and `### ` the
 heading levels, an empty line a spacer). The package root has
 `presentation.cfg`, read before Common initialization: `headless`, `ntsc` or `pal`,
 with an optional final newline. `ntsc menu` or `pal menu` also opens the native shell

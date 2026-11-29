@@ -242,8 +242,10 @@ the press-start, root and single-player screens (about 12 KB). BSS belongs to th
 queue 152 KB, `idGameLocal` 151 KB, the loader's buffers 51 KB, the console 32 KB). A switch would
 also cost a full restart each way (IOP reset, the declaration scan, the script program), about
 5 s, and carry the session state across in arguments or a file.
-- [ ] Instead: the credits text read from a data file when the credits screen opens (−185 KB of
-      `.rodata`), for the same gain without a second executable.
+- [x] Instead: the credits text read from a data file when the credits screen opens, for the same
+      gain without a second executable (2026-11-29): `base/credits.txt`, read as the screen shows and
+      freed as it hides. The release ELF loads 13,056 bytes less, not 185 KB: the text is 8,394
+      bytes, and the table's pointers and types the rest.
 
 **Order.** Every lever in the table is needed either way, so they come first, largest return
 first; each is re-measured with `ps2_mapspawn`. The choice between paging and sections is made when
