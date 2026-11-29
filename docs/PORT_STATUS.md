@@ -7002,3 +7002,23 @@ copy of the expression parser's register flags around every child window, now on
 | `make test-host` | Passed |
 | `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 4,503,801 / 4,509,048 bytes in 22,924 (4,503,657 / 4,508,904 in 22,923: the `ps2_guiPaging` cvar) |
 | `run_mapspawn.py --heap 128 --guis` | Completed, `differences=0` |
+
+## Hash, list and pool sizing (2026-11-29)
+
+The memory plan's step 5, the user's go. The hash and list tags after mars_city1's spawn were
+dicts': 4,376 of them (entities' spawn args, the map's entities, entity definitions), each with a
+128-head hash whatever its size. An `idDict`'s hash now grows with its pairs (8 heads to 128, two
+pairs a head at most), and the dicts that are done growing are condensed to their pairs (tagged in
+`Dict.cpp`, `MapFile.cpp`, `DeclEntityDef.cpp`, `Game_local.cpp`). The smoke particle pool holds
+2,048 smokes instead of 10,000 (tagged in `SmokeParticles.h`).
+- **Results** (debug, 128 MB, mars_city1 with the render world): `TAG_IDLIB_HASH` 1,158,852 after the
+  spawn (2,241,760), `TAG_IDLIB_LIST` 1,649,542 (1,813,534), `TAG_PARTICLE` 139,524 (680,260); the
+  spawn 41,000,108 requested (42,787,744, −1.79 MB); NOMAP 4,398,194 (4,939,518, −0.54 MB, every
+  boot). The same entities and warnings.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game` (both), `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-host` | Passed |
+| `make test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 3,962,477 / 3,967,716 bytes in 22,924 (4,503,801 / 4,509,048) |
+| `run_mapspawn.py --heap 128` | Completed |

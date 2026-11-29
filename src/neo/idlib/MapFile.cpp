@@ -932,6 +932,7 @@ int idMapFile::ParseCooked() {
 		for ( unsigned int j = 0; j < view.pairCounts[i]; j++, pair++ ) {
 			mapEnt->epairs.Set( view.String( pair->key ), view.String( pair->value ) );
 		}
+		mapEnt->epairs.Condense();	// [PS2_D3BFG]: A map entity's pairs are all here.
 		entities.Append( mapEnt );
 	}
 

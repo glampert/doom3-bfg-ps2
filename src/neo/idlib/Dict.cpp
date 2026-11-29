@@ -96,10 +96,58 @@ void idDict::Copy( const idDict &other ) {
 		} else {
 			kv.key = globalKeys.CopyString( other.args[i].key );
 			kv.value = globalValues.CopyString( other.args[i].value );
+#if defined( ID_PS2 )
+			AppendHashed( kv );	// [PS2_D3BFG]: The hash grows with the pairs.
+#else
 			argHash.Add( argHash.GenerateKey( kv.GetKey(), false ), args.Append( kv ) );
+#endif
 		}
 	}
 }
+
+#if defined( ID_PS2 )
+/*
+================
+idDict::Condense
+
+[PS2_D3BFG]: The list to its pairs, and the hash again with an index of exactly that many.
+================
+*/
+void idDict::Condense() {
+	args.Condense();
+	argHash.Clear( argHash.GetHashSize(), args.Num() );
+	for ( int i = 0; i < args.Num(); i++ ) {
+		argHash.Add( idStr::IHash( args[i].GetKey() ), i );
+	}
+}
+
+/*
+================
+idDict::AppendHashed
+
+[PS2_D3BFG]: Appends a pair and hashes it; past two pairs a head the hash doubles and every pair is
+hashed again. Clear leaves the mask as it was until the first Add allocates, so the keys go to Add
+unmasked: Add masks them with the new size.
+================
+*/
+void idDict::AppendHashed( const idKeyValue &kv ) {
+	const int index = args.Append( kv );
+	int hashSize = argHash.GetHashSize();
+	if ( args.Num() <= hashSize * 2 || hashSize >= PS2_MAX_HASH_SIZE ) {
+		argHash.Add( idStr::IHash( kv.GetKey() ), index );
+		return;
+	}
+
+	while ( args.Num() > hashSize * 2 && hashSize < PS2_MAX_HASH_SIZE ) {
+		hashSize *= 2;
+	}
+
+	argHash.Clear( hashSize, args.Num() );
+	for ( int i = 0; i < args.Num(); i++ ) {
+		argHash.Add( idStr::IHash( args[i].GetKey() ), i );
+	}
+}
+#endif
 
 /*
 ================
@@ -188,7 +236,11 @@ void idDict::SetDefaults( const idDict *dict ) {
 		if ( !kv ) {
 			newkv.key = globalKeys.CopyString( def->key );
 			newkv.value = globalValues.CopyString( def->value );
+#if defined( ID_PS2 )
+			AppendHashed( newkv );	// [PS2_D3BFG]: The hash grows with the pairs.
+#else
 			argHash.Add( argHash.GenerateKey( newkv.GetKey(), false ), args.Append( newkv ) );
+#endif
 		}
 	}
 }
@@ -289,7 +341,11 @@ void idDict::Set( const char *key, const char *value ) {
 	} else {
 		kv.key = globalKeys.AllocString( key );
 		kv.value = globalValues.AllocString( value );
+#if defined( ID_PS2 )
+		AppendHashed( kv );	// [PS2_D3BFG]: The hash grows with the pairs.
+#else
 		argHash.Add( argHash.GenerateKey( kv.GetKey(), false ), args.Append( kv ) );
+#endif
 	}
 }
 

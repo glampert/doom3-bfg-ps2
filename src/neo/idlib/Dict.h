@@ -164,6 +164,12 @@ public:
 
 	void				Serialize( idSerializer & ser );
 
+#if defined( ID_PS2 )
+						// [PS2_D3BFG]: sizes the pair list and the hash's index to the pairs, for a
+						// dict that is done growing (the lists grow 16 entries at a time)
+	void				Condense();
+#endif
+
 						// returns a unique checksum for this dictionary's content
 	int					Checksum() const;
 
@@ -175,6 +181,14 @@ public:
 	static void			ListValues_f( const idCmdArgs &args );
 
 private:
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The hash grows with the pairs, from 8 heads to id's 128, two pairs a head at most,
+	// where id gave every dict 128 heads (512 bytes): mars_city1's 4,376 dicts held 2 MB of them.
+	static const int	PS2_MIN_HASH_SIZE = 8;
+	static const int	PS2_MAX_HASH_SIZE = 128;
+	void				AppendHashed( const idKeyValue &kv );
+#endif
+
 	idList<idKeyValue>	args;
 	idHashIndex			argHash;
 
@@ -186,7 +200,11 @@ private:
 ID_INLINE idDict::idDict() {
 	args.SetGranularity( 16 );
 	argHash.SetGranularity( 16 );
+#if defined( ID_PS2 )
+	argHash.Clear( PS2_MIN_HASH_SIZE, 16 );	// [PS2_D3BFG]: AppendHashed grows it.
+#else
 	argHash.Clear( 128, 16 );
+#endif
 }
 
 ID_INLINE idDict::idDict( const idDict &other ) {

@@ -88,7 +88,13 @@ private:
 	renderEntity_t				renderEntity;			// used to present a model to the renderer
 	int							renderEntityHandle;		// handle to static renderer model
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: 2,048 smokes (139 KB, allocated at game start for any map) instead of 10,000
+	// (680 KB). A full pool drops new particles with EmitSmoke's warning; the PS2 draws far fewer.
+	static const int			MAX_SMOKE_PARTICLES = 2048;
+#else
 	static const int			MAX_SMOKE_PARTICLES = 10000;
+#endif
 	singleSmoke_t				smokes[MAX_SMOKE_PARTICLES];
 
 	idList<activeSmokeStage_t, TAG_PARTICLE>	activeStages;

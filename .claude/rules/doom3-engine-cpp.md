@@ -61,6 +61,9 @@ file keeps only what most engine edits need.
   small part of a large file use `fileSystem->ReadFileRange` (PS2), which reads the range from
   the container's stream; declarations read their text on demand this way (no
   `USE_COMPRESSED_DECLS` on the PS2, details in the reference, "Retail containers").
+- **`idDict` hashes grow with their pairs** (2026-11-29, `Dict.cpp`): add pairs only through
+  `AppendHashed`, and after `idHashIndex::Clear` give `Add` unmasked keys (`idStr::IHash`): `Clear`
+  keeps the old `hashMask` until the first `Add`, so `GenerateKey` there masks with the old size.
 - Failed plane/ray intersections leave the scale output untouched: check the return value.
   `FS_WriteFloatString` takes no `l` modifier (parser integers are `long`: `%ld`, `labs`).
 - Abstract bases with virtual destructors only; disabling RTTI does not make deleting
@@ -197,4 +200,5 @@ Portable logical sound; Resident link findings (removed JPEG/zlib, renderSystem 
 native game fixture; Native collision fixture; Native player-physics fixture; Bounded native
 player fixture; Scoped retail execution; Native shell menu; Native edit-text drawing; Native
 BSWF atlas records; Cooked script program; Retail map game data; The map's spawn; Binary models
-without silhouette data; md5 animation frames on first use; Window GUIs paged by distance.
+without silhouette data; md5 animation frames on first use; Window GUIs paged by distance; Dicts
+sized to their pairs.

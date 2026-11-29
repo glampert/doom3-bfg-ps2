@@ -1461,3 +1461,36 @@ its state dict. mars_city1 with the render world, debug, 128 MB, from the player
   page-in parses again, stay for the whole map, as id kept them. NOMAP is 144 bytes more (4,939,518),
   the `ps2_guiPaging` cvar.
 
+### Hash, list and pool sizing (2026-11-29)
+
+The memory plan's step 5 (doom3-engine-cpp reference, "Dicts sized to their pairs"). The owners of
+`TAG_IDLIB_HASH` and `TAG_IDLIB_LIST` after the spawn, counted by a probe in `ps2_mapspawn` that was
+not kept: dicts with pairs, 4,376 of them.
+
+| Dicts | Count | Pairs | Pairs a dict |
+| --- | --- | --- | --- |
+| Entities' spawn args | 2,111 | 72,808 | 14 at 8 or fewer, 179 at 16, 1,054 at 32, 808 at 64, 56 more (226 the most) |
+| The map's entities (`idMapFile`) | 2,026 | 16,334 | 1,324 at 8 or fewer, 528 at 16, 174 at 32 |
+| Entity definitions | 239 | 15,894 | 77 at 16 or fewer, 52 at 32, 57 at 64, 53 at 256 (218 the most) |
+
+Each had a hash of 128 heads (512 bytes; 64 for the map's entities), and its pair list (8 bytes a
+pair) and the hash's index (4 bytes) grew 16 entries at a time. mars_city1 with the render world,
+debug, 128 MB (requested):
+
+| Checkpoint | Before | Hashes grown | Condensed too | Smoke pool too |
+| --- | --- | --- | --- | --- |
+| `TAG_IDLIB_HASH` after the spawn | 2,241,760 | 1,307,128 | 1,158,852 | 1,158,852 |
+| `TAG_IDLIB_LIST` after the spawn | 1,813,534 | 1,813,534 | 1,649,542 | 1,649,542 |
+| NOMAP (`mapspawn-begin`) | 4,939,518 | | | **4,398,194** (−541,324) |
+| After the spawn | 42,787,744 | 41.85 MB | 41.54 MB | **41,000,108** (−1,787,636) |
+| After 60 frames | 44,812,776 | | | 43,027,004 |
+| `end` | | | | 16,572,264 |
+
+- The allocation counts do not change (123,889 after the spawn): the same lists and hashes, smaller.
+- The retail headless gate's `startup-game` (debug): 3,962,477 requested / 3,967,716 backing in
+  22,924 allocations (4,503,801 / 4,509,048).
+- What is left: the dicts' pairs, exact now (about 0.84 MB of list and 0.42 MB of index), the
+  `.bgui` tokens (0.40 MB of list), and 218 KB of hashes at NOMAP (the declaration, cvar, command,
+  container and string pool tables, sized by id to 1,024 heads).
+- No smoke was emitted in the 60 frames (`no free smokes` never printed); a fight is the test of 2,048.
+

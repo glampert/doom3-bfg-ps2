@@ -937,3 +937,26 @@ tree and keeps the object (tagged in `UserInterface.cpp`):
   which copied all 4,096 `registerIsTemporary` flags into a new 4 KB block around every child window's
   parse. A window reads only its own registers' flags and its count does not change while a child
   parses, so the PS2 saves those alone (tagged in `Window.cpp`): 1.35 s for the 69.
+
+## Dicts sized to their pairs (2026-11-29)
+
+An `idDict` is a list of key/value pool pointers and an `idHashIndex` over the keys. id gave every
+dict 128 heads (512 bytes, allocated with the first pair), and `idMapEntity` asked for 64; the list
+and the hash's index grow 16 entries at a time. mars_city1 holds 4,376 dicts with pairs after the
+spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagged in `Dict.h`,
+`Dict.cpp`):
+- A dict starts with 8 heads, and `AppendHashed` (every path that adds a pair: `Set`, `Copy`,
+  `SetDefaults`) doubles them and hashes every pair again once there are more than two pairs a
+  head, up to id's 128. `operator=` and `TransferKeyValues` copy the hash as it is, so a copy starts
+  at the source's size.
+- `idHashIndex::Clear` sets the new size but leaves `hashMask` until the first `Add` allocates, and
+  `GenerateKey` masks with it. A rebuild after `Clear` must give `Add` the unmasked `idStr::IHash`
+  (`Add` and `First` mask again with the current size); keys from `GenerateKey` there would land in
+  the wrong head.
+- `Condense` sizes the list and the index to the pairs. It runs where a dict stops growing: each
+  cooked map entity after its pairs (`idMapFile::ParseCooked`), each map entity's spawn args after its
+  spawn (`SpawnMapEntities`), and each entity definition after its inherited keys
+  (`idDeclEntityDef::Parse`). A later `Set` grows them again as before.
+- `idSmokeParticles` holds 2,048 smokes instead of 10,000 (tagged in `SmokeParticles.h`): a full pool
+  drops new particles with `EmitSmoke`'s warning.
+

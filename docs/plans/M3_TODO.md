@@ -194,9 +194,9 @@ spawn now needs 59.9 MB above it.
 | Window GUIs (149 instances, 49,183 allocations) | 4.5 | load an entity's GUI when its area is near (the game keeps the entity's state and named events) (done 2026-11-29: 96 instances, 0.83 after the spawn) | 1.0 | medium |
 | Entity objects (2,111) | 4.6 | measure by class; fold unnamed, unscripted `func_static`s whose geometry the D3WD merged into the world's collision | 3.5 | medium |
 | md5 mesh geometry | 4.6 | no silhouette edges, silhouette indexes or duplicate vertices (no stencil shadows on the PS2: 1.7; done 2026-11-29: −1.58) | 2.9 | small |
-| Hash tables and lists | 4.2 | measure owners; `idDict` hashes sized to their pairs, lists sized exactly | 2.2 | small |
+| Hash tables and lists | 4.2 | measure owners; `idDict` hashes sized to their pairs, lists sized exactly (done 2026-11-29: 2.81 after the spawn) | 2.2 | small |
 | Container tables | 1.9 | entry names in one string block (done 2026-11-29: 0.39) | 0.4 | small |
-| Smoke particles | 0.7 | the pool sized to what the map uses | 0.2 | small |
+| Smoke particles | 0.7 | the pool sized to what the map uses (done 2026-11-29: 2,048 smokes, 0.14) | 0.2 | small |
 | Declarations, script, AAS, strings, anim tables, models, physics, the rest | 11.5 | purged at level load (M3.3); measured again after | 11.0 | — |
 | **Total** | **65.7** | | **~31** | |
 
@@ -285,7 +285,16 @@ their remainder is known.
 - [ ] A GUI still takes 20 ms of EE on average to build (`ParseRegEntry` and its expressions most of
       it): cooked windows (a binary image of the parsed tree, as the script program is) would make a
       page-in a read, and could replace the `.bgui` tokens (431 KB) id keeps for the whole map.
-- [ ] 5. Hash, list and pool sizing (−2.5 MB).
+- [x] 5. Hash, list and pool sizing (2026-11-29): the owners after the spawn were dicts, 4,376 of
+      them (2,111 entities' spawn args, 34 pairs on average; 2,026 map entities, most with 16 or fewer;
+      239 entity definitions), each with id's 128-head hash (512 bytes; the map's entities asked for
+      64). A dict's hash now grows with its pairs, 8 heads to 128 at two pairs a head, and the map's
+      entities, the spawn args and the definitions are condensed when they are done (`idDict::Condense`:
+      the pair list and the hash's index to the pairs, where both grew 16 at a time). The smoke pool
+      holds 2,048 smokes (139 KB) instead of 10,000 (680 KB). After the spawn `TAG_IDLIB_HASH`
+      **2,241,760 → 1,158,852**, `TAG_IDLIB_LIST` **1,813,534 → 1,649,542**; the spawn **42.79 →
+      41.00 MB** requested (−1.79 MB) and NOMAP 4.94 → 4.40 MB (−0.54 MB at every boot). What is left
+      of the lists is the dicts' exact pairs (0.84 MB) and the `.bgui` tokens (0.40 MB).
 - [ ] 6. Cooked compact collision, entity models with their entities (−4.9 MB).
 - [ ] 7. Unscripted merged `func_static`s folded into the world (−1 MB or more).
 - [ ] 8. Render world packets streamed by area (−3.3 MB).

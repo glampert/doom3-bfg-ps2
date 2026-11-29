@@ -120,6 +120,10 @@ bool idDeclEntityDef::Parse( const char *text, const int textLength, bool allowB
 		dict.SetDefaults( &defList[ i ]->dict );
 	}
 
+#if defined( ID_PS2 )
+	dict.Condense();	// [PS2_D3BFG]: The definition's pairs are all here.
+#endif
+
 	game->CacheDictionaryMedia( &dict );
 
 	return true;

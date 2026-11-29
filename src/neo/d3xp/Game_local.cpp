@@ -3657,9 +3657,10 @@ void idGameLocal::SpawnMapEntities() {
 			CacheDictionaryMedia( &args );
 
 #if defined( ID_PS2 )
-			// [PS2_D3BFG]: Far GUIs page out as their entities spawn.
+			// [PS2_D3BFG]: The spawn args stop growing, and far GUIs page out as their entities spawn.
 			idEntity * spawned = NULL;
 			if ( SpawnEntityDef( args, &spawned ) && spawned != NULL ) {
+				spawned->spawnArgs.Condense();	// [PS2_D3BFG]: The spawn has read and set its keys.
 				ps2::game::guis::EntitySpawned( *spawned );
 			}
 #else

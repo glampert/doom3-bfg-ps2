@@ -166,7 +166,11 @@ public:
 	idDict					epairs;
 
 public:
+#if defined( ID_PS2 )
+							idMapEntity() {}	// [PS2_D3BFG]: The dict's hash grows with its pairs (Dict.h).
+#else
 							idMapEntity() { epairs.SetHashSize( 64 ); }
+#endif
 							~idMapEntity() { primitives.DeleteContents( true ); }
 	static idMapEntity *	Parse( idLexer &src, bool worldSpawn = false, float version = CURRENT_MAP_VERSION );
 	bool					Write( idFile *fp, int entityNum ) const;
