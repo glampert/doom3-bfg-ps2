@@ -349,6 +349,45 @@ their remainder is known.
       84 of them ahead of the pass that drew them, and waited in two passes, 33 ms in all (memory-budget
       reference, "World packets streamed by area").
 - [ ] 9. Re-measure, then choose: paging by area, or sections.
+  - [x] Re-measured (2026-11-30, `run_mapspawn.py --heap 128 --collision`, debug): mid-map, after the
+        60 frames, the game holds **35.35 MB** requested (NOMAP 4.40; the spawn 33.50). By owner (MB):
+
+        | Owner | After the frames | Pages by area? |
+        | --- | --- | --- |
+        | Collision (`TAG_COLLISION`) | 7.40: the world 4.08, 424 inline brush models 0.37, 183 model files 1.88, the per-trace arrays 0.92 | the model files and inline models, with their entities (2.25) |
+        | Entity objects (`IDCLASS`, 2,006) | 4.26 | no: the game runs every entity |
+        | Render models (`TRI_*`, `SRFTRIS`, the map's `MODEL`, `RENDER_STATIC`, `JOINTMAT`) | 3.87 | yes, with their entities |
+        | Render world (`RENDER`) | 2.52 (the CPU mirror 1.25 of it) | the mirror (1.25) |
+        | md5 animations and their tables (`MD5_ANIM`, `ANIM`) | 1.91 + 0.97 | already (LRU) |
+        | Declarations, script program, strings (`DECL`, `SCRIPT`, `STRING`, `IDLIB_STRING`) | 1.70 + 1.64 + 0.82 + 0.30 | no (the script program is the game's) |
+        | AAS | 1.47 | no |
+        | Lists and hashes (`IDLIB_LIST`, `IDLIB_HASH`) | 1.47 + 0.98 | no (spawn args, mostly) |
+        | Articulated figures (`PHYSICS_AF`, `PHYSICS_CLIP_AF`, `AF`) | 1.00 | yes, with their entities |
+        | Window GUIs (`OLD_UI`) | 0.92 | already |
+        | Render entities and lights | 0.67 | yes |
+        | Clip models, math, container tables, materials, images, the rest | 3.44 | no |
+
+        A drawn game adds the streamed copies (the whole tour's peaks: textures 3.39 MB, packets 1.57),
+        the HUD and PDA movies (not measured yet) and the frame arena: about **40.5 MB against the 27.2 MB
+        heap**, 13 MB over (release builds have about 0.7 MB more heap and no debug-only allocations).
+  - **Paging by area cannot close it alone.** Everything above that could page totals about 9 MB
+        (render models, entity collision, the mirror, articulated figures, render entities and lights);
+        the areas near a worst-case view (three portals hold 37 % of the entities) keep about a third,
+        so paging saves about **5.7 MB** at best, for the most engine work: every one of those kinds
+        needs a handle id's code can find empty, and the background loader behind it.
+  - **Sections can.** About 30 MB of the mid-map figure grows with the map's content. mars_city1's 56
+        areas and 55 portals form a tree, and three portals split it almost evenly by entities and
+        packets: portal 17 (areas 26 and 21: 35 areas, 791 entities, 1.92 MB of packets against 21
+        areas, 814 and 1.86 MB), portal 23 (28 and 29, a door 147 units away) and portal 21 (28 and 27,
+        a door 113 units away); 420 entities, brush models whose origin is the world's, are placed by
+        their bounds, not their origin. Split in two, a section would need about **25.5 MB** in a drawn
+        game (estimated in proportion; the whole world collision and AAS kept in each, 29 MB: they must
+        be split too); in three, about 20.5 MB. Sections need the map change in production (M3.3) with
+        id's purge between maps, the transitions that carry the player's state (M3.7), and a host cook
+        that splits a map's D3WD and D3TX, entities, collision and AAS by a set of areas, its script
+        refusing to name an entity of another section.
+  - [ ] Choose. Recommended: **sections** (three for mars_city1, or two plus the exact collision levers
+        left from step 6, about 1.4 MB), paging only if a section still does not fit.
 
 ## M3.3: Common's map change in production
 

@@ -1673,3 +1673,20 @@ them (gs-renderer rules, "Streamed world packets"). mars_city1's spawn with the 
   301,648 bytes, 21 ms) and the first pass's.
 - Read rates on a console are R2's hardware items: in PCSX2 `host:` a 411 KB area lands in about
   24 ms; a console's USB drive (33 ms per 32 KB read) would take about 0.4 s for it.
+
+### mars_city1 after the memory plan's levers (2026-11-30)
+
+The plan's step 9 (M3_TODO.md, "The memory plan"): `run_mapspawn.py --heap 128 --collision`, debug.
+The spawn takes 33,498,770 bytes requested and, after 60 frames, 35,352,450 (NOMAP 4,398,482; 65.68 MB
+at the M3.2 survey). By owner after the frames: collision 7,397,956 (the world's model 4,083,660, 424
+inline brush models 367,464, 183 model files 1,882,764, the per-trace arrays and the rest), entity
+objects 4,263,088 (2,006), declarations, the script program and strings 4,468,435, md5 animations and
+their tables 2,882,320, the render world 2,517,950, lists and hashes 2,455,834, render models
+3,871,352 (with the map's 371,146 of `MODEL`), AAS 1,465,072, articulated figures 997,152, window GUIs
+924,104, render entities and lights 670,512, the rest 3,438,675. A drawn game adds the streamed copies
+(the whole tour's peaks: 3,387,072 of textures, 1,572,480 of packets) and the HUD and PDA movies (not
+measured): about 40.5 MB against the 27.2 MB heap. What could page by area totals about 9 MB, of which a
+worst-case view keeps about a third; the decision between paging and sections is in M3_TODO.md.
+After `MapShutdown` 18,445,702 bytes stay and 15,111,548 after the world unloads, against 4,398,482
+before the map: the models, animations, AAS and declarations id keeps until the next level load
+purges them (M3.3).
