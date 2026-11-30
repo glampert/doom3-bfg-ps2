@@ -141,6 +141,9 @@ file keeps only what most engine edits need.
   `FindEntity` does not find it and nothing loads its model. New data or code that names one must be seen
   by the cook (`assets::MarkFoldedEntities`), which then keeps it; check with `ps2_mapspawn ... cliphash`
   against `ps2_foldStatics 0`.
+- **The map file is freed after each load** (2026-11-30, tagged in `Game_local.cpp`): `gameLocal.mapFile` is
+  null during play. Read the map's entities through `GetLevelMap` (it parses the `.d3me` again) or keep what
+  you need at the spawn; `LoadMap` parses it again even for the same map.
 - Window GUIs (in-world screens) load from the map's retail `.bgui` (`uiManager->Preload`); their
   fonts are logical (`idFont( name, logical_t )`, no glyphs) outside the cooked UI profile or before a
   UI owner exists. With `s_noSound` every sample is the default one, read from no file. The static
@@ -217,4 +220,4 @@ player fixture; Scoped retail execution; Native shell menu; Native edit-text dra
 BSWF atlas records; Cooked script program; Retail map game data; The map's spawn; Binary models
 without silhouette data; md5 animation frames on first use; Window GUIs paged by distance; Dicts
 sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
-models folded into the world.
+models folded into the world; The map file freed after the spawn.

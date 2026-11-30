@@ -1042,3 +1042,21 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
   and after the frames; it counts a hit's entity by its map name, a folded one's as the world's, and
   an entity spawned without a name by its class, since its name holds its entity number and folding
   shifts those.
+
+## The map file freed after the spawn (2026-11-30)
+
+- id's game keeps `gameLocal.mapFile`, the parsed map (every entity's dict), until the next map's
+  `LoadMap` or the game's shutdown, though only the spawn and level editing read it. The PS2 frees it
+  at the end of each load (tagged in `Game_local.cpp`): in `InitFromNewMap` after `MapPopulate`, and in
+  `InitFromSaveGame` after the folded entities relink from it. mars_city1: 0.46 MB during play, 0.70 MB
+  between `MapShutdown` and the next map's `LoadMap` (memory-budget reference, "The map file freed
+  after the spawn").
+- Who reads it later, and how they get it: `LoadMap` parses it again for any map, the same one
+  included (its `sameMap` reuse needs a kept file; the cooked `.d3me` takes 168 ms), which a save of the
+  current map or a checkpoint reload goes through. `GetLevelMap` parses it again already: the map
+  editing console commands (`popLight`, `clearLights`, `saveSelected`, `saveMoveables`,
+  `saveRagdolls`, `saveLights`, `saveParticles`), registered in debug builds only, and `idGameEdit`'s
+  `Map*` functions, which only id's editor called. The `died` session command only opens the shell.
+- `gameLocal.mapFile` is null during play: new code reads the map's entities through `GetLevelMap`
+  (a parse each time) or keeps what it needs at the spawn, as `ps2::game::guis::BeginSpawn` copies the
+  player start's origin.

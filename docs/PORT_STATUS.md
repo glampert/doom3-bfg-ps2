@@ -7098,3 +7098,21 @@ engine reference, "Static models folded into the world").
 | `make test-host` | Passed (the fold census, the folded flag's round trip and its refusal on a partial merge) |
 | `make test-renderer`, `test-world`, `test-world-retail`, `test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 3,962,765 / 3,968,004 bytes in 22,926 (144 bytes and one allocation more: the `ps2_foldStatics` cvar) |
 | `run_mapspawn.py --heap 128 --clip-hash`, with and without `--no-fold` | Completed, the same hashes |
+
+## The map file freed after the spawn (2026-11-30)
+
+The game kept the parsed map file (every map entity's dict) for the whole session; the PS2 frees it
+once a map's entities have spawned and once a save load has relinked the folded entities, and the
+next load parses the cooked `.d3me` again (168 ms), a reload of the same map too (engine reference,
+"The map file freed after the spawn").
+- **Results** (debug, 128 MB, mars_city1): the spawn 37,275,340 requested (37,735,284, −0.46 MB),
+  39,129,020 after 60 frames, and 0.70 MB less (15,189 allocations) between `MapShutdown` and the next
+  map's load, when the file owned every string. Nothing reads it during play in release: the map
+  editing commands are debug-only and go through `GetLevelMap`, which parses it again.
+- Not run: a save load (saves are M3.6), whose free follows the folded entities' relink.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game` (both), `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-game`, `test-map`, `test-headless-retail` (debug) | Passed; `test-map` loads its map three times, each parsing it again; retail startup heap 3,962,765 / 3,968,004 bytes in 22,926 (unchanged) |
+| `run_mapspawn.py --heap 128 --clip-hash` | Completed, the same hashes (`9bfeb000`, `190d4528`) |

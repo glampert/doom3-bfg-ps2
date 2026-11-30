@@ -91,7 +91,8 @@ differences=0 failures=0` with a 256 KB cache. With the window GUIs paged by dis
 day): 42.79 MB, 24 of 96 GUIs loaded at the player start, `GUI_PAGING rebuilt=96 restored=96
 differences=0`. 2026-11-30, with the cooked world's 328 folded func_statics: 37.74 MB after the
 spawn, 1,698 entities spawned and 328 folded (301 clip models), and `CLIP_HASH_TOTAL` 9bfeb000 after
-the spawn and 190d4528 after the frames with and without `--no-fold` (31,488 tests).
+the spawn and 190d4528 after the frames with and without `--no-fold` (31,488 tests). With the map
+file freed after the spawn (the same day): 37.28 MB after the spawn, the same hashes.
 
 ## Input devices
 

@@ -331,6 +331,11 @@ their remainder is known.
       folding, after the spawn and after the frames (31,488 tests). Not covered: the player, whose
       slide treats a world blocker differently (engine reference, "Static models folded into the
       world").
+  - [x] The map file freed after the spawn and after a save load (2026-11-30): nothing reads
+        `gameLocal.mapFile` during play, and `LoadMap` and `GetLevelMap` parse the `.d3me` again
+        (168 ms). The spawn **37.74 → 37.28 MB** requested (−0.46 MB), and 0.70 MB less between
+        `MapShutdown` and the next map's load (memory-budget reference, "The map file freed after the
+        spawn").
 - [ ] 8. Render world packets streamed by area (−3.3 MB).
 - [ ] 9. Re-measure, then choose: paging by area, or sections.
 

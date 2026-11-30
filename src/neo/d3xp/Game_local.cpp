@@ -1244,6 +1244,13 @@ void idGameLocal::InitFromNewMap( const char *mapName, idRenderWorld *renderWorl
 
 	MapPopulate();
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: Nothing reads the map file during play (0.46 MB for mars_city1, 0.70 MB held
+	// through the next map's load): LoadMap and GetLevelMap parse it again when they need it.
+	delete mapFile;
+	mapFile = NULL;
+#endif
+
 	mpGame.Reset();
 	mpGame.Precache();
 
@@ -1491,6 +1498,10 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 #if defined( ID_PS2 )
 	// [PS2_D3BFG]: A save holds no folded entity: their clip models link again from the map.
 	ps2::game::statics::FoldMapEntities( *mapFile, gameRenderWorld );
+
+	// [PS2_D3BFG]: Freed as after a spawn (InitFromNewMap).
+	delete mapFile;
+	mapFile = NULL;
 #endif
 
 	mpGame.Reset();

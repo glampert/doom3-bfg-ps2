@@ -1602,3 +1602,31 @@ placed as `idStaticEntity` would place it and linked to the world entity (doom3-
   counting a hit's entity by its map name (a folded one's as the world's, an unnamed spawned one's by
   class, since its name holds its entity number). Folded and unfolded spawns hash `9bfeb000` after the
   spawn and `190d4528` after 60 frames.
+
+### The map file freed after the spawn (2026-11-30)
+
+`idGameLocal` kept the parsed map file (`mapFile`: every map entity's dict) for the whole session,
+though nothing reads it during play. The PS2 frees it once the entities have spawned
+(`InitFromNewMap`) and once a save load has relinked the folded entities (`InitFromSaveGame`); the
+next `LoadMap` parses the cooked `.d3me` again, a reload of the same map too, and `GetLevelMap`
+already did (doom3-engine-cpp reference, "The map file freed after the spawn"). mars_city1 with the
+render world, debug, 128 MB (requested / backing / allocations):
+
+| Checkpoint | Kept | Freed |
+| --- | ---: | ---: |
+| After the spawn | 37,735,284 | **37,275,340** (−459,944) |
+| After 60 frames | 39,588,996 / 39,930,296 / 125,131 | 39,129,020 / 39,461,040 / 115,886 |
+| After `MapShutdown` (held through the next map's load) | 22,924,944 / 23,073,236 / 90,961 | 22,222,272 / 22,361,284 / 75,772 (−702,672) |
+
+- What the file held alone during play (a measuring step freed it after the frames): 2,026 entities
+  and 16,334 pairs; the `idMapEntity` objects 137,768 bytes (`TAG_IDLIB`, 68 bytes each), their dicts'
+  hashes 135,736 (`TAG_IDLIB_HASH`, two allocations a dict), pair arrays 130,672 (`TAG_IDLIB_LIST`),
+  the entity list 8,192, and the strings nothing else used 47,464 (`TAG_IDLIB_STRING` and `TAG_STRING`,
+  1,138 allocations): 459,944 bytes in 9,244 allocations. The dicts' pooled strings count 1.83 MB in
+  all, but the spawned entities' spawn args share most of them.
+- After `MapShutdown` the spawn args are gone and the file owns every string: 702,672 bytes in 15,189
+  allocations, held until the next map's `LoadMap`, after its render world has loaded.
+- Parsing it again from the 250,624-byte `.d3me` takes 168 ms, peaks 250,833 bytes higher (the file's
+  buffer) and gives back the same ledger byte for byte.
+- `ps2_mapspawn ... cliphash` hashes as before (`9bfeb000`, `190d4528`); `test-map`'s three loads of
+  its authored map each parse it again.
