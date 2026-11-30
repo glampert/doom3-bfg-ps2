@@ -1528,7 +1528,7 @@ to memory images belongs with R8.
   file's textures into dictionaries (`docs/formats/textures.md` in black-re): GLOBDATA, LEVELDAT and
   per-unit ones, each read once and relocated in place (`ResDict_Relocate`). This plan meant to load
   the area ring the same way: one dictionary per segment of areas, plus a level-common one. Measured
-  on mars_city1 (56 areas joined by 55 portals into a tree, 295 textures, 3.03 MB of texture files),
+  on mars_city1 (56 areas joined by 55 portals, nearly a tree, 295 textures, 3.03 MB of texture files),
   dictionaries lose to single textures, because the map reuses one wall set almost everywhere:
   - Segments that own their textures outright leave 2.36 MB of the 3.03 MB in the common dictionary
     at any segment size from 64 KB to 768 KB.

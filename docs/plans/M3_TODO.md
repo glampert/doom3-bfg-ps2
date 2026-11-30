@@ -376,9 +376,9 @@ their remainder is known.
         so paging saves about **5.7 MB** at best, for the most engine work: every one of those kinds
         needs a handle id's code can find empty, and the background loader behind it.
   - **Sections can.** About 30 MB of the mid-map figure grows with the map's content. mars_city1's 56
-        areas and 55 portals form a tree, and three portals split it almost evenly by entities and
-        packets: portal 17 (areas 26 and 21: 35 areas, 791 entities, 1.92 MB of packets against 21
-        areas, 814 and 1.86 MB), portal 23 (28 and 29, a door 147 units away) and portal 21 (28 and 27,
+        areas and 55 portals are nearly a tree (four loops, four isolated areas), and three portals
+        split it almost evenly by entities and packets: portal 17 (areas 26 and 21: 35 areas, 791
+        entities, 1.92 MB of packets against 21 areas, 814 and 1.86 MB), portal 23 (28 and 29, a door 147 units away) and portal 21 (28 and 27,
         a door 113 units away); 420 entities, brush models whose origin is the world's, are placed by
         their bounds, not their origin. Split in two, a section would need about **25.5 MB** in a drawn
         game (estimated in proportion; the whole world collision and AAS kept in each, 29 MB: they must
@@ -386,8 +386,53 @@ their remainder is known.
         id's purge between maps, the transitions that carry the player's state (M3.7), and a host cook
         that splits a map's D3WD and D3TX, entities, collision and AAS by a set of areas, its script
         refusing to name an entity of another section.
-  - [ ] Choose. Recommended: **sections** (three for mars_city1, or two plus the exact collision levers
-        left from step 6, about 1.4 MB), paging only if a section still does not fit.
+  - **Sections bounded by doors, loaded behind the door** (the user's idea, surveyed 2026-11-30 from the
+        cooked D3WD and D3ME, a `func_door` placed in the portal whose bounds hold its origin): when the
+        player opens a door into a section not yet resident, the game requests it, holds the door shut
+        until it lands, then opens it. Doors already gate what the renderer sees, so the transition can
+        be seamless.
+    - **The doors.** mars_city1 has 42 `func_door` entities in 14 of its 55 portals; none of the
+          balanced cuts above (17, 21, 23) has one. Two doors cut it in three: portal 6 (`recp_door1`)
+          and portal 26 (`kitchen_door1`), 37/33/28 % of its content (by entities and packets, half each).
+          alphalabs1 (a combat map: 73 areas, 83 portals, 12 loops, 2,179 entities, 75 monsters) has 71
+          doors in 30 portals, and its loops defeat a few cuts: the best cut of two or three doors leaves
+          81 % on one side.
+    - **Memory needs door cells, not thirds.** Both sides must be resident from the hold until the
+          door shuts behind the player. Two adjacent thirds of mars_city1 hold about 74 % of the content,
+          about 32.7 MB. Every door as a boundary gives door cells: mars_city1's 17 (12 not empty, the
+          largest 29 %, the largest adjacent pair 37 %, about 21.6 MB), alphalabs1's 22 (the largest
+          14 %, the largest pair 19 %). Resident: the player's cell and the cell being entered.
+    - **Time needs prefetch.** The whole spawn took 12.5 s (PCSX2 debug, host reads), so a 30 % cell
+          is 3 to 4 s of EE before a console drive's reads: loading only when the door is touched holds
+          the player for seconds. A cell must start loading as the player nears its door, its spawn
+          spread over frames, and the reads inside id's spawns (models, animations, collision) moved to
+          the background loader or their hitches hidden by the hold.
+    - **The door is the easy part.** The player's touch reaches `idDoor::Event_Touch` → `Use`
+          (`Mover.cpp`), and triggers and scripts open doors through `Use`, `Event_Activate` and `Open`:
+          one tagged check can request the far cell and defer the `Use` until it lands.
+    - **The hard parts** (most of them sections with load screens share, wherever the player can walk
+          back):
+      - An entity unloaded and spawned again keeps its state. id has no seam for it; every class's
+            `Save`/`Restore` could serialize one cell, with references into other cells resolved by
+            name, and `SpawnEntityDef`'s `spawn_entnum` keeps an entity's number.
+      - Links across doors: 101 of mars_city1's 593 target and bind links cross a door (74 to a
+            heavy entity, such as the relay that opens the basement doors and starts the Sarge
+            cinematic), 72 of alphalabs1's 651 (28 heavy). Logic entities (triggers, relays, speakers,
+            targets, paths) are small and can stay resident; the map scripts name 43 and 68 entities
+            in 8 and 9 cells, 20 and 23 of them heavy (movers, emitters, doors), which a cook check
+            would keep resident or refuse.
+      - World collision per cell: the folded statics' seam already links clip models to the world
+            entity, so a cell's world collision could be cooked as clip models linked in and out.
+      - **Monsters.** alphalabs1 places 62 of its 75 monsters within 512 units of a door, and 22 are
+            hidden until a trigger teleports them in. id's doors open for monsters (`AllowPlayerOnly`),
+            which chase the player through them: a monster crossing a door must move to the other cell
+            (keeping both resident while it is awake) or be stopped at the door, which changes combat.
+  - [ ] Choose. Recommended: **sections at doors**, built in two steps: door boundaries with a short
+        load at the door first (mars_city1's thirds at portals 6 and 26; the cook, the entity state and
+        the links are the same work either way), then door cells loaded seamlessly (prefetch, spawns
+        spread over frames, the cell budget, monsters crossing). A map whose loops defeat a few door
+        cuts (alphalabs1) needs the door cells, or open portals as section boundaries. Paging only if a
+        section still does not fit.
 
 ## M3.3: Common's map change in production
 
