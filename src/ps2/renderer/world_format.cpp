@@ -532,8 +532,11 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
                                        entity.firstSurface - area->firstSurface <= area->surfaceCount - entity.surfaceCount
                                  : entity.area == 0 && entity.firstSurface == 0 && entity.surfaceCount == 0;
 
-        if ((entity.flags & ~(kEntityPartial | kEntityDrawn)) != 0 || entity.surfaces == 0 || entity.reserved != 0 || !range || !finite ||
-            !Name(entity.nameOffset) || !Name(entity.modelOffset)) [[unlikely]]
+        // Only a whole merge folds.
+        const bool fold = (entity.flags & kEntityFolded) == 0 || (entity.flags & (kEntityPartial | kEntityDrawn)) == 0;
+
+        if ((entity.flags & ~(kEntityPartial | kEntityDrawn | kEntityFolded)) != 0 || entity.surfaces == 0 || entity.reserved != 0 || !range ||
+            !fold || !finite || !Name(entity.nameOffset) || !Name(entity.modelOffset)) [[unlikely]]
         {
             output = {};
             return "bad world entity record";

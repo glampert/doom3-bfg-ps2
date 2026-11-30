@@ -135,6 +135,12 @@ file keeps only what most engine edits need.
   windows pages them back in; new code that reads `desktop` or holds a window pointer across frames
   must do the same (`EnsureWindows`) or pin the GUI. A page-in parses the map's `.bgui` again, so the
   tokens must stay loaded for the map.
+- **Static models nothing names are not spawned** (2026-11-30, `ps2/game/folded_statics.cpp`, tagged in
+  `Game_local.cpp`): a func_static the D3WD marks folded (merged whole, named by no entity value or script
+  string, only placement and drawing keys) keeps only its clip model, linked to the world entity, so
+  `FindEntity` does not find it and nothing loads its model. New data or code that names one must be seen
+  by the cook (`assets::MarkFoldedEntities`), which then keeps it; check with `ps2_mapspawn ... cliphash`
+  against `ps2_foldStatics 0`.
 - Window GUIs (in-world screens) load from the map's retail `.bgui` (`uiManager->Preload`); their
   fonts are logical (`idFont( name, logical_t )`, no glyphs) outside the cooked UI profile or before a
   UI owner exists. With `s_noSound` every sample is the default one, read from no file. The static
@@ -210,4 +216,5 @@ native game fixture; Native collision fixture; Native player-physics fixture; Bo
 player fixture; Scoped retail execution; Native shell menu; Native edit-text drawing; Native
 BSWF atlas records; Cooked script program; Retail map game data; The map's spawn; Binary models
 without silhouette data; md5 animation frames on first use; Window GUIs paged by distance; Dicts
-sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models.
+sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
+models folded into the world.

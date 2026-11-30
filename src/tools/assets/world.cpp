@@ -1531,13 +1531,19 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
                 return false;
             }
 
+            if (entity.folded && (entity.partial || entity.drawn))
+            {
+                error = "a folded entity that is not merged whole";
+                return false;
+            }
+
             out.U32(static_cast<std::uint32_t>(namesAt + names.bytes.size()));
             names.bytes.insert(names.bytes.end(), entity.name.begin(), entity.name.end());
             names.U8(0);
             out.U32(static_cast<std::uint32_t>(namesAt + names.bytes.size()));
             names.bytes.insert(names.bytes.end(), entity.model.begin(), entity.model.end());
             names.U8(0);
-            out.U32((entity.partial ? kD3wdEntityPartial : 0U) | (entity.drawn ? kD3wdEntityDrawn : 0U));
+            out.U32((entity.partial ? kD3wdEntityPartial : 0U) | (entity.drawn ? kD3wdEntityDrawn : 0U) | (entity.folded ? kD3wdEntityFolded : 0U));
             out.U32(entity.surfaces);
 
             for (const float value : entity.origin)
@@ -2027,6 +2033,7 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
 
         entity.partial = (entityFlags & kD3wdEntityPartial) != 0;
         entity.drawn = (entityFlags & kD3wdEntityDrawn) != 0;
+        entity.folded = (entityFlags & kD3wdEntityFolded) != 0;
         entity.area = records.U32();
         entity.firstSurface = records.U32();
         entity.surfaceCount = records.U32();
@@ -2039,7 +2046,11 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
                                                   world.areas[entity.area].surfaceCount - entity.surfaceCount && !entity.partial
                                         : entity.area == 0 && entity.firstSurface == 0 && entity.surfaceCount == 0;
 
-        if (!records.Zero(4) || !range || (entityFlags & ~(kD3wdEntityPartial | kD3wdEntityDrawn)) != 0 || entity.surfaces == 0 || !finite || !Name(nameOffset, entity.name) ||
+        // Only a whole merge folds.
+        const bool fold = !entity.folded || (!entity.partial && !entity.drawn);
+
+        if (!records.Zero(4) || !range || !fold || (entityFlags & ~(kD3wdEntityPartial | kD3wdEntityDrawn | kD3wdEntityFolded)) != 0 ||
+            entity.surfaces == 0 || !finite || !Name(nameOffset, entity.name) ||
             !Name(modelOffset, entity.model))
         {
             return fail("bad entity record");

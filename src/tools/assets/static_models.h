@@ -62,6 +62,10 @@ struct StaticModelStats
     std::size_t drawnEntities = 0;
     std::size_t drawnTriangles = 0;
     std::map<std::string, std::size_t> drawnKept;
+    // Entities merged whole that the game may leave unspawned (MarkFoldedEntities), and the whole
+    // merges it must still spawn, by reason.
+    std::size_t foldedEntities = 0;
+    std::map<std::string, std::size_t> foldKept;
 };
 
 // The map's entities with mesh models (a 'model' key naming a .lwo or .ase), each imported from its
@@ -159,5 +163,11 @@ bool MergeStaticModels(ProcFile & proc, const std::vector<MapEntity> & entities,
 // Call after MergeStaticModels, with the same inputs.
 bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities, const std::map<std::string, MaterialInfo> & materials,
                        StaticModelStats & stats, std::string & error, const ResourceReader * readMesh, const std::map<std::string, Skin> * skins);
+
+// Marks the entities merged whole that nothing can reach (ProcMergedEntity::folded): no other
+// entity's value and no string in the script names them, and their keys only place and draw their
+// model and say whether it is solid. The game links such an entity's collision model to the world
+// entity instead of spawning it. Call after the merges, with the same entities and context.
+void MarkFoldedEntities(ProcFile & proc, const std::vector<MapEntity> & entities, const LightContext & context, StaticModelStats & stats);
 
 } // namespace assets

@@ -17,8 +17,8 @@ namespace ps2::renderer::world
 
 // The layout is defined by src/tools/assets/world.h, which writes it.
 static constexpr std::uint32_t kMagic = 0x44573344;
-static constexpr std::uint32_t kVersion = 5;
-static constexpr std::uint32_t kConverterVersion = 5;
+static constexpr std::uint32_t kVersion = 6;
+static constexpr std::uint32_t kConverterVersion = 6;
 static constexpr std::uint32_t kHeaderBytes = 32;
 static constexpr std::uint32_t kSectionCount = 12;
 static constexpr std::uint32_t kDirectoryBytes = kHeaderBytes + kSectionCount * 16U;
@@ -130,7 +130,7 @@ struct EntityRecord
 {
     std::uint32_t nameOffset;  // bytes into the Entities section, NUL-terminated
     std::uint32_t modelOffset;
-    std::uint32_t flags;       // kEntityPartial, kEntityDrawn
+    std::uint32_t flags;       // kEntityPartial, kEntityDrawn, kEntityFolded
     std::uint32_t surfaces;    // bit i: the areas draw the model's surface i
     float origin[3];
     float axis[3][3];          // rows: a model point p lands at origin + p[i] * axis[i]
@@ -142,6 +142,8 @@ struct EntityRecord
 
 static constexpr std::uint32_t kEntityPartial = 1U;
 static constexpr std::uint32_t kEntityDrawn = 2U;
+// Merged whole and named by nothing: the game keeps only its collision, on the world entity.
+static constexpr std::uint32_t kEntityFolded = 4U;
 
 static_assert(sizeof(MaterialRecord) == 8  && sizeof(AreaRecord)   == 64 &&
               sizeof(SurfaceRecord)  == 64 && sizeof(PortalRecord) == 16 &&

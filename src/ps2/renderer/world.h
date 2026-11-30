@@ -14,6 +14,8 @@
 #include "ps2/renderer/vu.h"
 #include "ps2/renderer/world_format.h"
 
+class idRenderWorld;
+
 namespace ps2::renderer::world
 {
 
@@ -109,5 +111,16 @@ struct DrawStats
 };
 
 const DrawStats & GetDrawStats();
+
+// The merged entities of the cooked world 'renderWorld' holds (InitFromCookedMap): none for a world
+// without one. Valid while that world keeps its map. Their name and model offsets index 'names'.
+struct MergedEntityList
+{
+    const EntityRecord * records = nullptr;
+    const char * names = nullptr;
+    u32 count = 0;
+};
+
+PS2_COLD_FUNC MergedEntityList MergedEntities(const idRenderWorld & renderWorld);
 
 } // namespace ps2::renderer::world

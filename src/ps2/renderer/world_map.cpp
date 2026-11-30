@@ -261,3 +261,19 @@ PS2_COLD_FUNC void idRenderWorldLocal::FreeCookedMap()
     delete cookedLevel;
     cookedLevel = nullptr;
 }
+
+PS2_COLD_FUNC ps2::renderer::world::MergedEntityList ps2::renderer::world::MergedEntities(const idRenderWorld & renderWorld)
+{
+    // idRenderWorldLocal is the only render world.
+    const Level * const level = static_cast<const idRenderWorldLocal &>(renderWorld).cookedLevel;
+    MergedEntityList list;
+
+    if (level != nullptr)
+    {
+        list.records = level->sections.entities;
+        list.names = level->sections.entityNames;
+        list.count = level->sections.entityCount;
+    }
+
+    return list;
+}

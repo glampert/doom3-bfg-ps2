@@ -75,7 +75,11 @@ each model file's model before and after collapsing its tree (`COLLISION_VERIFY`
 `COLLISION_VERIFY_TOTAL`: differences by kind, hits gained or lost, the largest end position change
 and the time of each set), `--collision-hash` hashes every collision model's answers to fixed
 translations, rotations, contents and contacts tests (`COLLISION_HASH` a model, `COLLISION_HASH_TOTAL`)
-to compare two builds of the collision code,
+to compare two builds of the collision code, `--clip-hash` hashes the game's clip world (the world
+model and every linked clip model) around each of the cooked world's folded entities, after the spawn
+and again after the frames (`CLIP_HASH step=spawn|frames` an entity, with its hits on other entities,
+`CLIP_HASH_TOTAL`), and `--no-fold` spawns those entities as id does (`ps2_foldStatics 0`): the two
+runs must give the same totals,
 `--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the
 cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
 the ordinary debug build, where mars_city1 runs out of memory.
@@ -85,7 +89,9 @@ the ordinary debug build, where mars_city1 runs out of memory.
 entities, 2,111 spawned, and the same warnings as the 2026-11-28 survey; `ANIM_VERIFY anims=414
 differences=0 failures=0` with a 256 KB cache. With the window GUIs paged by distance (later the same
 day): 42.79 MB, 24 of 96 GUIs loaded at the player start, `GUI_PAGING rebuilt=96 restored=96
-differences=0`.
+differences=0`. 2026-11-30, with the cooked world's 328 folded func_statics: 37.74 MB after the
+spawn, 1,698 entities spawned and 328 folded (301 clip models), and `CLIP_HASH_TOTAL` 9bfeb000 after
+the spawn and 190d4528 after the frames with and without `--no-fold` (31,488 tests).
 
 ## Input devices
 

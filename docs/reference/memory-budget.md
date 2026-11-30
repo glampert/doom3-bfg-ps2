@@ -1573,3 +1573,32 @@ everything, and the loader skips the serialized state.
   model table and a 16-bit edge count (36,475 polygons, about 0.29 MB); node references as arrays of
   pointers instead of lists (about 0.27 MB).
 
+
+### Static models folded into the world (2026-11-30)
+
+The memory plan's step 7. The world cook already drew 330 of mars_city1's func_statics into the areas
+whole; 328 of them are named by no other entity's value and no string in the map's script, and carry
+only keys that place and draw their model (the other two have GUIs). The D3WD (v6) marks those
+records folded, and `idGameLocal::SpawnMapEntities` leaves them unspawned: each one's clip model is
+placed as `idStaticEntity` would place it and linked to the world entity (doom3-engine-cpp reference,
+"Static models folded into the world"). mars_city1 with the render world, debug, 128 MB (requested;
+`ps2_foldStatics 0` is the before):
+
+| Checkpoint | Spawned | Folded | `TAG_IDCLASS` | `TAG_TRI_VERTS` |
+| --- | ---: | ---: | ---: | ---: |
+| After the spawn | 38,971,444 | **37,735,284** (−1,236,160) | 4,641,456 → 4,270,160 | 2,401,088 → 1,867,808 |
+| After 60 frames | 40,998,340 | 39,588,964 (−1,409,376) | | |
+| `end` | 16,572,552 | 15,814,220 (−758,332) | | |
+
+- Per tag after the spawn: vertices −533,280 and indexes −86,952 (the 73 mesh models only folded
+  entities used are never loaded, and the 108 inline default boxes are never made), entity objects
+  −371,296 (2,335 objects to 2,007), lists −51,136, models −47,680, hashes −47,168, surfaces −42,560,
+  strings −11,424; the 301 clip models stay (`TAG_PHYSICS_CLIP_ENTITY` −3,780: 27 folded entities are
+  not solid and make none). Allocations 123,893 → 120,748.
+- The models stay loaded after `MapShutdown` until a level load purges them, hence `end`'s −0.76 MB.
+- The spawn takes 12,472 ms instead of 12,806; 1,698 entities spawn instead of 2,026.
+- The clip world answers the same: `ps2_mapspawn ... cliphash` runs 31,488 tests (point and box
+  translations, box rotations, contents, contacts) around the folded entities through `gameLocal.clip`,
+  counting a hit's entity by its map name (a folded one's as the world's, an unnamed spawned one's by
+  class, since its name holds its entity number). Folded and unfolded spawns hash `9bfeb000` after the
+  spawn and `190d4528` after 60 frames.

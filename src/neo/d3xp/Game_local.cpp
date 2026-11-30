@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 // [PS2_D3BFG]: Static storage for globals constructed after main.
 #if defined( ID_PS2 )
 #include "ps2/deferred_object.h"
+#include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
 #endif
 
@@ -1487,6 +1488,11 @@ bool idGameLocal::InitFromSaveGame( const char *mapName, idRenderWorld *renderWo
 
 	savegame.RestoreObjects();
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A save holds no folded entity: their clip models link again from the map.
+	ps2::game::statics::FoldMapEntities( *mapFile, gameRenderWorld );
+#endif
+
 	mpGame.Reset();
 
 	mpGame.Precache();
@@ -1511,6 +1517,10 @@ idGameLocal::MapClear
 */
 void idGameLocal::MapClear( bool clearClients ) {
 	int i;
+
+#if defined( ID_PS2 )
+	ps2::game::statics::Clear();	// [PS2_D3BFG]: The folded entities' clip models, linked to the world.
+#endif
 
 	for( i = ( clearClients ? 0 : MAX_CLIENTS ); i < MAX_GENTITIES; i++ ) {
 		delete entities[ i ];
@@ -3643,6 +3653,8 @@ void idGameLocal::SpawnMapEntities() {
 
 #if defined( ID_PS2 )
 	ps2::game::guis::BeginSpawn( *mapFile );	// [PS2_D3BFG]: Far GUIs page out as their entities spawn.
+	ps2::game::statics::BeginSpawn( gameRenderWorld );	// [PS2_D3BFG]: The cooked world's folded entities.
+	int folded = 0;
 #endif
 
 	for ( i = 1 ; i < numEntities ; i++ ) {
@@ -3653,6 +3665,15 @@ void idGameLocal::SpawnMapEntities() {
 		args = mapEnt->epairs;
 
 		if ( !InhibitEntitySpawn( args ) ) {
+#if defined( ID_PS2 )
+			// [PS2_D3BFG]: A static model the cooked world draws and nothing names keeps only its
+			// collision, on the world entity: no entity, and no media to cache.
+			if ( ps2::game::statics::Fold( args ) ) {
+				folded++;
+				continue;
+			}
+#endif
+
 			// precache any media specified in the map entity
 			CacheDictionaryMedia( &args );
 
@@ -3672,7 +3693,12 @@ void idGameLocal::SpawnMapEntities() {
 		}
 	}
 
+#if defined( ID_PS2 )
+	ps2::game::statics::EndSpawn();
+	Printf( "...%i entities spawned, %i inhibited, %i folded into the world\n\n", num, inhibit, folded );	// [PS2_D3BFG]
+#else
 	Printf( "...%i entities spawned, %i inhibited\n\n", num, inhibit );
+#endif
 }
 
 /*

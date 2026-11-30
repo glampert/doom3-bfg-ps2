@@ -807,6 +807,58 @@ static bool RigidEntityModels()
     return Check(passed, "rigid entities draw whole at their rest pose");
 }
 
+// Only whole merges that nothing names and whose keys place and draw their model fold; an inline
+// model's key naming its own entity does not count.
+static bool FoldedEntities()
+{
+    ProcFile proc;
+    const auto Record = [](const char * name, bool partial, bool drawn)
+    {
+        ProcMergedEntity record;
+        record.name = name;
+        record.model = name;
+        record.surfaces = partial ? 1U : 0xFFFFFFFFU;
+        record.partial = partial;
+        record.drawn = drawn;
+        return record;
+    };
+    proc.mergedEntities = { Record("func_static_1", false, false), Record("func_static_2", false, false), Record("func_static_3", false, false),
+                            Record("func_static_4", true, false),  Record("func_static_5", false, false), Record("func_door_6", false, true),
+                            Record("func_static_7", false, false), Record("Func_Static_8", false, false) };
+
+    std::vector<MapEntity> entities = {
+        StaticEntity("func_static_1", { { "origin", "0 0 0" }, { "rotation", "1 0 0 0 1 0 0 0 1" }, { "solid", "0" }, { "shaderparm5", "1" } }),
+        StaticEntity("func_static_2", { { "origin", "0 0 0" } }),
+        StaticEntity("func_static_3", { { "s_shader", "hum" } }),
+        StaticEntity("func_static_4", {}),
+        StaticEntity("func_static_5", {}),
+        StaticEntity("func_static_7", { { "model", "models/props/crate.lwo" }, { "_color", "1 0 0" }, { "skin", "skins/crate" } }),
+        StaticEntity("Func_Static_8", {}),
+    };
+    MapEntity trigger;
+    trigger.keys = { { "classname", "trigger_once" }, { "name", "trigger_1" }, { "target", "func_static_9" }, { "call", " func_static_2 " } };
+    entities.push_back(trigger);
+    MapEntity door;
+    door.keys = { { "classname", "func_door" }, { "name", "func_door_6" }, { "model", "func_door_6" } };
+    entities.push_back(door);
+
+    const LightContext context = MakeLightContext(entities, "void main() { sys.getEntity( \"func_static_5\" ).hide(); }");
+    StaticModelStats stats;
+    MarkFoldedEntities(proc, entities, context, stats);
+
+    const std::vector<bool> expected = { true, false, false, false, false, false, true, true };
+    bool passed = proc.mergedEntities.size() == expected.size();
+
+    for (std::size_t index = 0; passed && index < expected.size(); ++index)
+    {
+        passed = proc.mergedEntities[index].folded == expected[index];
+    }
+
+    passed = passed && stats.foldedEntities == 3 && stats.foldKept.size() == 3 && stats.foldKept["named"] == 1 && stats.foldKept["keys"] == 1 &&
+             stats.foldKept["scripted"] == 1;
+    return Check(passed, "whole merges nothing names fold");
+}
+
 } // namespace
 
 int main()
@@ -821,6 +873,7 @@ int main()
     passed = StaticModels() && passed;
     passed = GuiAndSkinnedModels() && passed;
     passed = RigidEntityModels() && passed;
+    passed = FoldedEntities() && passed;
 
     if (!passed)
     {

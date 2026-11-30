@@ -68,6 +68,9 @@ struct ProcMergedEntity
     // merge keeps the rest in the entity's model.
     std::uint32_t surfaces = 0;
     bool partial = false;
+    // Merged whole and named by nothing in the map or its script: the game may leave it unspawned and
+    // keep only its collision (MarkFoldedEntities).
+    bool folded = false;
     // A rigid entity that may move (a door, a mover, a bound model): its model was placed whole in
     // 'area' at its rest pose, in surfaces of its own, so the game can draw them with the entity's
     // transform instead. The world cook fills 'firstSurface' and 'surfaceCount' (D3WD numbering).

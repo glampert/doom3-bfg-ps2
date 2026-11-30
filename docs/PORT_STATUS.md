@@ -7070,3 +7070,31 @@ vertex is 12 bytes (24), an edge 20 (36). The loader reads id's `.bcm`/`.bcmodel
 | `run_mapspawn.py --heap 128 --collision --collision-hash`, HEAD's collision code and the new | Completed, the same hashes |
 | `make test-host` | Not run: no host code changed but `run_mapspawn.py` |
 
+
+## Static models folded into the world (2026-11-30)
+
+The memory plan's step 7. The world cook marks the func_statics it merged whole that no other
+entity's value and no string in the map's script names, and whose keys only place and draw their
+model (D3WD v6, `kEntityFolded`; mars_city1: 328 of 330, the other two have GUIs). The game's spawn
+leaves those unspawned: each one's clip model, placed and given the contents `idStaticEntity` would
+give it, is linked to the world entity (`ps2/game/folded_statics.cpp`, tagged in `Game_local.cpp`;
+engine reference, "Static models folded into the world").
+- **Results** (debug, 128 MB, mars_city1, against `ps2_foldStatics 0`): the spawn 37,735,284
+  requested (38,971,444, −1.24 MB), 39,588,964 after 60 frames (−1.41 MB), `end` −0.76 MB (the models
+  id keeps until a level load); 1,698 entities spawned and 328 folded into 301 clip models (2,026
+  spawned); the 73 mesh models only folded entities used never load. Spawn time 12.47 s (12.81).
+- **The same answers:** `run_mapspawn.py --clip-hash` runs 31,488 tests through `gameLocal.clip`
+  around the folded entities; with and without `--no-fold` they hash `9bfeb000` after the spawn and
+  `190d4528` after the frames. The first runs differed at 7 entities because entities spawned without
+  a name are named after their entity number, which folding shifts; the hash now counts those by
+  class. The player is not covered: the map spawns none yet, and its slide treats a world blocker
+  differently from an entity (by the clip epsilon at most).
+- **The core test image linked again:** `sound_backend.cpp` read id's `s_noSound` directly since
+  2026-11-28 (4330d0c), which the core image does not link; it reads the cvar by name now.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-game` (both), `make build-core`, `make HEAP_ARENA_MB=128` | Passed, no warnings |
+| `make test-host` | Passed (the fold census, the folded flag's round trip and its refusal on a partial merge) |
+| `make test-renderer`, `test-world`, `test-world-retail`, `test-headless-retail`, `test-game`, `test-map` (debug) | Passed; retail startup heap 3,962,765 / 3,968,004 bytes in 22,926 (144 bytes and one allocation more: the `ps2_foldStatics` cvar) |
+| `run_mapspawn.py --heap 128 --clip-hash`, with and without `--no-fold` | Completed, the same hashes |

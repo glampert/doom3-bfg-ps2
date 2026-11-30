@@ -89,6 +89,72 @@ static bool ReadsParms(const MaterialInfo & material)
     return false;
 }
 
+// Keys that only place and draw an entity's model, or say whether it is solid: an entity with any
+// other (a sound, a GUI, a spawn class, a skill flag, a clip model of its own) may do more, so the
+// game must spawn it. "type" is the editor's patch kind, which the game never reads.
+static bool FoldableKey(const std::string & key)
+{
+    static constexpr const char * kKeys[] = { "classname", "name",      "model",         "origin",
+                                              "rotation",  "angle",     "_color",        "skin",
+                                              "solid",     "type",      "noshadows",     "noselfshadows",
+                                              "nodynamicinteractions" };
+
+    if (key.rfind("shaderparm", 0) == 0)
+    {
+        return true;
+    }
+
+    for (const char * known : kKeys)
+    {
+        if (key == known)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Every lowercase word of the entity's values but its own name (an inline model's key names its
+// entity): the names this entity may look up.
+static void AddNamedWords(const MapEntity & entity, std::set<std::string> & words)
+{
+    const std::string self = Lower(entity.String("name"));
+
+    for (const auto & [key, value] : entity.keys)
+    {
+        if (key == "name")
+        {
+            continue;
+        }
+
+        const std::string text = Lower(value);
+        std::size_t at = 0;
+
+        while (at < text.size())
+        {
+            while (at < text.size() && std::isspace(static_cast<unsigned char>(text[at])) != 0)
+            {
+                ++at;
+            }
+
+            std::size_t end = at;
+
+            while (end < text.size() && std::isspace(static_cast<unsigned char>(text[end])) == 0)
+            {
+                ++end;
+            }
+
+            if (end > at && text.compare(at, end - at, self) != 0)
+            {
+                words.insert(text.substr(at, end - at));
+            }
+
+            at = end;
+        }
+    }
+}
+
 } // namespace
 
 ShaderParms EntityShaderParms(const MapEntity & entity)
@@ -753,6 +819,69 @@ bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities,
     stats.parmSets = proc.parmSets.size();
     stats.mergedEntities = proc.mergedEntities.size();
     return true;
+}
+
+void MarkFoldedEntities(ProcFile & proc, const std::vector<MapEntity> & entities, const LightContext & context, StaticModelStats & stats)
+{
+    std::set<std::string> named;
+    std::map<std::string, const MapEntity *> byName;
+
+    for (const MapEntity & entity : entities)
+    {
+        AddNamedWords(entity, named);
+        byName.emplace(Lower(entity.String("name")), &entity);
+    }
+
+    stats.foldedEntities = 0;
+    stats.foldKept.clear();
+
+    for (ProcMergedEntity & record : proc.mergedEntities)
+    {
+        record.folded = false;
+
+        if (record.partial || record.drawn)
+        {
+            continue;
+        }
+
+        const std::string name = Lower(record.name);
+        const auto found = byName.find(name);
+        const char * reason = nullptr;
+
+        if (found == byName.end())
+        {
+            reason = "unknown";
+        }
+        else if (named.count(name) != 0)
+        {
+            reason = "named";
+        }
+        else if (context.script.find("\"" + name + "\"") != std::string::npos)
+        {
+            // sys.getEntity("name") and the like; StaticModelRefusal has refused $name already.
+            reason = "scripted";
+        }
+        else
+        {
+            for (const auto & pair : found->second->keys)
+            {
+                if (!FoldableKey(pair.first))
+                {
+                    reason = "keys";
+                    break;
+                }
+            }
+        }
+
+        if (reason != nullptr)
+        {
+            ++stats.foldKept[reason];
+            continue;
+        }
+
+        record.folded = true;
+        ++stats.foldedEntities;
+    }
 }
 
 std::string GeneratedModelName(const std::string & model)

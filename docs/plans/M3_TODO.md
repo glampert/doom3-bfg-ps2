@@ -164,6 +164,8 @@ into Common's, `InitFromNewMap`, the frames, `MapShutdown`, with the ledgers aft
 - [ ] The cooked render world registers the map's inline brush models (`func_static_N` and the
       other `*_N` names the `.proc` defined) from the D3WD, so `FindModel` finds them: as empty
       models for the merged entities, with their own surfaces for the rigid ones (M3.5 draws them).
+      Since 2026-11-30 the folded entities do not spawn (step 7 of the memory plan); 317 default boxes
+      are left, for the partial and drawn merges and the inline models the cook kept.
 - [ ] Every model, skin, particle, animation and GUI the spawn asks for is found in the retail
       binaries; list any that falls back to source import and cook or refuse it by name.
 - [ ] The full player: `SyncPlayersWithLobbyUsers` spawns the real `idPlayer` (not the fixture's
@@ -192,7 +194,7 @@ spawn now needs 59.9 MB above it.
 | Collision (`.bcm` 5.8, 183 entity `.bcmodel`s 3.8) | 9.4 | host-cooked compact models without id's per-trace scratch fields; entity models loaded with their entity, not the whole preload manifest | 4.5 | large |
 | Render world (VU1 packets 3.8 of the D3WD) | 6.3 | packets streamed per area as the textures are | 3.0 | large |
 | Window GUIs (149 instances, 49,183 allocations) | 4.5 | load an entity's GUI when its area is near (the game keeps the entity's state and named events) (done 2026-11-29: 96 instances, 0.83 after the spawn) | 1.0 | medium |
-| Entity objects (2,111) | 4.6 | measure by class; fold unnamed, unscripted `func_static`s whose geometry the D3WD merged into the world's collision | 3.5 | medium |
+| Entity objects (2,111) | 4.6 | measure by class; fold unnamed, unscripted `func_static`s whose geometry the D3WD merged into the world's collision (done 2026-11-30: 328 folded, 4.27 after the spawn, and their 0.6 MB of render models never load) | 3.5 | medium |
 | md5 mesh geometry | 4.6 | no silhouette edges, silhouette indexes or duplicate vertices (no stencil shadows on the PS2: 1.7; done 2026-11-29: −1.58) | 2.9 | small |
 | Hash tables and lists | 4.2 | measure owners; `idDict` hashes sized to their pairs, lists sized exactly (done 2026-11-29: 2.81 after the spawn) | 2.2 | small |
 | Container tables | 1.9 | entry names in one string block (done 2026-11-29: 0.39) | 0.4 | small |
@@ -318,7 +320,17 @@ their remainder is known.
   - [ ] Still possible, all exact: the per-trace arrays as a per-trace table (about −0.85 MB, a lookup
         on every access); polygons' contents and material as a 16-bit index and a 16-bit edge count
         (about −0.29 MB); node references as arrays (about −0.27 MB).
-- [ ] 7. Unscripted merged `func_static`s folded into the world (−1 MB or more).
+- [x] 7. Unscripted merged `func_static`s folded into the world (2026-11-30): the world cook marks
+      the whole merges that no other entity's value and no string in the map's script names, and whose
+      keys only place and draw their model (D3WD v6, `assets::MarkFoldedEntities`: 328 of mars_city1's
+      330); `SpawnMapEntities` leaves those unspawned and links each one's clip model, placed as
+      `idStaticEntity` would, to the world entity (`ps2/game/folded_statics.cpp`, `ps2_foldStatics`).
+      The spawn **38.97 → 37.74 MB** requested (−1.24 MB; −1.41 after 60 frames): 1,698 entities spawn
+      instead of 2,026, and the 73 mesh models only they used never load (`TAG_TRI_VERTS` −0.53 MB,
+      `TAG_IDCLASS` −0.37). `ps2_mapspawn ... cliphash` hashes the clip world the same with and without
+      folding, after the spawn and after the frames (31,488 tests). Not covered: the player, whose
+      slide treats a world blocker differently (engine reference, "Static models folded into the
+      world").
 - [ ] 8. Render world packets streamed by area (−3.3 MB).
 - [ ] 9. Re-measure, then choose: paging by area, or sections.
 

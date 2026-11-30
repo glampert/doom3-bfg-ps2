@@ -2268,6 +2268,12 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         return Fail("entity models: " + error);
     }
 
+    // The whole merges nothing names, which the game keeps only as collision.
+    if (lightingJob.staticModels)
+    {
+        MarkFoldedEntities(proc, entities, context, staticModels);
+    }
+
     if (lightingJob.enabled &&
         !BakeWorldLighting(materialCatalog, declared, tables, entities, context, proc, lightingJob, lighting, pages, output, stem))
     {
@@ -2344,6 +2350,13 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
             drawnKept += std::string(drawnKept.empty() ? "" : ", ") + JsonString(reason) + ": " + std::to_string(count);
         }
 
+        std::string foldKept;
+
+        for (const auto & [reason, count] : staticModels.foldKept)
+        {
+            foldKept += std::string(foldKept.empty() ? "" : ", ") + JsonString(reason) + ": " + std::to_string(count);
+        }
+
         report += "  \"static_models\": { \"inline\": " + std::to_string(staticModels.inlineModels) + ", \"merged\": " +
                   std::to_string(staticModels.merged) + ", \"partial\": " + std::to_string(staticModels.partial) + ", \"kept_surfaces\": " +
                   std::to_string(staticModels.keptSurfaces) + ", \"parm_surfaces\": " + std::to_string(staticModels.parmSurfaces) + ", \"parm_sets\": " +
@@ -2354,7 +2367,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   ", \"mesh_triangles\": " + std::to_string(staticModels.meshTriangles) + ", \"mesh_solid_triangles\": " +
                   std::to_string(staticModels.meshSolidTriangles) + ", \"mesh_kept\": { " + meshKept + " }, \"drawn_entities\": " +
                   std::to_string(staticModels.drawnEntities) + ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) +
-                  ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) + " },\n";
+                  ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) +
+                  ", \"folded_entities\": " + std::to_string(staticModels.foldedEntities) + ", \"fold_kept\": { " + foldKept + " } },\n";
 
         const auto CountJson = [](const MeshModelStats::Count & count)
         {

@@ -11,9 +11,10 @@
 // the ledgers after each step; with verifyanims it compares the md5 animations' frames, read on first
 // use, with id's whole read, with guis it lists the window GUIs and checks that paging one out
 // and in leaves it unchanged, with collision it reports the collision models, with
-// verifycollision it checks collapsing their trees against id's, and with collisionhash it hashes
-// every collision model's answers to fixed tests, to compare two builds. Debug builds only: they
-// measure and check, and the game's own load replaces them.
+// verifycollision it checks collapsing their trees against id's, with collisionhash it hashes
+// every collision model's answers to fixed tests, to compare two builds, and with cliphash the clip
+// world's answers around the folded entities, to compare a spawn with and without folding. Debug
+// builds only: they measure and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -21,7 +22,9 @@
 
 #if PS2_D3BFG_DEBUG
 
+#include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
+#include "ps2/renderer/world.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/lifecycle.h"
 #include "ps2/system/log.h"
@@ -1124,12 +1127,220 @@ PS2_COLD_FUNC void HashCollision()
              manager.LoadedModelCount(), tests, total.value, static_cast<long long>(Sys_Microseconds() - start));
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash]]: ExecuteMapChange's load (without the renderer's
+// The answers of the game's clip world (the world model and every linked clip model) to the same
+// tests around each folded entity of the cooked world: point and box translations, box rotations,
+// contents and contacts. A hit's entity counts by name, and a folded entity's (spawned with
+// ps2_foldStatics 0) as the world's, so a map spawned with and without folding gives the same hash
+// when the folded clip models answer as the entities did. Features are left out: they are pointers.
+struct FoldedNames
+{
+    ps2::renderer::world::MergedEntityList list;
+    idHashIndex hash;
+    // The tests' hits on entities other than the world, and the first such entity.
+    int otherHits = 0;
+    const char * firstOther = nullptr;
+
+    PS2_COLD_FUNC bool Contains(const char * name) const
+    {
+        for (int index = hash.First(idStr::Hash(name)); index != -1; index = hash.Next(index))
+        {
+            if (idStr::Cmp(list.names + list.records[index].nameOffset, name) == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+};
+
+PS2_COLD_FUNC const char * HitEntity(const FoldedNames & folded, int entityNum)
+{
+    if (entityNum == ENTITYNUM_WORLD)
+    {
+        return "world";
+    }
+
+    const idEntity * const entity = entityNum >= 0 && entityNum < MAX_GENTITIES ? gameLocal.entities[entityNum] : nullptr;
+
+    if (entity == nullptr)
+    {
+        return "none";
+    }
+
+    // An entity spawned without a name (a dropped item) is named after its entity number, which
+    // folding changes: such ones count by class.
+    const char * const mapName = entity->spawnArgs.GetString("name");
+
+    if (mapName[0] == '\0')
+    {
+        return entity->spawnArgs.GetString("classname");
+    }
+
+    return folded.Contains(mapName) ? "world" : mapName;
+}
+
+PS2_COLD_FUNC void HashClipContact(CollisionHash & hash, FoldedNames & folded, const contactInfo_t & c)
+{
+    hash.Int(static_cast<int>(c.type));
+    hash.Floats(c.point.ToFloatPtr(), 3);
+    hash.Floats(c.normal.ToFloatPtr(), 3);
+    hash.Floats(&c.dist, 1);
+    hash.Int(c.contents);
+    const char * const material = c.material != nullptr ? c.material->GetName() : "";
+    hash.Bytes(material, strlen(material));
+    const char * const entity = HitEntity(folded, c.entityNum);
+    hash.Bytes(entity, strlen(entity));
+    hash.Int(c.id);
+
+    if (idStr::Cmp(entity, "world") != 0)
+    {
+        folded.firstOther = folded.otherHits == 0 ? entity : folded.firstOther;
+        ++folded.otherHits;
+    }
+}
+
+PS2_COLD_FUNC void HashClipTrace(CollisionHash & hash, FoldedNames & folded, const trace_t & trace)
+{
+    hash.Floats(&trace.fraction, 1);
+    hash.Floats(trace.endpos.ToFloatPtr(), 3);
+    hash.Floats(trace.endAxis.ToFloatPtr(), 9);
+
+    if (trace.fraction < 1.0f)
+    {
+        HashClipContact(hash, folded, trace.c);
+    }
+}
+
+PS2_COLD_FUNC void HashClip(const char * step)
+{
+    FoldedNames folded;
+    folded.list = ps2::renderer::world::MergedEntities(*common->RW());
+    folded.hash.Clear(1024, Max(1, static_cast<int>(folded.list.count)));
+
+    for (u32 index = 0; index < folded.list.count; ++index)
+    {
+        const ps2::renderer::world::EntityRecord & record = folded.list.records[index];
+
+        if ((record.flags & ps2::renderer::world::kEntityFolded) != 0)
+        {
+            folded.hash.Add(idStr::Hash(folded.list.names + record.nameOffset), static_cast<int>(index));
+        }
+    }
+
+    const idBounds boxBounds(idVec3(-16.0f, -16.0f, 0.0f), idVec3(16.0f, 16.0f, 74.0f));
+    idClipModel * const box = new (TAG_PHYSICS_CLIP) idClipModel(idTraceModel(boxBounds));
+    static constexpr int kTranslations = 64;
+    CollisionHash total;
+    int entities = 0;
+    int tests = 0;
+    const uint64 start = Sys_Microseconds();
+
+    for (u32 index = 0; index < folded.list.count; ++index)
+    {
+        const ps2::renderer::world::EntityRecord & record = folded.list.records[index];
+
+        if ((record.flags & ps2::renderer::world::kEntityFolded) == 0)
+        {
+            continue;
+        }
+
+        // Around the entity's collision model as the cook placed it, or its origin.
+        const idVec3 origin(record.origin[0], record.origin[1], record.origin[2]);
+        const idMat3 axis(idVec3(record.axis[0][0], record.axis[0][1], record.axis[0][2]),
+                          idVec3(record.axis[1][0], record.axis[1][1], record.axis[1][2]),
+                          idVec3(record.axis[2][0], record.axis[2][1], record.axis[2][2]));
+        idBounds bounds(origin);
+        const cmHandle_t model = collisionModelManager->LoadModel(folded.list.names + record.modelOffset);
+        idBounds local;
+
+        if (model != 0 && collisionModelManager->GetModelBounds(model, local))
+        {
+            bounds.FromTransformedBounds(local, origin, axis);
+        }
+
+        bounds.ExpandSelf(32.0f);
+        const float reach = Min(512.0f, (bounds[1] - bounds[0]).Length());
+        unsigned int state = 0x9E3779B9u ^ (index * 7919u + 1u);
+        CollisionHash hash;
+        int entityTests = 0;
+        folded.otherHits = 0;
+        folded.firstOther = nullptr;
+
+        for (int i = 0; i < kTranslations; ++i)
+        {
+            const idVec3 from = RandomPoint(state, bounds);
+            idVec3 dir(RandomUnit(state) - 0.5f, RandomUnit(state) - 0.5f, RandomUnit(state) - 0.5f);
+            dir.Normalize();
+            const idVec3 to = from + dir * (reach * RandomUnit(state));
+            trace_t trace{};
+
+            if ((i & 1) != 0)
+            {
+                gameLocal.clip.TraceBounds(trace, from, to, boxBounds, -1, nullptr);
+            }
+            else
+            {
+                gameLocal.clip.TracePoint(trace, from, to, -1, nullptr);
+            }
+
+            HashClipTrace(hash, folded, trace);
+            ++entityTests;
+        }
+
+        for (int i = 0; i < kTranslations / 8; ++i)
+        {
+            const idVec3 from = RandomPoint(state, bounds);
+            const idRotation rotation(from, idVec3(0.0f, 0.0f, 1.0f), 180.0f * RandomUnit(state));
+            trace_t trace{};
+            gameLocal.clip.Rotation(trace, from, rotation, box, mat3_identity, -1, nullptr);
+            HashClipTrace(hash, folded, trace);
+            ++entityTests;
+        }
+
+        for (int i = 0; i < kTranslations / 4; ++i)
+        {
+            hash.Int(gameLocal.clip.Contents(RandomPoint(state, bounds), box, mat3_identity, -1, nullptr));
+            ++entityTests;
+        }
+
+        contactInfo_t contacts[8];
+
+        for (int i = 0; i < kTranslations / 8; ++i)
+        {
+            const int count = gameLocal.clip.Contacts(contacts, static_cast<int>(ps2::ArrayLength(contacts)), RandomPoint(state, bounds),
+                                                      idVec6(0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f), 4.0f, box, mat3_identity, -1, nullptr);
+            hash.Int(count);
+
+            for (int c = 0; c < count; ++c)
+            {
+                HashClipContact(hash, folded, contacts[c]);
+            }
+
+            ++entityTests;
+        }
+
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] CLIP_HASH step=%s index=%u tests=%d hash=%08x name=%s other_hits=%d first_other=%s\n", step,
+                 index, entityTests, hash.value, folded.list.names + record.nameOffset, folded.otherHits,
+                 folded.firstOther != nullptr ? folded.firstOther : "-");
+        total.Int(static_cast<int>(hash.value));
+        tests += entityTests;
+        ++entities;
+    }
+
+    delete box;
+    const ps2::game::statics::FoldStats stats = ps2::game::statics::GetFoldStats();
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] CLIP_HASH_TOTAL step=%s entities=%d tests=%d hash=%08x folded=%d clip_models=%d us=%lld\n", step,
+             entities, tests, total.value, stats.folded, stats.clipModels, static_cast<long long>(Sys_Microseconds() - start));
+}
+
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
 // verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
 // collision the collision models, verifycollision checks collapsing their trees (load with
-// ps2_cmLeafItems 0), collisionhash hashes every model's answers to fixed tests.
+// ps2_cmLeafItems 0), collisionhash hashes every model's answers to fixed tests, cliphash the clip
+// world's around each folded entity (compare with ps2_foldStatics 0).
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
@@ -1138,6 +1349,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     bool collision = false;
     bool verifyCollision = false;
     bool hashCollision = false;
+    bool hashClip = false;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
     {
@@ -1165,6 +1377,10 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             hashCollision = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "cliphash") == 0)
+        {
+            hashClip = true;
+        }
         else
         {
             usage = true;
@@ -1173,7 +1389,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -1222,6 +1438,13 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     const idPlayer * const player = gameLocal.GetLocalPlayer();
     SpawnCheckpoint("spawn", start);
 
+    // Before the frames too: what the entities do in them can differ between spawns whose entity
+    // numbers differ.
+    if (hashClip)
+    {
+        HashClip("spawn");
+    }
+
     // Game frames with an empty usercmd, as ExecuteMapChange's settling frames run.
     start = Sys_Milliseconds();
     idUserCmdMgr * const commands = new (TAG_GAME) idUserCmdMgr;
@@ -1269,9 +1492,16 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         HashCollision();
     }
 
+    if (hashClip)
+    {
+        HashClip("frames");
+    }
+
+    const ps2::game::statics::FoldStats folded = ps2::game::statics::GetFoldStats();
     ps2::Log(ps2::LogLevel::Info,
-             "[D3BFG] MAPSPAWN map=%s entities=%d spawned=%d player=%d player_origin=%.1f,%.1f,%.1f frames=%d frame_ms=%d\n",
-             args.Argv(1), entities, gameLocal.spawnedEntities.Num(), player != nullptr ? 1 : 0,
+             "[D3BFG] MAPSPAWN map=%s entities=%d spawned=%d folded=%d folded_clip_models=%d player=%d "
+             "player_origin=%.1f,%.1f,%.1f frames=%d frame_ms=%d\n",
+             args.Argv(1), entities, gameLocal.spawnedEntities.Num(), folded.folded, folded.clipModels, player != nullptr ? 1 : 0,
              static_cast<double>(player != nullptr ? player->GetPhysics()->GetOrigin().x : 0.0f),
              static_cast<double>(player != nullptr ? player->GetPhysics()->GetOrigin().y : 0.0f),
              static_cast<double>(player != nullptr ? player->GetPhysics()->GetOrigin().z : 0.0f), ran,

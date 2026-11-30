@@ -1217,7 +1217,9 @@ static bool Graybox()
     crate.origin = { 1.0f, 2.0f, 3.0f };
     crate.axis = { { { 0.0f, 1.0f, 0.0f }, { -1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } } };
     crate.surfaces = 0xFFFFFFFFU;
+    crate.folded = true;
     ProcMergedEntity panel = crate;
+    panel.folded = false;
     panel.name = "func_static_9";
     panel.model = "func_static_9";
     panel.surfaces = 5U;
@@ -1227,6 +1229,7 @@ static bool Graybox()
     door.name = "func_door_3";
     door.model = "func_door_3";
     door.drawn = true;
+    door.folded = false;
     door.area = 1;
     ProcModel * area1 = nullptr;
 
@@ -1247,7 +1250,8 @@ static bool Graybox()
     World read;
     passed = Check(CookWorld(merged, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && WriteD3wd(world, file, error) &&
                        ReadD3wd(file, read, error) && read.entities.size() == 3 && read.entities[0].name == "crate_1" &&
-                       read.entities[0].model == crate.model && read.entities[0].axis[1][0] == -1.0f && read.entities[1].partial &&
+                       read.entities[0].model == crate.model && read.entities[0].axis[1][0] == -1.0f && read.entities[0].folded &&
+                       !read.entities[1].folded && !read.entities[2].folded && read.entities[1].partial &&
                        read.entities[1].surfaces == 5U && read.entities[1].origin[2] == 3.0f,
                    "merged entities read back") &&
              passed;
@@ -1262,7 +1266,8 @@ static bool Graybox()
                        sections.entities[2].firstSurface == doorSurfaceIndex &&
                        std::string(sections.entityNames + sections.entities[0].nameOffset) == "crate_1" &&
                        std::string(sections.entityNames + sections.entities[1].modelOffset) == "func_static_9" &&
-                       sections.entities[1].flags == ps2::renderer::world::kEntityPartial && sections.entities[0].axis[0][1] == 1.0f,
+                       sections.entities[1].flags == ps2::renderer::world::kEntityPartial &&
+                       sections.entities[0].flags == ps2::renderer::world::kEntityFolded && sections.entities[0].axis[0][1] == 1.0f,
                    "the target validator admits the merged entities") &&
              passed;
 
@@ -1272,6 +1277,9 @@ static bool Graybox()
     bad = world;
     bad.entities[1].surfaces = 0;
     passed = Check(!WriteD3wd(bad, file, error), "a merged entity with no surface is refused") && passed;
+    bad = world;
+    bad.entities[1].folded = true;
+    passed = Check(!WriteD3wd(bad, file, error), "a folded partial merge is refused") && passed;
     return passed;
 }
 

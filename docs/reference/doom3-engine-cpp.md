@@ -1001,3 +1001,44 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
   fixed tests; a material counts by name and a polygon feature (`modelFeature` holds the polygon's
   address) by its offset in its model's polygon block, so two builds compare model for model.
 
+
+## Static models folded into the world (2026-11-30)
+
+- **Which entities fold.** The world cook marks a merged entity record folded (D3WD v6,
+  `kEntityFolded`) when its model merged whole into the areas, no other entity's value names it (any
+  key, word by word; an inline model's `model` key naming its own entity does not count), no string in
+  the map's script names it (`$name` already keeps it out of the merge, `"name"` keeps it from folding),
+  and its keys are only `classname`, `name`, `model`, `origin`, `rotation`, `angle`, `_color`,
+  `shaderparmN`, `skin`, `solid`, `type` (the editor's patch kind, never read) and the shadow flags
+  (`assets::MarkFoldedEntities`). mars_city1: 328 of 330 whole merges (the other two have GUIs).
+- **What the game does instead of spawning.** `idGameLocal::SpawnMapEntities` (tagged) asks
+  `ps2::game::statics::Fold` first, after `InhibitEntitySpawn`: it builds the spawn args
+  `SpawnEntityDef` would (the map's pairs over the class's), refuses any that `idStaticEntity` would
+  spawn otherwise (another `spawnclass`, `inline` or the world's `inlineAllStatics`, `hide`, a `not_`
+  key, `clipmodel`, `mins`/`maxs`/`size`), then makes the clip model `InitDefaultPhysics` would
+  (`noclipmodel`, the `model` key through `idClipModel::CheckModel`), places it as
+  `ParseSpawnArgsToRenderEntity` does (`origin`, then `rotation` or a yaw of `angle`), links it to
+  `gameLocal.world` with id 0 and gives it `CONTENTS_SOLID`; an entity that is not solid gets none (its
+  contents would be 0, which no query returns). `CacheDictionaryMedia` is skipped, so nothing loads
+  its render model. The clip models are freed at the top of `MapClear`, before the clip sectors go,
+  and `InitFromSaveGame` folds again from the map file after restoring the objects (a save holds no
+  folded entity; saves are not built yet, M3.6).
+- **Why the world entity is safe.** A hit on a folded model reports `ENTITYNUM_WORLD` with id 0,
+  where a static entity's reported its own number with id 0. Every special case of the world in the
+  game reads the same for a static entity: neither has mass (`idPhysics_Monster`'s impulse to a floor
+  entity, `RadiusPush`), takes damage (`KillBox`, `RadiusDamage`), is pushable (`idPush`), or binds.
+  AI obstacle avoidance looks only at trace models. Folded models link at the same point of the spawn
+  as the entities' did, so each clip sector lists them in the same order. One path differs: the
+  player's `SlideMove` tries a push (`ClipTranslationalPush`) against any blocker but the world, which
+  moves nothing for a static entity but re-traces from the contact and keeps that trace; against a
+  folded model the player slides as against a world brush, which can differ by the clip epsilon. The
+  map's spawn has no player yet (M3.2), so `cliphash` does not cover it.
+- **What this means for new code.** A folded entity does not exist: `gameLocal.FindEntity` does not
+  find its name, and its spawn args, render entity and model are gone. Anything that comes to name
+  one (a script, a target, a GUI command) must be in the data the cook reads, or the cook must refuse
+  the fold; re-cook the world after changing the map's entities or script.
+- `ps2_mapspawn ... cliphash` (`run_mapspawn.py --clip-hash`, with `--no-fold` for
+  `ps2_foldStatics 0`) hashes `gameLocal.clip`'s answers around every folded entity, after the spawn
+  and after the frames; it counts a hit's entity by its map name, a folded one's as the world's, and
+  an entity spawned without a name by its class, since its name holds its entity number and folding
+  shifts those.
