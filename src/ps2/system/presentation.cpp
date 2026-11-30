@@ -971,6 +971,14 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
                  stats.streamBytes, stats.copies, stats.copyBytes, stats.copyPeakBytes, stats.streamFailures, stats.streamMisses,
                  stats.streamWaits, stats.streamWaitMs, stats.overflows, stats.passEvictions, stats.movedStates, stats.movedFallbacks,
                  stats.uploadBytes, stats.vramYields, stats.yieldedBytes, stats.regrows, stats.streamReads);
+
+        // The world's packets, streamed by area (world_packets.h).
+        const ps2::renderer::world::PacketStats & packets = ps2::renderer::world::LastPassPacketStats();
+        ps2::Log(ps2::LogLevel::Info,
+                 "[D3BFG] WORLD packets areas=%u resident_bytes=%u peak=%u loads=%u load_bytes=%u read_aheads=%u failures=%u misses=%u "
+                 "waits=%u wait_ms=%u\n",
+                 packets.areas, packets.residentBytes, packets.peakBytes, packets.loads, packets.loadBytes, packets.readAheads, packets.failures,
+                 packets.misses, packets.waits, packets.waitMs);
         return;
     }
 

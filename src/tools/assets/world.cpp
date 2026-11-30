@@ -1408,6 +1408,50 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
     Writer sections[kD3wdSectionCount];
     std::uint32_t counts[kD3wdSectionCount] = {};
 
+    // Each batch's area (a u16 in its record) and each area's packet checksum: an area's batches'
+    // packets lie together, in batch order, so the target can read and check them on their own.
+    if (world.areas.size() > 0xFFFFU)
+    {
+        error = "more areas than a batch record can name";
+        return false;
+    }
+
+    std::vector<std::uint16_t> batchAreas(world.batches.size(), 0);
+    std::vector<std::uint32_t> areaChecksums;
+
+    for (std::size_t area = 0; area < world.areas.size(); ++area)
+    {
+        const WorldArea & record = world.areas[area];
+
+        if (record.firstBatch > world.batches.size() || record.batchCount > world.batches.size() - record.firstBatch)
+        {
+            error = "an area's batches out of range";
+            return false;
+        }
+
+        std::size_t start = 0;
+        std::size_t end = 0;
+
+        for (std::uint32_t batch = record.firstBatch; batch < record.firstBatch + record.batchCount; ++batch)
+        {
+            const WorldBatch & header = world.batches[batch];
+            const std::size_t bytes = static_cast<std::size_t>(header.packetQwords) * 16;
+
+            if (header.packetOffset > world.packets.size() || bytes > world.packets.size() - header.packetOffset ||
+                (batch != record.firstBatch && header.packetOffset != end))
+            {
+                error = "an area's packets out of range or apart";
+                return false;
+            }
+
+            start = batch == record.firstBatch ? header.packetOffset : start;
+            end = header.packetOffset + bytes;
+            batchAreas[batch] = static_cast<std::uint16_t>(area);
+        }
+
+        areaChecksums.push_back(Fnv1a32(std::span<const std::uint8_t>(world.packets).subspan(start, end - start)));
+    }
+
     for (const std::string & name : world.materials)
     {
         Writer & material = sections[static_cast<int>(D3wdSection::Materials)];
@@ -1430,7 +1474,8 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
         out.F32(area.mirrorScale);
         out.U32(area.firstBatch);
         out.U32(area.batchCount);
-        out.Zero(8);
+        out.U32(areaChecksums[static_cast<std::size_t>(&area - world.areas.data())]);
+        out.Zero(4);
     }
 
     for (const WorldSurface & surface : world.surfaces)
@@ -1479,6 +1524,7 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
     for (const WorldBatch & batch : world.batches)
     {
         Writer & out = sections[static_cast<int>(D3wdSection::Batches)];
+        const std::uint16_t area = batchAreas[static_cast<std::size_t>(&batch - world.batches.data())];
         out.Bounds(batch.bounds, batch.flags, batch.vertexCount);
         out.F32(batch.positionOffset[0]);
         out.F32(batch.positionOffset[1]);
@@ -1489,7 +1535,7 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
         out.U16(batch.material);
         out.U16(batch.lightmapPage);
         out.U16(batch.indexCount);
-        out.U16(0);
+        out.U16(area);
     }
 
     for (const std::array<std::int16_t, 3> & position : world.mirrorPositions)
@@ -1569,7 +1615,7 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
         counts[static_cast<int>(D3wdSection::Entities)] = static_cast<std::uint32_t>(world.entities.size());
     }
 
-    for (int section = 1; section < static_cast<int>(D3wdSection::Packets); ++section)
+    for (int section = 1; section <= static_cast<int>(D3wdSection::MirrorIndices); ++section)
     {
         counts[section] = static_cast<std::uint32_t>(sections[section].bytes.size() / kRecordBytes[section]);
     }
@@ -1772,6 +1818,7 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
     Reader areas(sections[static_cast<int>(D3wdSection::Areas)]);
     std::uint32_t nextSurface = 0;
     std::uint32_t nextBatch = 0;
+    std::vector<std::uint32_t> areaChecksums;
 
     for (std::size_t index = 0; index < areaCount; ++index)
     {
@@ -1781,8 +1828,9 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         area.mirrorScale = areas.F32();
         area.firstBatch = areas.U32();
         area.batchCount = areas.U32();
+        areaChecksums.push_back(areas.U32());
 
-        if (!areas.Zero(8) || area.firstSurface != nextSurface || area.surfaceCount > surfaceCount - nextSurface || area.firstBatch != nextBatch ||
+        if (!areas.Zero(4) || areaCount > 0xFFFFU || area.firstSurface != nextSurface || area.surfaceCount > surfaceCount - nextSurface || area.firstBatch != nextBatch ||
             area.batchCount > batchCount - nextBatch || !(area.mirrorScale > 0.0f) || !std::isfinite(area.mirrorScale))
         {
             return fail("bad area record");
@@ -1898,9 +1946,16 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
 
     Reader batches(sections[static_cast<int>(D3wdSection::Batches)]);
     std::size_t nextPacket = 0;
+    std::size_t batchArea = 0;
 
     for (std::size_t index = 0; index < batchCount; ++index)
     {
+        // The area whose batch range holds this batch (areas cover the batches in order).
+        while (batchArea < areaCount && index >= world.areas[batchArea].firstBatch + world.areas[batchArea].batchCount)
+        {
+            ++batchArea;
+        }
+
         WorldBatch batch;
         batches.Bounds(batch.bounds, batch.flags, batch.vertexCount);
         batch.positionOffset = { batches.F32(), batches.F32(), batches.F32() };
@@ -1911,7 +1966,7 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         batch.lightmapPage = batches.U16();
         batch.indexCount = batches.U16();
 
-        if (batches.U16() != 0 || (batch.flags & ~(kBatchLayoutMask | kBatchFlagIndexedStrips)) != 0 ||
+        if (batches.U16() != batchArea || (batch.flags & ~(kBatchLayoutMask | kBatchFlagIndexedStrips)) != 0 ||
             (batch.flags & kBatchLayoutMask) != kBatchLayoutWorldLightmapped || batch.material >= world.materials.size() ||
             (batch.lightmapPage != kBatchNoLightmap && batch.lightmapPage >= world.lightmapPages) || batch.packetOffset != nextPacket || batch.packetQwords == 0 ||
             batch.packetQwords > (packets.size() - nextPacket) / 16 || !(batch.positionScale > 0.0f) || !std::isfinite(batch.positionScale))
@@ -1937,6 +1992,20 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
     if (nextPacket != packets.size())
     {
         return fail("unused packet bytes");
+    }
+
+    for (std::size_t index = 0; index < areaCount; ++index)
+    {
+        const WorldArea & area = world.areas[index];
+        const std::size_t start = area.batchCount != 0 ? world.batches[area.firstBatch].packetOffset : 0;
+        const std::size_t end = area.batchCount != 0 ? world.batches[area.firstBatch + area.batchCount - 1].packetOffset +
+                                                           static_cast<std::size_t>(world.batches[area.firstBatch + area.batchCount - 1].packetQwords) * 16
+                                                     : 0;
+
+        if (Fnv1a32(packets.subspan(start, end - start)) != areaChecksums[index])
+        {
+            return fail("area " + std::to_string(index) + " packet checksum mismatch");
+        }
     }
 
     for (const WorldSurface & surface : world.surfaces)

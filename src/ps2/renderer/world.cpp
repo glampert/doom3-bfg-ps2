@@ -1,7 +1,8 @@
 // ================================================================================================
 // File: world.cpp
-// Brief: Load a cooked world and draw its batches through world_lm.vusl (or world_strips.vusl): frame
-// constants, the depth pass state, one program bind, then one REF'd batch per cooked packet.
+// Brief: Load a cooked world (its tables, its packets streamed by area, or the whole file) and draw its
+// batches through world_lm.vusl (or world_strips.vusl): frame constants, the depth pass state, one
+// program bind, then one REF'd batch per cooked packet.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -11,6 +12,7 @@
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/texture_format.h"
 #include "ps2/renderer/world_textures.h"
+#include "ps2/system/aio.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/log.h"
 
@@ -19,6 +21,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace ps2::renderer::world
 {
@@ -33,6 +37,7 @@ static bool s_fillEnabled = true;
 #endif // PS2_D3BFG_GPU_SAMPLER
 static Textures * s_passTextures = nullptr;
 static TextureStats s_lastStats = {};
+static PacketStats s_lastPacketStats = {};
 static DrawStats s_drawStats = {};
 
 static const Level * s_passLevel = nullptr;
@@ -130,6 +135,92 @@ PS2_COLD_FUNC bool Load(const char * path, Level & level)
     return storage != nullptr && Adopt(storage, bytes, path, level);
 }
 
+// The header and directory, read before the resident part's size is known: a SIF DMA target of whole
+// cache lines.
+alignas(64) static u8 s_directory[system::aio::RoundUp64(kDirectoryBytes)];
+
+PS2_COLD_FUNC bool Open(const char * path, const char * name, Level & level)
+{
+    level = {};
+    const int fd = open(path, O_RDONLY);
+    const char * error = fd < 0 ? "cannot open it" : nullptr;
+    const off_t end = error == nullptr ? lseek(fd, 0, SEEK_END) : -1;
+
+    if (error == nullptr && (end < static_cast<off_t>(kDirectoryBytes) || end > static_cast<off_t>(kMaxFileBytes)))
+    {
+        error = "unusable file size";
+    }
+
+    // No request of an earlier world is pending: its Unload cancelled them.
+    const u32 fileBytes = error == nullptr ? static_cast<u32>(end) : 0U;
+    system::aio::Request request;
+    request.fd = fd;
+    request.dest = s_directory;
+    request.destBytes = sizeof(s_directory);
+    request.bytes = kDirectoryBytes;
+    u32 resident = 0;
+
+    if (error == nullptr)
+    {
+        resident = system::aio::ReadNow(request) == static_cast<int>(kDirectoryBytes) ? ResidentBytes(s_directory, fileBytes) : 0U;
+        error = resident == 0 ? "not a D3WD file of this converter" : nullptr;
+    }
+
+    // Everything before the packets, in one allocation.
+    if (error == nullptr)
+    {
+        level.storage = system::heap::TryAlloc(system::aio::RoundUp64(resident), TAG_RENDER, kPacketAlignment);
+        request.dest = level.storage;
+        request.destBytes = system::aio::RoundUp64(resident);
+        request.bytes = resident;
+        error = level.storage == nullptr ? "no memory for its tables"
+                : system::aio::ReadNow(request) != static_cast<int>(resident) ? "read failed"
+                                                                               : ValidateResident(static_cast<const u8 *>(level.storage), resident,
+                                                                                                  fileBytes, level.sections);
+    }
+
+    if (error == nullptr)
+    {
+        level.bytes = resident;
+        level.passOrder = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * (level.sections.batchCount + 1U), TAG_RENDER));
+        error = level.passOrder == nullptr ? "no memory for its pass order" : nullptr;
+    }
+
+    if (error != nullptr) [[unlikely]]
+    {
+        Log(LogLevel::Error, "world %s refused: %s\n", name, error);
+        system::heap::Free(level.passOrder);
+        system::heap::Free(level.storage);
+
+        if (fd >= 0)
+        {
+            close(fd);
+        }
+
+        level = {};
+        return false;
+    }
+
+    // The packets take the descriptor; their reads land as passes need them.
+    level.packets = OpenPackets(fd, level.sections, name);
+
+    if (level.packets == nullptr) [[unlikely]]
+    {
+        system::heap::Free(level.passOrder);
+        system::heap::Free(level.storage);
+        level = {};
+        return false;
+    }
+
+    const Sections & sections = level.sections;
+    Log(LogLevel::Info, "[D3BFG] world %s: areas=%u surfaces=%u batches=%u portals=%u nodes=%u packets=%u bytes=%u resident=%u merged_entities=%u\n",
+        name, static_cast<u32>(sections.areaCount), static_cast<u32>(sections.surfaceCount), static_cast<u32>(sections.batchCount),
+        static_cast<u32>(sections.portalCount), static_cast<u32>(sections.nodeCount), static_cast<u32>(sections.packetBytes), fileBytes, resident,
+        static_cast<u32>(sections.entityCount));
+
+    return true;
+}
+
 PS2_COLD_FUNC bool LoadTextures(const char * path, Level & level)
 {
     PS2_AssertMsg(level.storage != nullptr && level.textures == nullptr, "textures for no level, or twice");
@@ -156,19 +247,21 @@ PS2_COLD_FUNC bool Adopt(void * storage, u32 bytes, const char * name, Level & l
     level.storage = storage;
     level.bytes = bytes;
     level.passOrder = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * (level.sections.batchCount + 1U), TAG_RENDER));
+    level.packets = level.passOrder != nullptr ? HoldPackets(level.sections, level.sections.packets, name) : nullptr;
 
-    if (level.passOrder == nullptr) [[unlikely]]
+    if (level.passOrder == nullptr || level.packets == nullptr) [[unlikely]]
     {
+        system::heap::Free(level.passOrder);
         system::heap::Free(storage);
         level = {};
-        Log(LogLevel::Error, "world %s refused: no memory for its pass order\n", name);
+        Log(LogLevel::Error, "world %s refused: no memory for its pass order or areas\n", name);
         return false;
     }
 
     const Sections & sections = level.sections;
-    Log(LogLevel::Info, "[D3BFG] world %s: areas=%u surfaces=%u batches=%u portals=%u nodes=%u packets=%u bytes=%u merged_entities=%u\n", name,
-        static_cast<u32>(sections.areaCount), static_cast<u32>(sections.surfaceCount), static_cast<u32>(sections.batchCount),
-        static_cast<u32>(sections.portalCount), static_cast<u32>(sections.nodeCount), static_cast<u32>(sections.packetBytes), bytes,
+    Log(LogLevel::Info, "[D3BFG] world %s: areas=%u surfaces=%u batches=%u portals=%u nodes=%u packets=%u bytes=%u resident=%u merged_entities=%u\n",
+        name, static_cast<u32>(sections.areaCount), static_cast<u32>(sections.surfaceCount), static_cast<u32>(sections.batchCount),
+        static_cast<u32>(sections.portalCount), static_cast<u32>(sections.nodeCount), static_cast<u32>(sections.packetBytes), bytes, bytes,
         static_cast<u32>(sections.entityCount));
 
     return true;
@@ -185,6 +278,7 @@ PS2_COLD_FUNC void Unload(Level & level)
     }
 
     FreeTextures(level.textures);
+    FreePackets(level.packets);
     system::heap::Free(level.passOrder);
 
     if (level.storage != nullptr)
@@ -252,18 +346,43 @@ const TextureStats & LastPassTextureStats()
     return s_lastStats;
 }
 
+const PacketStats & LastPassPacketStats()
+{
+    return s_lastPacketStats;
+}
+
 void BeginPass(const Level & level, const math::Mat4 & viewProjection, float time, bool sky, int viewArea)
 {
     s_passTextures = level.textures;
     s_passLevel = &level;
     s_planning = false;
 
+    // The planned areas' packets resident first (a wait for any missing); an area refused draws
+    // nothing, so its batches leave the plan before anything plans their textures.
+    const Sections & sections = level.sections;
+
+    if (!StreamPackets(level.packets, sections, viewArea))
+    {
+        u32 kept = 0;
+
+        for (u32 index = 0; index < s_passCount; ++index)
+        {
+            if (BatchPacket(level.packets, sections.batches[level.passOrder[index]]) != nullptr)
+            {
+                level.passOrder[kept++] = level.passOrder[index];
+            }
+        }
+
+        s_passCount = kept;
+    }
+
+    s_lastPacketStats = GetPacketStats(level.packets);
+
     // The pass draws its batches grouped by texture, then lightmap page, rather than area by area:
     // each texture then has one run of uses, which a mid-pass eviction needs least (the depth test
     // makes the order free for opaque surfaces). The order is the same every frame, so surfaces in
     // one plane never trade places. The plan lists the batches, then their material passes, in the
     // order EndPass draws them.
-    const Sections & sections = level.sections;
     std::sort(level.passOrder, level.passOrder + s_passCount, [&](u32 a, u32 b)
               {
                   const u32 keyA = BatchOrderKey(level.textures, sections.batches[a].material, sections.batches[a].lightmapPage);
@@ -321,11 +440,13 @@ bool PlanArea(const Level & level, u32 area)
     if (!s_planning)
     {
         BeginPlan(level.textures);
+        BeginPlanPackets(level.packets);
         s_planning = true;
         s_passCount = 0;
     }
 
     PlanAreaTextures(level.textures, area);
+    PlanAreaPackets(level.packets, area);
     const AreaRecord & record = level.sections.areas[area];
     bool sky = false;
 
@@ -364,10 +485,12 @@ void DrawAreaSky(const Level & level, u32 area)
     {
         const BatchRecord & batch = sections.batches[index];
 
-        // Depth alone, and never a lightmap pass over the sky behind.
-        if (IsSky(s_passTextures, batch.material))
+        // Depth alone, and never a lightmap pass over the sky behind; nothing for an area refused.
+        const u8 * const packet = BatchPacket(level.packets, batch);
+
+        if (packet != nullptr && IsSky(s_passTextures, batch.material))
         {
-            list.DrawBatch(sections.packets + batch.packetOffset, batch.packetQwords, SkyDepthState(), kBatchStateBlockQwords,
+            list.DrawBatch(packet, batch.packetQwords, SkyDepthState(), kBatchStateBlockQwords,
                            PageState(nullptr, list, kNoLightmap), kPageStateBlockQwords);
             CountBatch(batch, false, false);
         }
@@ -396,7 +519,7 @@ void EndPass()
         }
 
         const void * page = PageState(s_passTextures, list, batch.lightmapPage);
-        list.DrawBatch(sections.packets + batch.packetOffset, batch.packetQwords, state, kBatchStateBlockQwords, page, kPageStateBlockQwords);
+        list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, page, kPageStateBlockQwords);
         CountBatch(batch, page != unlit, false);
     }
 
@@ -439,7 +562,7 @@ void EndPass()
                     blending = true;
                 }
 
-                list.DrawBatch(sections.packets + batch.packetOffset, batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords);
+                list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords);
                 CountBatch(batch, false, true);
             }
         }

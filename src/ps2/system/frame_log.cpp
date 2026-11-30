@@ -82,6 +82,10 @@ struct Counters
     u32 fallbacks = 0;
     u32 passFallbacks = 0;
     u32 streamWaitMs = 0;
+    // The last pass's packet totals (world_packets.h), cumulative since its map loaded.
+    u32 areaLoads = 0;
+    u32 areaLoadBytes = 0;
+    u32 areaWaitMs = 0;
 };
 
 // One frame. Times stay in EE cycles until the file is written (one frame is far below Count's
@@ -135,6 +139,10 @@ struct Row
     u32 queue;
     u32 copyBytes;
     u32 residentBytes;
+    u32 areaLoads;
+    u32 areaLoadBytes;
+    u32 areaWaitMs;
+    u32 areaBytes;
     s32 eye[3];
     s32 yaw;
 };
@@ -206,6 +214,11 @@ Counters Read()
     counters.fallbacks = textures.untexturedFallbacks;
     counters.passFallbacks = textures.passFallbacks;
     counters.streamWaitMs = textures.streamWaitMs;
+
+    const renderer::world::PacketStats & packets = renderer::world::LastPassPacketStats();
+    counters.areaLoads = packets.loads;
+    counters.areaLoadBytes = packets.loadBytes;
+    counters.areaWaitMs = packets.waitMs;
     return counters;
 }
 
@@ -279,6 +292,11 @@ void Capture(const Counters & before, const Counters & now)
     row.copyBytes = textures.copyBytes;
     row.residentBytes = textures.residentBytes;
 
+    row.areaLoads = Grown(now.areaLoads, before.areaLoads);
+    row.areaLoadBytes = Grown(now.areaLoadBytes, before.areaLoadBytes);
+    row.areaWaitMs = Grown(now.areaWaitMs, before.areaWaitMs);
+    row.areaBytes = renderer::world::LastPassPacketStats().residentBytes;
+
     for (int lane = 0; lane < 3; ++lane)
     {
         row.eye[lane] = static_cast<s32>(s_eye[lane]);
@@ -345,7 +363,7 @@ public:
 
 private:
     static constexpr int kBufferBytes = 16 * 1024;
-    static constexpr int kLineBytes = 512;
+    static constexpr int kLineBytes = 1024;
 
     PS2_COLD_FUNC void Flush()
     {
@@ -413,7 +431,7 @@ PS2_COLD_FUNC void WriteRows(Writer & writer, const Counters & last)
     writer.Line("FLOG#hdr,frame,frame_us,game_us,view_us,ui_us,submit_us,gpu_us,%svsync_us,io_us,stream_wait_ms,area,areas,entities,"
                 "batches,lit_batches,pass_batches,vertices,packet_bytes,chain_bytes,kicks,drains,presents,vsyncs,uploads,upload_bytes,"
                 "evictions,pass_evictions,stream_loads,stream_bytes,stream_misses,fallbacks,pass_fallbacks,loader_bytes,chunks,seeks,"
-                "queue,copy_bytes,resident_bytes,x,y,z,yaw\n",
+                "queue,copy_bytes,resident_bytes,area_loads,area_load_bytes,area_wait_ms,area_bytes,x,y,z,yaw\n",
                 kGpuColumns);
 
     for (u32 index = 0; index < s_count; ++index)
@@ -428,14 +446,15 @@ PS2_COLD_FUNC void WriteRows(Writer & writer, const Counters & last)
 #endif // PS2_D3BFG_GPU_SAMPLER
 
         writer.Line("FLOG,%u,%u,%u,%u,%u,%u,%u,%s%u,%u,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,"
-                    "%u,%d,%d,%d,%d\n",
+                    "%u,%u,%u,%u,%u,%d,%d,%d,%d\n",
                     index, Microseconds(row.frameCycles), Microseconds(row.gameCycles), Microseconds(row.viewCycles),
                     Microseconds(row.uiCycles), Microseconds(row.submitCycles), Microseconds(row.gpuCycles), gpu, Microseconds(row.vsyncCycles),
                     Microseconds(row.ioCycles), row.streamWaitMs, static_cast<int>(row.area), row.areas, row.entities, row.batches,
                     row.litBatches, row.passBatches, row.vertices, row.packetQwords * 16U, row.chainBytes, row.kicks, row.drains,
                     row.presents, row.vsyncs, row.uploads, row.uploadBytes, row.evictions, row.passEvictions, row.streamLoads,
                     row.streamBytes, row.streamMisses, row.fallbacks, row.passFallbacks, row.loaderBytes, row.chunks, row.seeks,
-                    row.queue, row.copyBytes, row.residentBytes, static_cast<int>(row.eye[0]), static_cast<int>(row.eye[1]),
+                    row.queue, row.copyBytes, row.residentBytes, row.areaLoads, row.areaLoadBytes, row.areaWaitMs, row.areaBytes,
+                    static_cast<int>(row.eye[0]), static_cast<int>(row.eye[1]),
                     static_cast<int>(row.eye[2]), static_cast<int>(row.yaw));
     }
 

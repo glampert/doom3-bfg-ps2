@@ -1,0 +1,70 @@
+// ================================================================================================
+// File: world_packets.h
+// Brief: A cooked world's batch packets, resident an area at a time: each area's packets (one range
+// of the D3WD's last section) are read by the background loader into a copy of their own when a pass
+// draws the area, or ahead of it when the area lies near those drawn, validated as they land, and freed
+// least recently wanted first once over a budget and no chain still REFs them. A pass never draws an
+// area without its geometry: it waits for the planned areas still missing. A world file read whole
+// (the core test's) holds every area's packets in place instead.
+// This source code is released under the GNU GPL-3.0-or-later license.
+// ================================================================================================
+
+#pragma once
+
+#include "ps2/common.h"
+#include "ps2/renderer/world_format.h"
+#include <tamtypes.h>
+
+namespace ps2::renderer::world
+{
+
+struct Packets;
+
+// Every area's packets of a world read whole: 'packets' is its packet section (Validate), never
+// freed here.
+PS2_COLD_FUNC Packets * HoldPackets(const Sections & sections, const u8 * packets, const char * name);
+
+// Streams the packets of the world file open as 'fd' (ValidateResident's 'sections'), which the
+// result owns from here on (FreePackets closes it); null (logged, the descriptor closed) without memory.
+PS2_COLD_FUNC Packets * OpenPackets(int fd, const Sections & sections, const char * name);
+
+// Cancels the reads in flight and frees the copies. No chain may still REF them.
+PS2_COLD_FUNC void FreePackets(Packets * packets);
+
+// Plans the next pass: BeginPlanPackets, then each area the pass draws, once each.
+void BeginPlanPackets(Packets * packets);
+void PlanAreaPackets(Packets * packets, u32 area);
+
+// Before the pass draws anything: lands the reads that finished, reads the planned areas' packets
+// still missing and waits for them (refused ones are left out), then reads ahead the areas nearest
+// the planned ones and 'viewArea' (the area the eye is in, -1 for none), a portal further at a time,
+// as many as the budget holds: an area becomes visible only through a portal of one already drawn.
+// The planned areas' copies are then the open chain's (dma::OpenChain) until it has run. False when
+// a planned area is not resident (its batches must be left out).
+bool StreamPackets(Packets * packets, const Sections & sections, int viewArea);
+
+// The packet of 'batch' (16-byte aligned, REF'd in place), or null when its area is not resident.
+const u8 * BatchPacket(const Packets * packets, const BatchRecord & batch);
+
+struct PacketStats
+{
+    // Areas resident now (with batches), their copies' bytes and the most they held.
+    u32 areas;
+    u32 residentBytes;
+    u32 peakBytes;
+    // Areas read in and their bytes, those read ahead of a pass that drew them, and the reads refused
+    // (a read error or packets that failed validation: never read again).
+    u32 loads;
+    u32 loadBytes;
+    u32 readAheads;
+    u32 failures;
+    // Planned areas a pass drew without (refused, or no memory for their copy), and the passes that
+    // waited for planned areas' packets, with the time they waited.
+    u32 misses;
+    u32 waits;
+    u32 waitMs;
+};
+
+const PacketStats & GetPacketStats(const Packets * packets);
+
+} // namespace ps2::renderer::world

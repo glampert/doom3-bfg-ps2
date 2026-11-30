@@ -1448,6 +1448,94 @@ static bool Corruption()
     return passed;
 }
 
+// A streamed world, as the target opens one: the part before the packets validates alone, each area's
+// packets validate on their own against its checksum and batch headers, and a damaged packet fails
+// only its area's check, which the resident part cannot see.
+static bool StreamedValidation()
+{
+    const ProcFile proc = GridProc(24, 0.0f, 64.0f, 1.0f);
+    World world;
+    WorldCookStats stats;
+    std::vector<std::uint8_t> file;
+    std::string error;
+
+    if (!Check(CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && WriteD3wd(world, file, error) &&
+                   world.batches.size() >= 2,
+               "a grid of several batches cooks"))
+    {
+        return false;
+    }
+
+    std::memcpy(s_aligned, file.data(), file.size());
+    const auto fileBytes = static_cast<std::uint32_t>(file.size());
+    const std::uint32_t resident = ps2::renderer::world::ResidentBytes(s_aligned, fileBytes);
+    ps2::renderer::world::Sections sections = {};
+    const char * residentError = ps2::renderer::world::ValidateResident(s_aligned, resident, fileBytes, sections);
+    bool passed = Check(resident != 0 && resident < fileBytes && residentError == nullptr && sections.packets == nullptr &&
+                            sections.packetsOffset == resident && resident + sections.packetBytes <= fileBytes,
+                        "the part before the packets validates alone");
+
+    // Each area's packets, read on their own into an aligned buffer, as a streamed copy holds them.
+    alignas(64) static std::uint8_t copy[1U << 18];
+    bool areasPassed = residentError == nullptr;
+    std::uint32_t covered = 0;
+
+    for (std::uint32_t area = 0; areasPassed && area < sections.areaCount; ++area)
+    {
+        const ps2::renderer::world::PacketRange range = ps2::renderer::world::AreaPacketRange(sections, area);
+        areasPassed = range.bytes <= sizeof(copy);
+
+        if (areasPassed)
+        {
+            std::memcpy(copy, file.data() + resident + range.start, range.bytes);
+            areasPassed = ps2::renderer::world::ValidateAreaPackets(sections, area, copy) == nullptr;
+            covered += range.bytes;
+
+            // Every batch names the area whose packets hold it.
+            for (std::uint32_t batch = sections.areas[area].firstBatch; batch < sections.areas[area].firstBatch + sections.areas[area].batchCount; ++batch)
+            {
+                areasPassed = areasPassed && sections.batches[batch].area == area;
+            }
+        }
+    }
+
+    passed = Check(areasPassed && covered == sections.packetBytes, "each area's packets validate on their own and cover the section") && passed;
+
+    // A flipped byte in the last area with packets: the resident part still validates, the area does not.
+    std::uint32_t damaged = sections.areaCount;
+
+    for (std::uint32_t area = 0; area < sections.areaCount; ++area)
+    {
+        damaged = ps2::renderer::world::AreaPacketRange(sections, area).bytes != 0 ? area : damaged;
+    }
+
+    bool refused = damaged < sections.areaCount;
+
+    if (refused)
+    {
+        const ps2::renderer::world::PacketRange range = ps2::renderer::world::AreaPacketRange(sections, damaged);
+        std::memcpy(copy, file.data() + resident + range.start, range.bytes);
+        copy[range.bytes / 2U] ^= 0x10;
+        refused = ps2::renderer::world::ValidateAreaPackets(sections, damaged, copy) != nullptr;
+    }
+
+    std::vector<std::uint8_t> flipped = file;
+    flipped[resident + sections.packetBytes / 2U] ^= 0x10;
+    std::memcpy(s_aligned, flipped.data(), flipped.size());
+    ps2::renderer::world::Sections again = {};
+    refused = refused && ps2::renderer::world::ValidateResident(s_aligned, resident, fileBytes, again) == nullptr &&
+              ps2::renderer::world::Validate(s_aligned, fileBytes, again) != nullptr;
+    passed = Check(refused, "a damaged packet fails its area's check alone") && passed;
+
+    // The resident part must end where the packets start.
+    std::memcpy(s_aligned, file.data(), file.size());
+    passed = Check(ps2::renderer::world::ValidateResident(s_aligned, resident - 16U, fileBytes, again) != nullptr &&
+                       ps2::renderer::world::ValidateResident(s_aligned, resident, fileBytes + 16U, again) != nullptr,
+                   "a resident part cut short, or a file of another size, is refused") &&
+             passed;
+    return passed;
+}
+
 } // namespace
 
 // The graybox cooked with lighting: two pages alternating by triangle, a lightmap UV and a colour
@@ -1589,7 +1677,7 @@ static bool ParmVariants()
 
 int main()
 {
-    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LargeWorlds() && Corruption() && ParmVariants();
+    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants();
 
     if (passed)
     {

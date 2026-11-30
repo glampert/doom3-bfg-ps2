@@ -1630,3 +1630,46 @@ render world, debug, 128 MB (requested / backing / allocations):
   buffer) and gives back the same ledger byte for byte.
 - `ps2_mapspawn ... cliphash` hashes as before (`9bfeb000`, `190d4528`); `test-map`'s three loads of
   its authored map each parse it again.
+
+### World packets streamed by area (2026-11-30)
+
+The memory plan's step 8. A map's D3WD was read whole into one `TAG_RENDER` allocation; 3,779,424 of
+mars_city1's 5,777,248 bytes are VU1 batch packets, which only the display list reads. The D3WD (v7)
+now puts them last, an area's packets together (its batches' in batch order) with their FNV in the
+area record and each batch's area in its record. `world::Open` reads the 1,997,824 bytes before
+them; each area's packets are read by the background loader into a copy of their own when a pass
+draws the area or one near it, validated as they land, and freed under a budget once no chain REFs
+them (gs-renderer rules, "Streamed world packets"). mars_city1's spawn with the render world, debug,
+128 MB (requested / backing / allocations):
+
+| Checkpoint | Whole D3WD | Streamed |
+| --- | ---: | ---: |
+| After the world | 12,720,848 | **8,944,278** (−3,776,570), 549 ms against 777 |
+| After the spawn | 37,275,340 | **33,498,770** (−3,776,570) |
+| After 60 frames | 39,129,020 | 35,352,450 |
+| After `MapShutdown` | 22,222,272 / 22,361,284 / 75,772 | 18,445,702 / 18,584,756 / 75,778 |
+
+- The packets less 2,854 bytes and six allocations: the per-area state, the portal neighbour lists
+  and the read-ahead queue. `TAG_RENDER` after the world holds 2,517,950 bytes in 35 allocations. A
+  headless spawn draws nothing, so it holds no copies.
+- In a drawn view the copies add what the pass and its read-ahead hold: the whole camera tour
+  (7,244 frames, PCSX2, NTSC, debug, pipelined) peaked at 1,572,480 bytes and held 1,419,969 on
+  average, so the world in game takes 2.2 MB less than the whole file. The retail gate's views held
+  678,912 at most (11 areas).
+- The read-ahead was tuned on that tour. A pass waits for the areas it draws, so a miss is a stall,
+  not a fallback:
+
+  | Read-ahead | Budget | Loads (bytes) | Read ahead of their pass | Passes that waited (ms) | Peak copies |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Two portals around the view's area | 1 MiB | 98 (6.15 MB) | 32 | 50 (280) | 1,464,320 |
+  | Three portals past the drawn areas | 1 MiB | 268 (24.8 MB) | 120 | 15 (264) | 1,463,296 |
+  | The same, copies wanted in the last 60 passes kept | 1.5 MiB | 91 (6.04 MB) | 84 | 2 (33) | 1,572,480 |
+
+  Around the view alone, most waits were for areas three to five portals away, seen down a chain of
+  portals: an area becomes visible only through a portal of one already drawn, so the walk starts
+  from the drawn areas. At 1 MiB the central areas (1, 7, 8, 10 to 12: 270 to 411 KB of packets each)
+  did not fit beside the drawn ones, and a view turning back and forth read them again and again. The
+  last configuration is the one built: its one wait in the recorded tour (frame 6,775, area 36's view,
+  301,648 bytes, 21 ms) and the first pass's.
+- Read rates on a console are R2's hardware items: in PCSX2 `host:` a 411 KB area lands in about
+  24 ms; a console's USB drive (33 ms per 32 KB read) would take about 0.4 s for it.

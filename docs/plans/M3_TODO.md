@@ -192,7 +192,7 @@ spawn now needs 59.9 MB above it.
 | --- | --- | --- | --- | --- |
 | md5 animations (1,656 allocations) | 17.0 | load each on first play, read through the streamed file, an LRU budget unloads the oldest; later 16-bit frames (done 2026-11-29: 1.05 after the spawn, 2.0 with 60 frames) | 2.5 | medium |
 | Collision (`.bcm` 5.8, 183 entity `.bcmodel`s 3.8) | 9.4 | host-cooked compact models without id's per-trace scratch fields; entity models loaded with their entity, not the whole preload manifest | 4.5 | large |
-| Render world (VU1 packets 3.8 of the D3WD) | 6.3 | packets streamed per area as the textures are | 3.0 | large |
+| Render world (VU1 packets 3.8 of the D3WD) | 6.3 | packets streamed per area as the textures are (done 2026-11-30: 2.52 after the spawn, plus up to 1.57 of copies in a drawn view) | 3.0 | large |
 | Window GUIs (149 instances, 49,183 allocations) | 4.5 | load an entity's GUI when its area is near (the game keeps the entity's state and named events) (done 2026-11-29: 96 instances, 0.83 after the spawn) | 1.0 | medium |
 | Entity objects (2,111) | 4.6 | measure by class; fold unnamed, unscripted `func_static`s whose geometry the D3WD merged into the world's collision (done 2026-11-30: 328 folded, 4.27 after the spawn, and their 0.6 MB of render models never load) | 3.5 | medium |
 | md5 mesh geometry | 4.6 | no silhouette edges, silhouette indexes or duplicate vertices (no stencil shadows on the PS2: 1.7; done 2026-11-29: −1.58) | 2.9 | small |
@@ -336,7 +336,18 @@ their remainder is known.
         (168 ms). The spawn **37.74 → 37.28 MB** requested (−0.46 MB), and 0.70 MB less between
         `MapShutdown` and the next map's load (memory-budget reference, "The map file freed after the
         spawn").
-- [ ] 8. Render world packets streamed by area (−3.3 MB).
+- [x] 8. Render world packets streamed by area (2026-11-30). The D3WD (v7) puts the packets last, each
+      area's together with its FNV in the area record and each batch's area in its record; a map's
+      world reads everything before them (`world::Open`, 2.00 MB of mars_city1's 5.78) and the packets
+      an area at a time on the background loader, validated as they land (`world_packets.cpp`). A
+      pass waits for the areas it draws, then reads ahead the areas nearest them, up to three portals
+      further, under a 1.5 MiB budget; a copy wanted in the last 60 passes is taken only by an area a
+      pass draws, and none leaves while a chain REFs it. The spawn **37.28 → 33.50 MB** requested
+      (−3.78 MB: a headless spawn draws nothing), `TAG_RENDER` after the world 2.52 MB, its load
+      777 → 549 ms. A drawn view holds up to 1.57 MB of copies (whole-tour peak in PCSX2; 1.42 MB on
+      average), so in game the world takes 2.2 MB less. The tour (7,244 frames) read 91 areas (6.0 MB),
+      84 of them ahead of the pass that drew them, and waited in two passes, 33 ms in all (memory-budget
+      reference, "World packets streamed by area").
 - [ ] 9. Re-measure, then choose: paging by area, or sections.
 
 ## M3.3: Common's map change in production

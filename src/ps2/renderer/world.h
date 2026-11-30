@@ -1,8 +1,9 @@
 // ================================================================================================
 // File: world.h
-// Brief: A cooked world (D3WD) loaded whole into one DMA-ready allocation and drawn by the VU1
-// world program: the display list REFs every batch packet in place, so a frame costs one tag per
-// batch on the EE however many vertices the batch holds.
+// Brief: A cooked world (D3WD) drawn by the VU1 world program: the display list REFs every batch
+// packet in place, so a frame costs one tag per batch on the EE however many vertices the batch
+// holds. A map's world keeps its tables resident and streams each area's packets (world_packets.h);
+// a file read whole (the core test's) holds them all.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -13,14 +14,16 @@
 #include "ps2/renderer/gs.h"
 #include "ps2/renderer/vu.h"
 #include "ps2/renderer/world_format.h"
+#include "ps2/renderer/world_packets.h"
 
 class idRenderWorld;
 
 namespace ps2::renderer::world
 {
 
-// The whole file in one 64-byte-aligned TAG_RENDER allocation, validated and written back from
-// the data cache once: the packets are DMA territory from then on and the EE only reads records.
+// The file in one 64-byte-aligned TAG_RENDER allocation, validated once: everything before the
+// packets for a streamed world (Open), or the whole file (Load, Adopt), written back from the data
+// cache since the DMA reads its packets. The EE only reads records.
 struct Textures;
 
 struct Level
@@ -28,6 +31,8 @@ struct Level
     void * storage = nullptr;
     u32 bytes = 0;
     Sections sections = {};
+    // The areas' packets: streamed, or held in 'storage'.
+    Packets * packets = nullptr;
     // The map's D3TX (world_textures.h), when it has one; batches draw untextured without it.
     Textures * textures = nullptr;
     // The batches a pass draws, in its order (PlanArea fills it, BeginPass sorts it): one entry a
@@ -35,8 +40,13 @@ struct Level
     u32 * passOrder = nullptr;
 };
 
-// Reads and validates 'path' (every build); false, with nothing held, if it cannot be used.
+// Reads and validates 'path' whole (every build); false, with nothing held, if it cannot be used.
 PS2_COLD_FUNC bool Load(const char * path, Level & level);
+
+// Opens the world at 'path' (an OS path the loader thread reads; 'name' is logged) for streaming:
+// reads and validates everything before its packets (every build), which then arrive an area at a
+// time as passes need them (each validated as it lands); false, with nothing held, if it cannot be used.
+PS2_COLD_FUNC bool Open(const char * path, const char * name, Level & level);
 
 // Opens the texture package at 'path' (an OS path) for the loaded 'level' (OpenTextures); false, with
 // the level untextured, if it cannot be used.
@@ -46,7 +56,7 @@ PS2_COLD_FUNC bool LoadTextures(const char * path, Level & level);
 // (logged) when it cannot.
 PS2_COLD_FUNC void * ReadWhole(const char * path, u32 limit, u32 & bytes);
 
-// Takes a file already read into 'storage' (a TAG_RENDER allocation of kPacketAlignment):
+// Takes a whole file already read into 'storage' (a TAG_RENDER allocation of kPacketAlignment):
 // validates it and writes it back from the data cache, or frees it and returns false.
 PS2_COLD_FUNC bool Adopt(void * storage, u32 bytes, const char * name, Level & level);
 
@@ -59,7 +69,8 @@ PS2_COLD_FUNC void Unload(Level & level);
 vu::FrameConstants MakeFrameConstants(const math::Mat4 & viewProjection, gs::DrawContext context);
 
 // The world pass inside the open renderer frame. PlanArea first names each area the pass will draw
-// (once each); BeginPass orders their batches by texture and lightmap page and plans them, their
+// (once each); BeginPass makes their packets resident (waiting for any missing, world_packets.h; an
+// area refused is left out), orders their batches by texture and lightmap page and plans them, their
 // textures and pages going resident before anything draws (world_textures.h), then sets the frame
 // constants, draws the sky box when 'sky' (a planned area shows the sky), then the depth test and the
 // level's program once (world_lm.vusl, or world_strips.vusl for a plain-strips cook). DrawAreaSky
@@ -96,6 +107,9 @@ bool FillEnabled();
 // The texture residency of the last pass's level (zero when it had no textures or they were off).
 struct TextureStats;
 const TextureStats & LastPassTextureStats();
+
+// The packet residency of the last pass's level, cumulative since it loaded.
+const PacketStats & LastPassPacketStats();
 
 // What every world pass sent, cumulative since boot (the frame log's draw columns, counted with
 // PS2_D3BFG_FRAME_LOG only): the batches (sky

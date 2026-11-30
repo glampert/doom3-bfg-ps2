@@ -7116,3 +7116,34 @@ next load parses the cooked `.d3me` again (168 ms), a reload of the same map too
 | `make`, `make release`, `make build-game` (both), `make HEAP_ARENA_MB=128` | Passed, no warnings |
 | `make test-game`, `test-map`, `test-headless-retail` (debug) | Passed; `test-map` loads its map three times, each parsing it again; retail startup heap 3,962,765 / 3,968,004 bytes in 22,926 (unchanged) |
 | `run_mapspawn.py --heap 128 --clip-hash` | Completed, the same hashes (`9bfeb000`, `190d4528`) |
+
+## World packets streamed by area (2026-11-30)
+
+The memory plan's step 8. A map's D3WD was read whole; its VU1 batch packets (3,779,424 of
+mars_city1's 5,777,248 bytes) now stay on the drive until a pass draws their area or one near it.
+D3WD v7 puts the packets last, an area's together with their FNV in the area record and each batch's
+area in its record. `world::Open` reads and validates everything before them (1,997,824 bytes);
+`world_packets.cpp` reads each area's packets on the background loader into a copy of their own,
+validates them as they land, waits for the areas a pass draws, reads ahead the areas nearest them
+(up to three portals further) under a 1.5 MiB budget, and frees copies only once no chain REFs them
+(RENDERING_ARCHITECTURE.md 10.5, "Packets streamed by area").
+- **Results** (debug, 128 MB, mars_city1): the spawn 33,498,770 requested (37,275,340, −3.78 MB; a
+  headless spawn reads no packets), 8,944,278 after the world's load (12,720,848), which takes 549 ms
+  (777). In a drawn view the copies add up to 1,572,480 bytes (the whole tour in PCSX2; 1.42 MB on
+  average), so the world takes 2.2 MB less in game.
+- **The read-ahead, tuned on the whole tour** (7,244 frames): around the view's area alone, 50 passes
+  waited (280 ms), mostly for areas three to five portals away; walking out from the drawn areas
+  under 1 MiB, 15 waited but the central areas were read again and again (24.8 MB); with 1.5 MiB and
+  copies wanted in the last 60 passes kept from read-aheads, two waited (33 ms) and 91 areas were read
+  (6.04 MB), 84 of them ahead of their pass.
+- **Also:** the frame log's line buffer grew to 1 KiB (its header outgrew 512 bytes with the new
+  `area_*` columns), and `ps2_world textures status` prints a `WORLD packets` line the retail gate
+  checks.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-core`, `make build-game` (both), `make HEAP_ARENA_MB=128`, `make tools` | Passed, no warnings |
+| `make test-host` | Passed (streamed validation: the resident part alone, each area's packets alone, a damaged packet failing its area alone; every flipped byte refused; the retail runner's packet checks) |
+| `make test-renderer`, `test-world`, `test-world-retail`, `test-headless-retail` (debug) | Passed; the graybox streams 36,368 bytes of packets beside 20,480 resident; mars_city1's views held 678,912 bytes of copies, no refused read, no area drawn without its packets; retail startup heap unchanged (3,962,765 / 3,968,004 bytes in 22,926) |
+| `run_mapspawn.py --heap 128 --clip-hash` | Completed, the same hashes (`9bfeb000`, `190d4528`) |
+| The whole tour (`stage-perf-world-retail`, one pipelined run, PCSX2) | 7,244 frames, no refused read, no miss, two passes waited (33 ms) |

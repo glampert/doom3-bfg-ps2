@@ -1,6 +1,6 @@
 // ================================================================================================
 // File: world.h
-// Brief: Cook a level's render geometry into D3WD v1, the PS2 world file: areas, portals and nodes
+// Brief: Cook a level's render geometry into D3WD, the PS2 world file: areas, portals and nodes
 // copied for id's portal code, VU1 batch packets REF'd straight from the display list, and the
 // compact CPU mirror traces and decals read.
 // This source code is released under the GNU GPL-3.0-or-later license.
@@ -24,9 +24,10 @@ namespace assets
 // Little-endian. A 32-byte header, a directory of one 16-byte record per section, then the
 // sections in directory order, each starting 16-byte aligned (Packets 64-byte aligned, the DMA
 // arena's alignment) with zero padding between them. The layout is canonical: one world has one
-// valid encoding.
+// valid encoding. Packets come last, so the PS2 reads everything before them as one block and
+// streams each area's packets on its own.
 //
-// Header:    u32 magic 'D3WD', u16 version 6, u16 header bytes 32, u16 section count 12, u16 flags 0,
+// Header:    u32 magic 'D3WD', u16 version 7, u16 header bytes 32, u16 section count 12, u16 flags 0,
 //            u32 file bytes, u32 FNV-1a of header and directory with this field read as zero,
 //            u32 converter version, u32 lightmap pages (the map's D3TX holds them), 4 zero bytes.
 // Directory: per section u32 offset, u32 bytes, u32 record count, u32 FNV-1a of its bytes.
@@ -35,7 +36,9 @@ namespace assets
 //   Strings         NUL-terminated material names; the count is the number of names.
 //   Materials   8   u32 name offset (into Strings), u32 name bytes (without the NUL).
 //   Areas      64   f32 bounds min[3], u32 first surface, f32 bounds max[3], u32 surface count,
-//                   f32 mirror offset[3], f32 mirror scale, u32 first batch, u32 batch count, 8 zero.
+//                   f32 mirror offset[3], f32 mirror scale, u32 first batch, u32 batch count, u32
+//                   FNV-1a of the area's packets (its batches' packets, contiguous in batch order;
+//                   the basis for an area without batches), 4 zero.
 //   Surfaces   64   f32 bounds min[3], u32 material, f32 bounds max[3], u32 area, u32 first batch,
 //                   u32 batch count, u32 first mirror vertex, u32 mirror vertex count, u32 first
 //                   mirror index, u32 mirror index count, 8 zero.
@@ -45,7 +48,6 @@ namespace assets
 //   Batches    64   BatchHeader, below.
 //   MirrorPositions 6  s16 xyz; position = q * area mirror scale + area mirror offset.
 //   MirrorIndices   2  u16, per surface relative to its first mirror vertex, id's winding.
-//   Packets         VIF packets; the count is the qword total.
 //   Entities        The entities whose models the areas draw (ProcMergedEntity), so the game's spawn
 //                   of one never draws its model again: the count's 80-byte records, then their
 //                   names. A record: u32 name offset, u32 model offset (bytes into the section, each
@@ -57,12 +59,13 @@ namespace assets
 //                   set for a whole merge), f32 origin[3], f32 axis rows[3][3], then for a drawn
 //                   entity u32 its area, u32 its first surface, u32 its surface count (contiguous,
 //                   in that area; zeros for a merged one), 4 zero bytes.
+//   Packets         VIF packets; the count is the qword total.
 //
 // An area's surfaces and batches, and a surface's batches, are contiguous; surfaces are ordered by
 // area, batches by surface.
 static constexpr std::uint32_t kD3wdMagic = 0x44573344;
-static constexpr std::uint16_t kD3wdVersion = 6;
-static constexpr std::uint32_t kD3wdConverterVersion = 6;
+static constexpr std::uint16_t kD3wdVersion = 7;
+static constexpr std::uint32_t kD3wdConverterVersion = 7;
 static constexpr std::uint32_t kD3wdMaxLightmapPages = 256;
 static constexpr std::size_t kD3wdHeaderBytes = 32;
 static constexpr std::size_t kD3wdDirectoryRecordBytes = 16;
@@ -80,8 +83,8 @@ enum class D3wdSection : std::uint8_t
     Batches,
     MirrorPositions,
     MirrorIndices,
-    Packets,
     Entities,
+    Packets,
     Count
 };
 
@@ -96,7 +99,7 @@ static constexpr int kD3wdSectionCount = static_cast<int>(D3wdSection::Count);
 //   f32 bounds min[3], u32 flags, f32 bounds max[3], u32 vertex count, f32 position offset[3],
 //   f32 position scale, u32 packet offset (bytes into Packets, qword aligned), u32 packet qwords,
 //   u16 material, u16 lightmap page (0xFFFF none, else below the header's page count), u16 index
-//   count, u16 0.
+//   count, u16 area (the area whose batch range holds it).
 //
 // Flags: bits 0-3 vertex layout (0: WA), bit 4 indexed strips. Every packet is, in order:
 //   STCYCL 1,1

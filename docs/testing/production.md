@@ -92,7 +92,9 @@ day): 42.79 MB, 24 of 96 GUIs loaded at the player start, `GUI_PAGING rebuilt=96
 differences=0`. 2026-11-30, with the cooked world's 328 folded func_statics: 37.74 MB after the
 spawn, 1,698 entities spawned and 328 folded (301 clip models), and `CLIP_HASH_TOTAL` 9bfeb000 after
 the spawn and 190d4528 after the frames with and without `--no-fold` (31,488 tests). With the map
-file freed after the spawn (the same day): 37.28 MB after the spawn, the same hashes.
+file freed after the spawn (the same day): 37.28 MB after the spawn, the same hashes. With the
+world's packets streamed by area (the same day): 33.50 MB after the spawn (the spawn draws nothing,
+so no packet is read), 8.94 MB after the world's load, the same hashes.
 
 ## Input devices
 
@@ -435,7 +437,8 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   (the `[D3BFG] world maps/game/mars_city1.d3wd:` line must carry the cook report's areas,
   surfaces, batches, portals and nodes (56 areas, 55 portals and 9,783 nodes today, the rest from the
   cook report, with the static brush models and mesh props merged into the areas and the rigid
-  entities placed at rest), and its `merged_entities`, 515;
+  entities placed at rest), and its `merged_entities`, 515; since 2026-11-30 also its `packets`,
+  `bytes` and `resident` bytes, the resident part and the packets within the file;
   and a
   `[D3BFG] world textures maps/game/mars_city1.d3tx:` line with its pages, areas, file and table
   bytes, ending `streamed`, must follow),
@@ -473,7 +476,10 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   (`moved_fallbacks`). `overflows`, `pass_evictions`, `moved_states` and `upload_bytes` record how
   PAL's north, doorway and corridor views, whose textures exceed the arena, load the rest mid-pass. The copies' peak (`copy_peak`) must stay below the package's
   file bytes. The runner records the peak, and `stream_loads`, `stream_bytes` and
-  `stream_wait_ms` per view.
+  `stream_wait_ms` per view. The status's `WORLD packets` line (2026-11-30: the world's packets,
+  streamed by area) must show areas resident, no refused read (`failures`) and no planned area drawn
+  without its packets (`misses`); the copies' largest `peak` must stay below the file's packet
+  bytes (678,912 of 3,779,424 in both standards).
 - Then the console step (`share` barrier):
   - It opens the console in game and captures `world-console.tga`. Its texture status must show the
     world's arena gave pages back (`vram_yields` up, the arena smaller than the views' largest): the

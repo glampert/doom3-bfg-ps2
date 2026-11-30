@@ -105,6 +105,15 @@ def textures_line(**fields):
     return ("[D3BFG] WORLD textures " + " ".join(f"{name}={values[name]}" for name in runner.TEXTURE_FIELDS) + "\n")
 
 
+PACKETS = {"areas": 9, "resident_bytes": 600000, "peak": 700000, "loads": 12, "load_bytes": 650000, "read_aheads": 2, "failures": 0,
+           "misses": 0, "waits": 1, "wait_ms": 30}
+
+
+def packets_line(**fields):
+    values = dict(PACKETS, **fields)
+    return ("[D3BFG] WORLD packets " + " ".join(f"{name}={values[name]}" for name in runner.PACKET_FIELDS) + "\n")
+
+
 def fly_line(event, on, eye, yaw, pitch):
     return (f"[D3BFG] WORLD fly {event} on={on} eye={eye[0]:.2f},{eye[1]:.2f},{eye[2]:.2f} yaw={yaw:.2f} pitch={pitch:.2f} "
             f"view=0 0 0 1 0 0\n")
@@ -132,12 +141,12 @@ def share_step(frame, shown=None, closed=None):
 
 
 def session(views=None, traces=None, load=None, ingame=True, memory="0/0/0 final=0/0/0", report=REPORT,
-            decals=(None, GRATE_DECAL, None), textures=None, fly=None, share=None, probes=None, tour=None, cycles=None):
+            decals=(None, GRATE_DECAL, None), textures=None, packets=None, fly=None, share=None, probes=None, tour=None, cycles=None):
     """A retail world session's log as PCSX2's file log stamps it, with per-view and per-trace overrides."""
     counts = dict(report, **(load or {}))
     log = echo("ready") + echo("begin")
     log += (f"[D3BFG] world {runner.MAP}.d3wd: areas={counts['areas']} surfaces={counts['surfaces']} batches={counts['batches']} "
-            f"portals={counts['portals']} nodes={counts['nodes']} packets=1610352 bytes=2704880 "
+            f"portals={counts['portals']} nodes={counts['nodes']} packets=1610352 bytes=2704880 resident=1094464 "
             f"merged_entities={counts.get('merged_entities', 357)}\n")
     log += f"[D3BFG] world textures {runner.MAP}.d3tx: textures=289 materials=313 pages=8 passes=48 areas=56 bytes=2761280 tables=6720 streamed\n"
     log += WORLD.format(event="loaded", areas=56, portals=55, viewing=0, frame=0, views=0, area=-1, entities=0, drawn=0, batches=0)
@@ -161,7 +170,8 @@ def session(views=None, traces=None, load=None, ingame=True, memory="0/0/0 final
         log += WORLD.format(**status)
         log += f"[D3BFG] CONSOLE capture=world-{view.name}-light.tga frame={frame + 5} presents={frame + 5} redraws=0 bits=32\n"
         log += f"[D3BFG] CONSOLE capture=world-{view.name}-lit.tga frame={frame + 7} presents={frame + 7} redraws=0 bits=32\n"
-        log += textures_line(**(textures or {}).get(view.name, {})) + echo(view.name)
+        log += textures_line(**(textures or {}).get(view.name, {}))
+        log += packets_line(**(packets or {}).get(view.name, {})) + echo(view.name)
         frame += 10
     log += share_step(frame, **(share or {}))
     log += probe_step(**(probes or {}))
@@ -295,6 +305,19 @@ class RetailWorldRunnerTests(unittest.TestCase):
         passed, _, details = classify(session())
         self.assertTrue(passed)
         self.assertEqual((details["texture_file_bytes"], details["copy_peak"]), (2761280, 702464))
+
+    def test_packets_must_stream(self):
+        # Copies that held the whole packet section did not stream it; an area drawn without its
+        # packets, or refused, fails its view.
+        passed, reason, _ = classify(session(packets={"north": {"peak": 1610352}}))
+        self.assertFalse(passed)
+        self.assertIn("did not stream", reason)
+        passed, reason, _ = classify(session(packets={"north": {"misses": 1}}))
+        self.assertFalse(passed)
+        self.assertIn("packets", reason)
+        passed, _, details = classify(session())
+        self.assertTrue(passed)
+        self.assertEqual((details["packet_bytes"], details["world_resident_bytes"], details["packet_peak"]), (1610352, 1094464, 700000))
 
     def test_textured_pass_must_draw_the_sky(self):
         passed, reason, _ = classify(session(textures={view.name: {"sky_faces": 0} for view in runner.VIEWS}))

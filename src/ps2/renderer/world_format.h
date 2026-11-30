@@ -2,7 +2,8 @@
 // File: world_format.h
 // Brief: Validate a cooked D3WD world file in place and expose its sections as record arrays, so a
 // malformed or tampered file is refused at load and the batch packets the display list REFs are
-// known to fit one VU1 input half.
+// known to fit one VU1 input half. The packets come last in the file: a streamed world validates the
+// part before them at load and each area's packets as they arrive.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -17,8 +18,8 @@ namespace ps2::renderer::world
 
 // The layout is defined by src/tools/assets/world.h, which writes it.
 static constexpr std::uint32_t kMagic = 0x44573344;
-static constexpr std::uint32_t kVersion = 6;
-static constexpr std::uint32_t kConverterVersion = 6;
+static constexpr std::uint32_t kVersion = 7;
+static constexpr std::uint32_t kConverterVersion = 7;
 static constexpr std::uint32_t kHeaderBytes = 32;
 static constexpr std::uint32_t kSectionCount = 12;
 static constexpr std::uint32_t kDirectoryBytes = kHeaderBytes + kSectionCount * 16U;
@@ -55,8 +56,8 @@ enum class Section : std::uint32_t
     Batches,
     MirrorPositions,
     MirrorIndices,
-    Packets,
-    Entities
+    Entities,
+    Packets
 };
 
 // Records exactly as the file holds them (little-endian, like the EE).
@@ -76,7 +77,8 @@ struct AreaRecord
     float mirrorScale;
     std::uint32_t firstBatch;
     std::uint32_t batchCount;
-    std::uint32_t reserved[2];
+    std::uint32_t packetChecksum; // FNV-1a of the area's packets (AreaPacketRange)
+    std::uint32_t reserved;
 };
 
 struct SurfaceRecord
@@ -120,7 +122,7 @@ struct BatchRecord
     std::uint16_t material;
     std::uint16_t lightmapPage;
     std::uint16_t indexCount;
-    std::uint16_t reserved;
+    std::uint16_t area; // the area whose batch range holds it
 };
 
 // An entity whose model the areas draw: when the game spawns it, its model must not draw again (the
@@ -163,6 +165,7 @@ struct Sections
     const BatchRecord * batches;
     const std::int16_t * mirrorPositions; // xyz per vertex
     const std::uint16_t * mirrorIndices;
+    // The whole packet section (Validate), or null when it stays in the file (ValidateResident).
     const std::uint8_t * packets;
     // The merged entities; their names lie in the same section, after the records.
     const EntityRecord * entities;
@@ -177,6 +180,8 @@ struct Sections
     std::uint32_t mirrorVertexCount;
     std::uint32_t mirrorIndexCount;
     std::uint32_t packetBytes;
+    // Where the packet section starts in the file: the bytes before it are the resident part.
+    std::uint32_t packetsOffset;
     std::uint32_t entityCount;
     // The map's D3TX holds this many Light8 pages; a batch names one or kNoLightmap.
     std::uint32_t lightmapPages;
@@ -184,9 +189,32 @@ struct Sections
     bool indexedStrips;
 };
 
+// An area's packets: its batches' packets, contiguous in batch order, from 'start' bytes into the
+// packet section ('bytes' 0 for an area without batches).
+struct PacketRange
+{
+    std::uint32_t start;
+    std::uint32_t bytes;
+};
+
+PacketRange AreaPacketRange(const Sections & sections, std::uint32_t area);
+
+// The resident part's size from the first kDirectoryBytes of a file of 'fileBytes': the packet
+// section's offset, or 0 when the directory cannot be a world's (ValidateResident says why).
+PS2_COLD_FUNC std::uint32_t ResidentBytes(const std::uint8_t * directory, std::uint32_t fileBytes);
+
 // Validates the header, directory, checksums, every record range and cross reference and each
 // batch packet's VIFcodes against its header. 'file' must be 16-byte aligned (64 for the packets
 // to be REF'd in place). Returns null when valid, else what was wrong.
 PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t bytes, Sections & output);
+
+// The same for the first 'residentBytes' of a file of 'fileBytes' (ResidentBytes): everything but
+// the packets' contents, which ValidateAreaPackets checks as each area's arrive. 'packets' is null.
+PS2_COLD_FUNC const char * ValidateResident(const std::uint8_t * file, std::uint32_t residentBytes, std::uint32_t fileBytes,
+                                            Sections & output);
+
+// Area 'area''s packets (AreaPacketRange's bytes at 'packets', 16-byte aligned) against the area's
+// checksum and each of its batch headers; null when valid.
+PS2_COLD_FUNC const char * ValidateAreaPackets(const Sections & sections, std::uint32_t area, const std::uint8_t * packets);
 
 } // namespace ps2::renderer::world

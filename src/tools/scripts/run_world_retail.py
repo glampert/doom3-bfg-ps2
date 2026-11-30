@@ -221,6 +221,13 @@ TEXTURE_FIELDS = ("enabled", "arena", "resident", "resident_bytes", "uploads", "
                   "copy_bytes", "copy_peak", "stream_failures", "stream_misses", "stream_waits", "stream_wait_ms", "overflows",
                   "pass_evictions", "moved_states", "moved_fallbacks", "upload_bytes", "vram_yields", "yielded_bytes", "regrows",
                   "stream_reads")
+# The world's packets, streamed by area (cumulative since the map loaded): areas resident, their bytes
+# and the most they held; areas read in and their bytes, those read ahead of a pass that drew them,
+# refused reads, planned areas a pass drew without, and the passes that waited for planned areas.
+PACKETS_RE = re.compile(r"\[D3BFG\] WORLD packets areas=(\d+) resident_bytes=(\d+) peak=(\d+) loads=(\d+) load_bytes=(\d+) "
+                        r"read_aheads=(\d+) failures=(\d+) misses=(\d+) waits=(\d+) wait_ms=(\d+)")
+PACKET_FIELDS = ("areas", "resident_bytes", "peak", "loads", "load_bytes", "read_aheads", "failures", "misses", "waits", "wait_ms")
+WORLD_BYTES_RE = re.compile(rf"\[D3BFG\] world {re.escape(MAP)}\.d3wd: .* packets=(\d+) bytes=(\d+) resident=(\d+) ")
 TEXTURE_LOAD_RE = re.compile(rf"\[D3BFG\] world textures {re.escape(MAP)}\.d3tx: textures=(\d+) materials=(\d+) pages=(\d+) "
                              r"passes=(\d+) areas=(\d+) bytes=(\d+) tables=(\d+) streamed")
 
@@ -524,10 +531,14 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
         captures = run_world.CAPTURE_RE.findall(span)
         statuses = [line for line in run_world.world_lines(span) if line["event"] == "status"]
         textures = [dict(zip(TEXTURE_FIELDS, map(int, match))) for match in TEXTURES_RE.findall(span)]
+        packets = [dict(zip(PACKET_FIELDS, map(int, match))) for match in PACKETS_RE.findall(span)]
         if (run_world.SWITCH_RE.search(span) or len(captures) != 3 or captures[0][0] != f"world-{view.name}.tga" or
                 captures[1][0] != f"world-{view.name}-light.tga" or captures[2][0] != f"world-{view.name}-lit.tga" or
-                len(statuses) != 1 or len(textures) != 1):
-            return False, f"{view.name}: missing capture, world status or texture status", {}
+                len(statuses) != 1 or len(textures) != 1 or len(packets) != 1):
+            return False, f"{view.name}: missing capture, world status, texture status or packet status", {}
+        # Every area the passes drew had its packets: none refused, none drawn without.
+        if packets[0]["areas"] == 0 or packets[0]["failures"] != 0 or packets[0]["misses"] != 0:
+            return False, f"{view.name}: the passes did not hold their areas' packets: {packets[0]}", {}
         # The lit pass drew every texture and lightmap page it needed: none fell back. Each view's
         # camera move and switch is a jump, so its passes waited for their reads: none was missing.
         if (textures[0]["enabled"] != 1 or textures[0]["uploads"] == 0 or textures[0]["fallbacks"] != 0 or textures[0]["resident"] == 0 or
@@ -550,7 +561,7 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
             return False, (f"{view.name}: started in area {status['area']} and drew {status['drawn']} areas, {status['batches']} batches; "
                            f"expected area {view.area}, {drawn} areas, {batches} batches"), {}
         views[view.name] = {"capture": captures[0][0], "light": captures[1][0], "lit": captures[2][0], "bits": bits, "presents": presents,
-                            "status": status, "textures": textures[0]}
+                            "status": status, "textures": textures[0], "packets": packets[0]}
     # mars_city1's windows show the sky: the textured pass drew its box (PAL's north view leaves it out
     # for the diffuse textures, the others have room).
     if max(view["textures"]["sky_faces"] for view in views.values()) == 0:
@@ -570,6 +581,12 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
     copy_peak = max(view["textures"]["copy_peak"] for view in views.values())
     if copy_peak >= file_bytes:
         return False, f"the texture copies held {copy_peak} bytes, the whole {file_bytes}-byte package", {}
+    # So did the world: it kept its tables, and its packets' copies never held the whole section.
+    world_bytes = WORLD_BYTES_RE.search(log)
+    packet_bytes, resident_bytes = (int(world_bytes.group(1)), int(world_bytes.group(3))) if world_bytes else (0, 0)
+    packet_peak = max(view["packets"]["peak"] for view in views.values())
+    if not world_bytes or resident_bytes + packet_bytes > int(world_bytes.group(2)) or packet_peak >= packet_bytes:
+        return False, f"the world's packets did not stream: {packet_peak} bytes of copies at most, {packet_bytes} in its file", {}
     unload_span = log[at[before_unload]:at["unloaded"]]
     if run_world.SWITCH_RE.search(log[:at["loaded"]] + log[at["share"]:at[before_unload]] + unload_span + log[at[cycles[-1]]:]):
         return False, "the display mode changed outside its steps", {}
@@ -601,6 +618,7 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
                   "doorway down to area 2, answered the area, connection and sound probes as the .bproc does, played the tour into "
                   "the frame log, built its floor decal over the mirror, unloaded, cycled the map with an exact ledger and shut down"), \
         {"views": views, "arena_bytes": arena, "decals": decals[0], "flight": flight, "texture_file_bytes": file_bytes, "copy_peak": copy_peak,
+         "packet_bytes": packet_bytes, "world_resident_bytes": resident_bytes, "packet_peak": packet_peak,
          "share": share, "probes": probed, "tour": tour, "cycles": cycled}
 
 

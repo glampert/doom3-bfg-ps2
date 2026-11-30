@@ -2,7 +2,8 @@
 // File: world_map.cpp
 // Brief: Build id's render world from a cooked D3WD in place of its .proc: the areas, portals and
 // nodes the portal flow, area queries and traces use, and one _areaN model per area whose surfaces
-// borrow the file's s16 position and u16 index mirror instead of holding idDrawVerts.
+// borrow the file's s16 position and u16 index mirror instead of holding idDrawVerts. The batch
+// packets stay in the file until a pass draws their area (world_packets.h).
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -27,74 +28,30 @@ namespace
 using ps2::renderer::world::Level;
 using ps2::renderer::world::Sections;
 
-// Reads 'path' whole into a DMA-ready allocation of at most 'limit' bytes. 'found' tells a missing
-// file from a refused one.
-PS2_COLD_FUNC void * ReadCooked(const char * path, u32 limit, u32 & bytes, bool & found)
+// Opens maps/<name>.d3wd for streaming, and maps/<name>.d3tx beside it when there is one (a refused
+// package leaves the world untextured). Both stream from descriptors of their own (the loader thread
+// reads them): only their OS paths are taken from the file system, which finds the loose files.
+// 'found' tells a missing world from a refused one.
+PS2_COLD_FUNC Level * ReadLevel(idStrStatic<MAX_OSPATH> & path, bool & found)
 {
-    found = false;
-    bytes = 0;
-    idFile * file = fileSystem->OpenFileRead(path);
+    idFile * file = fileSystem->OpenFileRead(path.c_str());
+    found = file != nullptr;
 
     if (file == nullptr)
     {
         return nullptr;
     }
 
-    found = true;
-    const int length = file->Length();
-
-    if (length <= 0 || static_cast<u32>(length) > limit) [[unlikely]]
-    {
-        fileSystem->CloseFile(file);
-        ps2::Log(ps2::LogLevel::Error, "unusable file size in %s\n", path);
-        return nullptr;
-    }
-
-    void * storage = ps2::system::heap::TryAlloc(static_cast<u32>(length), TAG_RENDER, ps2::renderer::world::kPacketAlignment);
-
-    if (storage == nullptr) [[unlikely]]
-    {
-        fileSystem->CloseFile(file);
-        ps2::Log(ps2::LogLevel::Error, "no memory for %s (%d bytes)\n", path, length);
-        return nullptr;
-    }
-
-    const bool read = file->Read(storage, length) == length;
+    const idStrStatic<MAX_OSPATH> worldPath = file->GetFullPath();
     fileSystem->CloseFile(file);
-
-    if (!read) [[unlikely]]
-    {
-        ps2::system::heap::Free(storage);
-        ps2::Log(ps2::LogLevel::Error, "%s refused: read failed\n", path);
-        return nullptr;
-    }
-
-    bytes = static_cast<u32>(length);
-    return storage;
-}
-
-// Reads maps/<name>.d3wd, and maps/<name>.d3tx beside it when there is one (a refused package
-// leaves the world untextured). 'found' tells a missing world from a refused one.
-PS2_COLD_FUNC Level * ReadLevel(idStrStatic<MAX_OSPATH> & path, bool & found)
-{
-    u32 bytes = 0;
-    void * storage = ReadCooked(path.c_str(), ps2::renderer::world::kMaxFileBytes, bytes, found);
-
-    if (storage == nullptr)
-    {
-        return nullptr;
-    }
-
     auto * level = new (TAG_RENDER) Level;
 
-    if (!ps2::renderer::world::Adopt(storage, bytes, path.c_str(), *level)) [[unlikely]]
+    if (!ps2::renderer::world::Open(worldPath.c_str(), path.c_str(), *level)) [[unlikely]]
     {
         delete level;
         return nullptr;
     }
 
-    // The package streams from its own descriptor (the loader thread reads it): only its OS path is
-    // taken from the file system, which finds the loose file.
     path.SetFileExtension("d3tx");
     idFile * textures = fileSystem->OpenFileRead(path.c_str());
 

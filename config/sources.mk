@@ -238,6 +238,7 @@ CORE_BACKEND_CXX_SRC = \
 	ps2/renderer/vu.cpp \
 	ps2/renderer/world.cpp \
 	ps2/renderer/world_textures.cpp \
+	ps2/renderer/world_packets.cpp \
 	ps2/system/aio.cpp \
 	ps2/renderer/world_format.cpp \
 	ps2/game/map_format.cpp \
@@ -602,6 +603,7 @@ RESIDENT_SUPPORT_CXX_SRC = \
 	ps2/renderer/vu.cpp \
 	ps2/renderer/world.cpp \
 	ps2/renderer/world_textures.cpp \
+	ps2/renderer/world_packets.cpp \
 	ps2/system/aio.cpp \
 	ps2/renderer/world_format.cpp \
 	ps2/game/map_format.cpp \

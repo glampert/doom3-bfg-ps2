@@ -117,6 +117,14 @@ coordinates; CLUTs; VRAM and mipmaps.
   `BITBLTBUF` with `DBW 1`, REF under `DIRECT`, `TEXFLUSH`) and `RelocateTex0`/`RelocateMiptbp`
   move the cooked block addresses. Never reorder or copy its texels on the EE. Fixed-LOD draws:
   `TEX1.LCM` 1 with `K` = level << 4. `renderer::DrawingContext()` asserts an open frame.
+- **Streamed world packets (2026-11-30):** a map's D3WD (v7, packets its last section) keeps everything
+  before the packets resident (`world::Open`); each area's packets stream into a copy of their own
+  (`world_packets.cpp`), checked against the area's checksum and batch headers as they land. A pass waits
+  for its planned areas' packets (geometry has no fallback; an area refused is left out), then reads ahead
+  the areas nearest the drawn ones, up to three portals further, under a 1.5 MiB budget. A copy leaves only
+  once `dma::ChainDone` says no chain REFs it. A batch's packet is `BatchPacket` (its record names its
+  area); never index `sections.packets`, null for a streamed world. The core test's `world::Load` still
+  holds the whole file.
 - **Streamed world textures (2026-11-24):** a map's D3TX keeps only its tables in EE memory; each
   texture's file streams into its own copy on the loader thread. A pass requests its drawn areas'
   textures first, then the view area's portal neighbours'. It waits for them only after a jump

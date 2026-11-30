@@ -1,7 +1,8 @@
 // ================================================================================================
 // File: world_format.cpp
 // Brief: Validate a cooked D3WD world file in place: header, directory, checksums, record ranges,
-// cross references and every batch packet's VIFcodes.
+// cross references and every batch packet's VIFcodes; for a streamed world, the part before the
+// packets at load and each area's packets as they arrive.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -17,6 +18,9 @@ namespace
 {
 
 static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, 8, 64, 64, 16, 12, 24, 64, 6, 2, 0, 0 };
+static constexpr std::uint32_t kPacketsSection = static_cast<std::uint32_t>(Section::Packets);
+
+static_assert(kPacketsSection == kSectionCount - 1U, "the packets are the file's last section");
 
 static std::uint32_t Word(const std::uint8_t * bytes)
 {
@@ -208,7 +212,7 @@ static const char * CheckRecords(Sections & s)
     {
         const AreaRecord & area = s.areas[index];
 
-        if (area.reserved[0] != 0 || area.reserved[1] != 0 || area.firstSurface != nextSurface || area.surfaceCount > s.surfaceCount - nextSurface ||
+        if (area.reserved != 0 || area.firstSurface != nextSurface || area.surfaceCount > s.surfaceCount - nextSurface ||
             area.firstBatch != nextBatch || area.batchCount > s.batchCount - nextBatch || !(area.mirrorScale > 0.0f) || !Finite(area.mirrorScale)) [[unlikely]]
         {
             return "bad area record";
@@ -306,11 +310,18 @@ static const char * CheckRecords(Sections & s)
     }
 
     std::uint32_t nextPacket = 0;
+    std::uint32_t batchArea = 0;
     s.indexedStrips = s.batchCount != 0 && (s.batches[0].flags & kFlagIndexedStrips) != 0;
 
     for (std::uint32_t index = 0; index < s.batchCount; ++index)
     {
         const BatchRecord & batch = s.batches[index];
+
+        // The area whose batch range holds this batch (the areas cover the batches in order).
+        while (batchArea < s.areaCount && index - s.areas[batchArea].firstBatch >= s.areas[batchArea].batchCount)
+        {
+            ++batchArea;
+        }
 
         // One program draws the whole pass.
         if (((batch.flags & kFlagIndexedStrips) != 0) != s.indexedStrips) [[unlikely]]
@@ -318,17 +329,12 @@ static const char * CheckRecords(Sections & s)
             return "batches mix topologies";
         }
 
-        if (batch.reserved != 0 || (batch.flags & ~(kLayoutMask | kFlagIndexedStrips)) != 0 || (batch.flags & kLayoutMask) != kLayoutWorldLightmapped ||
+        if (batch.area != batchArea || (batch.flags & ~(kLayoutMask | kFlagIndexedStrips)) != 0 || (batch.flags & kLayoutMask) != kLayoutWorldLightmapped ||
             batch.material >= s.materialCount || (batch.lightmapPage != kNoLightmap && batch.lightmapPage >= s.lightmapPages) ||
             batch.packetOffset != nextPacket || batch.packetQwords == 0 ||
             batch.packetQwords > (s.packetBytes - nextPacket) / 16U || !(batch.positionScale > 0.0f) || !Finite(batch.positionScale)) [[unlikely]]
         {
             return "bad batch record";
-        }
-
-        if (const char * error = CheckPacket(s.packets + batch.packetOffset, batch.packetQwords, batch)) [[unlikely]]
-        {
-            return error;
         }
 
         nextPacket += batch.packetQwords * 16U;
@@ -339,11 +345,102 @@ static const char * CheckRecords(Sections & s)
 
 } // namespace
 
+PacketRange AreaPacketRange(const Sections & sections, std::uint32_t area)
+{
+    const AreaRecord & record = sections.areas[area];
+
+    if (record.batchCount == 0)
+    {
+        return PacketRange{ 0, 0 };
+    }
+
+    const BatchRecord & first = sections.batches[record.firstBatch];
+    const BatchRecord & last = sections.batches[record.firstBatch + record.batchCount - 1U];
+    return PacketRange{ first.packetOffset, last.packetOffset + last.packetQwords * 16U - first.packetOffset };
+}
+
+PS2_COLD_FUNC std::uint32_t ResidentBytes(const std::uint8_t * directory, std::uint32_t fileBytes)
+{
+    // The packet section's directory record: its offset, which ValidateResident checks in full.
+    const std::uint32_t offset = Word(directory + kHeaderBytes + kPacketsSection * 16U);
+    return offset >= kDirectoryBytes && offset <= fileBytes ? offset : 0U;
+}
+
 PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t bytes, Sections & output)
 {
     output = {};
 
-    if (bytes < kDirectoryBytes || bytes > kMaxFileBytes || (reinterpret_cast<std::uintptr_t>(file) & 15U) != 0) [[unlikely]]
+    if (bytes < kDirectoryBytes || (reinterpret_cast<std::uintptr_t>(file) & 15U) != 0) [[unlikely]]
+    {
+        return "truncated or misaligned world file";
+    }
+
+    const std::uint32_t resident = ResidentBytes(file, bytes);
+
+    if (const char * error = ValidateResident(file, resident != 0 ? resident : bytes, bytes, output)) [[unlikely]]
+    {
+        return error;
+    }
+
+    // The packet section: its checksum, the zero bytes after it, then each area's packets.
+    const std::uint8_t * const packets = file + output.packetsOffset;
+    const std::uint32_t end = output.packetsOffset + output.packetBytes;
+
+    if (Fnv1a32(packets, output.packetBytes) != Word(file + kHeaderBytes + kPacketsSection * 16U + 12U)) [[unlikely]]
+    {
+        output = {};
+        return "world section checksum mismatch";
+    }
+
+    if (!Zero(file + end, bytes - end)) [[unlikely]]
+    {
+        output = {};
+        return "trailing world bytes";
+    }
+
+    for (std::uint32_t area = 0; area < output.areaCount; ++area)
+    {
+        if (const char * error = ValidateAreaPackets(output, area, packets + AreaPacketRange(output, area).start)) [[unlikely]]
+        {
+            output = {};
+            return error;
+        }
+    }
+
+    output.packets = packets;
+    return nullptr;
+}
+
+PS2_COLD_FUNC const char * ValidateAreaPackets(const Sections & sections, std::uint32_t area, const std::uint8_t * packets)
+{
+    const PacketRange range = AreaPacketRange(sections, area);
+
+    if (Fnv1a32(packets, range.bytes) != sections.areas[area].packetChecksum) [[unlikely]]
+    {
+        return "area packet checksum mismatch";
+    }
+
+    const AreaRecord & record = sections.areas[area];
+
+    for (std::uint32_t index = record.firstBatch; index < record.firstBatch + record.batchCount; ++index)
+    {
+        const BatchRecord & batch = sections.batches[index];
+
+        if (const char * error = CheckPacket(packets + (batch.packetOffset - range.start), batch.packetQwords, batch)) [[unlikely]]
+        {
+            return error;
+        }
+    }
+
+    return nullptr;
+}
+
+PS2_COLD_FUNC const char * ValidateResident(const std::uint8_t * file, std::uint32_t residentBytes, std::uint32_t bytes, Sections & output)
+{
+    output = {};
+
+    if (residentBytes < kDirectoryBytes || residentBytes > bytes || bytes > kMaxFileBytes || (reinterpret_cast<std::uintptr_t>(file) & 15U) != 0)
+        [[unlikely]]
     {
         return "truncated or misaligned world file";
     }
@@ -375,20 +472,24 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
     std::uint32_t counts[kSectionCount] = {};
     std::uint32_t expected = kDirectoryBytes;
 
+    // Every section but the packets lies in the resident part; the packets start where it ends.
     for (std::uint32_t section = 0; section < kSectionCount; ++section)
     {
         const std::uint8_t * record = file + kHeaderBytes + section * 16U;
         const std::uint32_t offset = Word(record);
         const std::uint32_t size = Word(record + 4);
         const std::uint32_t previousEnd = expected;
-        expected = Align(expected, section == static_cast<std::uint32_t>(Section::Packets) ? kPacketAlignment : 16U);
+        const bool packets = section == kPacketsSection;
+        const std::uint32_t limit = packets ? bytes : residentBytes;
+        expected = Align(expected, packets ? kPacketAlignment : 16U);
 
-        if (offset != expected || offset > bytes || size > bytes - offset || !Zero(file + previousEnd, offset - previousEnd)) [[unlikely]]
+        if (offset != expected || offset > limit || size > limit - offset || (packets && offset != residentBytes) ||
+            !Zero(file + previousEnd, offset - previousEnd)) [[unlikely]]
         {
             return "world section out of place";
         }
 
-        if (Fnv1a32(file + offset, size) != Word(record + 12)) [[unlikely]]
+        if (!packets && Fnv1a32(file + offset, size) != Word(record + 12)) [[unlikely]]
         {
             return "world section checksum mismatch";
         }
@@ -400,15 +501,18 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
             return "world section size mismatch";
         }
 
-        sections[section] = file + offset;
+        sections[section] = packets ? nullptr : file + offset;
         sizes[section] = size;
         expected = offset + size;
     }
 
-    if (Align(expected, 16U) != bytes || !Zero(file + expected, bytes - expected)) [[unlikely]]
+    // The bytes after the packets are zero padding to 16 (Validate checks them).
+    if (Align(expected, 16U) != bytes) [[unlikely]]
     {
         return "trailing world bytes";
     }
+
+    output.packetsOffset = residentBytes;
 
     const auto at = [](Section section)
     {
@@ -425,7 +529,6 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
     output.batches = Records<BatchRecord>(sections[at(Section::Batches)]);
     output.mirrorPositions = Records<std::int16_t>(sections[at(Section::MirrorPositions)]);
     output.mirrorIndices = Records<std::uint16_t>(sections[at(Section::MirrorIndices)]);
-    output.packets = sections[at(Section::Packets)];
     output.materialCount = counts[at(Section::Materials)];
     output.areaCount = counts[at(Section::Areas)];
     output.surfaceCount = counts[at(Section::Surfaces)];

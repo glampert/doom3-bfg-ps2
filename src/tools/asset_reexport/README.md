@@ -380,7 +380,10 @@ triangles. Positions are `s16` with a per-batch power-of-two step and an offset 
 to it, so map-grid coordinates stay exact; UVs are 4.12 around a whole-number offset,
 coarser only when a batch's range needs it. The CPU mirror keeps every source triangle on
 `s16` positions per area. Portals and area nodes are copied unchanged; other models
-(entity brush models) are counted in the report and skipped.
+(entity brush models) are counted in the report and skipped. Since v7 (2026-11-30) the packets are
+the file's last section, an area's batches' packets together, with their FNV in the area record and
+each batch's area in its record: the PS2 reads the rest at load and each area's packets as passes
+need them.
 
 The report records the source (`<map>.proc` or `generated/<map>.bproc`), counts (areas,
 surfaces, batches, strips, triangles), vertices transformed and emitted per triangle, packet

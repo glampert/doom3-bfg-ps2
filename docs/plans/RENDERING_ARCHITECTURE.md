@@ -588,6 +588,8 @@ static_assert(sizeof(BatchHeader) == 64);
 
 The level loader places every batch packet in a 64-byte-aligned DMA arena that is written
 once (then `SyncDCache`d) and never touched by the EE again. The display list only `REF`s it.
+Since 2026-11-30 that arena is per area: each area's packets stream into a copy of their own (10.5,
+"Packets streamed by area").
 
 Implemented in the host cook on 2026-11-04 (`src/tools/assets/world.{h,cpp}`, the `world`
 command of `asset_reexport`): D3WD v1 holds this header per batch, the packets in one
@@ -1583,6 +1585,27 @@ to memory images belongs with R8.
   - **Open:**
     - Prefetch one portal deeper if console runs show misses.
     - The lightmap pages are shared by nearly every area: per-segment pages would let them stream too.
+- **Packets streamed by area (2026-11-30).** The world's batch packets follow the textures (the memory
+  plan's step 8, M3_TODO.md):
+  - **The file.** D3WD v7 puts the packets last, each area's batches' packets together, with their FNV
+    in the area record and each batch's area in its record (`world.h`). A map's world reads
+    everything before them, 1,997,824 of mars_city1's 5,777,248 bytes (`world::Open`); each area's
+    packets are read whole into a 64-byte aligned copy of their own and validated as they land
+    (`ValidateAreaPackets`: the area's checksum, then each batch's VIFcodes against its header). The
+    core test still reads a world whole (`world::Load`), its packets held in place.
+  - **A miss stalls.** Geometry has no fallback: a pass waits for the areas it draws, as the textures
+    wait after a jump. An area refused (a read error or bad packets) is left out of every pass.
+  - **The read-ahead** starts from the areas the pass draws and the view's, then those one portal
+    further, up to three, nearest first, while their copies fit a 1.5 MiB budget: an area becomes
+    visible only through a portal of one already drawn. Around the view's area alone (two portals,
+    1 MiB), mars_city1's tour waited in 50 passes, mostly for areas three to five portals away.
+  - **Copies leave** least recently wanted first, never one this pass wants or a chain still REFs
+    (`dma::ChainDone`). A read-ahead never takes a copy wanted in the last 60 passes, only an area a
+    pass draws does: without it, a view turning back and forth read 24.8 MB for 3.8 MB of packets.
+  - **Measured** (PCSX2, the whole tour): 91 areas read (6.04 MB), 84 of them ahead of the pass that
+    drew them, two passes waited (33 ms), copies at 1.42 MB on average and 1,572,480 bytes at peak.
+    The retail gate's views held 678,912 at most. A console's USB read of a large area (411 KB) would
+    take about 0.4 s: R2's frame log will say whether the read-ahead keeps up there.
 
 ---
 
@@ -1894,7 +1917,7 @@ each gate:
 
 | Owner | Budget | Notes |
 | --- | --- | --- |
-| World and brush batches | 2.5 MiB | Q2: 1.45 + 1.02 MiB |
+| World and brush batches | 2.5 MiB | Q2: 1.45 + 1.02 MiB; streamed by area since 2026-11-30, mars_city1's copies peak at 1.57 MB of its 3.78 MB (10.5) |
 | World CPU mirror (`s16` positions, `u16` indices) | 0.7 MiB | 62,934 + 6,387 vertices, 168 k indices |
 | Skinned meshes resident (level + common) | 1.7 MiB | all of mars_city1's; larger levels stream by manifest |
 | `idDrawVert` mirrors for traces, decals and overlays (characters, props) | 1.1 MiB | 34,654 model vertices at 32 B plus indices |
@@ -2010,7 +2033,9 @@ cycles `dma::WaitIdle` spun for VU1 and the GS, those the present slept for the 
 (`gs::GetPresentStats`) and those the loader thread spent in reads and seeks (`aio::Stats`, 64-bit
 since 2026-11-25). The counters are the world passes' batches, lit and pass batches, vertices and
 packet bytes (`world::GetDrawStats`), the chain bytes, kicks and ring drains, and the textures'
-uploads, evictions, streamed reads, misses and fallbacks, with the eye and yaw. The camera path is
+uploads, evictions, streamed reads, misses and fallbacks, the world's packet loads, their bytes, the
+time passes waited for them and the bytes of copies resident (`area_loads`, `area_load_bytes`,
+`area_wait_ms`, `area_bytes`, 2026-11-30), with the eye and yaw. The camera path is
 `ps2_world path`: keyframes stepped once a Common frame, so every run draws the same frames, in place
 of a `setviewpos` sequence (each of which would be a jump that waits for its textures, where a walk
 reads ahead). mars_city1's tour (`config/world_mars_city1_tour.path`, `world_tour.py`) starts at the
@@ -2172,6 +2197,7 @@ R0 and R1 use the test executable's authored map until then: the graybox map
 | Translucent stages (2026-11-25) | Passes after the opaque glows in id's order (lit diffuse, multiply, add, alpha), each phase opened by one ALPHA and ZBUF write between batches; a multiply as `Cd x As` with the image's luminance in the alpha | A blend state per pass in the batch's A+D packet; three passes per coloured filter, one channel each through FBMSK | The packet has no free register (TEX0, TEX1, two MIPTBPs, CLAMP, TEST) and a qword more would move the VU layout; a phase switch costs one FLUSH a frame. Of mars_city1's 16 multiply images, 12 (shadows, stains, skid marks) average within 6 levels of grey; the red wall stain, the scanner square and two blood splats (10 to 30 levels) darken grey instead of red. Three passes would triple their fill for those four |
 | Chroma subdivision (2026-11-25) | Split lightmapped triangles only where the light's colour turns from the interpolated chroma (a sine of 0.1, edges down to 64 units), longest edge first, conforming across surfaces and areas | Uniform 64-unit subdivision | Uniform: 63,608 triangles more for 1.42% of lit texels off colour; adaptive: 15,364 for 1.70% (4.39% before). 0.2: 8,959 for 2.40%; 0.05: 25,070 for 1.47% |
 | Static mesh props (2026-11-25) | The same merge for static `func_static` mesh models (`.lwo`, `.ase`), read from the retail binary render models (`generated/rendermodels/*.blwo`, `.base`), into surfaces of their own lit per vertex. The D3WD (v4) lists every merged entity (name, model, placement, merged surface mask), for the game's spawn to skip their render models | Drawing them as entities | mars_city1's 234 static props (29,702 triangles) raise the world from 53,957 to 83,659 triangles and the worst area with its neighbours from 10,898 to 15,991, inside the plan's 15 k world plus 10 k model triangles a view. Collision is untouched: each entity keeps its own clip model (`generated/collision/*.bcmodel`, shipped for all 367 mesh entities); `FastWorldTrace` walks the area BSP alone, and `Trace` hits the props as id's does through their entity models. Per-vertex light keeps 30 k small triangles out of the lightmap charts |
+| Streamed world packets (2026-11-30) | D3WD v7 puts the packets last, each area's together with their checksum; the world keeps everything before them resident and reads each area's packets into a copy of its own as passes need them, reading ahead the areas nearest those drawn under a 1.5 MiB budget | The whole file resident (3.78 MB of packets for mars_city1); per-batch or per-segment reads | 3.78 MB less at the spawn, 2.2 MB less in a drawn view; one request an area, validated as it lands; a missing drawn area stalls the pass (no geometry fallback), which mars_city1's tour did twice (33 ms in PCSX2) |
 | Folded static models (2026-11-30) | The D3WD (v6) marks a merged entity folded when it merged whole and nothing names it (no other entity's value, no script string, only placement and drawing keys); the game's spawn leaves it unspawned and links its clip model to the world entity | Spawning every merged entity and skipping its render model | mars_city1 folds 328 entities: no entity object, render entity or render model (73 mesh models never load), 1.24 MB less at the spawn; the clip world answers the same (`ps2_mapspawn ... cliphash`). Partial and drawn merges still spawn and must skip the surfaces the areas draw (M3.5) |
 | Texture overflow (2026-11-25) | Mid-pass eviction inside the chain: furthest next use in the pass's plan, moved state blocks for re-placed textures (10.5) | A display mode with more texture VRAM (PAL at 32/16 or 512 wide); smaller copies of each texture (a mip level less) when a view does not fit; a mid-frame kick and wait | Full texture quality in every profile, no EE stall (the GS keeps the chain's order), and graceful growth with later content; the cost is upload bandwidth on overflowing views (about 280 KB a frame in PAL's north view), to be measured on hardware. Smaller copies remain the fallback past an upload budget |
 | Material passes (2026-11-21) | Additive stages drawn as the batch again per pass, queued to the end of the world pass, with a constant colour every vertex takes; time-driven registers cooked to expression nodes the EE evaluates; parm sets as material variants | Extra passes inside one MSCAL from more batch state; id's `idMaterial::EvaluateRegisters` at run time | The batch state has no room (a pass needs about 8 qwords, every batch would shrink); a re-sent packet costs only the glow surfaces. Cooked nodes fold parms at the cook and do not depend on id's stage order (it adds coverage and implicit stages). Queuing after the areas lets the diffuse textures hold the arena first |
