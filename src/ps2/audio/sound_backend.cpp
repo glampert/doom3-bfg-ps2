@@ -13,9 +13,6 @@
 // snd_local.h supplies the native logical sound and portable backend declarations.
 #include <sound/snd_local.h>
 
-// id's cvar (snd_system.cpp): production and the game test images have no sound device.
-extern idCVar s_noSound;
-
 namespace
 {
 
@@ -102,8 +99,9 @@ PS2_COLD_FUNC void SoundSample::LoadResource()
 {
     FreeData();
     // Without a sound device (s_noSound) every sample is the default one and no file is read, until
-    // the sound milestone cooks the retail samples.
-    if (idStr::Icmpn(GetName(), "_default", 8) == 0 || s_noSound.GetBool())
+    // the sound milestone cooks the retail samples. The cvar is read by name: id's snd_system.cpp
+    // defines it, which the core test image does not link.
+    if (idStr::Icmpn(GetName(), "_default", 8) == 0 || cvarSystem->GetCVarBool("s_noSound"))
     {
         MakeDefault();
         return;
