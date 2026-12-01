@@ -2,12 +2,15 @@
 // File: world_tests.cpp
 // Brief: Exercise the world cook: .proc and .bproc parsing, greedy strips, D3WD round trips and corruption,
 // and every graybox batch packet unpacked by an independent VIF model into a VU1 input half,
-// rebuilt into triangles and compared with the source geometry.
+// rebuilt into triangles and compared with the source geometry; and a section's world cut from the
+// graybox's.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
 #include "assets/bytes.h"
+#include "assets/map_entities.h"
 #include "assets/proc.h"
+#include "assets/sections.h"
 #include "assets/static_models.h"
 #include "assets/world.h"
 #include "ps2/renderer/world_format.h"
@@ -1675,9 +1678,131 @@ static bool ParmVariants()
     return Check(passed, "a merged entity's parms make a material variant with its stage colour");
 }
 
+// A section's world (assets/sections.h, SectionWorld): every area's batches and packets, the surfaces
+// and mirror of the areas it plays in only (re-based, the others keeping none), and the entity records
+// of the entities it spawns; both readers take it, and an area whose surfaces leave one of its batches
+// out is still refused.
+static bool SectionWorlds()
+{
+    std::string text;
+    ProcFile proc;
+    World world;
+    WorldCookStats stats;
+    std::string error;
+
+    if (!Check(ReadText(kGrayboxProc, text) && ParseProc(text, proc, error) &&
+                   CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && world.areas.size() == 2 &&
+                   world.areas[0].surfaceCount > 0 && world.areas[1].surfaceCount > 0,
+               "the graybox cooks for its sections"))
+    {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return false;
+    }
+
+    // A prop merged into area 0 and a door drawn in area 1's first surface.
+    ProcMergedEntity prop;
+    prop.name = "prop";
+    prop.model = "models/prop.lwo";
+    prop.surfaces = 1;
+    prop.axis = { std::array<float, 3>{ 1.0f, 0.0f, 0.0f }, std::array<float, 3>{ 0.0f, 1.0f, 0.0f }, std::array<float, 3>{ 0.0f, 0.0f, 1.0f } };
+    ProcMergedEntity door = prop;
+    door.name = "door";
+    door.model = "door";
+    door.drawn = true;
+    door.area = 1;
+    door.firstSurface = world.areas[1].firstSurface;
+    door.surfaceCount = 1;
+    world.entities = { prop, door };
+
+    std::vector<MapEntity> entities;
+    const bool parsed = ParseMapEntities("Version 3\n{ \"classname\" \"worldspawn\" }\n{ \"classname\" \"func_static\" \"name\" \"prop\" }\n"
+                                         "{ \"classname\" \"func_door\" \"name\" \"Door\" }\n",
+                                         entities, error);
+
+    // Section 0 is area 0 and section 1 area 1; the door spawns in 'doorSections'.
+    const auto Plan = [](std::vector<std::size_t> doorSections, std::vector<int> fringe)
+    {
+        SectionPlan plan;
+        plan.sections.resize(2);
+        plan.sections[0].areas = { 0 };
+        plan.sections[0].fringe = std::move(fringe);
+        plan.sections[1].areas = { 1 };
+        plan.areaSections = { { 0 }, { 1 } };
+        plan.entities.resize(3);
+        plan.entities[0].sections = { 0, 1 };
+        plan.entities[1].sections = { 0 };
+        plan.entities[2].sections = std::move(doorSections);
+        return plan;
+    };
+
+    ps2::renderer::world::Sections sections = {};
+    std::vector<std::uint8_t> file;
+    World read;
+    const auto Readable = [&](const World & cut)
+    {
+        return WriteD3wd(cut, file, error) && ReadD3wd(file, read, error) && TargetValidate(file, sections) == nullptr && cut.batches.size() == world.batches.size() &&
+               cut.packets == world.packets && cut.areas.size() == world.areas.size() && sections.surfaceCount == cut.surfaces.size();
+    };
+
+    World first;
+    World second;
+    World withDoor;
+    World withFringe;
+    bool passed = Check(parsed && SectionWorld(world, entities, Plan({ 1 }, {}), 0, first, error), "the first section's world cuts");
+    const std::uint32_t areaVertices = world.surfaces[world.areas[0].surfaceCount].firstVertex;
+    const std::uint32_t areaIndices = world.surfaces[world.areas[0].surfaceCount].firstIndex;
+    passed = Check(Readable(first) && first.areas[1].surfaceCount == 0 && first.areas[1].firstSurface == world.areas[0].surfaceCount &&
+                       first.surfaces.size() == world.areas[0].surfaceCount && first.mirrorPositions.size() == areaVertices &&
+                       first.mirrorIndices.size() == areaIndices && first.entities.size() == 1 && first.entities[0].name == "prop",
+                   "the first section keeps area 0's surfaces, mirror and prop, and every batch") &&
+             passed;
+    passed = Check(SectionWorld(world, entities, Plan({ 1 }, {}), 1, second, error) && Readable(second) && second.areas[0].surfaceCount == 0 &&
+                       second.surfaces.size() == world.areas[1].surfaceCount && second.surfaces[0].firstVertex == 0 && second.surfaces[0].firstIndex == 0 &&
+                       std::equal(second.mirrorPositions.begin(), second.mirrorPositions.end(), world.mirrorPositions.begin() + areaVertices) &&
+                       std::equal(second.mirrorIndices.begin(), second.mirrorIndices.end(), world.mirrorIndices.begin() + areaIndices) &&
+                       second.entities.size() == 1 && second.entities[0].name == "door" && second.entities[0].firstSurface == 0,
+                   "the second section's mirror and drawn door move to the front") &&
+             passed;
+    passed = Check(SectionWorld(world, entities, Plan({ 0, 1 }, {}), 0, withDoor, error) && Readable(withDoor) &&
+                       withDoor.surfaces.size() == world.surfaces.size() && withDoor.entities.size() == 2,
+                   "a drawn entity keeps its area's surfaces") &&
+             passed;
+    passed = Check(SectionWorld(world, entities, Plan({ 1 }, { 1 }), 0, withFringe, error) && Readable(withFringe) &&
+                       withFringe.mirrorPositions == world.mirrorPositions,
+                   "a fringe area keeps its surfaces") &&
+             passed;
+
+    World stray;
+    SectionPlan other = Plan({ 1 }, {});
+    other.areaSections.pop_back();
+    passed = Check(!SectionWorld(world, entities, other, 0, stray, error), "another map's plan is refused") && passed;
+
+    // Area 0's surfaces leaving its last batch out, with area 1 keeping none.
+    World uncovered = first;
+    std::size_t last = uncovered.surfaces.size();
+
+    while (last > 0 && uncovered.surfaces[last - 1].batchCount == 0)
+    {
+        --last;
+    }
+
+    passed = Check(last > 0, "area 0 has a surface with batches") && passed;
+
+    if (last > 0)
+    {
+        uncovered.surfaces[last - 1].batchCount -= 1;
+        passed = Check(WriteD3wd(uncovered, file, error) && !ReadD3wd(file, read, error) && TargetValidate(file, sections) != nullptr,
+                       "an area whose surfaces leave one of its batches out is refused") &&
+                 passed;
+    }
+
+    return passed;
+}
+
 int main()
 {
-    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants();
+    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants() &&
+                        SectionWorlds();
 
     if (passed)
     {

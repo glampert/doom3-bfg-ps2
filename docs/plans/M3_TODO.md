@@ -531,37 +531,55 @@ bind).
       section N` (`run_mapspawn.py --section N`) spawns one through `ps2::game::map::SelectSection`
       and a tagged `idMapFile::ParseCooked`. A later section drops the map's player start and gets
       `ps2_section_start`, past its entry door in the fringe area the player comes from, facing the
-      door: section 1 at (-2560 -1744 145) facing 90 at `kitchen_door1`, section 2 at (-640 -1344 129)
-      facing 0 at `recp_door1` (host renders from them show the door ahead, on the corridor floor).
-      Spawned on the 128 MB build with the whole map's collision, AAS and render world:
+      door: section 1 at (-2560 -1744 145) facing 90 at `kitchen_door1`, section 2 at (-640 -1344
+      129) facing 0 at `recp_door1` (host renders from them show the door ahead, on the corridor
+      floor). Spawned on the 128 MB build with the whole map's collision, AAS and render world:
 
       | Section | D3ME entities | Bytes | Spawned | After the spawn | After 60 frames |
       | --- | --- | --- | --- | --- | --- |
       | 0 | 824 | 103,492 | 741 | 25.51 MB | 27.35 MB |
       | 1 | 674 | 88,244 | 570 | 24.76 MB | 25.23 MB |
-      | 2 | 558 | 75,828 | 502 | 24.06 MB | 25.51 MB |
+      | 2 | 558 | 75,824 | 502 | 24.06 MB | 25.51 MB |
 
       - The planner's rules changed with what the data showed. The 48-unit box comes after links: it
-        had put a conversation path chain stored in solid into section 1 through the floor, which made
-        15 of the 17 other crossings. A light in solid takes the areas its volume reaches (the 3 lights
-        placed by nothing). GUI parms name nothing (a door's `gui_parm1` spelt an `info_location`'s
-        name). And the user's rule for the rest: an entity without a model that another names in a
-        value other than a target or a bind is carried into the naming entity's sections, with what
-        it names in turn: the two objectives' `camshot` cameras and their aim points. Which classes
-        have a model comes from the containers' entityDefs (`assets/entity_defs.cpp`, which follows
-        `idDeclFile::LoadAndParse`: the retail `ss_sawyer.def` leaves an export block open that
-        swallows the rest of its file). **47 references now cross a cut, all targets** (the queue's).
-      - `ps2_mapspawn` spawns no player (no map change yet), so the start entity is first used by S7.
-        The window GUI paging already reads it (without a player it measures from the map's
+        had put a conversation path chain stored in solid into section 1 through the floor, which
+        made 15 of the 17 other crossings. A light in solid takes the areas its volume reaches (the
+        3 lights placed by nothing). GUI parms name nothing (a door's `gui_parm1` spelt an
+        `info_location`'s name). And the user's rule for the rest: an entity without a model that
+        another names in a value other than a target or a bind is carried into the naming entity's
+        sections, with what it names in turn: the two objectives' `camshot` cameras and their aim
+        points. Which classes have a model comes from the containers' entityDefs
+        (`assets/entity_defs.cpp`, which follows `idDeclFile::LoadAndParse`: the retail
+        `ss_sawyer.def` leaves an export block open that swallows the rest of its file). **47
+        references now cross a cut, all targets** (the queue's).
+      - `ps2_mapspawn` spawns no player (no map change yet), so the start entity is first used by
+        S7. The window GUI paging already reads it (without a player it measures from the map's
         `info_player_start`): section 2 keeps 1.8 MB more GUIs loaded than step 9's third did, whose
         start stood in section 0. That is the cost of a player entering at `recp_door1`.
       - A section spawned on its own runs the map's `main`, whose `cache_sounds` triggers
         `$speaker_mouse` (section 0): "Entity not found for event 'trigger'. Terminating thread." in
         sections 1 and 2. A transition keeps the script program and runs no `main` (S8), and the
         interpreter's skip covers the call.
-- [ ] S3. Section render world: one D3WD per section with the whole map's area, portal and node
-      tables and its packets, and the CPU mirror and entity records only for the section and its
-      fringe.
+- [x] S3. Section render world (2026-12-01): `make sections-retail` (now after `world-cook-retail`)
+      also cuts each section's `mars_city1.sectionN.d3wd` from the map's D3WD (`SectionWorld` in
+      `assets/sections.cpp`): every area, portal, node, batch and packet stays (byte-identical, so
+      the far side of an open door draws as before), but only the areas the section plays in keep
+      their surfaces and CPU mirror (its own, its detached areas, its fringe and its drawn entities'
+      areas), and the entity records are its entities'. The D3WD rule became per area: an area's
+      surfaces cover its batches, or it keeps none (both readers; no version change, whole-map files
+      are unchanged). The section selection moved to `ps2/map_section.h` (`ps2::SelectMapSection`),
+      since the renderer reads it too; `InitFromCookedMap` opens the section's D3WD with the map's
+      D3TX and refuses, rather than falling back to the `.bproc`, when a section's world is missing.
+
+      | Section | Surfaces | Mirror vertices | Entity records | Resident | After 60 frames | Saved |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | 0 | 1,100 of 2,413 | 34,357 of 90,417 | 183 of 515 | 1,071,744 | 26.16 MB | 1.19 MB |
+      | 1 | 1,046 | 34,492 | 219 | 1,099,776 | 24.06 MB | 1.17 MB |
+      | 2 | 690 | 33,365 | 119 | 1,058,176 | 24.23 MB | 1.28 MB |
+
+      The whole map's D3WD keeps 1,997,824 bytes resident. The saving is `RENDER` (0.90 to 0.94 MB)
+      and `SRFTRIS` (0.21 to 0.28 MB: no `_areaN` surfaces for the other areas). `world_tests` cuts
+      the graybox's world into sections and has both readers take them.
 - [ ] S4. Section collision: the world model and inline brush models of the section and its fringe,
       written in id's `.bcm` format so the EE keeps id's loader (a host reader and writer of the
       binary collision file, the geometry CRC kept), checked with collision hashes of traces inside
@@ -574,11 +592,12 @@ bind).
       requested (about 25.6 drawn).
 - [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).
 - [ ] S8. Transitions at doors (after M3.5): a tagged check in `idDoor::Use` starts the change for a
-      cut door into another section; the change keeps the script program (no `program.Restart`, no
-      second `main`), places the player from the carried state and locks the door behind; the
-      loading screen of M3.3. An activation of an entity of a section not loaded (the plan's
-      crossing targets) is queued and replayed after the section spawns, and a script event on an
-      entity of another section is skipped with a warning (a tagged interpreter change).
+      cut door into another section (the render world must load again: `InitFromMap` keeps a loaded
+      world of the same map name in production mode); the change keeps the script program (no
+      `program.Restart`, no second `main`), places the player from the carried state and locks the
+      door behind; the loading screen of M3.3. An activation of an entity of a section not loaded
+      (the plan's crossing targets) is queued and replayed after the section spawns, and a script
+      event on an entity of another section is skipped with a warning (a tagged interpreter change).
 - [ ] S9. Two-way, if one-way blocks another map: each left section's state kept (in memory or the
       package folder) and applied when it loads again.
 - [ ] S10. Saves (M3.6) record the section, and the left sections' state when two-way.

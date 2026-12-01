@@ -62,7 +62,9 @@ namespace assets
 //   Packets         VIF packets; the count is the qword total.
 //
 // An area's surfaces and batches, and a surface's batches, are contiguous; surfaces are ordered by
-// area, batches by surface.
+// area, batches by surface. An area's surfaces cover its batches, unless it keeps none: a section's
+// world (assets/sections.h) keeps the surfaces and mirror of the areas it plays in only, and every
+// area's batches.
 static constexpr std::uint32_t kD3wdMagic = 0x44573344;
 static constexpr std::uint16_t kD3wdVersion = 7;
 static constexpr std::uint32_t kD3wdConverterVersion = 7;

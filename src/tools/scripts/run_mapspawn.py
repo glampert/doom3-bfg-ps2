@@ -11,7 +11,7 @@ as the retail headless package with the map's cooked game data and, when they ex
 D3WD and D3TX (make world-cook-retail), then runs `ps2_mapspawn MAP FRAMES [noworld] [verifyanims]
 [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N]` in PCSX2 and stops at
 the shutdown marker or the first fatal error. --section N spawns one section of a sectioned map (its
-<map>.sectionN.d3me, make sections-retail). --verify-anims has the command compare every md5 animation's
+<map>.sectionN.d3me and .d3wd, make sections-retail). --verify-anims has the command compare every md5 animation's
 frames, as read on first use, with id's whole read of the same file. --no-fold spawns the cooked
 world's folded entities as id does (ps2_foldStatics 0), for the A/B with --clip-hash.
 
@@ -113,8 +113,10 @@ def main() -> int:
         shutil.rmtree(output)
     output = stage(build, output, retail_data=args.retail, maps=(args.map,))
     stem = Path(args.map).name
-    for suffix in (".d3wd", ".d3tx"):
-        cooked = REPO_ROOT / "build/world" / (stem + suffix)
+    worlds = [REPO_ROOT / "build/world" / (stem + suffix) for suffix in (".d3wd", ".d3tx")]
+    # A section's render world (make sections-retail) beside the map's.
+    worlds += sorted((REPO_ROOT / "build/map").glob(f"{stem}.section*.d3wd"))
+    for cooked in worlds:
         if cooked.is_file():
             shutil.copy2(cooked, output / "base/maps" / Path(args.map).parent / cooked.name)
 

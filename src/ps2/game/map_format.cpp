@@ -1,8 +1,7 @@
 // ================================================================================================
 // File: map_format.cpp
 // Brief: The D3ME validator: bounds, counts, NUL-terminated strings inside the block and the
-// checksum, checked at load in every build before idMapFile takes a pair from the file; and the
-// section selection idMapFile names its file by.
+// checksum, checked at load in every build before idMapFile takes a pair from the file.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -12,18 +11,6 @@
 
 namespace ps2::game::map
 {
-
-static int s_section = kWholeMap;
-
-void SelectSection(int section)
-{
-    s_section = section;
-}
-
-int SelectedSection()
-{
-    return s_section;
-}
 
 bool Validate(const void * bytes, std::size_t length, View & view, const char *& error)
 {

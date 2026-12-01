@@ -427,8 +427,9 @@ parse on the target (`ps2_verifyAAS`).
 ## Section plan
 
 ```sh
-make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json and
-                         # each section's entities into build/map/mars_city1.sectionN.d3me
+make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json, and
+                         # each section's entities and render world into build/map (after
+                         # make world-cook-retail): mars_city1.sectionN.d3me and .d3wd
 build/tools/asset_reexport sections --data gamedata/d3_bfg \
     --job config/world_mars_city1.json --output build/map [--world build/world/mars_city1.d3wd]
 ```
@@ -462,9 +463,21 @@ functions with the sections of the entities they name.
 Each section's entities are cooked into `<name>.sectionN.d3me` (the D3ME format, with the whole
 map's geometry CRC): worldspawn and every entity whose sections hold it, in map order. A section
 after the first drops the map's player starts and ends with its own, `ps2_section_start`: past its
-entry door (the first cut that reaches it), in the fringe area the player comes from, its feet at the
-portal's lowest point, 48 units out (64, 96 or 128 when the knees or head would leave the area), facing
-the door. A door with no such point is refused. `ps2_mapspawn MAP FRAMES section N` spawns one
-(debug builds; the game selects it with `ps2::game::map::SelectSection`). `build/tests/map_tests`
-plans a row of synthetic areas and checks each rule and refusal, and cooks a section's entities for
-the target's validator.
+entry door (the first cut that reaches it), in the fringe area the player comes from, its feet at
+the portal's lowest point, 48 units out (64, 96 or 128 when the knees or head would leave the area),
+facing the door. A door with no such point is refused.
+
+With `--world` (the map's cooked D3WD), each section's render world is cut from it into
+`<name>.sectionN.d3wd` ([`SectionWorld`](../assets/sections.cpp)): every area, portal, node, batch
+and packet stays, so the far side of an open door still draws as level geometry, but only the areas
+the section plays in keep their surfaces and CPU mirror (its own, the detached areas joined to it,
+its fringe and the areas its drawn entities stand in; id's traces find nothing in the others), and
+the entity records are those of the entities it spawns. Those areas' surfaces are a D3WD's only
+per-area allowance: an area keeps every surface, covering its batches, or none. Each section loads
+the map's D3TX.
+
+`ps2_mapspawn MAP FRAMES section N` spawns one (debug builds; the game selects it with
+`ps2::SelectMapSection`, `src/ps2/map_section.h`, before the render world loads).
+`build/tests/map_tests` plans a row of synthetic areas and checks each rule and refusal, and cooks a
+section's entities for the target's validator; `build/tests/world_tests` cuts the graybox's world
+into sections and has both readers take them.

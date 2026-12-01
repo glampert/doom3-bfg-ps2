@@ -5,7 +5,7 @@
 // past each of its cut doors, the sections every entity spawns in, and every reference that crosses
 // a cut: targets the game queues until their section loads, binds and other names it cannot, and the
 // map script's names. The section cooks (entities, render world, collision, AAS) build on it; the
-// first, each section's entity list, is here.
+// entity lists and render worlds are here.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -13,6 +13,7 @@
 
 #include "assets/map_entities.h"
 #include "assets/proc.h"
+#include "assets/world.h"
 
 #include <array>
 #include <cstddef>
@@ -164,6 +165,14 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
 std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section);
 
 static constexpr const char * kSectionStartName = "ps2_section_start";
+
+// A section's render world from the map's cooked one: every area, portal, node, batch and packet (the
+// far side of an open door still draws), but the surfaces and CPU mirror of the areas the section
+// plays in only (its own, the detached areas joined to it, its fringe and the areas its drawn entities
+// stand in; the others keep none) and the entity records of the entities it spawns. False when the
+// plan is another map's.
+bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, World & output,
+                  std::string & error);
 
 const char * SectionPlacementName(SectionPlacement placement);
 const char * SectionReferenceKindName(SectionReferenceKind kind);

@@ -1846,6 +1846,8 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         return fail("areas do not cover the surfaces and batches");
     }
 
+    // Each area's surfaces cover its batches in order, unless it keeps none (a section's world);
+    // the mirror runs through every surface.
     Reader surfaces(sections[static_cast<int>(D3wdSection::Surfaces)]);
     std::uint32_t nextVertex = 0;
     std::uint32_t nextIndex = 0;
@@ -1865,6 +1867,11 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         const bool inArea = surface.area < areaCount && index >= world.areas[surface.area].firstSurface &&
                             index - world.areas[surface.area].firstSurface < world.areas[surface.area].surfaceCount;
 
+        if (inArea && index == world.areas[surface.area].firstSurface)
+        {
+            nextBatch = world.areas[surface.area].firstBatch;
+        }
+
         if (!surfaces.Zero(8) || !inArea || surface.material >= world.materials.size() || surface.firstBatch != nextBatch ||
             surface.batchCount > batchCount - nextBatch || surface.firstVertex != nextVertex || surface.vertexCount > mirrorVertexCount - nextVertex ||
             surface.vertexCount > 65536U || surface.firstIndex != nextIndex || surface.indexCount > mirrorIndexCount - nextIndex || surface.indexCount % 3 != 0)
@@ -1876,11 +1883,17 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         nextVertex += surface.vertexCount;
         nextIndex += surface.indexCount;
         world.surfaces.push_back(surface);
+        const WorldArea & area = world.areas[surface.area];
+
+        if (index + 1 == area.firstSurface + area.surfaceCount && nextBatch != area.firstBatch + area.batchCount)
+        {
+            return fail("an area's surfaces do not cover its batches");
+        }
     }
 
-    if (nextBatch != batchCount || nextVertex != mirrorVertexCount || nextIndex != mirrorIndexCount)
+    if (nextVertex != mirrorVertexCount || nextIndex != mirrorIndexCount)
     {
-        return fail("surfaces do not cover the batches and mirror");
+        return fail("surfaces do not cover the mirror");
     }
 
     Reader portals(sections[static_cast<int>(D3wdSection::Portals)]);

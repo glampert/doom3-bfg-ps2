@@ -14,7 +14,7 @@
 // verifycollision it checks collapsing their trees against id's, with collisionhash it hashes
 // every collision model's answers to fixed tests, to compare two builds, and with cliphash the clip
 // world's answers around the folded entities, to compare a spawn with and without folding; section N
-// spawns one section of a sectioned map (its cooked <map>.sectionN.d3me). Debug builds only: they
+// spawns one section of a sectioned map (its cooked <map>.sectionN.d3me and .d3wd). Debug builds only: they
 // measure and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -25,7 +25,7 @@
 
 #include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
-#include "ps2/game/map_format.h"
+#include "ps2/map_section.h"
 #include "ps2/renderer/world.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/lifecycle.h"
@@ -1342,8 +1342,8 @@ PS2_COLD_FUNC void HashClip(const char * step)
 // verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
 // collision the collision models, verifycollision checks collapsing their trees (load with
 // ps2_cmLeafItems 0), collisionhash hashes every model's answers to fixed tests, cliphash the clip
-// world's around each folded entity (compare with ps2_foldStatics 0); section N spawns the entities of
-// a sectioned map's section N instead of the whole map's.
+// world's around each folded entity (compare with ps2_foldStatics 0); section N spawns the entities and
+// render world of a sectioned map's section N instead of the whole map's.
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
@@ -1353,7 +1353,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     bool verifyCollision = false;
     bool hashCollision = false;
     bool hashClip = false;
-    int section = ps2::game::map::kWholeMap;
+    int section = ps2::kWholeMap;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
     {
@@ -1415,18 +1415,24 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     idStrStatic<MAX_OSPATH> mapName = args.Argv(1);
     mapName.StripPath();
 
-    // A section's entities are a loose file beside the map's (make sections-retail).
-    if (section != ps2::game::map::kWholeMap)
+    // A section's entities and render world (unless noworld) are loose files beside the map's (make
+    // sections-retail).
+    if (section != ps2::kWholeMap)
     {
-        idStrStatic<MAX_OSPATH> sectionName = fullMapName;
-        sectionName += ".section";
-        sectionName += section;
-        sectionName += ".d3me";
+        static constexpr const char * kSectionFiles[] = { ".d3me", ".d3wd" };
 
-        if (fileSystem->ReadFile(sectionName.c_str(), nullptr) < 0) [[unlikely]]
+        for (int file = 0; file < (noWorld ? 1 : 2); ++file)
         {
-            common->Printf("ps2_mapspawn: no section file %s\n", sectionName.c_str());
-            return;
+            idStrStatic<MAX_OSPATH> sectionName = fullMapName;
+            sectionName += ".section";
+            sectionName += section;
+            sectionName += kSectionFiles[file];
+
+            if (fileSystem->ReadFile(sectionName.c_str(), nullptr) < 0) [[unlikely]]
+            {
+                common->Printf("ps2_mapspawn: no section file %s\n", sectionName.c_str());
+                return;
+            }
         }
     }
 
@@ -1444,10 +1450,14 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     uiManager->Preload(args.Argv(1));
     SpawnCheckpoint("preload", start);
 
-    // The render world first, as ExecuteMapChange loads it.
+    // The render world first, as ExecuteMapChange loads it; the section stays selected until the map
+    // is gone.
     start = Sys_Milliseconds();
+    ps2::SelectMapSection(section);
+
     if (!common->RW()->InitFromMap(noWorld ? nullptr : fullMapName.c_str())) [[unlikely]]
     {
+        ps2::SelectMapSection(ps2::kWholeMap);
         fileSystem->UnloadMapResources(mapName);
         common->Printf("ps2_mapspawn: could not load the render world of %s\n", fullMapName.c_str());
         return;
@@ -1457,7 +1467,6 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     // LoadMap (the cooked entities, collision, AAS, PVS), the map's script, every entity, the player.
     start = Sys_Milliseconds();
-    ps2::game::map::SelectSection(section);
     game->InitFromNewMap(fullMapName.c_str(), common->RW(), common->SW(), GAME_SP, 0);
     const int entities = gameLocal.num_entities;
     const idPlayer * const player = gameLocal.GetLocalPlayer();
@@ -1534,11 +1543,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     start = Sys_Milliseconds();
     game->MapShutdown();
-    ps2::game::map::SelectSection(ps2::game::map::kWholeMap);
     SpawnCheckpoint("shutdown", start);
 
     start = Sys_Milliseconds();
     common->RW()->InitFromMap(nullptr);
+    ps2::SelectMapSection(ps2::kWholeMap);
     fileSystem->UnloadMapResources(mapName);
     SpawnCheckpoint("end", start);
 }

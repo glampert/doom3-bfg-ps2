@@ -2685,8 +2685,9 @@ static std::string JsonNumbers(const std::vector<T> & values)
 // The world job's sections planned (assets/sections.h) into <output>/<name>.sections.json, with a
 // summary on stdout: each section's areas, fringe, entities, start and size, the detached areas, and
 // every reference and script function that crosses a cut. Each section's entities are cooked into
-// <output>/<name>.sectionN.d3me with the whole map's geometry CRC. --world names the cooked D3WD for
-// packet sizes.
+// <output>/<name>.sectionN.d3me with the whole map's geometry CRC. --world names the map's cooked
+// D3WD: each area's packet bytes, and each section's render world cut from it into
+// <output>/<name>.sectionN.d3wd (assets/sections.h, SectionWorld).
 static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & worldPath)
 {
     std::string jobText;
@@ -2871,13 +2872,14 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         return Fail(map + " sections: " + error);
     }
 
-    // Packet bytes per area, from the cooked world when given.
+    // The map's cooked world when given: packet bytes per area, and the section worlds cut from it.
     std::vector<std::size_t> areaPackets;
+    World world;
+    std::uint32_t worldResident = 0;
 
     if (!worldPath.empty())
     {
         std::string worldText;
-        World world;
 
         if (!ReadFile(worldPath, kMaxProcBytes, worldText))
         {
@@ -2895,6 +2897,8 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         {
             return Fail(worldPath.string() + " is another map's world");
         }
+
+        worldResident = ReadLe32(worldBytes.data() + kD3wdHeaderBytes + kD3wdDirectoryRecordBytes * static_cast<std::size_t>(D3wdSection::Packets));
 
         for (const WorldArea & area : world.areas)
         {
@@ -2947,7 +2951,8 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
     {
         const std::string fileName = entry.path().filename().string();
 
-        if (entry.is_regular_file() && fileName.rfind(sectionPrefix, 0) == 0 && entry.path().extension() == ".d3me")
+        if (entry.is_regular_file() && fileName.rfind(sectionPrefix, 0) == 0 &&
+            (entry.path().extension() == ".d3me" || entry.path().extension() == ".d3wd"))
         {
             fs::remove(entry.path(), status);
         }
@@ -3045,13 +3050,43 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
             return false;
         }
 
+        // The section's render world: the whole map's areas, batches and packets, its own mirror.
+        std::string worldText;
+
+        if (!worldPath.empty())
+        {
+            World cut;
+            std::vector<std::uint8_t> worldFile;
+            const std::string worldName = sectionPrefix + std::to_string(section) + ".d3wd";
+
+            if (!SectionWorld(world, entities, plan, section, cut, error) || !WriteD3wd(cut, worldFile, error))
+            {
+                return Fail(worldName + ": " + error);
+            }
+
+            if (!WriteFile(output / worldName, worldFile.data(), worldFile.size()))
+            {
+                return false;
+            }
+
+            const std::uint32_t resident =
+                ReadLe32(worldFile.data() + kD3wdHeaderBytes + kD3wdDirectoryRecordBytes * static_cast<std::size_t>(D3wdSection::Packets));
+            worldText = ", \"d3wd\": { \"surfaces\": " + std::to_string(cut.surfaces.size()) + ", \"mirror_vertices\": " +
+                        std::to_string(cut.mirrorPositions.size()) + ", \"mirror_indices\": " + std::to_string(cut.mirrorIndices.size()) +
+                        ", \"entity_records\": " + std::to_string(cut.entities.size()) + ", \"resident_bytes\": " + std::to_string(resident) +
+                        ", \"bytes\": " + std::to_string(worldFile.size()) + " }";
+            std::cout << "    " << worldName << ": " << cut.surfaces.size() << " of " << world.surfaces.size() << " surfaces, "
+                      << cut.mirrorPositions.size() << " of " << world.mirrorPositions.size() << " mirror vertices, " << cut.entities.size() << " of "
+                      << world.entities.size() << " entity records; " << resident << " resident bytes of the whole map's " << worldResident << "\n";
+        }
+
         const std::string startText = info.entry == SectionInfo::kNoEntry
                                           ? std::string()
                                           : ", \"entry\": " + std::to_string(info.entry) + ", \"start\": [" + Real(info.start[0]) + ", " +
                                                 Real(info.start[1]) + ", " + Real(info.start[2]) + "], \"yaw\": " + Real(info.yaw);
         report += std::string(section == 0 ? "" : ",") + "\n    { \"areas\": " + JsonNumbers(info.areas) + ", \"fringe\": " +
                   JsonNumbers(info.fringe) + ", \"cuts\": " + JsonNumbers(info.cuts) + startText + ", \"d3me\": { \"entities\": " +
-                  std::to_string(spawned.size()) + ", \"bytes\": " + std::to_string(cooked.size()) + " }, \"entities\": " + std::to_string(own) +
+                  std::to_string(spawned.size()) + ", \"bytes\": " + std::to_string(cooked.size()) + " }" + worldText + ", \"entities\": " + std::to_string(own) +
                   ", \"shared_entities\": " + std::to_string(shared) + ", \"triangles\": " + std::to_string(triangles) + ", \"fringe_triangles\": " +
                   std::to_string(fringeTriangles) + (areaPackets.empty() ? std::string() : ", \"packet_bytes\": " + std::to_string(packets)) +
                   ", \"classes\": { " + classText + " } }";
@@ -3217,7 +3252,9 @@ static void Usage()
                  "CRC its generated/<map>.bcm was built against, for the PS2's idMapFile; and each of the\n"
                  "map's AAS files (<map>.aas48, ...) into <output>/<name>.aas48.d3as, for idAASFileLocal.\n"
                  "sections plans the sections a world job's \"sections\" doors cut its map into, writing\n"
-                 "<output>/<name>.sections.json; --world names its cooked D3WD for each section's packet bytes.\n";
+                 "<output>/<name>.sections.json and each section's entities to <output>/<name>.sectionN.d3me;\n"
+                 "--world names the map's cooked D3WD, for each section's packet bytes and its render world\n"
+                 "(<output>/<name>.sectionN.d3wd).\n";
 }
 
 static int Run(int argc, char ** argv)

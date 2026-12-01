@@ -74,7 +74,8 @@ that mount the map's container put them at `base/maps/game/`, where production's
 game data step by step with a memory checkpoint after each, and `ps2_verifyAAS MAP` compares each
 cooked AAS with id's text parse of its source. Its `sections` command (`make sections-retail`) plans
 the sections the job's `sections` doors cut the map into (`build/map/mars_city1.sections.json`) and
-cooks each section's entities (`mars_city1.sectionN.d3me`), which staging copies beside the map's.
+cooks each section's entities and render world (`mars_city1.sectionN.d3me`, `.d3wd`, the latter cut
+from the map's cooked D3WD), which staging and `run_mapspawn.py` copy beside the map's.
 `src/tools/scripts/vu_cost.py` counts the world programs' VU1 cycles over
 cooked worlds. `src/tools/scripts/texture_census.py --data <root> [--map NAME]` counts
 the retail BIMAGE textures by usage, format and colour format (headers only, about 4 s for

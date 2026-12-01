@@ -3,10 +3,12 @@
 // Brief: Build id's render world from a cooked D3WD in place of its .proc: the areas, portals and
 // nodes the portal flow, area queries and traces use, and one _areaN model per area whose surfaces
 // borrow the file's s16 position and u16 index mirror instead of holding idDrawVerts. The batch
-// packets stay in the file until a pass draws their area (world_packets.h).
+// packets stay in the file until a pass draws their area (world_packets.h). A sectioned map's
+// selected section loads its own D3WD (the areas it plays in keep their surfaces) with the map's D3TX.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
+#include "ps2/map_section.h"
 #include "ps2/renderer/dma.h"
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/texture_format.h"
@@ -28,13 +30,13 @@ namespace
 using ps2::renderer::world::Level;
 using ps2::renderer::world::Sections;
 
-// Opens maps/<name>.d3wd for streaming, and maps/<name>.d3tx beside it when there is one (a refused
-// package leaves the world untextured). Both stream from descriptors of their own (the loader thread
-// reads them): only their OS paths are taken from the file system, which finds the loose files.
-// 'found' tells a missing world from a refused one.
-PS2_COLD_FUNC Level * ReadLevel(idStrStatic<MAX_OSPATH> & path, bool & found)
+// Opens 'worldName' (a D3WD) for streaming, and 'texturesName' (the map's D3TX) when there is one (a
+// refused package leaves the world untextured). Both stream from descriptors of their own (the loader
+// thread reads them): only their OS paths are taken from the file system, which finds the loose
+// files. 'found' tells a missing world from a refused one.
+PS2_COLD_FUNC Level * ReadLevel(const char * worldName, const char * texturesName, bool & found)
 {
-    idFile * file = fileSystem->OpenFileRead(path.c_str());
+    idFile * file = fileSystem->OpenFileRead(worldName);
     found = file != nullptr;
 
     if (file == nullptr)
@@ -46,20 +48,19 @@ PS2_COLD_FUNC Level * ReadLevel(idStrStatic<MAX_OSPATH> & path, bool & found)
     fileSystem->CloseFile(file);
     auto * level = new (TAG_RENDER) Level;
 
-    if (!ps2::renderer::world::Open(worldPath.c_str(), path.c_str(), *level)) [[unlikely]]
+    if (!ps2::renderer::world::Open(worldPath.c_str(), worldName, *level)) [[unlikely]]
     {
         delete level;
         return nullptr;
     }
 
-    path.SetFileExtension("d3tx");
-    idFile * textures = fileSystem->OpenFileRead(path.c_str());
+    idFile * textures = fileSystem->OpenFileRead(texturesName);
 
     if (textures != nullptr)
     {
         const idStrStatic<MAX_OSPATH> osPath = textures->GetFullPath();
         fileSystem->CloseFile(textures);
-        level->textures = ps2::renderer::world::OpenTextures(osPath.c_str(), path.c_str(), level->sections);
+        level->textures = ps2::renderer::world::OpenTextures(osPath.c_str(), texturesName, level->sections);
     }
 
     return level;
@@ -119,10 +120,28 @@ PS2_COLD_FUNC bool idRenderWorldLocal::InitFromCookedMap(const char * name, bool
     PS2_AssertMsg(cookedLevel == nullptr && portalAreas == nullptr && areaNodes == nullptr && localModels.Num() == 0,
                   "cooked map loaded over a live world");
 
-    idStrStatic<MAX_OSPATH> path = name;
-    path.SetFileExtension("d3wd");
+    // maps/<name>.d3wd, or a section's maps/<name>.sectionN.d3wd; the textures are the map's.
+    idStrStatic<MAX_OSPATH> worldName = name;
+    worldName.StripFileExtension();
+    idStrStatic<MAX_OSPATH> texturesName = worldName;
+    texturesName += ".d3tx";
+    const int section = ps2::SelectedMapSection();
 
-    Level * level = ReadLevel(path, found);
+    if (section != ps2::kWholeMap)
+    {
+        worldName += ".section";
+        worldName += section;
+    }
+
+    worldName += ".d3wd";
+    Level * level = ReadLevel(worldName.c_str(), texturesName.c_str(), found);
+
+    // A section without its world must not fall back to the whole map's .proc.
+    if (level == nullptr && !found && section != ps2::kWholeMap) [[unlikely]]
+    {
+        ps2::Log(ps2::LogLevel::Error, "cooked world %s is missing\n", worldName.c_str());
+        found = true;
+    }
 
     if (level == nullptr)
     {

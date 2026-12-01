@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 // [PS2_D3BFG]: The cooked map format (idMapFile::ParseCooked).
 #if defined( ID_PS2 )
 #include "ps2/game/map_format.h"
+#include "ps2/map_section.h"
 #endif
 #pragma hdrstop
 
@@ -906,8 +907,8 @@ map's selected section reads its own entities (<name>.sectionN.d3me).
 int idMapFile::ParseCooked() {
 	idStr cookedName = name;
 	cookedName.StripFileExtension();
-	const int section = ps2::game::map::SelectedSection();
-	if ( section != ps2::game::map::kWholeMap ) {
+	const int section = ps2::SelectedMapSection();
+	if ( section != ps2::kWholeMap ) {
 		cookedName += ".section";
 		cookedName += section;
 	}

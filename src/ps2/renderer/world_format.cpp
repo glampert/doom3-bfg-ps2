@@ -227,6 +227,8 @@ static const char * CheckRecords(Sections & s)
         return "areas do not cover the surfaces and batches";
     }
 
+    // Each area's surfaces cover its batches in order, unless it keeps none (a section's world keeps
+    // the surfaces and mirror of the areas it plays in only); the mirror runs through every surface.
     std::uint32_t nextVertex = 0;
     std::uint32_t nextIndex = 0;
     nextBatch = 0;
@@ -236,6 +238,11 @@ static const char * CheckRecords(Sections & s)
         const SurfaceRecord & surface = s.surfaces[index];
         const bool inArea = surface.area < s.areaCount && index >= s.areas[surface.area].firstSurface &&
                             index - s.areas[surface.area].firstSurface < s.areas[surface.area].surfaceCount;
+
+        if (inArea && index == s.areas[surface.area].firstSurface)
+        {
+            nextBatch = s.areas[surface.area].firstBatch;
+        }
 
         if (surface.reserved[0] != 0 || surface.reserved[1] != 0 || !inArea || surface.material >= s.materialCount || surface.firstBatch != nextBatch ||
             surface.batchCount > s.batchCount - nextBatch || surface.firstVertex != nextVertex || surface.vertexCount > s.mirrorVertexCount - nextVertex ||
@@ -264,11 +271,17 @@ static const char * CheckRecords(Sections & s)
         nextBatch += surface.batchCount;
         nextVertex += surface.vertexCount;
         nextIndex += surface.indexCount;
+        const AreaRecord & area = s.areas[surface.area];
+
+        if (index + 1U == area.firstSurface + area.surfaceCount && nextBatch != area.firstBatch + area.batchCount) [[unlikely]]
+        {
+            return "an area's surfaces do not cover its batches";
+        }
     }
 
-    if (nextBatch != s.batchCount || nextVertex != s.mirrorVertexCount || nextIndex != s.mirrorIndexCount) [[unlikely]]
+    if (nextVertex != s.mirrorVertexCount || nextIndex != s.mirrorIndexCount) [[unlikely]]
     {
-        return "surfaces do not cover the batches and mirror";
+        return "surfaces do not cover the mirror";
     }
 
     std::uint32_t nextPoint = 0;

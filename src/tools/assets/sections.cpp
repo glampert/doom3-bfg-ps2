@@ -1247,4 +1247,110 @@ std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, 
     return output;
 }
 
+bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, World & output,
+                  std::string & error)
+{
+    output = World();
+
+    if (section >= plan.sections.size() || plan.areaSections.size() != world.areas.size() || plan.entities.size() != entities.size())
+    {
+        error = "the section plan is another map's";
+        return false;
+    }
+
+    // The entities the section spawns, by name.
+    std::set<std::string> names;
+
+    for (std::size_t index = 1; index < entities.size(); ++index)
+    {
+        const std::vector<std::size_t> & sections = plan.entities[index].sections;
+
+        if (std::binary_search(sections.begin(), sections.end(), section))
+        {
+            names.insert(Lower(entities[index].String("name")));
+        }
+    }
+
+    // The areas it plays in.
+    std::vector<bool> kept(world.areas.size(), false);
+
+    for (std::size_t area = 0; area < world.areas.size(); ++area)
+    {
+        kept[area] = std::binary_search(plan.areaSections[area].begin(), plan.areaSections[area].end(), section);
+    }
+
+    for (const int area : plan.sections[section].fringe)
+    {
+        if (area >= 0 && static_cast<std::size_t>(area) < kept.size())
+        {
+            kept[static_cast<std::size_t>(area)] = true;
+        }
+    }
+
+    std::vector<const ProcMergedEntity *> records;
+
+    for (const ProcMergedEntity & entity : world.entities)
+    {
+        if (names.count(Lower(entity.name)) == 0)
+        {
+            continue;
+        }
+
+        if (entity.drawn)
+        {
+            if (entity.area >= kept.size())
+            {
+                error = "entity " + entity.name + " is drawn in an area the world lacks";
+                return false;
+            }
+
+            kept[entity.area] = true;
+        }
+
+        records.push_back(&entity);
+    }
+
+    output = world;
+    output.surfaces.clear();
+    output.mirrorPositions.clear();
+    output.mirrorIndices.clear();
+    output.entities.clear();
+
+    for (std::size_t area = 0; area < world.areas.size(); ++area)
+    {
+        const WorldArea & source = world.areas[area];
+        WorldArea & target = output.areas[area];
+        target.firstSurface = static_cast<std::uint32_t>(output.surfaces.size());
+        target.surfaceCount = kept[area] ? source.surfaceCount : 0U;
+
+        for (std::uint32_t index = 0; index < target.surfaceCount; ++index)
+        {
+            WorldSurface surface = world.surfaces[source.firstSurface + index];
+            const auto positions = world.mirrorPositions.begin() + static_cast<std::ptrdiff_t>(surface.firstVertex);
+            const auto indices = world.mirrorIndices.begin() + static_cast<std::ptrdiff_t>(surface.firstIndex);
+
+            // Mirror indices count from their surface's first vertex: they move with it unchanged.
+            surface.firstVertex = static_cast<std::uint32_t>(output.mirrorPositions.size());
+            surface.firstIndex = static_cast<std::uint32_t>(output.mirrorIndices.size());
+            output.mirrorPositions.insert(output.mirrorPositions.end(), positions, positions + static_cast<std::ptrdiff_t>(surface.vertexCount));
+            output.mirrorIndices.insert(output.mirrorIndices.end(), indices, indices + static_cast<std::ptrdiff_t>(surface.indexCount));
+            output.surfaces.push_back(surface);
+        }
+    }
+
+    for (const ProcMergedEntity * entity : records)
+    {
+        ProcMergedEntity record = *entity;
+
+        if (record.drawn)
+        {
+            record.firstSurface = record.firstSurface - world.areas[record.area].firstSurface + output.areas[record.area].firstSurface;
+        }
+
+        output.entities.push_back(std::move(record));
+    }
+
+    return true;
+}
+
 } // namespace assets

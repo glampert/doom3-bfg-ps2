@@ -81,7 +81,7 @@ and again after the frames (`CLIP_HASH step=spawn|frames` an entity, with its hi
 `CLIP_HASH_TOTAL`), and `--no-fold` spawns those entities as id does (`ps2_foldStatics 0`): the two
 runs must give the same totals,
 `--section N` spawns one section of a sectioned map (`ps2_mapspawn ... section N`, its
-`<map>.sectionN.d3me` from `make sections-retail`), `--before`/`--after` add console lines (`--before
+`<map>.sectionN.d3me` and `.d3wd` from `make sections-retail`), `--before`/`--after` add console lines (`--before
 "ps2_animCache 256"` makes the cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
 the ordinary debug build, where mars_city1 runs out of memory.
 
