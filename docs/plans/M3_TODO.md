@@ -427,12 +427,35 @@ their remainder is known.
             hidden until a trigger teleports them in. id's doors open for monsters (`AllowPlayerOnly`),
             which chase the player through them: a monster crossing a door must move to the other cell
             (keeping both resident while it is awake) or be stopped at the door, which changes combat.
+  - [x] **A third measured** (2026-12-01, `run_mapspawn.py --heap 128 --collision`, debug, 60 frames): a
+        D3ME of each door third (portals 6 and 26) keeping the section's entities, plus every entity
+        with no area (74), the ones the map script names (26 to 30), the player start and bind
+        masters, spawned against the whole map's collision, AAS and D3WD. After the frames (MB):
+
+        | | Whole | 37 % third | 33 % | 28 % |
+        | --- | --- | --- | --- | --- |
+        | Requested | 35.35 | 27.65 | 25.14 | 23.75 |
+        | Entity objects (`IDCLASS`) | 4.26 | 1.89 | 1.62 | 1.02 |
+        | Collision, render world, AAS (whole in each) | 11.39 | 11.39 | 11.37 | 11.37 |
+
+        About **20.6 MB is common to all three** (each tag's sum less the whole, halved): the whole
+        map's collision 7.40 (the 183 model files the map's preload list names load whatever the
+        entities), render world 2.52 and AAS 1.45, then declarations, the script program, strings,
+        the container tables and the player's models and animations (about 9.2). A section's own
+        entities add only 7.0, 4.5 and 3.1 MB. Kept whole, the largest third needs about **32.8 MB**
+        in a drawn game (the copies +5.1): it does not fit. Split with the section (its share of the
+        world collision, model files, AAS and D3WD tables, in proportion), the thirds would hold about
+        20.5, 17.5 and 15.6 MB, **25.6, 22.6 and 20.7 MB drawn**, before the HUD and PDA: the largest
+        with about 1.6 MB to spare (release has 0.7 MB more heap). Two halves would not fit (about 27
+        MB drawn). The two runs without the player's area left out its window GUIs (0.9 MB), which
+        the GUI residency pages by distance.
   - [ ] Choose. Recommended: **sections at doors**, built in two steps: door boundaries with a short
         load at the door first (mars_city1's thirds at portals 6 and 26; the cook, the entity state and
         the links are the same work either way), then door cells loaded seamlessly (prefetch, spawns
         spread over frames, the cell budget, monsters crossing). A map whose loops defeat a few door
-        cuts (alphalabs1) needs the door cells, or open portals as section boundaries. Paging only if a
-        section still does not fit.
+        cuts (alphalabs1) needs the door cells, or open portals as section boundaries. A section cook
+        must split the world collision, the model preload list, the AAS and the D3WD with the
+        entities, or a third does not fit. Paging only if a section still does not fit.
 
 ## M3.3: Common's map change in production
 
