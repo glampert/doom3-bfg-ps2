@@ -19,14 +19,12 @@ on:
       - 'docs/**'
       - '.claude/**'
       - '.vscode/**'
-      - 'src/tools/vscode_extensions/**'
   pull_request:
     paths-ignore:
       - '**.md'
       - 'docs/**'
       - '.claude/**'
       - '.vscode/**'
-      - 'src/tools/vscode_extensions/**'
   workflow_dispatch:
 
 permissions:
