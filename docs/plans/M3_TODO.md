@@ -519,14 +519,46 @@ bind).
         the basement doors of section 2 and starts the Sarge cinematic from section 0;
         `func_remove_9` removes props of sections 1 and 2), and 17 others: conversation paths whose
         `focus` is an NPC of another section, and two objectives whose `camshot` camera stands in
-        another section. S2 needs a rule for those (the point entities they name spawned with them).
+        another section. S2's rules removed the others (below).
       - **No script function names entities of more than one section** (15 name entities), so the
         interpreter's skip should seldom fire in mars_city1.
       - `build/tests/map_tests` plans a row of synthetic areas: each placement rule, the order, the
         fringes, the crossings, the script's names and callers, and each refusal (a missing,
         unbounded or repeated door, two doors at one portal, a loop of portals around a door).
-- [ ] S2. Section entities: one D3ME per section (its entities and those the decisions keep in every
-      section, the geometry CRC kept), loaded by section index (`ps2_mapspawn ... section N`).
+- [x] S2. Section entities (2026-12-01): `make sections-retail` also cooks each section's entities
+      into `mars_city1.sectionN.d3me` (worldspawn and the section's entities in map order, the whole
+      map's geometry CRC), which staging copies beside the map's D3ME; `ps2_mapspawn MAP FRAMES
+      section N` (`run_mapspawn.py --section N`) spawns one through `ps2::game::map::SelectSection`
+      and a tagged `idMapFile::ParseCooked`. A later section drops the map's player start and gets
+      `ps2_section_start`, past its entry door in the fringe area the player comes from, facing the
+      door: section 1 at (-2560 -1744 145) facing 90 at `kitchen_door1`, section 2 at (-640 -1344 129)
+      facing 0 at `recp_door1` (host renders from them show the door ahead, on the corridor floor).
+      Spawned on the 128 MB build with the whole map's collision, AAS and render world:
+
+      | Section | D3ME entities | Bytes | Spawned | After the spawn | After 60 frames |
+      | --- | --- | --- | --- | --- | --- |
+      | 0 | 824 | 103,492 | 741 | 25.51 MB | 27.35 MB |
+      | 1 | 674 | 88,244 | 570 | 24.76 MB | 25.23 MB |
+      | 2 | 558 | 75,828 | 502 | 24.06 MB | 25.51 MB |
+
+      - The planner's rules changed with what the data showed. The 48-unit box comes after links: it
+        had put a conversation path chain stored in solid into section 1 through the floor, which made
+        15 of the 17 other crossings. A light in solid takes the areas its volume reaches (the 3 lights
+        placed by nothing). GUI parms name nothing (a door's `gui_parm1` spelt an `info_location`'s
+        name). And the user's rule for the rest: an entity without a model that another names in a
+        value other than a target or a bind is carried into the naming entity's sections, with what
+        it names in turn: the two objectives' `camshot` cameras and their aim points. Which classes
+        have a model comes from the containers' entityDefs (`assets/entity_defs.cpp`, which follows
+        `idDeclFile::LoadAndParse`: the retail `ss_sawyer.def` leaves an export block open that
+        swallows the rest of its file). **47 references now cross a cut, all targets** (the queue's).
+      - `ps2_mapspawn` spawns no player (no map change yet), so the start entity is first used by S7.
+        The window GUI paging already reads it (without a player it measures from the map's
+        `info_player_start`): section 2 keeps 1.8 MB more GUIs loaded than step 9's third did, whose
+        start stood in section 0. That is the cost of a player entering at `recp_door1`.
+      - A section spawned on its own runs the map's `main`, whose `cache_sounds` triggers
+        `$speaker_mouse` (section 0): "Entity not found for event 'trigger'. Terminating thread." in
+        sections 1 and 2. A transition keeps the script program and runs no `main` (S8), and the
+        interpreter's skip covers the call.
 - [ ] S3. Section render world: one D3WD per section with the whole map's area, portal and node
       tables and its packets, and the CPU mirror and entity records only for the section and its
       fringe.

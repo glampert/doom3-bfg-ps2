@@ -1,6 +1,7 @@
 // ================================================================================================
 // File: sections.cpp
-// Brief: Plan a map's sections from its area graph, cut at the job's doors, and its entities.
+// Brief: Plan a map's sections from its area graph, cut at the job's doors, and its entities; and
+// list each section's entities for its D3ME.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -10,6 +11,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <set>
@@ -25,8 +28,17 @@ using Vec3f = std::array<float, 3>;
 using Axis = std::array<Vec3f, 3>;
 
 // The boxes tried around an origin in solid space, by half extent: an origin a little inside a wall
-// or the floor (a prop's, a light's) still lands in the area beside it.
-static constexpr float kNearExtents[] = { 16.0f, 48.0f };
+// or the floor (a prop's, a light's) still lands in the area beside it. The wider box is tried only
+// after the entity's links: it reaches through a wall into the next area, which may be another
+// section's (an AI path point stored in solid).
+static constexpr float kNearExtent = 16.0f;
+static constexpr float kFarExtent = 48.0f;
+
+// How far past an entry portal the player stands, tried in order: the door's thickness and the
+// player's half width clear at the first.
+static constexpr float kStartDistances[] = { 48.0f, 64.0f, 96.0f, 128.0f };
+// Points above the feet that must lie in the fringe area too: the knees and the head.
+static constexpr float kStartHeights[] = { 16.0f, 64.0f };
 
 static std::string Lower(std::string text)
 {
@@ -200,7 +212,13 @@ static int FindPortal(const ProcFile & proc, const Box & box)
     return -1;
 }
 
-// The areas an entity's origin places it in: the origin's area, else a box around it.
+// The areas a box of half extent 'extent' around a point reaches.
+static std::vector<int> NearAreas(const ProcFile & proc, const Vec3f & origin, float extent)
+{
+    return BoundsInAreas(proc, { origin[0] - extent, origin[1] - extent, origin[2] - extent }, { origin[0] + extent, origin[1] + extent, origin[2] + extent });
+}
+
+// The areas an entity's origin places it in: the origin's area, else the near box around it.
 static std::vector<int> OriginAreas(const ProcFile & proc, const Vec3f & origin, SectionPlacement & placement)
 {
     const int area = PointInArea(proc, origin);
@@ -211,19 +229,140 @@ static std::vector<int> OriginAreas(const ProcFile & proc, const Vec3f & origin,
         return { area };
     }
 
-    for (const float extent : kNearExtents)
-    {
-        std::vector<int> areas =
-            BoundsInAreas(proc, { origin[0] - extent, origin[1] - extent, origin[2] - extent }, { origin[0] + extent, origin[1] + extent, origin[2] + extent });
+    std::vector<int> areas = NearAreas(proc, origin, kNearExtent);
 
-        if (!areas.empty())
+    if (!areas.empty())
+    {
+        placement = SectionPlacement::Near;
+    }
+
+    return areas;
+}
+
+// A light's volume in the world, as idGameEdit::ParseSpawnArgsToRenderLight builds it: a projected
+// light's frustum (its apex, far corners, start and end), else its radius around its centre.
+static Box LightBox(const MapEntity & entity)
+{
+    Vec3f origin = {};
+    Axis axis = {};
+    entity.Placement(origin, axis);
+    Box local;
+    Vec3f target = {};
+
+    if (entity.Vector("light_target", target))
+    {
+        Vec3f up = {};
+        Vec3f right = {};
+        Vec3f start = {};
+        Vec3f end = {};
+        entity.Vector("light_up", up);
+        entity.Vector("light_right", right);
+        local.Add({ 0.0f, 0.0f, 0.0f });
+
+        for (unsigned corner = 0; corner < 4; ++corner)
         {
-            placement = SectionPlacement::Near;
-            return areas;
+            const float u = (corner & 1U) != 0 ? 1.0f : -1.0f;
+            const float r = (corner & 2U) != 0 ? 1.0f : -1.0f;
+            local.Add({ target[0] + u * up[0] + r * right[0], target[1] + u * up[1] + r * right[1], target[2] + u * up[2] + r * right[2] });
+        }
+
+        if (entity.Vector("light_start", start))
+        {
+            local.Add(start);
+        }
+
+        if (entity.Vector("light_end", end))
+        {
+            local.Add(end);
+        }
+    }
+    else
+    {
+        Vec3f radius = {};
+        Vec3f centre = {};
+
+        if (!entity.Vector("light_radius", radius))
+        {
+            const float size = entity.Float("light", 300.0f);
+            radius = { size, size, size };
+        }
+
+        entity.Vector("light_center", centre);
+        local.Add({ centre[0] - radius[0], centre[1] - radius[1], centre[2] - radius[2] });
+        local.Add({ centre[0] + radius[0], centre[1] + radius[1], centre[2] + radius[2] });
+    }
+
+    return Place(local, origin, axis);
+}
+
+// Where a player entering through 'portal' stands: past it in 'area', the feet at the winding's lowest
+// point, facing it. False when no distance puts the feet and the head in the area (or the portal
+// lies flat).
+static bool EntryStart(const ProcFile & proc, const ProcPortal & portal, int area, Vec3f & start, float & yaw)
+{
+    Vec3f centre = {};
+    Vec3f normal = {};
+    float bottom = std::numeric_limits<float>::max();
+    const std::size_t count = portal.points.size();
+
+    // The winding's normal by Newell's method.
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        const Vec3f & a = portal.points[index];
+        const Vec3f & b = portal.points[(index + 1) % count];
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            centre[axis] += a[axis] / static_cast<float>(count);
+        }
+
+        bottom = std::min(bottom, a[2]);
+    }
+
+    // Doors stand upright: the player steps across along the normal's horizontal part.
+    const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1]);
+
+    if (count < 3 || length < 1e-3f)
+    {
+        return false;
+    }
+
+    const float across[2] = { normal[0] / length, normal[1] / length };
+
+    for (const float distance : kStartDistances)
+    {
+        for (const float side : { 1.0f, -1.0f })
+        {
+            const Vec3f feet = { centre[0] + side * distance * across[0], centre[1] + side * distance * across[1], bottom + 1.0f };
+            bool inside = true;
+
+            for (const float height : kStartHeights)
+            {
+                inside = inside && PointInArea(proc, { feet[0], feet[1], feet[2] + height }) == area;
+            }
+
+            if (inside)
+            {
+                // Whole degrees in [0, 360): the map's own angles are written so.
+                start = feet;
+                yaw = std::fmod(std::round(std::atan2(-side * across[1], -side * across[0]) * (180.0f / 3.14159265358979f)) + 360.0f, 360.0f);
+                return true;
+            }
         }
     }
 
-    return {};
+    return false;
+}
+
+// A coordinate as the map's text spells numbers: no trailing zeros.
+static std::string Number(float value)
+{
+    char text[32] = {};
+    std::snprintf(text, sizeof(text), "%g", static_cast<double>(value));
+    return text;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -477,6 +616,8 @@ const char * SectionPlacementName(SectionPlacement placement)
         return "near";
     case SectionPlacement::Links:
         return "links";
+    case SectionPlacement::Light:
+        return "light";
     case SectionPlacement::None:
         break;
     }
@@ -500,7 +641,7 @@ const char * SectionReferenceKindName(SectionReferenceKind kind)
 }
 
 bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities, std::string_view script, const std::vector<std::string> & cuts,
-                  const ModelBoundsReader & readBounds, SectionPlan & plan, std::string & error)
+                  const ModelBoundsReader & readBounds, const ClassModelTest & classHasModel, SectionPlan & plan, std::string & error)
 {
     plan = SectionPlan();
 
@@ -659,6 +800,8 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
 
     std::map<int, std::size_t> componentSection;
     std::vector<int> order = { Root(parents, startArea) };
+    // The cut that reached each section.
+    std::vector<std::size_t> entries = { SectionInfo::kNoEntry };
     componentSection.emplace(order.front(), 0);
 
     for (std::size_t section = 0; section < order.size(); ++section)
@@ -674,6 +817,7 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
                 {
                     componentSection.emplace(sides[1 - side], order.size());
                     order.push_back(sides[1 - side]);
+                    entries.push_back(index);
                 }
             }
         }
@@ -722,7 +866,22 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
         section.fringe.erase(std::unique(section.fringe.begin(), section.fringe.end()), section.fringe.end());
     }
 
-    // Each entity's areas and sections: its model's bounds, else its origin.
+    // Each later section's start, past its entry door in the fringe area the player comes from.
+    for (std::size_t section = 1; section < plan.sections.size(); ++section)
+    {
+        SectionInfo & info = plan.sections[section];
+        info.entry = entries[section];
+        const SectionCut & cut = plan.cuts[info.entry];
+        const int area = cut.sections[0] == section ? cut.areas[1] : cut.areas[0];
+
+        if (!EntryStart(proc, proc.portals[cut.portal], area, info.start, info.yaw))
+        {
+            error = "cut door '" + cut.door + "': no standing point past it in area " + std::to_string(area);
+            return false;
+        }
+    }
+
+    // Each entity's areas and sections: its model's bounds, else its origin or the near box around it.
     plan.entities.resize(entities.size());
     plan.entities[0].placement = SectionPlacement::World;
 
@@ -780,7 +939,8 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
     {
         for (const auto & [key, value] : entities[index].keys)
         {
-            if (key == "name")
+            // GUI parms are text a screen shows (a location's string id may spell an entity's name).
+            if (key == "name" || key.rfind("gui_parm", 0) == 0)
             {
                 continue;
             }
@@ -817,30 +977,78 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
         linked[index] = plan.entities[index].sections.empty();
     }
 
-    for (bool changed = true; changed;)
+    const auto TakeLinks = [&]()
     {
-        changed = false;
-
-        for (std::size_t index = 1; index < entities.size(); ++index)
+        for (bool changed = true; changed;)
         {
-            if (!linked[index])
-            {
-                continue;
-            }
+            changed = false;
 
-            EntitySections & placed = plan.entities[index];
-
-            for (const std::size_t neighbour : neighbours[index])
+            for (std::size_t index = 1; index < entities.size(); ++index)
             {
-                for (const std::size_t section : plan.entities[neighbour].sections)
+                if (!linked[index])
                 {
-                    const std::size_t before = placed.sections.size();
-                    InsertSorted(placed.sections, section);
-                    changed = changed || placed.sections.size() != before;
+                    continue;
+                }
+
+                EntitySections & placed = plan.entities[index];
+
+                for (const std::size_t neighbour : neighbours[index])
+                {
+                    for (const std::size_t section : plan.entities[neighbour].sections)
+                    {
+                        const std::size_t before = placed.sections.size();
+                        InsertSorted(placed.sections, section);
+                        changed = changed || placed.sections.size() != before;
+                    }
                 }
             }
         }
+    };
+
+    TakeLinks();
+
+    // What links leave out: the wider box around an origin, then a light's volume; then links again,
+    // for entities linked only to those.
+    for (std::size_t index = 1; index < entities.size(); ++index)
+    {
+        EntitySections & placed = plan.entities[index];
+        Vec3f origin = {};
+
+        if (!placed.sections.empty() || !placed.areas.empty())
+        {
+            continue;
+        }
+
+        if (entities[index].Vector("origin", origin))
+        {
+            placed.areas = NearAreas(proc, origin, kFarExtent);
+            placed.placement = SectionPlacement::Near;
+        }
+
+        if (placed.areas.empty() && Lower(entities[index].String("classname")) == "light")
+        {
+            const Box volume = LightBox(entities[index]);
+            placed.areas = BoundsInAreas(proc, volume.min, volume.max);
+            placed.placement = SectionPlacement::Light;
+        }
+
+        for (const int area : placed.areas)
+        {
+            for (const std::size_t section : plan.areaSections[static_cast<std::size_t>(area)])
+            {
+                InsertSorted(placed.sections, section);
+            }
+        }
+
+        if (placed.areas.empty())
+        {
+            placed.placement = SectionPlacement::None;
+        }
+
+        linked[index] = placed.sections.empty();
     }
+
+    TakeLinks();
 
     for (std::size_t index = 1; index < entities.size(); ++index)
     {
@@ -862,6 +1070,60 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
                 {
                     InsertSorted(sections, section);
                 }
+            }
+        }
+    }
+
+    // A model-less entity named in an Other value spawns in the naming entity's sections too, and what
+    // a carried entity names without a model is carried with it (a camera's aim point).
+    std::vector<bool> modelLess(entities.size(), false);
+    std::vector<std::vector<std::size_t> > outgoing(entities.size());
+
+    for (std::size_t index = 1; index < entities.size(); ++index)
+    {
+        const std::string * const model = entities[index].Find("model");
+        modelLess[index] = (model == nullptr || model->empty()) && classHasModel && !classHasModel(entities[index].String("classname"));
+    }
+
+    for (std::size_t index = 0; index < references.size(); ++index)
+    {
+        outgoing[references[index].from].push_back(index);
+    }
+
+    std::vector<std::pair<std::size_t, std::size_t> > carry;
+    const auto Carry = [&plan, &carry](std::size_t entity, std::size_t section)
+    {
+        EntitySections & placed = plan.entities[entity];
+
+        if (!std::binary_search(placed.sections.begin(), placed.sections.end(), section))
+        {
+            InsertSorted(placed.sections, section);
+            InsertSorted(placed.carried, section);
+            carry.emplace_back(entity, section);
+        }
+    };
+
+    for (const SectionReference & reference : references)
+    {
+        if (reference.kind == SectionReferenceKind::Other && modelLess[reference.to])
+        {
+            for (const std::size_t section : plan.entities[reference.from].sections)
+            {
+                Carry(reference.to, section);
+            }
+        }
+    }
+
+    while (!carry.empty())
+    {
+        const auto [entity, section] = carry.back();
+        carry.pop_back();
+
+        for (const std::size_t index : outgoing[entity])
+        {
+            if (modelLess[references[index].to])
+            {
+                Carry(references[index].to, section);
             }
         }
     }
@@ -947,6 +1209,42 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
     }
 
     return true;
+}
+
+std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section)
+{
+    std::vector<MapEntity> output;
+
+    for (std::size_t index = 0; index < entities.size() && index < plan.entities.size(); ++index)
+    {
+        const std::vector<std::size_t> & sections = plan.entities[index].sections;
+
+        if (index != 0 && !std::binary_search(sections.begin(), sections.end(), section))
+        {
+            continue;
+        }
+
+        if (section > 0 && Lower(entities[index].String("classname")) == "info_player_start")
+        {
+            continue;
+        }
+
+        output.push_back(entities[index]);
+    }
+
+    if (section > 0 && section < plan.sections.size())
+    {
+        const SectionInfo & info = plan.sections[section];
+        MapEntity start;
+        start.written = { { "classname", "info_player_start" },
+                          { "name", kSectionStartName },
+                          { "origin", Number(info.start[0]) + " " + Number(info.start[1]) + " " + Number(info.start[2]) },
+                          { "angle", Number(info.yaw) } };
+        start.keys = start.written;
+        output.push_back(std::move(start));
+    }
+
+    return output;
 }
 
 } // namespace assets

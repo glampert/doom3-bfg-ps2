@@ -90,6 +90,7 @@ endfunction()
 add_library(assets STATIC
     assets/aas_cook.cpp
     assets/bimage.cpp
+    assets/entity_defs.cpp
     assets/glyph_set.cpp
     assets/gs_memory.cpp
     assets/gs_texture.cpp

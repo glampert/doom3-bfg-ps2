@@ -9,8 +9,9 @@
 """Stages the debug production ELF (build/debug, or build/debug-heapN from make HEAP_ARENA_MB=N)
 as the retail headless package with the map's cooked game data and, when they exist, its cooked
 D3WD and D3TX (make world-cook-retail), then runs `ps2_mapspawn MAP FRAMES [noworld] [verifyanims]
-[guis] [collision] [verifycollision] [collisionhash] [cliphash]` in PCSX2 and stops at the shutdown
-marker or the first fatal error. --verify-anims has the command compare every md5 animation's
+[guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N]` in PCSX2 and stops at
+the shutdown marker or the first fatal error. --section N spawns one section of a sectioned map (its
+<map>.sectionN.d3me, make sections-retail). --verify-anims has the command compare every md5 animation's
 frames, as read on first use, with id's whole read of the same file. --no-fold spawns the cooked
 world's folded entities as id does (ps2_foldStatics 0), for the A/B with --clip-hash.
 
@@ -82,6 +83,7 @@ def main() -> int:
                         help="load id's collision trees (ps2_cmLeafItems 0), then trace each before and after collapsing it")
     parser.add_argument("--collision-hash", action="store_true",
                         help="hash every collision model's answers to fixed tests after the frames, to compare two builds")
+    parser.add_argument("--section", type=int, help="spawn this section of a sectioned map (make sections-retail)")
     parser.add_argument("--clip-hash", action="store_true",
                         help="hash the clip world's answers around each folded entity after the frames")
     parser.add_argument("--no-fold", action="store_true",
@@ -121,7 +123,7 @@ def main() -> int:
     mode = (" noworld" if args.noworld else "") + (" verifyanims" if args.verify_anims else "") + (
         " guis" if args.guis else "") + (" collision" if args.collision else "") + (
         " verifycollision" if args.verify_collision else "") + (" collisionhash" if args.collision_hash else "") + (
-        " cliphash" if args.clip_hash else "")
+        " cliphash" if args.clip_hash else "") + (f" section {args.section}" if args.section is not None else "")
     if args.verify_collision:
         before = "ps2_cmLeafItems 0\n" + before
     if args.no_fold:

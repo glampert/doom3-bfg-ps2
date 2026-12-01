@@ -427,7 +427,8 @@ parse on the target (`ps2_verifyAAS`).
 ## Section plan
 
 ```sh
-make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json
+make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json and
+                         # each section's entities into build/map/mars_city1.sectionN.d3me
 build/tools/asset_reexport sections --data gamedata/d3_bfg \
     --job config/world_mars_city1.json --output build/map [--world build/world/mars_city1.d3wd]
 ```
@@ -441,11 +442,29 @@ and the portals it closes must split the area graph. The section holding the pla
 first, then the others in the order the cuts reach them. Each section keeps the area past each of
 its cut doors as its fringe.
 
-Every entity is placed by its model's bounds, else its origin's area, else a box around its origin,
-else the sections of the entities it names and that name it (relays, paths, entities in a detached
-area such as a closed cinematic set). A cut door stands in both of its sections. The report lists
-each section's areas, fringe, entities, area triangles and, with `--world`, packet bytes; the
-detached areas and what stands in them; every entity's sections; every reference whose target does
-not spawn in every section its source does (the game queues those activations); and the map
-script's functions with the sections of the entities they name. `build/tests/map_tests` plans a row
-of synthetic areas and checks each rule and refusal.
+Every entity is placed by its model's bounds, else its origin's area, else a box of 16 units
+around its origin, else the sections of the entities it names and that name it (relays, paths,
+entities in a detached area such as a closed cinematic set), else a box of 48 units, else, for a
+light, its volume. The wider box comes after the links: it reaches through a wall or floor into the
+next area, which may be another section's (an AI's path points stored in solid). A cut door stands
+in both of its sections. An entity without a model (neither its `model` key nor its class's
+entityDef, read from the containers' `def/` files) that another entity names in a value other than
+a target or a bind is carried into the naming entity's sections, and so is what it names in turn (an
+objective's `camshot` camera and the camera's aim point). GUI parms name nothing (a location's
+string id spells its entity's name).
+
+The report lists each section's areas, fringe, entities, area triangles and, with `--world`, packet
+bytes; the detached areas and what stands in them; every entity's sections and those it was carried
+into; every reference whose target does not spawn in every section its source does (targets the game
+queues until their section loads, binds, and names of entities with a model); and the map script's
+functions with the sections of the entities they name.
+
+Each section's entities are cooked into `<name>.sectionN.d3me` (the D3ME format, with the whole
+map's geometry CRC): worldspawn and every entity whose sections hold it, in map order. A section
+after the first drops the map's player starts and ends with its own, `ps2_section_start`: past its
+entry door (the first cut that reaches it), in the fringe area the player comes from, its feet at the
+portal's lowest point, 48 units out (64, 96 or 128 when the knees or head would leave the area), facing
+the door. A door with no such point is refused. `ps2_mapspawn MAP FRAMES section N` spawns one
+(debug builds; the game selects it with `ps2::game::map::SelectSection`). `build/tests/map_tests`
+plans a row of synthetic areas and checks each rule and refusal, and cooks a section's entities for
+the target's validator.

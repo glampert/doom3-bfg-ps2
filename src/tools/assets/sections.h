@@ -4,7 +4,8 @@
 // the sections meeting at doors the world job names. The plan holds each section's areas, the fringe
 // past each of its cut doors, the sections every entity spawns in, and every reference that crosses
 // a cut: targets the game queues until their section loads, binds and other names it cannot, and the
-// map script's names. The section cooks (entities, render world, collision, AAS) build on it.
+// map script's names. The section cooks (entities, render world, collision, AAS) build on it; the
+// first, each section's entity list, is here.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -29,6 +30,9 @@ namespace assets
 using ModelBoundsReader =
     std::function<bool(const std::string & model, std::array<float, 3> & min, std::array<float, 3> & max, std::string & error)>;
 
+// Whether a class's entityDef (or a parent's) names a model; an unknown class counts as one that does.
+using ClassModelTest = std::function<bool(const std::string & className)>;
+
 // How an entity was placed.
 enum class SectionPlacement : std::uint8_t
 {
@@ -42,7 +46,9 @@ enum class SectionPlacement : std::uint8_t
     Near,
     // No area of a section: it takes the sections of the entities it names and that name it.
     Links,
-    // Nothing places it.
+    // A light in solid, linked to nothing: the areas its volume reaches.
+    Light,
+    // Nothing places it: it spawns in no section.
     None
 };
 
@@ -68,6 +74,15 @@ struct SectionInfo
     std::vector<int> fringe;
     // Its cut doors (indexes into SectionPlan::cuts), in job order.
     std::vector<std::size_t> cuts;
+    // The cut the player enters it through (the first that reaches it from the sections before it);
+    // the section holding the player start has none.
+    std::size_t entry = kNoEntry;
+    // Where a player entering it stands: in the fringe area past the entry door, facing the door
+    // ('yaw' degrees). The section's entities replace the map's player starts with one here.
+    std::array<float, 3> start = {};
+    float yaw = 0.0f;
+
+    static constexpr std::size_t kNoEntry = static_cast<std::size_t>(-1);
 };
 
 struct EntitySections
@@ -77,6 +92,9 @@ struct EntitySections
     // The areas that placed it (none for World, Links and None).
     std::vector<int> areas;
     SectionPlacement placement = SectionPlacement::None;
+    // The sections it spawns in only because an entity there names it in a value other than a target
+    // or a bind, and it has no model (a camera, a path, a location): ascending, a subset of 'sections'.
+    std::vector<std::size_t> carried;
 };
 
 enum class SectionReferenceKind : std::uint8_t
@@ -85,12 +103,13 @@ enum class SectionReferenceKind : std::uint8_t
     Target,
     // bind: the master must spawn with the entity.
     Bind,
-    // Any other value naming an entity (a path, a buddy, a light target, ...).
+    // Any other value naming an entity (a path, a buddy, a light target, ...): a model-less entity is
+    // carried into the naming one's sections, so only those with a model cross.
     Other
 };
 
-// An entity naming another in one of its values, where the named one does not spawn in every section
-// the naming one does.
+// An entity naming another in one of its values (GUI text apart), where the named one does not spawn
+// in every section the naming one does.
 struct SectionReference
 {
     std::size_t from = 0;
@@ -134,10 +153,17 @@ struct SectionPlan
 
 // Plans the sections 'cuts' (door teams or entity names, at least one) make of the map: each door's
 // entities need bounds (a mesh model through 'readBounds', or an inline model of 'proc'), must find
-// the same portal, and must split the area graph there; no two doors may close one portal. 'script'
-// is the map's script text (may be empty).
+// the same portal, and must split the area graph there; no two doors may close one portal, and each
+// entry door needs a standing point past it. 'script' is the map's script text (may be empty).
 bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities, std::string_view script, const std::vector<std::string> & cuts,
-                  const ModelBoundsReader & readBounds, SectionPlan & plan, std::string & error);
+                  const ModelBoundsReader & readBounds, const ClassModelTest & classHasModel, SectionPlan & plan, std::string & error);
+
+// The entities a section spawns, in map order: worldspawn and every entity whose sections hold it. A
+// section after the first drops the map's player starts and ends with one at its entry
+// (SectionInfo::start), named kSectionStartName.
+std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section);
+
+static constexpr const char * kSectionStartName = "ps2_section_start";
 
 const char * SectionPlacementName(SectionPlacement placement);
 const char * SectionReferenceKindName(SectionReferenceKind kind);

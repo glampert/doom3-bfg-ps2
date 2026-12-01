@@ -10,6 +10,7 @@
 #include "assets/aas_cook.h"
 #include "assets/bimage.h"
 #include "assets/bytes.h"
+#include "assets/entity_defs.h"
 #include "assets/glyph_set.h"
 #include "assets/json.h"
 #include "assets/light.h"
@@ -2682,8 +2683,10 @@ static std::string JsonNumbers(const std::vector<T> & values)
 }
 
 // The world job's sections planned (assets/sections.h) into <output>/<name>.sections.json, with a
-// summary on stdout: each section's areas, fringe, entities and size, the detached areas, and every
-// reference and script function that crosses a cut. --world names the cooked D3WD for packet sizes.
+// summary on stdout: each section's areas, fringe, entities, start and size, the detached areas, and
+// every reference and script function that crosses a cut. Each section's entities are cooked into
+// <output>/<name>.sectionN.d3me with the whole map's geometry CRC. --world names the cooked D3WD for
+// packet sizes.
 static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & worldPath)
 {
     std::string jobText;
@@ -2764,6 +2767,50 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         script.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
     }
 
+    // The entityDefs in the def/ files (in name order, as id's declaration manager lists them), for
+    // which classes have a model: a model-less entity named across a cut is carried, not crossed.
+    EntityDefs defs;
+
+    for (const auto & [name, entry] : catalog.Entries())
+    {
+        if (name.rfind("def/", 0) != 0 || name.size() < 8 || name.compare(name.size() - 4, 4, ".def") != 0)
+        {
+            continue;
+        }
+
+        if (!catalog.Read(name, bytes, error) ||
+            !ParseEntityDefs(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), defs, error))
+        {
+            return Fail(entry.name + ": " + error);
+        }
+    }
+
+    if (defs.empty())
+    {
+        return Fail("the containers hold no entityDef");
+    }
+
+    const ClassModelTest classHasModel = [&defs](const std::string & className)
+    {
+        // An unknown class counts as one with a model: nothing is carried on a guess.
+        if (defs.find(Lowercase(className)) == defs.end())
+        {
+            return true;
+        }
+
+        const std::string * const model = FindEntityDefKey(defs, className, "model");
+        return model != nullptr && !model->empty();
+    };
+
+    // The geometry CRC every section's entities carry: the whole map's collision for now.
+    const std::string collisionName = "generated/" + map + ".bcm";
+    std::uint32_t crc = 0;
+
+    if (!catalog.Read(collisionName, bytes, error) || !CollisionGeometryCrc(bytes, crc, error))
+    {
+        return Fail(collisionName + ": " + error);
+    }
+
     // Each mesh model's bounds, read once from its binary render model.
     std::map<std::string, std::pair<std::array<float, 3>, std::array<float, 3> > > modelBounds;
     const ModelBoundsReader readBounds = [&catalog, &modelBounds](const std::string & model, std::array<float, 3> & min, std::array<float, 3> & max,
@@ -2819,7 +2866,7 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
 
     SectionPlan plan;
 
-    if (!PlanSections(proc, entities, script, doors, readBounds, plan, error))
+    if (!PlanSections(proc, entities, script, doors, readBounds, classHasModel, plan, error))
     {
         return Fail(map + " sections: " + error);
     }
@@ -2885,6 +2932,27 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         return entities[index].String("classname");
     };
     const std::string stem = fs::path(map).filename().string();
+    std::error_code status;
+    fs::create_directories(output, status);
+
+    if (status)
+    {
+        return Fail("cannot create " + output.string());
+    }
+
+    // An earlier plan's section files go first: staging copies every one it finds.
+    const std::string sectionPrefix = stem + ".section";
+
+    for (const fs::directory_entry & entry : fs::directory_iterator(output, status))
+    {
+        const std::string fileName = entry.path().filename().string();
+
+        if (entry.is_regular_file() && fileName.rfind(sectionPrefix, 0) == 0 && entry.path().extension() == ".d3me")
+        {
+            fs::remove(entry.path(), status);
+        }
+    }
+
     std::string report = "{\n  \"map\": " + JsonString(map) + ",\n  \"cuts\": [";
 
     for (std::size_t index = 0; index < plan.cuts.size(); ++index)
@@ -2962,8 +3030,28 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
             classText += std::string(classText.empty() ? "" : ", ") + JsonString(name) + ": " + std::to_string(count);
         }
 
+        // The section's entities, cooked.
+        const std::vector<MapEntity> spawned = SectionEntities(entities, plan, section);
+        std::vector<std::uint8_t> cooked;
+        const std::string cookedName = sectionPrefix + std::to_string(section) + ".d3me";
+
+        if (!WriteCookedMap(spawned, crc, cooked, error))
+        {
+            return Fail(cookedName + ": " + error);
+        }
+
+        if (!WriteFile(output / cookedName, cooked.data(), cooked.size()))
+        {
+            return false;
+        }
+
+        const std::string startText = info.entry == SectionInfo::kNoEntry
+                                          ? std::string()
+                                          : ", \"entry\": " + std::to_string(info.entry) + ", \"start\": [" + Real(info.start[0]) + ", " +
+                                                Real(info.start[1]) + ", " + Real(info.start[2]) + "], \"yaw\": " + Real(info.yaw);
         report += std::string(section == 0 ? "" : ",") + "\n    { \"areas\": " + JsonNumbers(info.areas) + ", \"fringe\": " +
-                  JsonNumbers(info.fringe) + ", \"cuts\": " + JsonNumbers(info.cuts) + ", \"entities\": " + std::to_string(own) +
+                  JsonNumbers(info.fringe) + ", \"cuts\": " + JsonNumbers(info.cuts) + startText + ", \"d3me\": { \"entities\": " +
+                  std::to_string(spawned.size()) + ", \"bytes\": " + std::to_string(cooked.size()) + " }, \"entities\": " + std::to_string(own) +
                   ", \"shared_entities\": " + std::to_string(shared) + ", \"triangles\": " + std::to_string(triangles) + ", \"fringe_triangles\": " +
                   std::to_string(fringeTriangles) + (areaPackets.empty() ? std::string() : ", \"packet_bytes\": " + std::to_string(packets)) +
                   ", \"classes\": { " + classText + " } }";
@@ -2980,7 +3068,13 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
             std::cout << "; " << mark;
         }
 
-        std::cout << "\n";
+        if (info.entry != SectionInfo::kNoEntry)
+        {
+            std::cout << "; entered through " << plan.cuts[info.entry].door << " at (" << Real(info.start[0]) << " " << Real(info.start[1])
+                      << " " << Real(info.start[2]) << ") facing " << Real(info.yaw);
+        }
+
+        std::cout << "\n    " << cookedName << ": " << spawned.size() << " entities, " << cooked.size() << " bytes\n";
     }
 
     for (const SectionCut & cut : plan.cuts)
@@ -3028,15 +3122,18 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
     }
 
     std::map<std::string, std::size_t> placements;
+    std::size_t carried = 0;
     report += "\n  ],\n  \"entities\": [";
 
     for (std::size_t entity = 0; entity < entities.size(); ++entity)
     {
         const EntitySections & placed = plan.entities[entity];
         ++placements[SectionPlacementName(placed.placement)];
+        carried += placed.carried.empty() ? 0U : 1U;
         report += std::string(entity == 0 ? "" : ",") + "\n    { \"name\": " + NameOf(entity) + ", \"class\": " + JsonString(ClassOf(entity)) +
                   ", \"placement\": \"" + SectionPlacementName(placed.placement) + "\", \"areas\": " + JsonNumbers(placed.areas) +
-                  ", \"sections\": " + JsonNumbers(placed.sections) + " }";
+                  ", \"sections\": " + JsonNumbers(placed.sections) +
+                  (placed.carried.empty() ? std::string() : ", \"carried\": " + JsonNumbers(placed.carried)) + " }";
     }
 
     std::string placementText;
@@ -3046,7 +3143,7 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         placementText += std::string(placementText.empty() ? "" : ", ") + name + " " + std::to_string(count);
     }
 
-    std::cout << "  entities placed by " << placementText << "\n";
+    std::cout << "  entities placed by " << placementText << "; " << carried << " carried into the sections of entities naming them\n";
 
     std::map<std::string, std::size_t> crossingKinds;
     report += "\n  ],\n  \"crossings\": [";
@@ -3098,15 +3195,6 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
 
     report += "\n  ]\n}\n";
     std::cout << "  script functions naming entities: " << plan.functions.size() << ", " << spanning << " of them in more than one section\n";
-
-    std::error_code status;
-    fs::create_directories(output, status);
-
-    if (status)
-    {
-        return Fail("cannot create " + output.string());
-    }
-
     return WriteFile(output / (stem + ".sections.json"), report.data(), report.size());
 }
 

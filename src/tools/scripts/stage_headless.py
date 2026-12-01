@@ -99,7 +99,8 @@ def stage_script_program(base: Path, retail: bool) -> None:
 def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
     """Each map (as the map command names it, game/mars_city1): its container from the retail data,
     its cooked entities and its cooked AAS files (make map-cook-retail), which the PS2's idMapFile
-    and idAASFileLocal read instead of text."""
+    and idAASFileLocal read instead of text, and its sections' entities when it has a section plan
+    (make sections-retail)."""
     for name in maps:
         stem = Path(name).name
         cooked = MAP_COOK_ROOT / f"{stem}.d3me"
@@ -111,7 +112,7 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
         target = base / "maps" / f"{name}.d3me"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cooked, target)
-        for source in aas:
+        for source in aas + sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.d3me")):
             shutil.copy2(source, target.parent / source.name)
 
 

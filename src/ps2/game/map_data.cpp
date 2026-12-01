@@ -13,8 +13,9 @@
 // and in leaves it unchanged, with collision it reports the collision models, with
 // verifycollision it checks collapsing their trees against id's, with collisionhash it hashes
 // every collision model's answers to fixed tests, to compare two builds, and with cliphash the clip
-// world's answers around the folded entities, to compare a spawn with and without folding. Debug
-// builds only: they measure and check, and the game's own load replaces them.
+// world's answers around the folded entities, to compare a spawn with and without folding; section N
+// spawns one section of a sectioned map (its cooked <map>.sectionN.d3me). Debug builds only: they
+// measure and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -24,6 +25,7 @@
 
 #include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
+#include "ps2/game/map_format.h"
 #include "ps2/renderer/world.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/lifecycle.h"
@@ -1334,13 +1336,14 @@ PS2_COLD_FUNC void HashClip(const char * step)
              entities, tests, total.value, stats.folded, stats.clipModels, static_cast<long long>(Sys_Microseconds() - start));
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash]]: ExecuteMapChange's load (without the renderer's
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
 // verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
 // collision the collision models, verifycollision checks collapsing their trees (load with
 // ps2_cmLeafItems 0), collisionhash hashes every model's answers to fixed tests, cliphash the clip
-// world's around each folded entity (compare with ps2_foldStatics 0).
+// world's around each folded entity (compare with ps2_foldStatics 0); section N spawns the entities of
+// a sectioned map's section N instead of the whole map's.
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
@@ -1350,6 +1353,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     bool verifyCollision = false;
     bool hashCollision = false;
     bool hashClip = false;
+    int section = ps2::game::map::kWholeMap;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
     {
@@ -1381,6 +1385,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             hashClip = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "section") == 0 && i + 1 < args.Argc() && idStr::IsNumeric(args.Argv(i + 1)))
+        {
+            section = atoi(args.Argv(++i));
+            usage = usage || section < 0;
+        }
         else
         {
             usage = true;
@@ -1389,7 +1398,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -1405,6 +1414,21 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     fullMapName += args.Argv(1);
     idStrStatic<MAX_OSPATH> mapName = args.Argv(1);
     mapName.StripPath();
+
+    // A section's entities are a loose file beside the map's (make sections-retail).
+    if (section != ps2::game::map::kWholeMap)
+    {
+        idStrStatic<MAX_OSPATH> sectionName = fullMapName;
+        sectionName += ".section";
+        sectionName += section;
+        sectionName += ".d3me";
+
+        if (fileSystem->ReadFile(sectionName.c_str(), nullptr) < 0) [[unlikely]]
+        {
+            common->Printf("ps2_mapspawn: no section file %s\n", sectionName.c_str());
+            return;
+        }
+    }
 
     ps2::system::heap::ResetPeaks();
     ps2::system::lifecycle::PrintMemory("mapspawn-begin");
@@ -1433,6 +1457,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     // LoadMap (the cooked entities, collision, AAS, PVS), the map's script, every entity, the player.
     start = Sys_Milliseconds();
+    ps2::game::map::SelectSection(section);
     game->InitFromNewMap(fullMapName.c_str(), common->RW(), common->SW(), GAME_SP, 0);
     const int entities = gameLocal.num_entities;
     const idPlayer * const player = gameLocal.GetLocalPlayer();
@@ -1499,9 +1524,9 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     const ps2::game::statics::FoldStats folded = ps2::game::statics::GetFoldStats();
     ps2::Log(ps2::LogLevel::Info,
-             "[D3BFG] MAPSPAWN map=%s entities=%d spawned=%d folded=%d folded_clip_models=%d player=%d "
+             "[D3BFG] MAPSPAWN map=%s section=%d entities=%d spawned=%d folded=%d folded_clip_models=%d player=%d "
              "player_origin=%.1f,%.1f,%.1f frames=%d frame_ms=%d\n",
-             args.Argv(1), entities, gameLocal.spawnedEntities.Num(), folded.folded, folded.clipModels, player != nullptr ? 1 : 0,
+             args.Argv(1), section, entities, gameLocal.spawnedEntities.Num(), folded.folded, folded.clipModels, player != nullptr ? 1 : 0,
              static_cast<double>(player != nullptr ? player->GetPhysics()->GetOrigin().x : 0.0f),
              static_cast<double>(player != nullptr ? player->GetPhysics()->GetOrigin().y : 0.0f),
              static_cast<double>(player != nullptr ? player->GetPhysics()->GetOrigin().z : 0.0f), ran,
@@ -1509,6 +1534,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     start = Sys_Milliseconds();
     game->MapShutdown();
+    ps2::game::map::SelectSection(ps2::game::map::kWholeMap);
     SpawnCheckpoint("shutdown", start);
 
     start = Sys_Milliseconds();

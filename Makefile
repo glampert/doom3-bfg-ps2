@@ -52,7 +52,7 @@
 #   make world-cook              # cook the authored graybox map into a D3WD world file
 #   make world-cook-retail       # cook mars_city1's retail .bproc (RETAIL_DATA_ROOT) into a D3WD world file
 #   make map-cook-retail         # cook mars_city1's retail .map entities and geometry CRC into a D3ME map file
-#   make sections-retail         # plan mars_city1's sections at the job's doors into build/map/mars_city1.sections.json
+#   make sections-retail         # plan mars_city1's sections at the job's doors (build/map/mars_city1.sections.json) and cook each one's entities (mars_city1.sectionN.d3me)
 #   make script-cook             # compile the authored headless script into the cooked program (D3SP) packages load
 #   make script-cook-retail      # compile the retail game script (RETAIL_DATA_ROOT) into its cooked program
 #                                # (WORLD_TOPOLOGY=strips cooks plain strips; pair it with another WORLD_COOK_OUTPUT)

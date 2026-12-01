@@ -6,14 +6,19 @@
 // AAS cook: the authored headless map's AAS cooks to the tables id's parser would build, a special
 // reachability keeps its pairs, and the target refuses corrupted or inconsistent files. The section
 // planner: a row of areas cut at a door team and a named door gives the sections in the player's
-// order, their fringes, every entity's sections (by model bounds, origin, a box near it and links,
-// a detached area joining through a bind), the targets and script functions that cross a cut, and
-// refuses doors that are missing, unbounded, repeated or bridged by a loop of portals.
+// order, their fringes and entry starts, every entity's sections (by model bounds, origin, a box near
+// it, links before a wider box, a light's volume, a detached area joining through a bind, a
+// model-less entity carried into the sections naming it), the targets and script functions that
+// cross a cut, each section's entities cooked for the target's validator, and refuses doors that are
+// missing, unbounded, repeated, bridged by a loop of portals or without a standing point past them.
+// The entityDef reader: inherit chains, the default type, and a block left open swallowing the rest
+// of its file as id's lexer does.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
 #include "assets/aas_cook.h"
 #include "assets/bytes.h"
+#include "assets/entity_defs.h"
 #include "assets/map_cook.h"
 #include "assets/map_entities.h"
 #include "assets/proc.h"
@@ -21,6 +26,7 @@
 #include "ps2/game/aas_format.h"
 #include "ps2/game/map_format.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -441,7 +447,7 @@ static ProcFile SectionProc()
     return proc;
 }
 
-static std::vector<MapEntity> SectionEntities(const char * extra = "")
+static std::vector<MapEntity> SectionFixture(const char * extra = "")
 {
     const std::string text = std::string("Version 3\n"
                                          "{ \"classname\" \"worldspawn\" }\n"
@@ -457,7 +463,16 @@ static std::vector<MapEntity> SectionEntities(const char * extra = "")
                                          "{ \"classname\" \"light\" \"name\" \"lamp\" \"origin\" \"150 0 -5\" }\n"
                                          "{ \"classname\" \"func_static\" \"name\" \"ship\" \"origin\" \"50 0 1500\" \"bind\" \"mover\" }\n"
                                          "{ \"classname\" \"func_mover\" \"name\" \"mover\" \"origin\" \"450 0 50\" }\n"
-                                         "{ \"classname\" \"light\" \"name\" \"orphan\" \"origin\" \"0 0 -500\" }\n") +
+                                         "{ \"classname\" \"light\" \"name\" \"orphan\" \"origin\" \"0 0 -500\" }\n"
+                                         "{ \"classname\" \"path_corner\" \"name\" \"pc\" \"origin\" \"150 0 -30\" \"target\" \"light_far\" }\n"
+                                         "{ \"classname\" \"item_crate\" \"name\" \"crate\" \"origin\" \"250 0 -30\" }\n"
+                                         "{ \"classname\" \"light\" \"name\" \"deep\" \"origin\" \"350 0 -100\" \"light_radius\" \"40 40 150\" }\n"
+                                         "{ \"classname\" \"item_objective\" \"name\" \"obj\" \"origin\" \"50 0 10\" \"camshot\" \"cam\" }\n"
+                                         "{ \"classname\" \"func_cameraview\" \"name\" \"cam\" \"origin\" \"450 0 10\" \"target\" \"aim\" }\n"
+                                         "{ \"classname\" \"target_null\" \"name\" \"aim\" \"origin\" \"450 0 20\" }\n"
+                                         "{ \"classname\" \"path_conversation\" \"name\" \"talk\" \"origin\" \"50 0 10\" \"focus\" \"npc\" "
+                                         "\"gui_parm1\" \"light_far\" }\n"
+                                         "{ \"classname\" \"npc_guy\" \"name\" \"npc\" \"origin\" \"450 0 10\" }\n") +
                              extra;
     std::vector<MapEntity> entities;
     std::string error;
@@ -498,6 +513,12 @@ static bool SectionBounds(const std::string & model, std::array<float, 3> & min,
     return false;
 }
 
+// The classes with a model: the rest of the fixture's are model-less.
+static bool SectionClassHasModel(const std::string & className)
+{
+    return className == "item_objective" || className == "npc_guy" || className == "item_crate";
+}
+
 static bool Same(const std::vector<std::size_t> & values, std::initializer_list<std::size_t> expected)
 {
     return values == std::vector<std::size_t>(expected);
@@ -511,12 +532,13 @@ static bool SameAreas(const std::vector<int> & values, std::initializer_list<int
 static bool SectionPlanning()
 {
     const ProcFile proc = SectionProc();
-    const std::vector<MapEntity> entities = SectionEntities();
+    const std::vector<MapEntity> entities = SectionFixture();
     SectionPlan plan;
     std::string error;
     bool passed = Check(SameAreas(BoundsInAreas(proc, { 150.0f, -1.0f, 1.0f }, { 250.0f, 1.0f, 2.0f }), { 1, 2 }), "a box reaches the areas it spans");
     passed = Check(BoundsInAreas(proc, { 50.0f, 0.0f, -90.0f }, { 60.0f, 1.0f, -10.0f }).empty(), "a box in solid reaches no area") && passed;
-    passed = Check(entities.size() == 13 && PlanSections(proc, entities, kSectionScript, { "d12", "d34" }, SectionBounds, plan, error),
+    passed = Check(entities.size() == 21 &&
+                       PlanSections(proc, entities, kSectionScript, { "d12", "d34" }, SectionBounds, SectionClassHasModel, plan, error),
                    "the test map plans") && passed;
 
     if (!passed)
@@ -548,6 +570,27 @@ static bool SectionPlanning()
                    "a detached area joins its bound entity's master's section") && passed;
     passed = Check(plan.entities[12].placement == SectionPlacement::None && plan.entities[12].sections.empty(), "nothing places an orphan") &&
              passed;
+    passed = Check(plan.entities[13].placement == SectionPlacement::Links && Same(plan.entities[13].sections, { 2 }),
+                   "links come before the wider box, which reaches through the floor into another section") && passed;
+    passed = Check(plan.entities[14].placement == SectionPlacement::Near && Same(plan.entities[14].sections, { 0 }),
+                   "the wider box places what links leave out") && passed;
+    passed = Check(plan.entities[15].placement == SectionPlacement::Light && Same(plan.entities[15].sections, { 0 }),
+                   "a light in solid is placed by its volume") && passed;
+    passed = Check(Same(plan.entities[17].sections, { 1, 2 }) && Same(plan.entities[17].carried, { 1 }) &&
+                       Same(plan.entities[18].sections, { 1, 2 }) && Same(plan.entities[18].carried, { 1 }) && plan.entities[16].carried.empty(),
+                   "a model-less entity named across a cut is carried, with what it names") && passed;
+    passed = Check(Same(plan.entities[6].sections, { 2 }) && plan.entities[6].carried.empty(), "a GUI parm names no entity") && passed;
+
+    // The entry starts: past each door in the area the player comes from, facing the door.
+    const auto At = [](const SectionInfo & info, float x, float yaw)
+    {
+        return std::fabs(info.start[0] - x) < 1e-3f && std::fabs(info.start[1]) < 1e-3f && std::fabs(info.start[2] - 1.0f) < 1e-3f &&
+               std::fabs(info.yaw - yaw) < 1e-3f;
+    };
+
+    passed = Check(plan.sections[0].entry == SectionInfo::kNoEntry && plan.sections[1].entry == 0 && At(plan.sections[1], 248.0f, 180.0f) &&
+                       plan.sections[2].entry == 1 && At(plan.sections[2], 352.0f, 0.0f),
+                   "each later section starts past its entry door, facing it") && passed;
 
     // t1 (section 1) targets light_far (2) and calls open_far; the relay spawns in 1 and 2.
     bool targetCrossing = false;
@@ -560,7 +603,41 @@ static bool SectionPlanning()
         relayCrossing = relayCrossing || (reference.from == 7 && reference.to == 6 && Same(reference.missing, { 1 }));
     }
 
+    bool modelCrossing = false;
+    bool guiCrossing = false;
+
+    for (const SectionReference & reference : plan.crossings)
+    {
+        modelCrossing = modelCrossing || (reference.from == 19 && reference.to == 20 && reference.kind == SectionReferenceKind::Other &&
+                                          Same(reference.missing, { 1 }));
+        guiCrossing = guiCrossing || (reference.from == 19 && reference.to == 6);
+    }
+
     passed = Check(targetCrossing && relayCrossing, "targets into another section cross the cut") && passed;
+    passed = Check(modelCrossing && !guiCrossing, "an entity with a model named across a cut stays a crossing") && passed;
+
+    // Each section's entities: worldspawn, its own in map order, and a later section's start.
+    const std::vector<MapEntity> first = SectionEntities(entities, plan, 0);
+    const std::vector<MapEntity> second = SectionEntities(entities, plan, 1);
+    std::string names;
+
+    for (const MapEntity & entity : second)
+    {
+        names += entity.String("name") + ",";
+    }
+
+    passed = Check(first.size() > 1 && first[1].String("name") == "start" && first.back().String("name") != kSectionStartName,
+                   "the first section keeps the map's player start") && passed;
+    passed = Check(names == ",door_a,door_b,t1,relay,lamp,obj,cam,aim,talk,ps2_section_start," &&
+                       second.back().String("classname") == "info_player_start" && second.back().String("origin") == "248 0 1" &&
+                       second.back().String("angle") == "180",
+                   "a later section's entities end with its entry start") && passed;
+    std::vector<std::uint8_t> cooked;
+    map::View view;
+    const char * reason = "";
+    passed = Check(WriteCookedMap(second, 0x12345678U, cooked, error) && TargetValidate(cooked, view, reason) &&
+                       view.header->entityCount == second.size() && view.header->geometryCrc == 0x12345678U,
+                   "a section's entities cook for the target's validator") && passed;
     passed = Check(plan.functions.size() == 2 && plan.functions[0].name == "map_test::open_far" && Same(plan.functions[0].named, { 6 }) &&
                        Same(plan.functions[0].sections, { 2 }) && Same(plan.functions[0].callers, { 5 }),
                    "a script function, what it names and who calls it") && passed;
@@ -568,11 +645,18 @@ static bool SectionPlanning()
                        Same(plan.functions[1].sections, { 1, 2 }), "a function naming two sections, a string included") && passed;
 
     // Refusals.
-    const auto Refused = [&proc, &entities](std::vector<std::string> cuts, const char * extra, bool loop)
+    enum class Change
+    {
+        None,
+        Loop,
+        FlatDoor
+    };
+
+    const auto Refused = [&proc, &entities](std::vector<std::string> cuts, const char * extra, Change change)
     {
         ProcFile changed = proc;
 
-        if (loop)
+        if (change == Change::Loop)
         {
             ProcPortal portal;
             portal.areas[0] = 0;
@@ -581,21 +665,68 @@ static bool SectionPlanning()
             changed.portals.push_back(portal);
         }
 
+        // The door's portal lying flat: nowhere to stand past it.
+        if (change == Change::FlatDoor)
+        {
+            changed.portals[1].points = { { 150.0f, -50.0f, 50.0f }, { 250.0f, -50.0f, 50.0f }, { 250.0f, 50.0f, 50.0f }, { 150.0f, 50.0f, 50.0f } };
+        }
+
         SectionPlan refused;
         std::string refusal;
-        const bool planned = PlanSections(changed, extra[0] == '\0' ? entities : SectionEntities(extra), kSectionScript, cuts, SectionBounds, refused,
-                                          refusal);
+        const bool planned = PlanSections(changed, extra[0] == '\0' ? entities : SectionFixture(extra), kSectionScript, cuts, SectionBounds,
+                                          SectionClassHasModel, refused, refusal);
         return !planned && !refusal.empty();
     };
 
-    passed = Check(Refused({ "nope" }, "", false), "a door the map lacks is refused") && passed;
-    passed = Check(Refused({ "d12", "door_a" }, "", false), "two cuts at one portal are refused") && passed;
-    passed = Check(Refused({ "d12", "D12" }, "", false), "a repeated cut is refused") && passed;
-    passed = Check(Refused({ "d12" }, "", true), "a door a loop of portals bridges is refused") && passed;
-    passed = Check(Refused({ "nob" }, "{ \"classname\" \"func_door\" \"name\" \"nob_1\" \"team\" \"nob\" \"origin\" \"200 0 0\" }\n", false),
+    passed = Check(Refused({ "nope" }, "", Change::None), "a door the map lacks is refused") && passed;
+    passed = Check(Refused({ "d12", "door_a" }, "", Change::None), "two cuts at one portal are refused") && passed;
+    passed = Check(Refused({ "d12", "D12" }, "", Change::None), "a repeated cut is refused") && passed;
+    passed = Check(Refused({ "d12" }, "", Change::Loop), "a door a loop of portals bridges is refused") && passed;
+    passed = Check(Refused({ "d12" }, "", Change::FlatDoor), "an entry door with nowhere to stand past it is refused") && passed;
+    passed = Check(Refused({ "nob" }, "{ \"classname\" \"func_door\" \"name\" \"nob_1\" \"team\" \"nob\" \"origin\" \"200 0 0\" }\n",
+                           Change::None),
                    "a door without model bounds is refused") && passed;
-    passed = Check(Refused({ "d12" }, "{ \"classname\" \"func_static\" \"name\" \"bad\" \"model\" \"models/bad.lwo\" }\n", false),
+    passed = Check(Refused({ "d12" }, "{ \"classname\" \"func_static\" \"name\" \"bad\" \"model\" \"models/bad.lwo\" }\n", Change::None),
                    "a malformed mesh model is refused") && passed;
+    return passed;
+}
+
+// Declarations of several types, an entityDef without its keyword, a repeated class, an inherit loop
+// and a block left open that swallows the rest of the file.
+static const char kDefText[] = "/* a comment { */\n"
+                               "table snap { { 0, 1 } }\n"
+                               "entityDef base_thing { \"model\" \"models/x.lwo\" \"editor_usage\" \"a { brace\" }\n"
+                               "entityDef child { \"inherit\" \"base_thing\" \"spawnclass\" \"idThing\" }\n"
+                               "entityDef camera { \"spawnclass\" \"idCameraView\" } // a comment\n"
+                               "default_typed { \"inherit\" \"camera\" }\n"
+                               "entityDef CHILD { \"model\" \"\" }\n"
+                               "entityDef loop_a { \"inherit\" \"loop_b\" }\n"
+                               "entityDef loop_b { \"inherit\" \"loop_a\" }\n"
+                               "export fred {\n"
+                               "    options -prefix X_\n"
+                               "model m { mesh models/m.md5mesh }\n"
+                               "entityDef swallowed { \"model\" \"y\" }\n";
+
+static bool EntityDefReading()
+{
+    EntityDefs defs;
+    std::string error;
+    bool passed = Check(ParseEntityDefs(kDefText, defs, error), "the def text parses");
+    const std::string * const model = FindEntityDefKey(defs, "Child", "model");
+    const std::string * const spawnClass = FindEntityDefKey(defs, "child", "spawnclass");
+    const std::string * const inherited = FindEntityDefKey(defs, "default_typed", "spawnclass");
+    passed = Check(model != nullptr && *model == "models/x.lwo" && spawnClass != nullptr && *spawnClass == "idThing",
+                   "a class inherits its parent's keys, and its first definition holds") && passed;
+    passed = Check(inherited != nullptr && *inherited == "idCameraView" && FindEntityDefKey(defs, "camera", "model") == nullptr,
+                   "a declaration without a type is an entityDef") && passed;
+    passed = Check(defs.count("base_thing") == 1 && defs.at("base_thing").keys.at("editor_usage") == "a { brace",
+                   "a brace in a string is text") && passed;
+    passed = Check(FindEntityDefKey(defs, "loop_a", "model") == nullptr, "an inherit loop ends") && passed;
+    passed = Check(defs.count("swallowed") == 0 && defs.count("m") == 0 && defs.count("snap") == 0,
+                   "an open block swallows the rest of the file; other types are skipped") && passed;
+    EntityDefs bad;
+    passed = Check(!ParseEntityDefs("entityDef x { \"model\" \"open", bad, error) && !error.empty(), "an unterminated string is refused") &&
+             passed;
     return passed;
 }
 
@@ -609,6 +740,7 @@ int main()
     passed = AasRoundTrip() && passed;
     passed = AasSpecialAndRefusals() && passed;
     passed = SectionPlanning() && passed;
+    passed = EntityDefReading() && passed;
 
     if (!passed)
     {

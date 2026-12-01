@@ -899,12 +899,19 @@ idMapFile::ParseCooked
 
 [PS2_D3BFG]: The entities in file order, each pair through idDict::Set as the text parse does (a
 repeated key keeps its first spelling and takes the later value), and the CRC the map's collision
-and AAS files carry. The file is validated whole before anything is built from it.
+and AAS files carry. The file is validated whole before anything is built from it. A sectioned
+map's selected section reads its own entities (<name>.sectionN.d3me).
 ===============
 */
 int idMapFile::ParseCooked() {
 	idStr cookedName = name;
-	cookedName.SetFileExtension( "d3me" );
+	cookedName.StripFileExtension();
+	const int section = ps2::game::map::SelectedSection();
+	if ( section != ps2::game::map::kWholeMap ) {
+		cookedName += ".section";
+		cookedName += section;
+	}
+	cookedName += ".d3me";
 
 	void *buffer = NULL;
 	ID_TIME_T timestamp = FILE_NOT_FOUND_TIMESTAMP;
