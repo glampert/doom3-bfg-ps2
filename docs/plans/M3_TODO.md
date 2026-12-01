@@ -449,13 +449,90 @@ their remainder is known.
         with about 1.6 MB to spare (release has 0.7 MB more heap). Two halves would not fit (about 27
         MB drawn). The two runs without the player's area left out its window GUIs (0.9 MB), which
         the GUI residency pages by distance.
-  - [ ] Choose. Recommended: **sections at doors**, built in two steps: door boundaries with a short
-        load at the door first (mars_city1's thirds at portals 6 and 26; the cook, the entity state and
-        the links are the same work either way), then door cells loaded seamlessly (prefetch, spawns
-        spread over frames, the cell budget, monsters crossing). A map whose loops defeat a few door
-        cuts (alphalabs1) needs the door cells, or open portals as section boundaries. A section cook
-        must split the world collision, the model preload list, the AAS and the D3WD with the
-        entities, or a third does not fit. Paging only if a section still does not fit.
+  - [x] Choose (2026-12-01, the user's call): **three sections at doors**, with a load at the door;
+        planned in "Sections at doors" below. The recommendation it took: sections at doors, built
+        in two steps: door boundaries with a short load at the door first (mars_city1's thirds at
+        portals 6 and 26; the cook, the entity state and the links are the same work either way),
+        then door cells loaded seamlessly (prefetch, spawns spread over frames, the cell budget,
+        monsters crossing). A map whose loops defeat a few door cuts (alphalabs1) needs the door
+        cells, or open portals as section boundaries. A section cook must split the world collision,
+        the model preload list, the AAS and the D3WD with the entities, or a third does not fit.
+        Paging only if a section still does not fit.
+
+## Sections at doors (2026-12-01)
+
+The user's choice after step 9: a map too large for the heap is cooked into sections that meet at
+doors, and the game loads one section at a time, behind a loading screen when the player uses a door
+into the next one. mars_city1 plays forward through three: it starts in the 37 % third (the player
+start in area 2), `kitchen_door1` (portal 26) leads into the 33 % third, and `recp_door1` (portal 6)
+into the 28 % one, which holds the exit to `game/mc_underground` (`tim_target_endlevel_1`). Door cells
+loaded without a screen (step 9's survey) can follow once this works.
+
+**What a section is.** The areas between its cut doors, every entity placed in them, and a
+**fringe**: the areas just past each cut door, with their world collision but none of their
+entities, so the player can stand at the door during the load and walk through once it opens. The
+render geometry stays the whole map's: the packets stream by area and the textures by use, so the
+far side of an open door draws as level geometry, merged statics included; only its entities are
+missing. The map keeps its name (its script namespace, container, AAS and GUI files derive from it);
+a PS2 section index picks the section's files.
+
+**The transition.** The player uses a cut door into a section not loaded: the door stays shut, the
+loading screen shows, the game unloads the section and loads the next through Common's map change,
+carrying the player's persistent info (health, armour, weapons, ammo, inventory, objectives, the
+PDA), pose, view angles and velocity in place of `info_player_start`; then the door opens. Both
+sections share the map's coordinates, so the pose carries as it is.
+
+**What id's map change does that a section change must not:** `InitFromNewMap` restarts the script
+program (`program.Restart`, its globals and threads) and spawns the player at `info_player_start`. A
+script event on an entity that did not spawn ends its thread with a warning ("Entity not found for
+event"), and a target or bind master that did not spawn is dropped at the spawn (a warning for the
+bind).
+
+**Decisions** (from S1's report):
+- [ ] Going back. **One-way** (a cut door locks behind the player; mars_city1 plays forward, and a
+      left section's items are lost) or **two-way** (the state of every left section kept: removed
+      and moved entities, doors, triggers fired; S9). Recommended: one-way first.
+- [ ] Links across a cut door (101 of mars_city1's 593, 74 to heavy entities, such as
+      `trigger_relay_38` opening the basement doors and starting the Sarge cinematic): logic
+      entities (triggers, relays, targets, speakers, paths) spawned in every section, activations of
+      an entity in another section queued and replayed when it loads, or each one refused by the
+      cook and fixed by hand.
+- [ ] Script names of other sections' entities (43 in mars_city1's script): the thread skips the
+      call instead of ending (a tagged interpreter change), or the cook refuses a function that
+      names entities of two sections.
+
+**Steps** (each measured with `ps2_mapspawn` on the 128 MB build until a section fits):
+- [ ] S1. The section planner (host, `asset_reexport`): the world job names its cut doors by team
+      (`"sections": ["kitchen_door1", "recp_door1"]`); the planner checks that each holds a portal,
+      splits the area graph there, places every entity by its bounds (the 420 with no area by their
+      brush or model bounds), and reports each section's entities, packets and fringe, the isolated
+      areas (0, 3, 4 and 6 in mars_city1) and who uses them, and every link, team, bind, script name
+      and cinematic that crosses a cut. The decisions above are made from it.
+- [ ] S2. Section entities: one D3ME per section (its entities and those the decisions keep in every
+      section, the geometry CRC kept), loaded by section index (`ps2_mapspawn ... section N`).
+- [ ] S3. Section render world: one D3WD per section with the whole map's area, portal and node
+      tables and its packets, and the CPU mirror and entity records only for the section and its
+      fringe.
+- [ ] S4. Section collision: the world model and inline brush models of the section and its fringe,
+      written in id's `.bcm` format so the EE keeps id's loader (a host reader and writer of the
+      binary collision file, the geometry CRC kept), checked with collision hashes of traces inside
+      the section against the whole map's; and a preload manifest naming only the model files the
+      section's entities use.
+- [ ] S5. Section AAS: the AAS areas inside the section and its fringe, reachabilities into dropped
+      areas removed. mars_city1 has no monsters; its NPCs walk inside a section. Can wait for S6's
+      figure (kept whole, the AAS adds about 0.9 MB to the largest third).
+- [ ] S6. Measured: each section after the spawn and 60 frames, the largest at most about 20.5 MB
+      requested (about 25.6 drawn).
+- [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).
+- [ ] S8. Transitions at doors (after M3.5): a tagged check in `idDoor::Use` starts the change for a
+      cut door into another section; the change keeps the script program (no `program.Restart`, no
+      second `main`) and places the player from the carried state; the loading screen of M3.3.
+- [ ] S9. Two-way, if chosen: each left section's state kept (in memory or the package folder) and
+      applied when it loads again.
+- [ ] S10. Saves (M3.6) record the section, and the left sections' state when two-way.
+- [ ] Gate: from the menu's New Game, the player walks from the start through `kitchen_door1` and
+      `recp_door1` to the exit; every section's ledger holds, and each transition returns the heap
+      to the same checkpoint.
 
 ## M3.3: Common's map change in production
 
