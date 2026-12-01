@@ -2,7 +2,8 @@
 // File: main.cpp
 // Brief: Re-export Doom 3 BFG assets in PS2-native form. The `ui` command converts the interface
 // images a job file lists into paletted GSTX textures, with a report and previews; the `world`
-// command cooks a map's .proc render geometry into a D3WD world file and its report.
+// command cooks a map's .proc render geometry into a D3WD world file and its report; `map` cooks its
+// entities and AAS; `sections` plans the sections a map too large for the heap is played in.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -19,6 +20,7 @@
 #include "assets/material_passes.h"
 #include "assets/png.h"
 #include "assets/resources.h"
+#include "assets/sections.h"
 #include "assets/static_models.h"
 #include "assets/texture_convert.h"
 #include "assets/texture_pack.h"
@@ -926,7 +928,7 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
 }
 
 static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector<std::string> & containers, WorldPolicy & policy,
-                          WorldTextureJob & textures, WorldLightingJob & lighting)
+                          WorldTextureJob & textures, WorldLightingJob & lighting, std::vector<std::string> * sections = nullptr)
 {
     const JsonValue * version = root.Find("version");
 
@@ -938,7 +940,7 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     for (const std::string & key : root.keys)
     {
         if (key != "version" && key != "map" && key != "containers" && key != "topology" && key != "shading" && key != "default_color" &&
-            key != "material_tint" && key != "materials" && key != "textures" && key != "lighting")
+            key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections")
         {
             return Fail("unknown world job field: " + key);
         }
@@ -1053,6 +1055,28 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
             }
 
             policy.colors.push_back(std::move(entry));
+        }
+    }
+
+    // The doors a map too large for the heap is cut into sections at (door teams or entity names).
+    if (const JsonValue * doors = root.Find("sections"))
+    {
+        if (doors->type != JsonValue::Type::Array || doors->items.empty())
+        {
+            return Fail("sections must be a non-empty array of door names");
+        }
+
+        for (const JsonValue & door : doors->items)
+        {
+            if (door.type != JsonValue::Type::String || door.text.empty())
+            {
+                return Fail("sections must name doors by non-empty strings");
+            }
+
+            if (sections != nullptr)
+            {
+                sections->push_back(door.text);
+            }
         }
     }
 
@@ -2643,11 +2667,455 @@ static bool CookMapFile(const fs::path & data, const fs::path & jobPath, const f
     return true;
 }
 
+// A list of numbers as JSON.
+template <typename T>
+static std::string JsonNumbers(const std::vector<T> & values)
+{
+    std::string text = "[";
+
+    for (std::size_t index = 0; index < values.size(); ++index)
+    {
+        text += (index == 0 ? "" : ", ") + std::to_string(values[index]);
+    }
+
+    return text + "]";
+}
+
+// The world job's sections planned (assets/sections.h) into <output>/<name>.sections.json, with a
+// summary on stdout: each section's areas, fringe, entities and size, the detached areas, and every
+// reference and script function that crosses a cut. --world names the cooked D3WD for packet sizes.
+static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & worldPath)
+{
+    std::string jobText;
+    JsonValue root;
+    std::string error;
+    std::string map;
+    std::vector<std::string> containers;
+    WorldPolicy policy;
+    WorldTextureJob textures;
+    WorldLightingJob lightingJob;
+    std::vector<std::string> doors;
+
+    if (!ReadFile(jobPath, kMaxJobBytes, jobText))
+    {
+        return false;
+    }
+
+    if (!ParseJson(jobText, root, error))
+    {
+        return Fail(jobPath.string() + ": " + error);
+    }
+
+    if (!ParseWorldJob(root, map, containers, policy, textures, lightingJob, &doors))
+    {
+        return false;
+    }
+
+    if (doors.empty() || containers.empty())
+    {
+        return Fail(jobPath.string() + ": planning sections needs the job's sections and the map's containers");
+    }
+
+    // The map's containers, and the material containers that hold the mesh models' binary files.
+    ResourceCatalog catalog;
+    std::vector<fs::path> inputs;
+
+    for (const std::string & container : textures.materialContainers)
+    {
+        inputs.push_back(data / container);
+    }
+
+    for (const std::string & container : containers)
+    {
+        inputs.push_back(data / container);
+    }
+
+    if (!catalog.Open(inputs, error))
+    {
+        return Fail("containers: " + error);
+    }
+
+    std::vector<std::uint8_t> bytes;
+    ProcFile proc;
+    const std::string procName = "generated/" + map + ".bproc";
+
+    if (!catalog.Read(procName, bytes, error) || !ParseBinaryProc(bytes, proc, error))
+    {
+        return Fail(procName + ": " + error);
+    }
+
+    std::vector<MapEntity> entities;
+
+    if (!catalog.Read(map + ".map", bytes, error) ||
+        !ParseMapEntities(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), entities, error))
+    {
+        return Fail(map + ".map: " + error);
+    }
+
+    std::string script;
+
+    if (!lightingJob.script.empty())
+    {
+        if (!catalog.Read(lightingJob.script, bytes, error))
+        {
+            return Fail(lightingJob.script + ": " + error);
+        }
+
+        script.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    }
+
+    // Each mesh model's bounds, read once from its binary render model.
+    std::map<std::string, std::pair<std::array<float, 3>, std::array<float, 3> > > modelBounds;
+    const ModelBoundsReader readBounds = [&catalog, &modelBounds](const std::string & model, std::array<float, 3> & min, std::array<float, 3> & max,
+                                                                   std::string & readError)
+    {
+        readError.clear();
+        const std::string name = GeneratedModelName(model);
+        const auto cached = modelBounds.find(name);
+
+        if (cached != modelBounds.end())
+        {
+            min = cached->second.first;
+            max = cached->second.second;
+            return true;
+        }
+
+        std::vector<std::uint8_t> file;
+        ProcModel parsed;
+
+        if (catalog.Find(name) == nullptr)
+        {
+            return false;
+        }
+
+        if (!catalog.Read(name, file, readError) || !ParseBinaryModel(file, parsed, readError))
+        {
+            return false;
+        }
+
+        bool any = false;
+
+        for (const ProcSurface & surface : parsed.surfaces)
+        {
+            for (const ProcVertex & vertex : surface.vertices)
+            {
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    min[axis] = any ? std::min(min[axis], vertex.position[axis]) : vertex.position[axis];
+                    max[axis] = any ? std::max(max[axis], vertex.position[axis]) : vertex.position[axis];
+                }
+
+                any = true;
+            }
+        }
+
+        if (any)
+        {
+            modelBounds.emplace(name, std::make_pair(min, max));
+        }
+
+        return any;
+    };
+
+    SectionPlan plan;
+
+    if (!PlanSections(proc, entities, script, doors, readBounds, plan, error))
+    {
+        return Fail(map + " sections: " + error);
+    }
+
+    // Packet bytes per area, from the cooked world when given.
+    std::vector<std::size_t> areaPackets;
+
+    if (!worldPath.empty())
+    {
+        std::string worldText;
+        World world;
+
+        if (!ReadFile(worldPath, kMaxProcBytes, worldText))
+        {
+            return false;
+        }
+
+        const std::vector<std::uint8_t> worldBytes(worldText.begin(), worldText.end());
+
+        if (!ReadD3wd(worldBytes, world, error))
+        {
+            return Fail(worldPath.string() + ": " + error);
+        }
+
+        if (world.areas.size() != static_cast<std::size_t>(proc.areaCount))
+        {
+            return Fail(worldPath.string() + " is another map's world");
+        }
+
+        for (const WorldArea & area : world.areas)
+        {
+            std::size_t packetBytes = 0;
+
+            for (std::uint32_t batch = area.firstBatch; batch < area.firstBatch + area.batchCount; ++batch)
+            {
+                packetBytes += static_cast<std::size_t>(world.batches[batch].packetQwords) * 16U;
+            }
+
+            areaPackets.push_back(packetBytes);
+        }
+    }
+
+    const auto AreaTriangles = [&proc](int area)
+    {
+        std::size_t triangles = 0;
+
+        if (const ProcModel * model = FindAreaModel(proc, area))
+        {
+            for (const ProcSurface & surface : model->surfaces)
+            {
+                triangles += surface.indices.size() / 3;
+            }
+        }
+
+        return triangles;
+    };
+    const auto NameOf = [&entities](std::size_t index)
+    {
+        return JsonString(entities[index].String("name"));
+    };
+    const auto ClassOf = [&entities](std::size_t index)
+    {
+        return entities[index].String("classname");
+    };
+    const std::string stem = fs::path(map).filename().string();
+    std::string report = "{\n  \"map\": " + JsonString(map) + ",\n  \"cuts\": [";
+
+    for (std::size_t index = 0; index < plan.cuts.size(); ++index)
+    {
+        const SectionCut & cut = plan.cuts[index];
+        std::string members;
+
+        for (const std::size_t entity : cut.entities)
+        {
+            members += std::string(members.empty() ? "" : ", ") + NameOf(entity);
+        }
+
+        report += std::string(index == 0 ? "" : ",") + "\n    { \"door\": " + JsonString(cut.door) + ", \"portal\": " + std::to_string(cut.portal) +
+                  ", \"areas\": [" + std::to_string(cut.areas[0]) + ", " + std::to_string(cut.areas[1]) + "], \"sections\": [" +
+                  std::to_string(cut.sections[0]) + ", " + std::to_string(cut.sections[1]) + "], \"entities\": [" + members + "] }";
+    }
+
+    report += "\n  ],\n  \"sections\": [";
+    std::cout << stem << ": " << plan.sections.size() << " sections\n";
+
+    for (std::size_t section = 0; section < plan.sections.size(); ++section)
+    {
+        const SectionInfo & info = plan.sections[section];
+        std::size_t own = 0;
+        std::size_t shared = 0;
+        std::size_t triangles = 0;
+        std::size_t fringeTriangles = 0;
+        std::size_t packets = 0;
+        std::map<std::string, std::size_t> classes;
+        std::vector<std::string> marks;
+
+        for (std::size_t entity = 1; entity < entities.size(); ++entity)
+        {
+            const std::vector<std::size_t> & sections = plan.entities[entity].sections;
+
+            if (std::binary_search(sections.begin(), sections.end(), section))
+            {
+                ++(sections.size() == 1 ? own : shared);
+                ++classes[ClassOf(entity)];
+                const std::string type = Lowercase(ClassOf(entity));
+
+                if (type == "info_player_start" || type == "target_endlevel")
+                {
+                    marks.push_back(type + " " + entities[entity].String("name"));
+                }
+            }
+        }
+
+        for (const int area : info.areas)
+        {
+            triangles += AreaTriangles(area);
+            packets += areaPackets.empty() ? 0U : areaPackets[static_cast<std::size_t>(area)];
+        }
+
+        for (const int area : info.fringe)
+        {
+            fringeTriangles += AreaTriangles(area);
+        }
+
+        std::vector<std::pair<std::size_t, std::string> > ranked;
+
+        for (const auto & [name, count] : classes)
+        {
+            ranked.emplace_back(count, name);
+        }
+
+        std::sort(ranked.begin(), ranked.end(), [](const auto & a, const auto & b)
+                  {
+                      return a.first != b.first ? a.first > b.first : a.second < b.second;
+                  });
+        std::string classText;
+
+        for (const auto & [count, name] : ranked)
+        {
+            classText += std::string(classText.empty() ? "" : ", ") + JsonString(name) + ": " + std::to_string(count);
+        }
+
+        report += std::string(section == 0 ? "" : ",") + "\n    { \"areas\": " + JsonNumbers(info.areas) + ", \"fringe\": " +
+                  JsonNumbers(info.fringe) + ", \"cuts\": " + JsonNumbers(info.cuts) + ", \"entities\": " + std::to_string(own) +
+                  ", \"shared_entities\": " + std::to_string(shared) + ", \"triangles\": " + std::to_string(triangles) + ", \"fringe_triangles\": " +
+                  std::to_string(fringeTriangles) + (areaPackets.empty() ? std::string() : ", \"packet_bytes\": " + std::to_string(packets)) +
+                  ", \"classes\": { " + classText + " } }";
+        std::cout << "  section " << section << ": " << info.areas.size() << " areas, fringe " << JsonNumbers(info.fringe) << ", " << own
+                  << " entities and " << shared << " shared, " << triangles << " area triangles";
+
+        if (!areaPackets.empty())
+        {
+            std::cout << ", " << packets << " packet bytes";
+        }
+
+        for (const std::string & mark : marks)
+        {
+            std::cout << "; " << mark;
+        }
+
+        std::cout << "\n";
+    }
+
+    for (const SectionCut & cut : plan.cuts)
+    {
+        std::cout << "  cut " << cut.door << ": portal " << cut.portal << " between areas " << cut.areas[0] << " and " << cut.areas[1]
+                  << ", sections " << cut.sections[0] << " and " << cut.sections[1] << ", " << cut.entities.size() << " door entities\n";
+    }
+
+    // Areas no portal path joins to a section, with what stands in them.
+    report += "\n  ],\n  \"detached_areas\": [";
+    std::size_t detached = 0;
+
+    for (std::size_t area = 0; area < plan.areaSections.size(); ++area)
+    {
+        bool inSection = false;
+
+        for (const SectionInfo & info : plan.sections)
+        {
+            inSection = inSection || std::binary_search(info.areas.begin(), info.areas.end(), static_cast<int>(area));
+        }
+
+        if (inSection)
+        {
+            continue;
+        }
+
+        std::string standing;
+
+        for (std::size_t entity = 1; entity < entities.size(); ++entity)
+        {
+            const std::vector<int> & areas = plan.entities[entity].areas;
+
+            if (std::find(areas.begin(), areas.end(), static_cast<int>(area)) != areas.end())
+            {
+                standing += std::string(standing.empty() ? "" : ", ") + NameOf(entity);
+            }
+        }
+
+        report += std::string(detached == 0 ? "" : ",") + "\n    { \"area\": " + std::to_string(area) + ", \"sections\": " +
+                  JsonNumbers(plan.areaSections[area]) + ", \"triangles\": " + std::to_string(AreaTriangles(static_cast<int>(area))) +
+                  ", \"entities\": [" + standing + "] }";
+        std::cout << "  detached area " << area << ": sections " << JsonNumbers(plan.areaSections[area]) << ", "
+                  << AreaTriangles(static_cast<int>(area)) << " triangles, entities [" << standing << "]\n";
+        ++detached;
+    }
+
+    std::map<std::string, std::size_t> placements;
+    report += "\n  ],\n  \"entities\": [";
+
+    for (std::size_t entity = 0; entity < entities.size(); ++entity)
+    {
+        const EntitySections & placed = plan.entities[entity];
+        ++placements[SectionPlacementName(placed.placement)];
+        report += std::string(entity == 0 ? "" : ",") + "\n    { \"name\": " + NameOf(entity) + ", \"class\": " + JsonString(ClassOf(entity)) +
+                  ", \"placement\": \"" + SectionPlacementName(placed.placement) + "\", \"areas\": " + JsonNumbers(placed.areas) +
+                  ", \"sections\": " + JsonNumbers(placed.sections) + " }";
+    }
+
+    std::string placementText;
+
+    for (const auto & [name, count] : placements)
+    {
+        placementText += std::string(placementText.empty() ? "" : ", ") + name + " " + std::to_string(count);
+    }
+
+    std::cout << "  entities placed by " << placementText << "\n";
+
+    std::map<std::string, std::size_t> crossingKinds;
+    report += "\n  ],\n  \"crossings\": [";
+
+    for (std::size_t index = 0; index < plan.crossings.size(); ++index)
+    {
+        const SectionReference & reference = plan.crossings[index];
+        ++crossingKinds[SectionReferenceKindName(reference.kind)];
+        report += std::string(index == 0 ? "" : ",") + "\n    { \"from\": " + NameOf(reference.from) + ", \"from_class\": " +
+                  JsonString(ClassOf(reference.from)) + ", \"key\": " + JsonString(reference.key) + ", \"kind\": \"" +
+                  SectionReferenceKindName(reference.kind) + "\", \"to\": " + NameOf(reference.to) + ", \"to_class\": " +
+                  JsonString(ClassOf(reference.to)) + ", \"from_sections\": " + JsonNumbers(plan.entities[reference.from].sections) +
+                  ", \"to_sections\": " + JsonNumbers(plan.entities[reference.to].sections) + ", \"missing\": " + JsonNumbers(reference.missing) +
+                  " }";
+    }
+
+    std::string kindText;
+
+    for (const auto & [name, count] : crossingKinds)
+    {
+        kindText += std::string(kindText.empty() ? "" : ", ") + name + " " + std::to_string(count);
+    }
+
+    std::cout << "  references crossing a cut: " << plan.crossings.size() << (kindText.empty() ? std::string() : " (" + kindText + ")") << "\n";
+
+    std::size_t spanning = 0;
+    report += "\n  ],\n  \"functions\": [";
+
+    for (std::size_t index = 0; index < plan.functions.size(); ++index)
+    {
+        const SectionScriptFunction & function = plan.functions[index];
+        std::string named;
+        std::string callers;
+
+        for (const std::size_t entity : function.named)
+        {
+            named += std::string(named.empty() ? "" : ", ") + NameOf(entity);
+        }
+
+        for (const std::size_t entity : function.callers)
+        {
+            callers += std::string(callers.empty() ? "" : ", ") + NameOf(entity);
+        }
+
+        spanning += function.sections.size() > 1 ? 1U : 0U;
+        report += std::string(index == 0 ? "" : ",") + "\n    { \"name\": " + JsonString(function.name) + ", \"sections\": " +
+                  JsonNumbers(function.sections) + ", \"named\": [" + named + "], \"callers\": [" + callers + "] }";
+    }
+
+    report += "\n  ]\n}\n";
+    std::cout << "  script functions naming entities: " << plan.functions.size() << ", " << spanning << " of them in more than one section\n";
+
+    std::error_code status;
+    fs::create_directories(output, status);
+
+    if (status)
+    {
+        return Fail("cannot create " + output.string());
+    }
+
+    return WriteFile(output / (stem + ".sections.json"), report.data(), report.size());
+}
+
 static void Usage()
 {
     std::cout << "Usage: asset_reexport ui --data DIR --job FILE.json --output DIR [--previews DIR]\n"
                  "       asset_reexport world --data DIR --job FILE.json --output DIR [--topology hybrid|strips] [--previews DIR]\n"
                  "       asset_reexport map --data DIR --job FILE.json --output DIR\n"
+                 "       asset_reexport sections --data DIR --job FILE.json --output DIR [--world FILE.d3wd]\n"
                  "ui converts the retail interface textures a job lists into paletted GSTX files.\n"
                  "--data names the retail installation holding the job's .resources containers.\n"
                  "--output receives one file per texture and report.json; existing files are replaced.\n"
@@ -2659,7 +3127,9 @@ static void Usage()
                  "writes each texture's original and cooked level 0 as PNGs.\n"
                  "map cooks a world job's <map>.map into <output>/<name>.d3me: its entities and the geometry\n"
                  "CRC its generated/<map>.bcm was built against, for the PS2's idMapFile; and each of the\n"
-                 "map's AAS files (<map>.aas48, ...) into <output>/<name>.aas48.d3as, for idAASFileLocal.\n";
+                 "map's AAS files (<map>.aas48, ...) into <output>/<name>.aas48.d3as, for idAASFileLocal.\n"
+                 "sections plans the sections a world job's \"sections\" doors cut its map into, writing\n"
+                 "<output>/<name>.sections.json; --world names its cooked D3WD for each section's packet bytes.\n";
 }
 
 static int Run(int argc, char ** argv)
@@ -2672,7 +3142,7 @@ static int Run(int argc, char ** argv)
 
     const std::string command(argv[1]);
 
-    if (command != "ui" && command != "world" && command != "map")
+    if (command != "ui" && command != "world" && command != "map" && command != "sections")
     {
         Fail("unknown command: " + command);
         return 2;
@@ -2683,6 +3153,7 @@ static int Run(int argc, char ** argv)
     fs::path output;
     fs::path previews;
     fs::path topology;
+    fs::path world;
 
     for (int index = 2; index < argc; ++index)
     {
@@ -2692,6 +3163,7 @@ static int Run(int argc, char ** argv)
                             : argument == "--output"                     ? &output
                             : argument == "--previews"                   ? &previews
                             : argument == "--topology" && command == "world" ? &topology
+                            : argument == "--world" && command == "sections" ? &world
                                                                          : nullptr;
 
         if (target == nullptr || index + 1 >= argc || !target->empty())
@@ -2723,6 +3195,11 @@ static int Run(int argc, char ** argv)
     if (command == "map")
     {
         return CookMapFile(data, job, output) ? 0 : 1;
+    }
+
+    if (command == "sections")
+    {
+        return PlanMapSections(data, job, output, world) ? 0 : 1;
     }
 
     return ConvertUi(data, job, output, previews) ? 0 : 1;

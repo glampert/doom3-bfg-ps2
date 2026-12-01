@@ -52,6 +52,7 @@
 #   make world-cook              # cook the authored graybox map into a D3WD world file
 #   make world-cook-retail       # cook mars_city1's retail .bproc (RETAIL_DATA_ROOT) into a D3WD world file
 #   make map-cook-retail         # cook mars_city1's retail .map entities and geometry CRC into a D3ME map file
+#   make sections-retail         # plan mars_city1's sections at the job's doors into build/map/mars_city1.sections.json
 #   make script-cook             # compile the authored headless script into the cooked program (D3SP) packages load
 #   make script-cook-retail      # compile the retail game script (RETAIL_DATA_ROOT) into its cooked program
 #                                # (WORLD_TOPOLOGY=strips cooks plain strips; pair it with another WORLD_COOK_OUTPUT)
@@ -390,7 +391,7 @@ $(SCRIPT_OBJS): $(OUTPUT_DIR)/script/src/%.o: src/%.cpp $(OUTPUT_DIR)/.script-fl
 $(OUTPUT_DIR)/src/tests/smoketests/script_boot.o: CXX_VENDOR_INCS_FOR = $(ENGINE_BRIDGE_INCS) -UID_PS2_CORE $(SCRIPT_COMPILER_FLAGS)
 endif
 
-.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
+.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
 
 release: all
 build-platform: core-test-image
@@ -580,6 +581,10 @@ world-cook-retail: build/tools/asset_reexport
 
 map-cook-retail: build/tools/asset_reexport
 	build/tools/asset_reexport map --data "$(RETAIL_DATA_ROOT)" --job "$(WORLD_RETAIL_JOB)" --output "$(MAP_COOK_OUTPUT)"
+
+# The cooked world, when there is one, adds each section's packet bytes to the report.
+sections-retail: build/tools/asset_reexport
+	build/tools/asset_reexport sections --data "$(RETAIL_DATA_ROOT)" --job "$(WORLD_RETAIL_JOB)" --output "$(MAP_COOK_OUTPUT)" $(if $(wildcard $(WORLD_COOK_OUTPUT)/mars_city1.d3wd),--world "$(WORLD_COOK_OUTPUT)/mars_city1.d3wd")
 
 stage-headless: all script-cook
 	$(PYTHON) $(SCRIPTS)/stage_headless.py --build $(BUILD)

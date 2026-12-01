@@ -8,6 +8,7 @@
 
 #include "assets/bytes.h"
 
+#include <algorithm>
 #include <bit>
 #include <cerrno>
 #include <cmath>
@@ -1247,6 +1248,69 @@ int PointInArea(const ProcFile & proc, const std::array<float, 3> & point)
     }
 
     return -1;
+}
+
+std::vector<int> BoundsInAreas(const ProcFile & proc, const std::array<float, 3> & min, const std::array<float, 3> & max)
+{
+    std::vector<int> areas;
+
+    if (proc.nodes.empty())
+    {
+        if (proc.areaCount == 1)
+        {
+            areas.push_back(0);
+        }
+
+        return areas;
+    }
+
+    // Depth first; a node is visited at most once per path, and the tree has no cycles (ParseProc
+    // keeps children in range, and a malformed loop is cut by the visit bound).
+    std::vector<int> pending = { 0 };
+    std::size_t visits = 0;
+
+    while (!pending.empty() && visits <= 2 * proc.nodes.size())
+    {
+        const int node = pending.back();
+        pending.pop_back();
+        ++visits;
+
+        const ProcNode & entry = proc.nodes[static_cast<std::size_t>(node)];
+        float centre = entry.plane[3];
+        float radius = 0.0f;
+
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            centre += entry.plane[axis] * (min[axis] + max[axis]) * 0.5f;
+            radius += std::fabs(entry.plane[axis]) * (max[axis] - min[axis]) * 0.5f;
+        }
+
+        const bool front = centre + radius >= 0.0f;
+        const bool back = centre - radius <= 0.0f;
+
+        for (int side = 0; side < 2; ++side)
+        {
+            const int child = entry.children[side];
+
+            if ((side == 0 && !front) || (side == 1 && !back) || child == 0)
+            {
+                continue;
+            }
+
+            if (child < 0)
+            {
+                areas.push_back(-1 - child);
+            }
+            else
+            {
+                pending.push_back(child);
+            }
+        }
+    }
+
+    std::sort(areas.begin(), areas.end());
+    areas.erase(std::unique(areas.begin(), areas.end()), areas.end());
+    return areas;
 }
 
 const ProcModel * FindAreaModel(const ProcFile & proc, int area)

@@ -72,7 +72,8 @@ were built against, and each of the map's AAS files into a D3AS (`mars_city1.aas
 that mount the map's container put them at `base/maps/game/`, where production's `idMapFile` and
 `idAASFileLocal` read them instead of the text. The debug `ps2_mapdata MAP` command loads the map's
 game data step by step with a memory checkpoint after each, and `ps2_verifyAAS MAP` compares each
-cooked AAS with id's text parse of its source.
+cooked AAS with id's text parse of its source. Its `sections` command (`make sections-retail`) plans
+the sections the job's `sections` doors cut the map into (`build/map/mars_city1.sections.json`).
 `src/tools/scripts/vu_cost.py` counts the world programs' VU1 cycles over
 cooked worlds. `src/tools/scripts/texture_census.py --data <root> [--map NAME]` counts
 the retail BIMAGE textures by usage, format and colour format (headers only, about 4 s for

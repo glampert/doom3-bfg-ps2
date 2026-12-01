@@ -132,6 +132,10 @@ bool ParseBinaryModel(std::span<const std::uint8_t> data, ProcModel & output, st
 // The area holding 'point' by the area BSP (idRenderWorld::PointInArea), or -1 in solid space.
 int PointInArea(const ProcFile & proc, const std::array<float, 3> & point);
 
+// The areas the box from 'min' to 'max' reaches by the area BSP (idRenderWorld::BoundsInAreas, a
+// plane touching the box taking both sides), ascending and once each.
+std::vector<int> BoundsInAreas(const ProcFile & proc, const std::array<float, 3> & min, const std::array<float, 3> & max);
+
 // The model of area 'area', or null.
 const ProcModel * FindAreaModel(const ProcFile & proc, int area);
 

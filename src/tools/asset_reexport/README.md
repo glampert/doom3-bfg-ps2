@@ -423,3 +423,29 @@ own validator (the assets library compiles `aas_format.cpp`). `build/tests/map_t
 a parsed map and the authored headless AAS through the target's validators and refuses each
 corrupted field; the debug retail headless gate compares the cooked mars_city1 AAS with id's text
 parse on the target (`ps2_verifyAAS`).
+
+## Section plan
+
+```sh
+make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json
+build/tools/asset_reexport sections --data gamedata/d3_bfg \
+    --job config/world_mars_city1.json --output build/map [--world build/world/mars_city1.d3wd]
+```
+
+A map too large for the PS2's heap is played a section at a time, the sections meeting at the doors
+the job's `sections` names, each a door team or an entity's name (M3_TODO.md, "Sections at doors").
+The planner ([`assets/sections.cpp`](../assets/sections.cpp)) reads the `.bproc`, the `.map` and the
+script the job's `lighting` names. Each door must have model bounds (an inline brush model of the
+`.bproc` or a mesh model's binary file) and find one portal as `idRenderWorld::FindPortal` would,
+and the portals it closes must split the area graph. The section holding the player start comes
+first, then the others in the order the cuts reach them. Each section keeps the area past each of
+its cut doors as its fringe.
+
+Every entity is placed by its model's bounds, else its origin's area, else a box around its origin,
+else the sections of the entities it names and that name it (relays, paths, entities in a detached
+area such as a closed cinematic set). A cut door stands in both of its sections. The report lists
+each section's areas, fringe, entities, area triangles and, with `--world`, packet bytes; the
+detached areas and what stands in them; every entity's sections; every reference whose target does
+not spawn in every section its source does (the game queues those activations); and the map
+script's functions with the sections of the entities they name. `build/tests/map_tests` plans a row
+of synthetic areas and checks each rule and refusal.

@@ -4,7 +4,11 @@
 // their keys' spelling, repeated keys and stripped trailing whitespace; every corrupted field is
 // refused; and the geometry CRC readers take the retail .bcm and .aas headers' layouts. The D3AS
 // AAS cook: the authored headless map's AAS cooks to the tables id's parser would build, a special
-// reachability keeps its pairs, and the target refuses corrupted or inconsistent files.
+// reachability keeps its pairs, and the target refuses corrupted or inconsistent files. The section
+// planner: a row of areas cut at a door team and a named door gives the sections in the player's
+// order, their fringes, every entity's sections (by model bounds, origin, a box near it and links,
+// a detached area joining through a bind), the targets and script functions that cross a cut, and
+// refuses doors that are missing, unbounded, repeated or bridged by a loop of portals.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -12,12 +16,15 @@
 #include "assets/bytes.h"
 #include "assets/map_cook.h"
 #include "assets/map_entities.h"
+#include "assets/proc.h"
+#include "assets/sections.h"
 #include "ps2/game/aas_format.h"
 #include "ps2/game/map_format.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <vector>
@@ -386,6 +393,212 @@ static bool AasSpecialAndRefusals()
     return passed;
 }
 
+
+// A row of five areas along x (area i holds x in [100 i, 100 i + 100]) over a solid floor (z <= 0),
+// with area 5 detached above them (z > 1000), and a portal between each pair of neighbours.
+static ProcFile SectionProc()
+{
+    ProcFile proc;
+    proc.areaCount = 6;
+    proc.nodes = {
+        ProcNode{ { 0.0f, 0.0f, 1.0f, -1000.0f }, { -6, 1 } },
+        ProcNode{ { 0.0f, 0.0f, 1.0f, 0.0f }, { 2, 0 } },
+        ProcNode{ { 1.0f, 0.0f, 0.0f, -100.0f }, { 3, -1 } },
+        ProcNode{ { 1.0f, 0.0f, 0.0f, -200.0f }, { 4, -2 } },
+        ProcNode{ { 1.0f, 0.0f, 0.0f, -300.0f }, { 5, -3 } },
+        ProcNode{ { 1.0f, 0.0f, 0.0f, -400.0f }, { -5, -4 } },
+    };
+
+    for (int area = 0; area < 4; ++area)
+    {
+        const float x = static_cast<float>(100 * (area + 1));
+        ProcPortal portal;
+        portal.areas[0] = area;
+        portal.areas[1] = area + 1;
+        portal.points = { { x, -50.0f, 0.0f }, { x, 50.0f, 0.0f }, { x, 50.0f, 100.0f }, { x, -50.0f, 100.0f } };
+        proc.portals.push_back(portal);
+    }
+
+    // The two halves of the door between areas 1 and 2, inline brush models in their own space.
+    for (const char * name : { "door_a", "door_b" })
+    {
+        ProcModel model;
+        model.name = name;
+        ProcSurface surface;
+        const float y = name[5] == 'a' ? -50.0f : 0.0f;
+
+        for (const std::array<float, 3> & corner : { std::array<float, 3>{ 196.0f, y, 0.0f }, std::array<float, 3>{ 204.0f, y + 50.0f, 100.0f } })
+        {
+            ProcVertex vertex;
+            vertex.position = corner;
+            surface.vertices.push_back(vertex);
+        }
+
+        model.surfaces.push_back(surface);
+        proc.models.push_back(model);
+    }
+
+    return proc;
+}
+
+static std::vector<MapEntity> SectionEntities(const char * extra = "")
+{
+    const std::string text = std::string("Version 3\n"
+                                         "{ \"classname\" \"worldspawn\" }\n"
+                                         "{ \"classname\" \"info_player_start\" \"name\" \"start\" \"origin\" \"250 0 10\" }\n"
+                                         "{ \"classname\" \"func_door\" \"name\" \"door_a\" \"model\" \"door_a\" \"team\" \"D12\" }\n"
+                                         "{ \"classname\" \"func_door\" \"name\" \"door_b\" \"model\" \"door_b\" \"team\" \"d12\" }\n"
+                                         "{ \"classname\" \"func_door\" \"name\" \"d34\" \"model\" \"models/door.lwo\" \"origin\" \"400 0 0\" }\n"
+                                         "{ \"classname\" \"trigger_once\" \"name\" \"t1\" \"origin\" \"50 0 10\" \"target\" \"light_far\" "
+                                         "\"target2\" \"relay\" \"call\" \"open_far\" }\n"
+                                         "{ \"classname\" \"light\" \"name\" \"light_far\" \"origin\" \"450 0 10\" }\n"
+                                         "{ \"classname\" \"trigger_relay\" \"name\" \"relay\" \"target\" \"light_far\" }\n"
+                                         "{ \"classname\" \"func_static\" \"name\" \"prop\" \"model\" \"models/prop.lwo\" \"origin\" \"250 0 10\" }\n"
+                                         "{ \"classname\" \"light\" \"name\" \"lamp\" \"origin\" \"150 0 -5\" }\n"
+                                         "{ \"classname\" \"func_static\" \"name\" \"ship\" \"origin\" \"50 0 1500\" \"bind\" \"mover\" }\n"
+                                         "{ \"classname\" \"func_mover\" \"name\" \"mover\" \"origin\" \"450 0 50\" }\n"
+                                         "{ \"classname\" \"light\" \"name\" \"orphan\" \"origin\" \"0 0 -500\" }\n") +
+                             extra;
+    std::vector<MapEntity> entities;
+    std::string error;
+
+    if (!ParseMapEntities(text, entities, error))
+    {
+        std::fprintf(stderr, "section fixture: %s\n", error.c_str());
+    }
+
+    return entities;
+}
+
+static const char kSectionScript[] = "namespace map_test {\n"
+                                     "    // $prop is only a comment.\n"
+                                     "    void open_far() { $light_far.on(); sys.wait(1); }\n"
+                                     "    void both();\n"
+                                     "    void both() { if (1) { $t1.disable(); } sys.getEntity(\"LIGHT_FAR\").off(); }\n"
+                                     "    void none() { sys.wait(2); }\n"
+                                     "}\n";
+
+// The mesh models: the named door's, a prop whose file is missing, and a malformed one.
+static bool SectionBounds(const std::string & model, std::array<float, 3> & min, std::array<float, 3> & max, std::string & error)
+{
+    error.clear();
+
+    if (model == "models/door.lwo")
+    {
+        min = { -4.0f, -50.0f, 0.0f };
+        max = { 4.0f, 50.0f, 100.0f };
+        return true;
+    }
+
+    if (model == "models/bad.lwo")
+    {
+        error = "malformed";
+    }
+
+    return false;
+}
+
+static bool Same(const std::vector<std::size_t> & values, std::initializer_list<std::size_t> expected)
+{
+    return values == std::vector<std::size_t>(expected);
+}
+
+static bool SameAreas(const std::vector<int> & values, std::initializer_list<int> expected)
+{
+    return values == std::vector<int>(expected);
+}
+
+static bool SectionPlanning()
+{
+    const ProcFile proc = SectionProc();
+    const std::vector<MapEntity> entities = SectionEntities();
+    SectionPlan plan;
+    std::string error;
+    bool passed = Check(SameAreas(BoundsInAreas(proc, { 150.0f, -1.0f, 1.0f }, { 250.0f, 1.0f, 2.0f }), { 1, 2 }), "a box reaches the areas it spans");
+    passed = Check(BoundsInAreas(proc, { 50.0f, 0.0f, -90.0f }, { 60.0f, 1.0f, -10.0f }).empty(), "a box in solid reaches no area") && passed;
+    passed = Check(entities.size() == 13 && PlanSections(proc, entities, kSectionScript, { "d12", "d34" }, SectionBounds, plan, error),
+                   "the test map plans") && passed;
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "  %s\n", error.c_str());
+        return false;
+    }
+
+    // The start's areas first, then each cut's far side in job order.
+    passed = Check(plan.sections.size() == 3 && SameAreas(plan.sections[0].areas, { 2, 3 }) && SameAreas(plan.sections[1].areas, { 0, 1 }) &&
+                       SameAreas(plan.sections[2].areas, { 4 }), "the sections in the player's order") && passed;
+    passed = Check(SameAreas(plan.sections[0].fringe, { 1, 4 }) && SameAreas(plan.sections[1].fringe, { 2 }) &&
+                       SameAreas(plan.sections[2].fringe, { 3 }), "each section's fringe is the area past its cut doors") && passed;
+    passed = Check(plan.cuts.size() == 2 && plan.cuts[0].portal == 1 && Same(plan.cuts[0].entities, { 2, 3 }) &&
+                       plan.cuts[0].sections == std::array<std::size_t, 2>{ 1, 0 } && plan.cuts[1].portal == 3 &&
+                       Same(plan.cuts[1].entities, { 4 }), "a door team and a named door find their portals") && passed;
+    passed = Check(Same(plan.entities[0].sections, { 0, 1, 2 }) && plan.entities[0].placement == SectionPlacement::World,
+                   "worldspawn is in every section") && passed;
+    passed = Check(Same(plan.entities[2].sections, { 0, 1 }) && Same(plan.entities[4].sections, { 0, 2 }), "a cut door stands in both sections") &&
+             passed;
+    passed = Check(plan.entities[5].placement == SectionPlacement::Origin && Same(plan.entities[5].sections, { 1 }), "an origin places an entity") &&
+             passed;
+    passed = Check(plan.entities[7].placement == SectionPlacement::Links && Same(plan.entities[7].sections, { 1, 2 }),
+                   "an entity without an origin takes its links' sections") && passed;
+    passed = Check(plan.entities[8].placement == SectionPlacement::Origin, "a missing mesh model falls back to the origin") && passed;
+    passed = Check(plan.entities[9].placement == SectionPlacement::Near && Same(plan.entities[9].sections, { 1 }),
+                   "an origin in solid is placed by the box around it") && passed;
+    passed = Check(Same(plan.entities[10].sections, { 2 }) && Same(plan.areaSections[5], { 2 }),
+                   "a detached area joins its bound entity's master's section") && passed;
+    passed = Check(plan.entities[12].placement == SectionPlacement::None && plan.entities[12].sections.empty(), "nothing places an orphan") &&
+             passed;
+
+    // t1 (section 1) targets light_far (2) and calls open_far; the relay spawns in 1 and 2.
+    bool targetCrossing = false;
+    bool relayCrossing = false;
+
+    for (const SectionReference & reference : plan.crossings)
+    {
+        targetCrossing = targetCrossing || (reference.from == 5 && reference.to == 6 && reference.kind == SectionReferenceKind::Target &&
+                                            Same(reference.missing, { 1 }));
+        relayCrossing = relayCrossing || (reference.from == 7 && reference.to == 6 && Same(reference.missing, { 1 }));
+    }
+
+    passed = Check(targetCrossing && relayCrossing, "targets into another section cross the cut") && passed;
+    passed = Check(plan.functions.size() == 2 && plan.functions[0].name == "map_test::open_far" && Same(plan.functions[0].named, { 6 }) &&
+                       Same(plan.functions[0].sections, { 2 }) && Same(plan.functions[0].callers, { 5 }),
+                   "a script function, what it names and who calls it") && passed;
+    passed = Check(plan.functions.size() == 2 && plan.functions[1].name == "map_test::both" && Same(plan.functions[1].named, { 5, 6 }) &&
+                       Same(plan.functions[1].sections, { 1, 2 }), "a function naming two sections, a string included") && passed;
+
+    // Refusals.
+    const auto Refused = [&proc, &entities](std::vector<std::string> cuts, const char * extra, bool loop)
+    {
+        ProcFile changed = proc;
+
+        if (loop)
+        {
+            ProcPortal portal;
+            portal.areas[0] = 0;
+            portal.areas[1] = 3;
+            portal.points = { { 50.0f, 500.0f, 0.0f }, { 60.0f, 500.0f, 0.0f }, { 60.0f, 500.0f, 10.0f } };
+            changed.portals.push_back(portal);
+        }
+
+        SectionPlan refused;
+        std::string refusal;
+        const bool planned = PlanSections(changed, extra[0] == '\0' ? entities : SectionEntities(extra), kSectionScript, cuts, SectionBounds, refused,
+                                          refusal);
+        return !planned && !refusal.empty();
+    };
+
+    passed = Check(Refused({ "nope" }, "", false), "a door the map lacks is refused") && passed;
+    passed = Check(Refused({ "d12", "door_a" }, "", false), "two cuts at one portal are refused") && passed;
+    passed = Check(Refused({ "d12", "D12" }, "", false), "a repeated cut is refused") && passed;
+    passed = Check(Refused({ "d12" }, "", true), "a door a loop of portals bridges is refused") && passed;
+    passed = Check(Refused({ "nob" }, "{ \"classname\" \"func_door\" \"name\" \"nob_1\" \"team\" \"nob\" \"origin\" \"200 0 0\" }\n", false),
+                   "a door without model bounds is refused") && passed;
+    passed = Check(Refused({ "d12" }, "{ \"classname\" \"func_static\" \"name\" \"bad\" \"model\" \"models/bad.lwo\" }\n", false),
+                   "a malformed mesh model is refused") && passed;
+    return passed;
+}
+
 } // namespace
 
 int main()
@@ -395,12 +608,13 @@ int main()
     passed = CrcReaders() && passed;
     passed = AasRoundTrip() && passed;
     passed = AasSpecialAndRefusals() && passed;
+    passed = SectionPlanning() && passed;
 
     if (!passed)
     {
         return 1;
     }
 
-    std::puts("Map and AAS format tests passed.");
+    std::puts("Map, AAS and section plan tests passed.");
     return 0;
 }

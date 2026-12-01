@@ -488,26 +488,43 @@ script event on an entity that did not spawn ends its thread with a warning ("En
 event"), and a target or bind master that did not spawn is dropped at the spawn (a warning for the
 bind).
 
-**Decisions** (from S1's report):
-- [ ] Going back. **One-way** (a cut door locks behind the player; mars_city1 plays forward, and a
-      left section's items are lost) or **two-way** (the state of every left section kept: removed
-      and moved entities, doors, triggers fired; S9). Recommended: one-way first.
-- [ ] Links across a cut door (101 of mars_city1's 593, 74 to heavy entities, such as
-      `trigger_relay_38` opening the basement doors and starting the Sarge cinematic): logic
-      entities (triggers, relays, targets, speakers, paths) spawned in every section, activations of
-      an entity in another section queued and replayed when it loads, or each one refused by the
-      cook and fixed by hand.
-- [ ] Script names of other sections' entities (43 in mars_city1's script): the thread skips the
-      call instead of ending (a tagged interpreter change), or the cook refuses a function that
-      names entities of two sections.
+**Decisions** (2026-12-01, the user's calls):
+- [x] Going back: **one-way** first. A cut door locks behind the player; mars_city1 plays forward,
+      and a left section's items are lost. Revisit if another map's progress needs a way back
+      (then S9: the state of every left section kept).
+- [x] Links across a cut: **queued activations.** A target in a section not loaded is queued and
+      activated when that section loads.
+- [x] Script names of entities in another section: **the interpreter skips the call and warns**
+      (a tagged change), instead of ending the thread.
 
 **Steps** (each measured with `ps2_mapspawn` on the 128 MB build until a section fits):
-- [ ] S1. The section planner (host, `asset_reexport`): the world job names its cut doors by team
-      (`"sections": ["kitchen_door1", "recp_door1"]`); the planner checks that each holds a portal,
-      splits the area graph there, places every entity by its bounds (the 420 with no area by their
-      brush or model bounds), and reports each section's entities, packets and fringe, the isolated
-      areas (0, 3, 4 and 6 in mars_city1) and who uses them, and every link, team, bind, script name
-      and cinematic that crosses a cut. The decisions above are made from it.
+- [x] S1. The section planner (2026-12-01, `assets/sections.cpp`, `make sections-retail`): the world
+      job names its cut doors (`"sections": ["kitchen_door1", "recp_door1"]`); each door's model
+      bounds find its portal as `idRenderWorld::FindPortal` does, the cuts must split the area graph,
+      and the section holding the player start comes first. Every entity is placed by its model's
+      bounds (738 in mars_city1), its origin's area (1,119), a box around its origin (109), or the
+      sections of the entities it names and that name it (56: relays, conversation paths, the
+      entities in detached areas); 3 lights in solid are placed by nothing. Report
+      (`build/map/mars_city1.sections.json`):
+
+      | Section | Areas | Fringe | Entities (shared) | Packets | |
+      | --- | --- | --- | --- | --- | --- |
+      | 0 | 25 | 31 | 790 (27) | 1.34 MB | the player start |
+      | 1 | 19 | 10, 33 | 658 (31) | 1.25 MB | |
+      | 2 | 8 | 7 | 540 (11) | 1.18 MB | the exit (`tim_target_endlevel_1`) |
+
+      - The detached areas are closed boxes: 0, 3 and 4 hold the shuttles flying past outside (bound
+        to movers of sections 2, 2 and 0), 6 the speakers and relays all three sections use.
+      - **56 references cross a cut**: 39 targets, which the game queues (`trigger_relay_38` unlocks
+        the basement doors of section 2 and starts the Sarge cinematic from section 0;
+        `func_remove_9` removes props of sections 1 and 2), and 17 others: conversation paths whose
+        `focus` is an NPC of another section, and two objectives whose `camshot` camera stands in
+        another section. S2 needs a rule for those (the point entities they name spawned with them).
+      - **No script function names entities of more than one section** (15 name entities), so the
+        interpreter's skip should seldom fire in mars_city1.
+      - `build/tests/map_tests` plans a row of synthetic areas: each placement rule, the order, the
+        fringes, the crossings, the script's names and callers, and each refusal (a missing,
+        unbounded or repeated door, two doors at one portal, a loop of portals around a door).
 - [ ] S2. Section entities: one D3ME per section (its entities and those the decisions keep in every
       section, the geometry CRC kept), loaded by section index (`ps2_mapspawn ... section N`).
 - [ ] S3. Section render world: one D3WD per section with the whole map's area, portal and node
@@ -526,9 +543,12 @@ bind).
 - [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).
 - [ ] S8. Transitions at doors (after M3.5): a tagged check in `idDoor::Use` starts the change for a
       cut door into another section; the change keeps the script program (no `program.Restart`, no
-      second `main`) and places the player from the carried state; the loading screen of M3.3.
-- [ ] S9. Two-way, if chosen: each left section's state kept (in memory or the package folder) and
-      applied when it loads again.
+      second `main`), places the player from the carried state and locks the door behind; the
+      loading screen of M3.3. An activation of an entity of a section not loaded (the plan's
+      crossing targets) is queued and replayed after the section spawns, and a script event on an
+      entity of another section is skipped with a warning (a tagged interpreter change).
+- [ ] S9. Two-way, if one-way blocks another map: each left section's state kept (in memory or the
+      package folder) and applied when it loads again.
 - [ ] S10. Saves (M3.6) record the section, and the left sections' state when two-way.
 - [ ] Gate: from the menu's New Game, the player walks from the start through `kitchen_door1` and
       `recp_door1` to the exit; every section's ledger holds, and each transition returns the heap
