@@ -651,8 +651,11 @@ bind).
       9 of 2,170 results, all through area 1163, the cluster portal at `kitchen_door1`: its crossing
       time comes from the reachabilities it keeps, and the two into section 1 are gone (the whole
       map's route from it to area 1291 even went through area 1160, past the door).
-- [ ] S6. Measured: each section after the spawn and 60 frames, the largest at most about 20.5 MB
-      requested (about 25.6 drawn).
+- [x] S6. Measured (2026-12-02): each section after the spawn and 60 frames, the largest at most
+      about 20.5 MB requested (about 25.6 drawn). With S2 to S5 and the lights left out the sections
+      hold 19.97, 18.33 and 18.90 MB requested (20.13, 18.46 and 19.04 backing), the whole map's
+      collision, AAS and render world no longer in any of them. The drawn figure comes with S7's
+      visible run.
   - [x] More headroom for section 0 (2026-12-02): the map cook and the section cook leave out the
         lights the PS2 never spawns (`UnspawnedLights`: no model, no sound key, named by no other
         entity's value and no string or `$name` of the map script; their light is baked and the PS2
