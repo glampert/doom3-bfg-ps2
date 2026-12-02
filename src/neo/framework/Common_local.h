@@ -467,6 +467,8 @@ private:
 #if defined( ID_PS2 ) && !PS2_D3BFG_TESTS
 	void	InitProduction();
 	void	FrameProduction();
+	void	RunGameFrame();
+	void	FlushUnusedAnimations();
 	void	ShutdownProduction();
 #endif
 	void	InitCommands();

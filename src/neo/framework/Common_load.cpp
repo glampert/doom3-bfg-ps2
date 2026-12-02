@@ -31,6 +31,9 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "Common_local.h"
 #include "../sys/sys_lobby_backend.h"
+#if defined( ID_PS2 )
+#include "ps2/map_section.h"	// [PS2_D3BFG]: The section a sectioned map loads.
+#endif
 
 
 #define LAUNCH_TITLE_DOOM_EXECUTABLE		"doom1.exe"
@@ -109,6 +112,14 @@ Draws and captures the current state, then starts a wipe with that image
 */
 void idCommonLocal::StartWipe( const char *_wipeMaterial, bool hold ) {
 	console->Close();
+
+	// [PS2_D3BFG]: The PS2 draws no wipe: nothing is captured and the wipe ends at once.
+#if defined( ID_PS2 )
+	wipeMaterial = NULL;
+	wipeStartTime = wipeStopTime = Sys_Milliseconds();
+	wipeHold = hold;
+	return;
+#endif
 
 	Draw();
 
@@ -253,6 +264,15 @@ void idCommonLocal::UnloadMap() {
 	if ( game ) {
 		game->MapShutdown();
 	}
+
+	// [PS2_D3BFG]: The render world's map goes with the game's (the next load would replace it, but
+	// leaving the game must give its memory back, and a section of the same map must load again).
+#if defined( ID_PS2 )
+	if ( renderWorld != NULL ) {
+		renderWorld->InitFromMap( NULL );
+	}
+	ps2::SelectMapSection( ps2::kWholeMap );
+#endif
 
 	if ( writeDemo ) {
 		StopRecordingRenderDemo();
@@ -481,14 +501,23 @@ void idCommonLocal::ExecuteMapChange() {
 
 	// load / program a gui to stay up on the screen while loading
 	// set the loading gui that we will wipe to
+	// [PS2_D3BFG]: The PS2's loading screen is not chosen yet (M3_TODO, M3.3); the load draws none.
+#if !defined( ID_PS2 )
 	bool hellMap = false;
 	LoadLoadingGui( currentMapName, hellMap );
+#endif
 
 	// Stop rendering the wipe
 	ClearWipe();
 
 
 	if ( fileSystem->UsingResourceFiles() ) {
+		// [PS2_D3BFG]: Models, animations, particles and samples load as the spawn names them: the
+		// manifest would also load what folded statics and a map's other sections use. Only the map's
+		// window GUIs are tokenized first, as renderSystem->Preload has uiManager do.
+#if defined( ID_PS2 )
+		uiManager->Preload( currentMapName );
+#else
 		idStrStatic< MAX_OSPATH > manifestName = currentMapName;
 		manifestName.Replace( "game/", "maps/" );
 		manifestName.Replace( "/mp/", "/" );
@@ -498,6 +527,7 @@ void idCommonLocal::ExecuteMapChange() {
 		renderSystem->Preload( manifest, currentMapName );
 		soundSystem->Preload( manifest );
 		game->Preload( manifest );
+#endif
 	}
 
 	if ( common->IsMultiplayer() ) {
@@ -518,6 +548,17 @@ void idCommonLocal::ExecuteMapChange() {
 	// release the mouse cursor
 	// before we do this potentially long operation
 	Sys_GrabMouseCursor( false );
+
+	// [PS2_D3BFG]: A map cooked into sections loads its first (ps2/map_section.h); the selection holds
+	// until UnloadMap.
+#if defined( ID_PS2 )
+	{
+		idStrStatic< MAX_OSPATH > sectionName = fullMapName;
+		sectionName.StripFileExtension();
+		sectionName += ".section0.d3me";
+		ps2::SelectMapSection( fileSystem->ReadFile( sectionName, NULL ) >= 0 ? 0 : ps2::kWholeMap );
+	}
+#endif
 
 	// let the renderSystem load all the geometry
 	if ( !renderWorld->InitFromMap( fullMapName ) ) {
@@ -545,7 +586,10 @@ void idCommonLocal::ExecuteMapChange() {
 		game->InitFromNewMap( fullMapName, renderWorld, soundWorld, matchParameters.gameMode, Sys_Milliseconds() );
 	}
 
+	// [PS2_D3BFG]: The pause menu comes with the native menu's in-game screens.
+#if !defined( ID_PS2 )
 	game->Shell_CreateMenu( true );
+#endif
 
 	// Reset some values important to multiplayer
 	ResetNetworkingState();
@@ -601,8 +645,11 @@ void idCommonLocal::ExecuteMapChange() {
 		}
 
 		// kick off an auto-save of the game (so we can always continue in this map if we die before hitting an autosave)
+		// [PS2_D3BFG]: No saves until the PS2's save storage exists (M3.6).
+#if !defined( ID_PS2 )
 		common->Printf( "----- Saving Game -----\n" );
 		SaveGame( "autosave" );
+#endif
 	}
 
 	common->Printf( "----- Generating Interactions -----\n" );

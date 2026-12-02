@@ -7147,3 +7147,34 @@ validates them as they land, waits for the areas a pass draws, reads ahead the a
 | `make test-renderer`, `test-world`, `test-world-retail`, `test-headless-retail` (debug) | Passed; the graybox streams 36,368 bytes of packets beside 20,480 resident; mars_city1's views held 678,912 bytes of copies, no refused read, no area drawn without its packets; retail startup heap unchanged (3,962,765 / 3,968,004 bytes in 22,926) |
 | `run_mapspawn.py --heap 128 --clip-hash` | Completed, the same hashes (`9bfeb000`, `190d4528`) |
 | The whole tour (`stage-perf-world-retail`, one pipelined run, PCSX2) | 7,244 frames, no refused read, no miss, two passes waited (33 ms) |
+
+## Common's map change in production (2026-12-02)
+
+M3.3's headless part and S7's first step (M3_TODO.md). `FrameProduction` pumps the offline session as
+id's frame does: `map game/mars_city1` reaches `ExecuteMapChange`, which loads section 0 of the
+map's three (its `.section0.d3me` present) with the player, and `disconnect` reaches `LeaveGame`
+and id's level purge, without the shell. One game frame runs per Common frame with an empty usercmd,
+and `ProcessGameReturn` handles the game's session commands. Engine reference, "Common's map change
+in production"; memory-budget reference, "Section 0 through Common's map change".
+- **Results** (debug, the normal 32 MB heap): a load takes 8.2 s of EE time; after the 100 settling
+  frames and 20 more the map holds 22,845,684 bytes requested (19,969,698 for `ps2_mapspawn`'s
+  section 0, which spawns no player); leaving keeps 6,242,988 (4,398,802 before the map), and every
+  later cycle loads and leaves on the same ledgers. The deepest main stack is 66 KB of 256 KiB; the
+  arena peaked at 24.19 MB committed. A quit with the map loaded shuts down to 0/0/0.
+- **What it took:** `idMaterial::Parse`'s 110 KB of parse state moved to the heap (the spawn
+  overflowed the stack at 264 KB); a tagged `AllocatedDeclByIndex` for the UI purge's walk of every
+  material, which allocated 9,000 decl objects (2.5 MB), and a `Purge` that skips decls never parsed;
+  `MapShutdown` frees the AAS and leaving flushes unused md5 animations; no static vertex buffers
+  (their shadow vertexes stayed, 0.5 MB); no HUD or PDA handler, screen pre-capture, loading GUI,
+  preload manifest, pause menu or autosave; `CalcFov` takes the 4:3 aspect; empty usercmds; rumble,
+  working-set hints and a deviceless sound `Update` do nothing in production; `disconnect` ships in
+  release. Staging a map now carries its cooked world and its sections' D3WDs, and
+  `make sections-retail` runs the map and world cooks first.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, `make build-platform`, `make build-script` | Passed, no warnings |
+| `make test-host` | Passed (with the runner's map-change regressions) |
+| `make test-headless-retail` (debug) | Passed (`20261202T065245Z_headless_a96c6e48b611`): three loads of section 0 with the player, 580 entities spawned, warm cycles exact at 23,078,432 / 6,471,316 bytes requested loaded / left |
+| `make test-headless`, `test-common`, `test-renderer`, `test-game`, `test-map`, `test-world`, `test-world-retail`, `test-ui` (debug) | Passed (`20261202T070332Z_headless_9386b3a39b5f`, `20261202T070450Z_world_0e73939f0739`, `20261202T070530Z_world_retail_4f2ca147c1d0`, `20261202T070818Z_session_68810e653872` and the rest of each set) |
+| Release gates | Not run |

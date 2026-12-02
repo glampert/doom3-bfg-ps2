@@ -37,7 +37,7 @@
 #   make test-game               # native game/player/tick/reload and failure checks
 #   make test-map                # native authored map/world/PVS/AAS/AI startup and ticks
 #   make test-headless           # 120 frames, live console commands and shutdown
-#   make test-headless-retail    # retail startup ledgers, 120 frames and shutdown
+#   make test-headless-retail    # retail startup ledgers, three loads of mars_city1's first section through Common, 120 frames and shutdown
 #   make test-script-image       # the host-cooked retail program equals an EE compile's, byte for byte
 #   make test-ui                 # every UI screen: one retail session per standard (boot menu, console, fonts, movies, dialog, shell, menu screens, quit dialog) and the invalid-resource cases
 #   make test-world              # the cooked graybox through id's render world: portal culling and captures, one production session per standard
@@ -52,7 +52,7 @@
 #   make world-cook              # cook the authored graybox map into a D3WD world file
 #   make world-cook-retail       # cook mars_city1's retail .bproc (RETAIL_DATA_ROOT) into a D3WD world file
 #   make map-cook-retail         # cook mars_city1's retail .map entities and geometry CRC into a D3ME map file
-#   make sections-retail         # plan mars_city1's sections at the job's doors (build/map/mars_city1.sections.json) and cook each one's entities and render world (mars_city1.sectionN.d3me, .d3wd; needs world-cook-retail)
+#   make sections-retail         # plan mars_city1's sections at the job's doors (build/map/mars_city1.sections.json) and cook each one's entities, render world, collision and AAS (mars_city1.sectionN.*; runs map-cook-retail and world-cook-retail first)
 #   make script-cook             # compile the authored headless script into the cooked program (D3SP) packages load
 #   make script-cook-retail      # compile the retail game script (RETAIL_DATA_ROOT) into its cooked program
 #                                # (WORLD_TOPOLOGY=strips cooks plain strips; pair it with another WORLD_COOK_OUTPUT)
@@ -583,7 +583,7 @@ map-cook-retail: build/tools/asset_reexport
 	build/tools/asset_reexport map --data "$(RETAIL_DATA_ROOT)" --job "$(WORLD_RETAIL_JOB)" --output "$(MAP_COOK_OUTPUT)"
 
 # The cooked world, when there is one, adds each section's packet bytes to the report.
-sections-retail: build/tools/asset_reexport
+sections-retail: build/tools/asset_reexport map-cook-retail world-cook-retail
 	build/tools/asset_reexport sections --data "$(RETAIL_DATA_ROOT)" --job "$(WORLD_RETAIL_JOB)" --output "$(MAP_COOK_OUTPUT)" --world "$(WORLD_COOK_OUTPUT)/mars_city1.d3wd"
 
 stage-headless: all script-cook
@@ -602,7 +602,7 @@ stage-headless-retail: all script-cook-retail
 run-headless-retail: stage-headless-retail
 	$(PCSX2) -batch -elf $(abspath $(OUTPUT_DIR))/headless-retail/d3bfg.elf
 
-test-headless-retail: all script-cook-retail map-cook-retail
+test-headless-retail: all script-cook-retail sections-retail
 	$(PYTHON) $(SCRIPTS)/run_headless.py --build $(BUILD) --emulator $(PCSX2) --case retail --data-root "$(RETAIL_DATA_ROOT)"
 
 stage-console: all script-cook

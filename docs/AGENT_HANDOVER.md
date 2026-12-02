@@ -34,7 +34,9 @@ The port is not playable. M0–M2 and the retained campaign compile/link gate M2
 complete. M3 is partial: the separate game fixture exercises native initialization,
 scripts/events and a restricted player over 331-frame reloads; the authored map
 fixture covers logical models/world/PVS, collision, AAS and one idle native AI.
-Production initializes the game but stays in `NOMAP`; it does not run that map.
+Production loads retail mars_city1 through Common's map change (2026-12-02, headless): `map
+game/mars_city1` plays the first of the three sections the map is cooked into (M3_TODO.md,
+"Sections at doors") with the player, and `disconnect` leaves it.
 
 The user's milestones are: main menu with full 2D drawing, then pad/keyboard input,
 then a level boot without the 3D view but with in-game UI, then 3D rendering. The
@@ -48,7 +50,7 @@ for each feature.
 
 | Profile | Working behavior | Explicit limit |
 | --- | --- | --- |
-| Production headless | Common, native console commands, NOMAP ticks, bounded/live quit and complete shutdown | No production map simulation |
+| Production headless | Common, native console commands, NOMAP ticks, bounded/live quit and complete shutdown; `map game/mars_city1` loads section 0 with the player through `ExecuteMapChange` and runs it, `disconnect` leaves it (exact ledgers from the second cycle, `make test-headless-retail`) | Empty usercmds, no view, HUD or loading screen (M3.4), no saves (M3.6), the other sections not reached yet (S8) |
 | Visible console | Native console edit/history, close/reopen, capture/final presentation in NTSC/PAL, drawn with the original `textures/bigchars` charset from the cooked catalog | HostFs injection, the DualShock pad and the debug USB keyboard (hands-on check pending); visible packages need `make ui-cook` |
 | Retail fonts | Five English families, native legacy metrics and resident paletted textures | Font/resource screen only |
 | Retail movie inspection | Original shell/dialog dictionaries, full English dictionary and isolated native edit-text layout | Inactive imported timelines |
@@ -89,7 +91,9 @@ are in (2026-11-26): mid-pass victims no longer walk the plan, the debug keyboar
 `ps2_keyboard` is set, Common frames pipeline (`ps2_pipelineFrames`) and streaming reads gather
 neighbouring files; splitting VU1 from GS time remains. A later console run compares with
 `frame_log.py --compare`. Load-game waits for M3, which the user chose to do before R3
-(2026-11-25): Common owning a game-loaded map in production. Streaming (2026-11-24) loads textures
+(2026-11-25): Common owning a game-loaded map in production. M3 is under way as three sections
+cut at doors (M3_TODO.md, "Sections at doors"): S1 to S6 are done (each section within its memory
+target) and S7's headless part (M3.3's map change through Common) since 2026-12-02. Streaming (2026-11-24) loads textures
 one at a time on the background loader thread, not as the planned dictionaries, which mars_city1's
 measurements ruled out (RENDERING_ARCHITECTURE.md 10.5). Planned, not
 scheduled: the PS2 data package repacks every asset, with no PC, Xbox 360 or PS3 data and the

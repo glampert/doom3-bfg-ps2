@@ -228,6 +228,21 @@ void idRenderSystemLocal::GetCroppedViewport(idScreenRect * viewport)
     viewport->zmax = 1.0f;
 }
 
+#if !defined(PS2_D3BFG_FOUNDATION)
+// A map load's bracket: the model manager purges the models the last level loaded and, at its end,
+// those this one did not name. Images have no level: game images are names and samplers, and the UI
+// keeps its own. The foundation links no model manager.
+PS2_COLD_FUNC void idRenderSystemLocal::BeginLevelLoad()
+{
+    renderModelManager->BeginLevelLoad();
+}
+
+PS2_COLD_FUNC void idRenderSystemLocal::EndLevelLoad()
+{
+    renderModelManager->EndLevelLoad();
+}
+#endif // PS2_D3BFG_FOUNDATION
+
 #define RENDER_UNAVAILABLE(result, method, parameters) \
     PS2_COLD_FUNC result method parameters             \
     {                                                  \
@@ -235,8 +250,6 @@ void idRenderSystemLocal::GetCroppedViewport(idScreenRect * viewport)
     }
 
 RENDER_UNAVAILABLE(void, idRenderSystemLocal::Init, ())
-RENDER_UNAVAILABLE(void, idRenderSystemLocal::BeginLevelLoad, ())
-RENDER_UNAVAILABLE(void, idRenderSystemLocal::EndLevelLoad, ())
 RENDER_UNAVAILABLE(void, idRenderSystemLocal::LoadLevelImages, ())
 RENDER_UNAVAILABLE(void, idRenderSystemLocal::Preload, (const idPreloadManifest &, const char *))
 RENDER_UNAVAILABLE(void, idRenderSystemLocal::BeginAutomaticBackgroundSwaps, (autoRenderIconType_t))
@@ -250,6 +263,8 @@ RENDER_UNAVAILABLE(void, idRenderSystemLocal::RenderCommandBuffers, (const empty
 RENDER_UNAVAILABLE(void, idRenderSystemLocal::CaptureRenderToImage, (const char *, bool))
 
 #if defined(PS2_D3BFG_FOUNDATION)
+RENDER_UNAVAILABLE(void, idRenderSystemLocal::BeginLevelLoad, ())
+RENDER_UNAVAILABLE(void, idRenderSystemLocal::EndLevelLoad, ())
 RENDER_UNAVAILABLE(idFont *, idRenderSystemLocal::RegisterFont, (const char *))
 RENDER_UNAVAILABLE(void, idRenderSystemLocal::ResetFonts, ())
 #endif // PS2_D3BFG_FOUNDATION

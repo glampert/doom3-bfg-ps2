@@ -53,7 +53,8 @@ class HeadlessAcceptance(unittest.TestCase):
         self.assertFalse(runner.classify(completed() + "[D3BFG] GS ready NTSC 512x448\n", "bounded", "run")[0])
 
     def test_wrong_identity_and_state(self):
-        for old, new in (("run_begin", "stale_begin"), ("console=1", "console=0"), ("game_nomap=1", "game_nomap=0"), ("sound_output=0", "sound_output=1")):
+        for old, new in (("run_begin", "stale_begin"), ("console=1", "console=0"), ("game_nomap=1", "game_nomap=0"), ("sound_output=0", "sound_output=1"),
+                         ("game_frames=0", "game_frames=120")):
             with self.subTest(field=old):
                 self.assertFalse(runner.classify(completed().replace(old, new), "bounded", "run")[0])
 
@@ -144,6 +145,40 @@ class HeadlessAcceptance(unittest.TestCase):
         self.assertFalse(runner.classify(log + line.replace("verified=11947", "verified=0"), "retail", "run", verify_decls=True)[0])
         self.assertEqual(runner.decl_text(line), {"verified": 11947, "bytes": 7254873, "largest": 86019, "ms": 1500,
                                                   "scattered_ms": 0})
+
+    @staticmethod
+    def map_change_log(section=0, player=1, warm_left=6289448, cycles=3):
+        """Three map changes as the target prints them: a cold cycle that leaves a little warmed behind,
+        then two warm ones that hold the same ledgers."""
+        text = ""
+        for cycle in range(1, cycles + 1):
+            left = 6289336 if cycle == 1 else (warm_left if cycle == 3 else 6289448)
+            text += (f"[D3BFG] MAP loaded map=game/mars_city1 section={section} in_game=1 entities=1218 spawned=575 "
+                     f"player={player} ms=7400\n"
+                     f"[D3BFG] MEMORY maploaded{cycle} requested=22846568 backing=23034180 allocations=78547 "
+                     "peak_requested=22849664 peak_backing=23037412\n"
+                     "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
+                     f"[D3BFG] MEMORY mapleft{cycle} requested={left - 46460} backing={left} allocations=34992 "
+                     "peak_requested=22849664 peak_backing=23037412\n")
+        return text
+
+    def test_retail_changes_maps_through_common(self):
+        log = completed("retail")
+        self.assertTrue(runner.classify(log + self.map_change_log(), "retail", "run", change_maps=True)[0])
+        self.assertFalse(runner.classify(log, "retail", "run", change_maps=True)[0])
+        self.assertFalse(runner.classify(log + self.map_change_log(cycles=2), "retail", "run", change_maps=True)[0])
+        self.assertFalse(runner.classify(log + self.map_change_log(section=-1), "retail", "run", change_maps=True)[0])
+        self.assertFalse(runner.classify(log + self.map_change_log(player=0), "retail", "run", change_maps=True)[0])
+        self.assertFalse(runner.classify(log + self.map_change_log(warm_left=6289512), "retail", "run", change_maps=True)[0])
+        # After a map, id's map change has closed the console and set the menu's sound world playing.
+        played = (log + self.map_change_log()).replace("game_frames=0 state=console console=1", "game_frames=120 state=console console=0")
+        played = played.replace("sound_output=0", "sound_output=1")
+        self.assertTrue(runner.classify(played, "retail", "run", change_maps=True)[0])
+        self.assertFalse(runner.classify(played, "retail", "run")[0])
+        cycles = runner.map_change(self.map_change_log())
+        self.assertEqual(len(cycles), 3)
+        self.assertEqual(cycles[0]["left_ledger"], {"requested": 6242876, "backing": 6289336, "allocations": 34992})
+        self.assertTrue(cycles[2]["left"] and cycles[2]["player"])
 
     def test_startup_memory_record(self):
         record = runner.startup_memory(completed("retail"))

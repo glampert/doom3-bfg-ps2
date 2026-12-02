@@ -293,6 +293,11 @@ public:
 							// If forceParse is set false, you can get the decl to check name / filename / etc.
 							// without causing it to parse the source and load media.
 	virtual const idDecl *	DeclByIndex( declType_t type, int index, bool forceParse = true ) = 0;
+#if defined( ID_PS2 )
+							// [PS2_D3BFG]: The decl's object, or NULL if it has none yet: DeclByIndex
+							// allocates one for every decl it is asked for, parsed or not.
+	virtual const idDecl *	AllocatedDeclByIndex( declType_t type, int index ) = 0;
+#endif
 
 							// List and print decls.
 	virtual void			ListType( const idCmdArgs &args, declType_t type ) = 0;

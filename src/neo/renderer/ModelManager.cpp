@@ -667,6 +667,9 @@ void idRenderModelManagerLocal::EndLevelLoad() {
 	}
 
 	// create static vertex/index buffers for all models
+	// [PS2_D3BFG]: The PS2's static vertex cache keeps no bytes and nothing it draws reads these handles;
+	// each surface's shadow vertexes, built for them, took heap a map load cannot spare.
+#if !defined( ID_PS2 )
 	for ( int i = 0; i < models.Num(); i++ ) {
 		common->UpdateLevelLoadPacifier();
 
@@ -678,6 +681,7 @@ void idRenderModelManagerLocal::EndLevelLoad() {
 			}
 		}
 	}
+#endif
 
 
 	// _D3XP added this

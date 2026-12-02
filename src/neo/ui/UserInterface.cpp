@@ -132,8 +132,15 @@ void idUserInterfaceManagerLocal::EndLevelLoad( const char *mapName ) {
 			// use this to make sure no materials still reference this gui
 			bool remove = true;
 			for ( int j = 0; j < declManager->GetNumDecls( DECL_MATERIAL ); j++ ) {
+				// [PS2_D3BFG]: Only a material with an object can hold a gui; DeclByIndex allocated an
+				// object for each of the thousands never parsed (2.5 MB on the EE).
+#if defined( ID_PS2 )
+				const idMaterial *material = static_cast<const idMaterial *>(declManager->AllocatedDeclByIndex( DECL_MATERIAL, j ));
+				if ( material != NULL && material->GlobalGui() == guis[i] ) {
+#else
 				const idMaterial *material = static_cast<const idMaterial *>(declManager->DeclByIndex( DECL_MATERIAL, j, false ));
 				if ( material->GlobalGui() == guis[i] ) {
+#endif
 					remove = false;
 					break;
 				}

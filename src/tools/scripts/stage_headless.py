@@ -29,6 +29,9 @@ KEYBOARD_IRX = ("usbd.irx", "ps2kbd.irx")
 # unless a map is staged (stage's maps), which adds the map's container and cooked entities.
 RETAIL_CONTAINERS = ("_common.resources", "_ordered.resources")
 MAP_COOK_ROOT = REPO_ROOT / "build/map"
+# The cooked render worlds (make world-cook-retail): a staged map carries its D3WD and D3TX when the
+# cook made them, and its sections' D3WDs beside them.
+WORLD_COOK_ROOT = REPO_ROOT / "build/world"
 RESOURCE_MAGIC = bytes.fromhex("d000000d")
 
 
@@ -99,8 +102,9 @@ def stage_script_program(base: Path, retail: bool) -> None:
 def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
     """Each map (as the map command names it, game/mars_city1): its container from the retail data,
     its cooked entities and its cooked AAS files (make map-cook-retail), which the PS2's idMapFile
-    and idAASFileLocal read instead of text, and its sections' entities, collision, AAS and collision
-    preloads when it has a section plan (make sections-retail)."""
+    and idAASFileLocal read instead of text, its cooked render world (make world-cook-retail) when
+    there is one, and its sections' entities, collision, AAS, render worlds and collision preloads
+    when it has a section plan (make sections-retail)."""
     for name in maps:
         stem = Path(name).name
         cooked = MAP_COOK_ROOT / f"{stem}.d3me"
@@ -112,8 +116,10 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
         target = base / "maps" / f"{name}.d3me"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cooked, target)
-        sections = [source for pattern in ("d3me", "bcm", "aas*.d3as") for source in sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.{pattern}"))]
-        for source in aas + sections:
+        sections = [source for pattern in ("d3me", "bcm", "aas*.d3as", "d3wd")
+                    for source in sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.{pattern}"))]
+        worlds = [world for world in (WORLD_COOK_ROOT / f"{stem}.d3wd", WORLD_COOK_ROOT / f"{stem}.d3tx") if world.is_file()]
+        for source in aas + sections + worlds:
             shutil.copy2(source, target.parent / source.name)
         # A section's collision preload, where idCollisionModelManager::Preload looks (maps/<stem>).
         for source in sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.preload")):

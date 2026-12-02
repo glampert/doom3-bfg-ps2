@@ -76,8 +76,10 @@ cooked AAS with id's text parse of its source. Its `sections` command (`make sec
 the sections the job's `sections` doors cut the map into (`build/map/mars_city1.sections.json`) and
 cooks each section's entities, render world, collision, AAS and collision preload
 (`mars_city1.sectionN.d3me`, `.d3wd` cut from the map's cooked D3WD, `.bcm` from its `.bcm`,
-`.aas48.d3as` from its AAS, `.preload` from its manifest), which staging and `run_mapspawn.py` copy beside the map's (the
-preloads to `base/maps/`).
+`.aas48.d3as` from its AAS, `.preload` from its manifest); `make sections-retail` runs
+`map-cook-retail` and `world-cook-retail` first. Staging a map copies them beside the map's, with
+the map's cooked D3WD and D3TX when they exist (the preloads to `base/maps/`); `map MAP` then loads
+the first section through Common.
 `src/tools/scripts/vu_cost.py` counts the world programs' VU1 cycles over
 cooked worlds. `src/tools/scripts/texture_census.py --data <root> [--map NAME]` counts
 the retail BIMAGE textures by usage, format and colour format (headers only, about 4 s for

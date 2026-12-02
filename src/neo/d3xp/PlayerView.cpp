@@ -1686,11 +1686,14 @@ void FullscreenFXManager::Initialize( idPlayerView *pv ) {
 	CreateFX( "bloom", "bloom", 0 );
 
 	// pre-cache the texture grab so we dont hitch
+	// [PS2_D3BFG]: The PS2 captures no render into an image; its fullscreen effects come later.
+#if !defined( ID_PS2 )
 	renderSystem->CropRenderSize( 512, 512 );
 	renderSystem->CaptureRenderToImage( "_accum" );
 	renderSystem->UnCrop();
 
 	renderSystem->CaptureRenderToImage( "_currentRender" );
+#endif
 }
 
 /*

@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "ps2/deferred_object.h"
 #include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
+#include "ps2/system/video_mode.h"
 #endif
 
 // [PS2_D3BFG]: Allow explicitly selected playerless fixtures to tick without presentation.
@@ -1591,6 +1592,12 @@ void idGameLocal::MapShutdown() {
 
 #if defined( ID_PS2 )
 	ps2::game::guis::ResetResidency();	// [PS2_D3BFG]: Window GUIs stay loaded only near the player.
+
+	// [PS2_D3BFG]: The map's AAS goes with it. id kept it for a later load of the same map, which
+	// tests only the name and geometry CRC that every section of a sectioned map shares.
+	for ( int i = 0; i < aasList.Num(); i++ ) {
+		aasList[ i ]->Shutdown();
+	}
 #endif
 
 	common->UpdateLevelLoadPacifier();
@@ -2838,8 +2845,16 @@ Calculates the horizontal and vertical field of view based on a horizontal field
 ====================
 */
 void idGameLocal::CalcFov( float base_fov, float &fov_x, float &fov_y ) const {
+	// [PS2_D3BFG]: Every PS2 picture is 4:3 whatever its buffer (ps2/system/video_mode.h), which is
+	// what the visible renderer's width times pixel aspect over height gives; a headless game has no
+	// renderer to ask.
+#if defined( ID_PS2 )
+	const float width = ps2::system::video::kDisplayAspect;
+	const float height = 1.0f;
+#else
 	const int width = renderSystem->GetWidth();
 	const int height = renderSystem->GetHeight();
+#endif
 	if ( width == height ) {
 		// this is the Rift, so don't mess with our aspect ratio corrections
 		fov_x = base_fov;
@@ -2854,7 +2869,11 @@ void idGameLocal::CalcFov( float base_fov, float &fov_x, float &fov_y ) const {
 	fov_y = 2.0f * RAD2DEG( idMath::ATan( ideal_ratio_y * tanHalfX, ideal_ratio_x ) );
 
 	// Then calculate fov_x based on the true aspect ratio
+#if defined( ID_PS2 )
+	const float ratio_x = width;	// [PS2_D3BFG]: The 4:3 picture's own aspect.
+#else
 	const float ratio_x = width * renderSystem->GetPixelAspect();
+#endif
 	const float ratio_y = height;
 	const float tanHalfY = idMath::Tan( DEG2RAD( fov_y * 0.5f ) );
 	fov_x = 2.0f * RAD2DEG( idMath::ATan( ratio_x * tanHalfY, ratio_y ) );

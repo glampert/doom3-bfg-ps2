@@ -1690,3 +1690,23 @@ worst-case view keeps about a third; the decision between paging and sections is
 After `MapShutdown` 18,445,702 bytes stay and 15,111,548 after the world unloads, against 4,398,482
 before the map: the models, animations, AAS and declarations id keeps until the next level load
 purges them (M3.3).
+
+### Section 0 through Common's map change (2026-12-02)
+
+M3.3's first loads (`map game/mars_city1`, debug, the normal 32 MB heap; M3_TODO.md, M3.3 and S7).
+`ExecuteMapChange` loads section 0 with the player, runs its 100 settling frames, and the ledger after
+20 more is 22,845,684 bytes requested (23,033,256 backing, 78,540 allocations; 4,398,802 before the
+map), against the 19,969,698 of `ps2_mapspawn ... section 0` without a player. The player's share:
+`MD5_ANIM` +1.50 MB (its animations' headers and the frames its idle plays, within the 2 MB frames
+budget), `TRI_VERTS` and `TRI_INDEXES` +0.64 MB (its mesh, head and hands), `OLD_UI`, `ANIM`, `DECL`,
+`IDCLASS` and the rest about 0.7 MB. The arena peaked at 24,188,000 bytes committed over three cycles.
+
+Leaving through `disconnect` (id's level purge without the shell) keeps 6,242,988 bytes requested:
+1.84 MB above the boot ledger, in the shells id's purge leaves (purged declarations keep their
+objects, models their `idRenderModel`, images their `idImage`; `IDLIB_LIST` 0.44 MB, `DECL` 0.37,
+`STRING` 0.17, `MATERIAL` 0.16, `IMAGE` 0.15, `MODEL` 0.14 and one model's 127 surfaces), and every
+later cycle loads and leaves on exactly the same ledgers. Before the fixes the first exit kept
+11.97 MB (the walk that allocated 9,000 material objects, the AAS, the animations, the static
+buffers' shadow vertexes) and the second load ran out of heap in `R_CreateStaticBuffersForTri`.
+The retail gate's figures are a little higher (23,078,432 loaded, 6,471,316 left), since its
+`ps2_mapdata` steps warm a few caches first.

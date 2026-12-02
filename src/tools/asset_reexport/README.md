@@ -433,7 +433,7 @@ parse on the target (`ps2_verifyAAS`).
 ```sh
 make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json, and
                          # each section's entities, render world, collision, AAS and collision
-                         # preload into build/map (after make world-cook-retail):
+                         # preload into build/map (runs map-cook-retail and world-cook-retail first):
                          # mars_city1.sectionN.d3me, .d3wd, .bcm, .aas48.d3as and .preload
 build/tools/asset_reexport sections --data gamedata/d3_bfg \
     --job config/world_mars_city1.json --output build/map [--world build/world/mars_city1.d3wd]

@@ -69,10 +69,11 @@ EE assembly when testing allocation side effects.
 
 The shared OS-service bridge formats nonnegative durations and supplied epoch values
 in UTC. It exposes English as the only language identifier (`Sys_NumLangs` 1), since the
-UI is cooked for English only. Process launch, clipboard, rumble,
-desktop physical-working-set control and drive-capacity queries are explicitly
-unavailable. Production mouse-capture requests are harmless with no mouse device;
-test variants retain their unavailable-capability failure. Never return fabricated free space or treat desktop memory
+UI is cooked for English only. Process launch, clipboard and drive-capacity queries
+are explicitly unavailable. Production's mouse-capture requests, rumble and desktop
+working-set hints do nothing (no mouse, the pad's motors stay off, no desktop memory;
+Common makes the last two around every map change); test variants retain their
+unavailable-capability failure. Never return fabricated free space or treat desktop memory
 controls as EE allocation budgets.
 
 Production `Quit` / `Sys_Quit` now request exit at the main loop's frame boundary;

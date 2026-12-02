@@ -1060,3 +1060,46 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
 - `gameLocal.mapFile` is null during play: new code reads the map's entities through `GetLevelMap`
   (a parse each time) or keeps what it needs at the spawn, as `ps2::game::guis::BeginSpawn` copies the
   player start's origin.
+
+## Common's map change in production (2026-12-02)
+
+- `map MAP` takes id's path: `StartNewGame` walks the offline session to `LOADING`, and
+  `FrameProduction` (`common_production.cpp`), which pumps the session as id's frame does, reaches
+  `ExecuteMapChange` in the same frame; `LoadingFinished` makes the session `INGAME`. A session that
+  leaves the game (`disconnect` calls `QuitMatch`) reaches `LeaveGame` the next frame: `Stop`
+  (`UnloadMap`, which on the PS2 also frees the render world's map and clears the section) and
+  `CreateMainMenu`'s level-load bracket, which purges what the map parsed, without the shell. Game
+  frames run one per Common frame with the usercmd generator's command, and `ProcessGameReturn`
+  handles the game's session commands.
+- Tagged in `ExecuteMapChange`: the wipe captures and draws nothing, `LoadLoadingGui` is skipped
+  until the loading screen exists, the preload manifest is not read (only `uiManager->Preload`'s
+  window GUI tokens load first: the manifest names what folded statics and other sections use), a
+  map with `maps/<map>.section0.d3me` selects section 0 before the render world loads, the pause
+  menu is not created and the autosave does not run.
+- **The EE's 256 KiB main stack against id's frames.** `idMaterial::Parse` kept its parse state
+  (`mtrParsingData_t`, about 110 KB) on the stack, and a material parsed under an entity's spawn went
+  past the stack's bottom (264 KB deep; `heap::CheckStack` stopped the next frame). The state is a heap
+  block for the parse on the PS2. Other large frames remain: `idStr::snPrintf` 32 KB, `idStr::Format`,
+  `idFile::Printf` and `VPrintf` 16 KB, every `idClip` query, `TouchTriggers` and `RadiusDamage` 16 KB
+  (`clipModelList[MAX_GENTITIES]`), `idCommonLocal::VPrintf` 12 KB. A frame's size is in its prologue
+  (`addiu sp,sp,-N`, with a register subtract after it past 32 KB); `ps2_memory`'s `STACK` line gives
+  the deepest so far. Three map changes reach 66 KB.
+- **`DeclByIndex( type, i, false )` allocates** the declaration's object for every decl it is asked
+  for, parsed or not: `idUserInterfaceManagerLocal::EndLevelLoad`'s walk of every material for a
+  global GUI made 9,000 `idMaterial` objects (2.5 MB). The PS2's `AllocatedDeclByIndex` returns the
+  object only if it exists; use it to walk a type. `idDeclLocal::Purge` also skips declarations never
+  parsed, which id turned into default objects.
+- id's level purge leaves shells: a purged declaration keeps its object (made default), a purged model
+  its `idRenderModel`, an image its `idImage`, and lists their capacity. Leaving mars_city1 keeps
+  1.84 MB above the boot ledger, the same on every later cycle.
+- id kept the map's AAS file until the next `Init` of a map with another name or CRC, and unused md5
+  animations until the next spawn's `FlushUnusedAnims`. `MapShutdown` frees the AAS on the PS2 (a
+  tagged `idAAS::Shutdown`; every section of a map shares its name and CRC), and production's level
+  purge flushes the animations after the decls' purge drops their references.
+- The player in production: no HUD or PDA handler until their movies are admitted (as the fixture's
+  player), no screen pre-capture in `FullscreenFXManager::Initialize`, and `CalcFov` takes the 4:3
+  picture's aspect (`system::video::kDisplayAspect`) instead of the renderer's size, which a headless
+  game does not have. id guards most `hud` calls; `HideRespawnHudMessage` needed one.
+- `idRenderModelManagerLocal::EndLevelLoad` built static vertex and index buffers, with each
+  surface's shadow vertexes, for every loaded model; the PS2's static cache keeps no bytes and nothing
+  compiled reads the handles, so the loop is tagged out (0.5 MB of `TAG_TEMP` that stayed).

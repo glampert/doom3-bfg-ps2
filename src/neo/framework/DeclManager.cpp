@@ -207,6 +207,9 @@ public:
 	virtual declType_t			GetDeclTypeFromName( const char *typeName ) const;
 	virtual const idDecl *		FindType( declType_t type, const char *name, bool makeDefault = true );
 	virtual const idDecl *		DeclByIndex( declType_t type, int index, bool forceParse = true );
+#if defined( ID_PS2 )
+	virtual const idDecl *		AllocatedDeclByIndex( declType_t type, int index );	// [PS2_D3BFG]
+#endif
 
 	virtual const idDecl*		FindDeclWithoutParsing( declType_t type, const char *name, bool makeDefault = true );
 	virtual void				ReloadFile( const char* filename, bool force );
@@ -1272,6 +1275,29 @@ const idDecl *idDeclManagerLocal::DeclByIndex( declType_t type, int index, bool 
 
 	return decl->self;
 }
+
+#if defined( ID_PS2 )
+/*
+===================
+idDeclManagerLocal::AllocatedDeclByIndex
+
+[PS2_D3BFG]: Walks a type's decls without allocating an object for each one never named.
+===================
+*/
+const idDecl *idDeclManagerLocal::AllocatedDeclByIndex( declType_t type, int index ) {
+	int typeIndex = (int)type;
+
+	if ( typeIndex < 0 || typeIndex >= declTypes.Num() || declTypes[typeIndex] == NULL ) {
+		common->FatalError( "idDeclManager::AllocatedDeclByIndex: bad type: %i", typeIndex );
+		return NULL;
+	}
+	if ( index < 0 || index >= linearLists[ typeIndex ].Num() ) {
+		common->Error( "idDeclManager::AllocatedDeclByIndex: out of range" );
+	}
+
+	return linearLists[ typeIndex ][ index ]->self;
+}
+#endif
 
 /*
 ===================
@@ -2579,6 +2605,15 @@ void idDeclLocal::Purge() {
 	}
 
 	referencedThisLevel = false;
+
+	// [PS2_D3BFG]: A declaration never parsed holds nothing to purge; making each a default object
+	// allocated one for every declaration a level never named (2.1 MB on the EE).
+#if defined( ID_PS2 )
+	if ( declState == DS_UNPARSED ) {
+		return;
+	}
+#endif
+
 	MakeDefault();
 
 	// the next Find() for this will re-parse the real data

@@ -78,6 +78,10 @@ public:
 	virtual						~idAAS() = 0;
 								// Initialize for the given map.
 	virtual bool				Init( const idStr &mapName, unsigned int mapFileCRC ) = 0;
+#if defined( ID_PS2 )
+								// [PS2_D3BFG]: Free the map's file and routing (the map shutdown does).
+	virtual void				Shutdown() = 0;
+#endif
 #if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG	// [PS2_D3BFG]: AAS debug tools are debug-only on the PS2.
 								// Print AAS stats.
 	virtual void				Stats() const = 0;

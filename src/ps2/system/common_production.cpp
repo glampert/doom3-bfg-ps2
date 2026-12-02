@@ -6,6 +6,7 @@
 // ================================================================================================
 
 #include "ps2/game/map_data.h"
+#include "ps2/map_section.h"
 #include "ps2/input/devices.h"
 #include "ps2/renderer/image_backend.h"
 #include "ps2/ui/font_backend.h"
@@ -290,13 +291,33 @@ void idCommonLocal::FrameProduction()
     ps2::system::lifecycle::Frame();
     ps2::renderer::AdvanceLogicalFrame();
 
-    gameReturn_t result{};
-    // The native constructor omits this array, and NOMAP returns without filling the result.
-    result.sessionCommand[0] = '\0';
-    game->RunFrame(userCmdMgr, result); // Native NOMAP frames return without advancing map simulation.
-    if (result.sessionCommand[0] != '\0') [[unlikely]]
+    // id's Frame: the session first. A map command leaves it LOADING and the map loads in this
+    // frame; a session that left the game while a map is spawned unloads it.
+    session->UpdateSignInManager();
+    session->Pump();
+
+    if (session->GetState() == idSession::LOADING)
     {
-        ps2::FatalError("the production console cannot process a map/session transition yet");
+        const int start = Sys_Milliseconds();
+        ExecuteMapChange();
+        mapSpawnData.savegameFile = nullptr;
+        mapSpawnData.persistentPlayerInfo.Clear();
+
+        // Runner marker: the map loaded through Common, and the section it plays.
+        const idPlayer * const player = gameLocal.GetLocalPlayer();
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] MAP loaded map=%s section=%d in_game=%d entities=%d spawned=%d player=%d ms=%d\n",
+                 currentMapName.c_str(), ps2::SelectedMapSection(), static_cast<int>(game->IsInGame()), gameLocal.num_entities,
+                 gameLocal.spawnedEntities.Num(), static_cast<int>(player != nullptr), Sys_Milliseconds() - start);
+    }
+    else if (session->GetState() != idSession::INGAME && mapSpawned)
+    {
+        LeaveGame();
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] MAP left map=%s game_nomap=%d\n", currentMapName.c_str(),
+                 static_cast<int>(gameLocal.GameState() == GAMESTATE_NOMAP));
+    }
+    else
+    {
+        RunGameFrame();
     }
 
     ++s_frames;
@@ -311,6 +332,34 @@ void idCommonLocal::FrameProduction()
     }
 }
 
+void idCommonLocal::RunGameFrame()
+{
+    // One game frame a Common frame, with the usercmd generator's command (empty until the pad
+    // drives it). A NOMAP game returns without advancing simulation.
+    if (mapSpawned)
+    {
+        usercmdGen->BuildCurrentUsercmd(0);
+        usercmd_t command = usercmdGen->GetCurrentUsercmd();
+        command.serverGameMilliseconds = game->GetServerGameTimeMs();
+        command.clientGameMilliseconds = FRAME_TO_MSEC(++gameFrame);
+        userCmdMgr.MakeReadPtrCurrentForPlayer(game->GetLocalClientNum());
+        userCmdMgr.PutUserCmdForPlayer(game->GetLocalClientNum(), command);
+    }
+
+    gameReturn_t result{};
+    // The native constructor omits this array, and NOMAP returns without filling the result.
+    result.sessionCommand[0] = '\0';
+    game->RunFrame(userCmdMgr, result);
+
+    // Map changes, the player's death and disconnects, as id's frame handles them.
+    ProcessGameReturn(result);
+}
+
+PS2_COLD_FUNC void idCommonLocal::FlushUnusedAnimations()
+{
+    animationLib.FlushUnusedAnims();
+}
+
 PS2_COLD_FUNC void idCommonLocal::ShutdownProduction()
 {
     if (!s_initialized)
@@ -319,6 +368,13 @@ PS2_COLD_FUNC void idCommonLocal::ShutdownProduction()
     }
 
     Status(idCmdArgs{});
+
+    // A quit while a map plays leaves it first, its render world and section with it.
+    if (mapSpawned)
+    {
+        Stop();
+    }
+
     ps2::system::runtime::ShutdownPresentation(s_frames);
     UnloadGameDLL();
     soundSystem->FreeSoundWorld(menuSoundWorld);

@@ -116,14 +116,8 @@ def main() -> int:
     output = REPO_ROOT / "build" / build / "mapspawn-retail"
     if output.exists():
         shutil.rmtree(output)
+    # The map's cooked world and its sections' (make world-cook-retail, sections-retail) come with it.
     output = stage(build, output, retail_data=args.retail, maps=(args.map,))
-    stem = Path(args.map).name
-    worlds = [REPO_ROOT / "build/world" / (stem + suffix) for suffix in (".d3wd", ".d3tx")]
-    # A section's render world (make sections-retail) beside the map's.
-    worlds += sorted((REPO_ROOT / "build/map").glob(f"{stem}.section*.d3wd"))
-    for cooked in worlds:
-        if cooked.is_file():
-            shutil.copy2(cooked, output / "base/maps" / Path(args.map).parent / cooked.name)
 
     before = args.before.replace("\\n", "\n")
     after = args.after.replace("\\n", "\n")

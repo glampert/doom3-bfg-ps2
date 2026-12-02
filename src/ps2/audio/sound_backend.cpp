@@ -478,7 +478,12 @@ PS2_COLD_FUNC void SoundHardware::Shutdown()
 
 void SoundHardware::Update()
 {
-    RequireInitialized("SoundHardware::Update");
+    // StopAllSounds updates the hardware with s_noSound too (leaving a map): no device, no voices.
+    if (m_voices == nullptr)
+    {
+        return;
+    }
+
     const std::uint64_t now = Now();
     for (int i = 0; i < kHeadlessVoiceCount; ++i)
     {

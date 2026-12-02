@@ -386,7 +386,12 @@ void idCommonLocal::ProcessGameReturn( const gameReturn_t & ret ) {
 			MoveToNewMap( args.Argv( 1 ), true );
 		} else if ( !idStr::Icmp( args.Argv(0), "died" ) ) {
 			if ( !IsMultiplayer() ) {
+				// [PS2_D3BFG]: The death menu comes with the native menu's in-game screens (M3.7).
+#if defined( ID_PS2 )
+				common->Printf( "The player died.\n" );
+#else
 				game->Shell_Show( true );
+#endif
 			}
 		} else if ( !idStr::Icmp( args.Argv(0), "disconnect" ) ) {
 			cmdSystem->BufferCommandText( CMD_EXEC_INSERT, "stoprecording ; disconnect" );

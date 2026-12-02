@@ -37,7 +37,16 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   compares every table: each `[D3BFG] AAS_VERIFY file=` line must load both (`loaded=1/1`), and the
   summary line must name at least one file and no failure, a failure being any integer that differs
   or a float off by more than a relative 1e-4 (`summary.json`'s `aas_verify`; 2026-11-28: no integer
-  differs, 1,601 floats differ in their last bits, the largest by 0.000305). Startup takes 4.4 s from the
+  differs, 1,601 floats differ in their last bits, the largest by 0.000305). Both builds then load
+  mars_city1 through Common three times (M3.3; `make sections-retail`, which runs the map and world
+  cooks first, is a prerequisite, and the package carries the map's cooked world and its sections'
+  files): `map game/mars_city1`, 20 game frames, `ps2_memory maploadedN`, `disconnect`, `ps2_memory
+  mapleftN`. Each `[D3BFG] MAP loaded` line must name section 0, `in_game=1` and `player=1`, each
+  `[D3BFG] MAP left` line `game_nomap=1`, and the second and third cycles must hold exactly the same
+  ledgers loaded and left (`summary.json`'s `map_change`; 2026-12-02, debug: 8.2 s a load, 23,078,432
+  bytes requested loaded and 6,471,316 left, against 3,963,085 at `startup-game`). After a map the
+  status lines keep its game frame count, the console id's map change closed and the menu's sound
+  world. Startup takes 4.4 s from the
   filesystem's start to `startup-game` since the declarations read their text on demand (7.9 s
   before; the program loads in 0.13 s); `make run-headless-retail` stages and launches the same
   package until quit. Retail data never enters the repo. Every package on the authored data

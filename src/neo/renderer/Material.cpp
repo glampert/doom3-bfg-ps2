@@ -2225,7 +2225,14 @@ Parses the current material definition and finds all necessary images.
 bool idMaterial::Parse( const char *text, const int textLength, bool allowBinaryVersion ) {
 	idLexer	src;
 	idToken	token;
+	// [PS2_D3BFG]: The parse state (about 110 KB) is the heap's for the parse: on the EE's 256 KiB main
+	// stack it overflowed under an entity spawn's calls. Parses nest (a particle's or a GUI's
+	// material), so each takes its own.
+#if defined( ID_PS2 )
+	mtrParsingData_t & parsingData = *static_cast< mtrParsingData_t * >( Mem_Alloc( sizeof( mtrParsingData_t ), TAG_MATERIAL ) );
+#else
 	mtrParsingData_t parsingData;
+#endif
 
 	src.LoadMemory( text, textLength, GetFileName(), GetLineNum() );
 	src.SetFlags( DECL_LEXER_FLAGS );
@@ -2417,6 +2424,9 @@ bool idMaterial::Parse( const char *text, const int textLength, bool allowBinary
 	SetFastPathImages();
 
 	pd = NULL;	// the pointer will be invalid after exiting this function
+#if defined( ID_PS2 )
+	Mem_Free( &parsingData );	// [PS2_D3BFG]: The parse state's heap block.
+#endif
 
 	// finish things up
 	if ( TestMaterialFlag( MF_DEFAULTED ) ) {

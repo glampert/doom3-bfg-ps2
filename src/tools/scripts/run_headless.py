@@ -24,7 +24,11 @@ from stage_headless import REPO_ROOT, boot_data, sha256, stage
 BOOT_BEGIN = "======== PS2 Game boot begin ========"
 LOOP_READY = "Main loop ready;"
 SHUTDOWN_COMPLETE = "======== Shutdown complete ========"
-STATUS_RE = re.compile(r"\[D3BFG\] COMMON frames=(\d+) game_frames=0 state=console console=1 game_nomap=1 render_device=0 sound_output=0 heap=(\d+)/(\d+)/(\d+)")
+# A game that never played a map runs no game frames, keeps the console open and plays no sound world;
+# after a map change it keeps the last map's frame count, id's map change closed the console, and
+# the menu's sound world plays.
+STATUS_RE = re.compile(r"\[D3BFG\] COMMON frames=(\d+) game_frames=(\d+) state=console console=([01]) game_nomap=1 "
+                       r"render_device=0 sound_output=([01]) heap=(\d+)/(\d+)/(\d+)")
 MEMORY_RE = re.compile(r"Memory baseline=(\d+)/(\d+)/(\d+) final=(\d+)/(\d+)/(\d+) peak=(\d+)/(\d+) arena=(\d+)")
 STARTUP_STAGES = ("startup-foundation", "startup-decls", "startup-game")
 STARTUP_RE = re.compile(r"\[D3BFG\] MEMORY (startup-\w+) requested=(\d+) backing=(\d+) allocations=(\d+)")
@@ -61,6 +65,15 @@ AAS_VERIFY_RE = re.compile(r"\[D3BFG\] AAS_VERIFY file=(\S+) loaded=(\d)/(\d) ar
                            r"cooked_ms=(\d+) text_ms=(\d+) int_mismatches=(\d+) float_mismatches=(\d+) "
                            r"float_differences=(\d+) max_delta=([0-9.]+) first=(\S+)")
 AAS_VERIFY_SUMMARY_RE = re.compile(r"\[D3BFG\] AAS_VERIFY map=(\S+) files=(\d+) failures=(\d+)")
+# Retail runs then load mars_city1 through Common three times (M3.3): the map command loads its first
+# section (make sections-retail) with the player, MAP_CHANGE_FRAMES game frames run, disconnect leaves
+# it. The warm cycles, the second and third, must hold exactly the same ledgers loaded and left.
+MAP_CHANGE_CYCLES = 3
+MAP_CHANGE_FRAMES = 20
+MAP_LOADED_RE = re.compile(r"\[D3BFG\] MAP loaded map=(\S+) section=(-?\d+) in_game=(\d) entities=(\d+) spawned=(\d+) "
+                           r"player=(\d) ms=(\d+)")
+MAP_LEFT_RE = re.compile(r"\[D3BFG\] MAP left map=(\S+) game_nomap=(\d)")
+MAP_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY map(loaded|left)(\d) requested=(\d+) backing=(\d+) allocations=(\d+)")
 DEFAULT_TIMEOUTS = {"bounded": 30.0, "console": 30.0, "retail": 300.0}
 
 
@@ -127,6 +140,38 @@ def check_aas_verify(log: str) -> tuple[bool, str]:
     return True, "cooked AAS matches its text"
 
 
+def map_change(log: str) -> list[dict]:
+    """Each map change through Common: its load line, then its ledgers loaded and left."""
+    loads = MAP_LOADED_RE.findall(log)
+    lefts = MAP_LEFT_RE.findall(log)
+    ledgers = {(kind, int(cycle)): {"requested": int(requested), "backing": int(backing), "allocations": int(count)}
+               for kind, cycle, requested, backing, count in MAP_MEMORY_RE.findall(log)}
+    cycles = []
+    for index, (name, section, in_game, entities, spawned, player, ms) in enumerate(loads):
+        cycles.append({"map": name, "section": int(section), "in_game": in_game == "1", "entities": int(entities),
+                       "spawned": int(spawned), "player": player == "1", "ms": int(ms),
+                       "left": index < len(lefts) and lefts[index][1] == "1",
+                       "loaded_ledger": ledgers.get(("loaded", index + 1)), "left_ledger": ledgers.get(("left", index + 1))})
+    return cycles
+
+
+def check_map_change(log: str) -> tuple[bool, str]:
+    """Three loads of the first section with its player, each left back to NOMAP, and warm cycles that
+    hold exactly the same ledgers."""
+    cycles = map_change(log)
+    if len(cycles) != MAP_CHANGE_CYCLES or len(MAP_LEFT_RE.findall(log)) != MAP_CHANGE_CYCLES:
+        return False, "the map did not load and leave three times through Common"
+    for cycle in cycles:
+        if (cycle["map"] != MAP_DATA_MAP or cycle["section"] != 0 or not cycle["in_game"] or not cycle["player"]
+                or cycle["spawned"] < 1 or not cycle["left"]):
+            return False, "a map change did not play the first section with its player and leave it"
+        if cycle["loaded_ledger"] is None or cycle["left_ledger"] is None:
+            return False, "a map change's ledger checkpoints are missing"
+    if cycles[1]["loaded_ledger"] != cycles[2]["loaded_ledger"] or cycles[1]["left_ledger"] != cycles[2]["left_ledger"]:
+        return False, "the warm map changes did not hold exactly the same ledgers"
+    return True, "map changes loaded and left"
+
+
 def startup_memory(log: str) -> dict:
     """Startup ledgers by stage, the largest tags after game startup and the compiled script size."""
     stages = {stage: {"requested": int(requested), "backing": int(backing), "allocations": int(count)}
@@ -171,7 +216,8 @@ def decl_text(log: str) -> dict | None:
     return dict(zip(DECL_TEXT_FIELDS, map(int, match.groups()))) if match else None
 
 
-def classify(log: str, case: str, identity: str, compiled: bool = False, verify_decls: bool = False) -> tuple[bool, str]:
+def classify(log: str, case: str, identity: str, compiled: bool = False, verify_decls: bool = False,
+             change_maps: bool = False) -> tuple[bool, str]:
     if smoke.CRASH_RE.search(log) or "[D3BFG] FATAL" in log:
         return False, "crash or fatal diagnostic"
     if "[D3BFG] GS ready" in log:
@@ -189,6 +235,8 @@ def classify(log: str, case: str, identity: str, compiled: bool = False, verify_
     statuses = STATUS_RE.findall(log)
     if len(statuses) < 2 or int(statuses[-1][0]) != int(frames[0]):
         return False, "missing native console/NOMAP frame state"
+    if not change_maps and any(status[1:4] != ("0", "1", "0") for status in statuses):
+        return False, "a game that played no map ran game frames, closed its console or played sound"
     memory = MEMORY_RE.findall(log)
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
         return False, "startup allocations were not recovered"
@@ -204,6 +252,10 @@ def classify(log: str, case: str, identity: str, compiled: bool = False, verify_
                 passed, reason = check(log)
                 if not passed:
                     return False, reason
+        if change_maps:
+            passed, reason = check_map_change(log)
+            if not passed:
+                return False, reason
     if bounded:
         if "COMMON frame limit reached frames=120" not in log:
             return False, "frame limit did not request shutdown"
@@ -222,8 +274,10 @@ def run(args: argparse.Namespace, case: str, version: str) -> bool:
     retail_data = args.data_root if case == "retail" else None
     build = f"{args.build}-scriptcheck" if args.script_check is not None else args.build
     verify_decls = case == "retail" and args.build == "debug" and args.script_check is None
+    # The check variant's boot compiler leaves no room for a map.
+    change_maps = case == "retail" and args.script_check is None
     output = stage(build, REPO_ROOT / "build/test-results" / identity, retail_data=retail_data,
-                   maps=(MAP_DATA_MAP,) if verify_decls else ())
+                   maps=(MAP_DATA_MAP,) if change_maps else ())
     timeout = args.timeout if args.timeout is not None else DEFAULT_TIMEOUTS[case]
     report = json.loads((output / "report.json").read_text())
     for name in report["flag_stamps"]:
@@ -232,6 +286,10 @@ def run(args: argparse.Namespace, case: str, version: str) -> bool:
     config = f'echo "{identity}_begin"\n'
     config += (f"ps2_verifyDeclText\nps2_mapdata {MAP_DATA_MAP}\nps2_mapdata {MAP_DATA_MAP}\nps2_verifyAAS {MAP_DATA_MAP}\n"
                if verify_decls else "")
+    if change_maps:
+        for cycle in range(1, MAP_CHANGE_CYCLES + 1):
+            config += (f"map {MAP_DATA_MAP}\nwait {MAP_CHANGE_FRAMES}\nps2_memory maploaded{cycle}\n"
+                       f"disconnect\nwait 2\nps2_memory mapleft{cycle}\n")
     config += "ps2_maxFrames 120\nps2_status\nwait 60\nps2_status\n" if case != "console" else f'wait 120\necho "{identity}_ready"\nps2_status\n'
     (output / "base/d3bfg.cfg").write_text(config)
     (output / "boot-data.json").write_text(json.dumps(boot_data(output), indent=2) + "\n")
@@ -272,7 +330,8 @@ def run(args: argparse.Namespace, case: str, version: str) -> bool:
         finally:
             smoke.stop_owned_process(process)
     log = read_log(output)
-    passed, reason = classify(log, case, identity, args.script_check is not None, verify_decls) if completed else (False, failure)
+    passed, reason = (classify(log, case, identity, args.script_check is not None, verify_decls, change_maps)
+                      if completed else (False, failure))
     if passed and args.script_check is not None:
         passed, reason = check_script_image(log, args.script_check)
     if process.returncode != 0:
@@ -288,6 +347,8 @@ def run(args: argparse.Namespace, case: str, version: str) -> bool:
         data["decl_text"] = decl_text(log)
         data["map_data"] = map_data(log)
         data["aas_verify"] = aas_verify(log)
+    if change_maps:
+        data["map_change"] = map_change(log)
     if retail_data is not None:
         data["retail_data"] = str(retail_data.resolve())
     if args.script_check is not None:

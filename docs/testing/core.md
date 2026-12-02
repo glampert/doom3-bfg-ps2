@@ -268,7 +268,7 @@ Detailed acceptance for the core and platform test images (`make build-core`, `b
 - Three required `input/` markers check the full native action table and exact lookup
   (including case and impulse-prefix collisions), repeated empty cleanup and native
   invalid-index results, and read-only controller/rumble preferences. The core test image's input provider
-  acquires no devices or sampling buffers and publishes no player commands; the pad and USB keyboard exist only in production visible mode (see production.md).
+  acquires no devices or sampling buffers and its user commands are empty (production's map frames use them until M3.4); the pad and USB keyboard exist only in production visible mode (see production.md).
 
 - The additional GS failure probes cover assertion-build GIF bounds, oversized DIRECT
   reservations and a stalled deadline; they do not claim Common or UI startup.

@@ -410,12 +410,13 @@ Case-insensitive lookup returns the native enum for exact names or `UB_NONE` for
 unrecognized command. Null command strings fail explicitly in both configurations.
 
 Clear, ClearAngles and Shutdown operate on an empty provider; invalid ButtonState and
-KeyState indices retain the native minus-one result. Valid live queries, initialization,
-map preparation, inhibition, mouse state and command building/access fail by method name.
-No neutral commands or connected device are fabricated. `in_useJoystick` and
+KeyState indices retain the native minus-one result. Since Common's map change (2026-12-02,
+M3.3) the provider gives empty commands: initialization, map preparation, inhibition and
+command building succeed, `GetCurrentUsercmd` is a zero `usercmd_t`, and no button, key or
+mouse state is ever down, until the pad drives it (M3.4). `in_useJoystick` and
 `in_joystickRumble` retain native archive flags, add ROM and default to zero in both
-builds. Forced controller writes cannot enable sampling; forced rumble writes still
-encounter the existing unavailable `Sys_SetRumble` provider. This provider itself enables no SDK input module. Production brings up the DualShock pad
+builds. Forced controller writes cannot enable sampling; production's `Sys_SetRumble` drives
+no motor, and test variants keep it unavailable. This provider itself enables no SDK input module. Production brings up the DualShock pad
 and a debug USB keyboard separately (`ps2/input/pad.cpp`, `keyboard.cpp`, `devices.cpp`),
 which post key events into Common's queue for the console and menu. The resident game
 fixture injects synthetic commands directly into native `idUserCmdMgr` for its

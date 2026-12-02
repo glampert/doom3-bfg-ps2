@@ -669,6 +669,14 @@ bind).
         at the pickup instead), the preloaded collision models play loads later (0.25 MB), and a
         script program cut to what a map uses.
 - [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).
+  - [x] Headless (2026-12-02): `map game/mars_city1` loads section 0 through Common with the player
+        (587 entities, 580 spawned) in 8.2 s of debug EE time. After the spawn and 120 game frames
+        it holds 22.85 MB requested (debug; 23.08 MB in the retail gate, whose `ps2_mapdata` steps
+        warm a few caches first), against S6's 19.97 MB without a player: the player brings 1.50 MB
+        of md5 animation (its anims and the frames its idle plays), 0.64 MB of mesh and about 0.7 MB
+        of the rest. Leaving it keeps 1.84 MB of warm caches above the boot ledger (empty decl,
+        model and image shells of the names the map used, lists that keep their capacity), the
+        same on every later cycle. The arena peaked at 24.19 MB committed.
 - [ ] S8. Transitions at doors (after M3.5): a tagged check in `idDoor::Use` starts the change for a
       cut door into another section (the render world and the collision must load again:
       `InitFromMap` and the collision manager's `LoadMap` keep a loaded map of the same name); the
@@ -688,24 +696,59 @@ bind).
 
 The same load through Common, from the console and from the menu's New Game.
 
-- [ ] `FrameProduction` runs the session's map change: a `LOADING` session reaches
-      `ExecuteMapChange`, and the game's `sessionCommand`s (map, `died`, disconnect) are handled as
-      id's frame does instead of failing.
-- [ ] The logical renderer's level-load calls (`BeginLevelLoad`, `EndLevelLoad`,
-      `LoadLevelImages`, `Preload`, `BeginAutomaticBackgroundSwaps`) do what the PS2 needs: free
-      and reload the UI's cached images around the map, and keep presenting the loading screen
-      while the load runs. `StartWipe` skips the capture.
-- [ ] The loading screen (decision above), drawn by `UpdateScreen` during the load.
-- [ ] `usercmdGen->InitForNewMap` and the rest of the usercmd interface exist (empty commands
-      until M3.4).
-- [ ] The autosave is off until M3.6 (`com_disableAutoSaves` exists in debug only; give release
-      the same behaviour).
+- [x] `FrameProduction` runs the session's map change (2026-12-02): it pumps the session as id's
+      frame does, a `LOADING` session reaches `ExecuteMapChange` and a session that left the game
+      while a map plays reaches `LeaveGame`; otherwise one game frame runs with the usercmd
+      generator's command, and `ProcessGameReturn` handles the game's `sessionCommand`s (the
+      `died` branch only prints until M3.7's death menu). `disconnect` ships in release. A map
+      cooked into sections loads its first (`maps/<map>.section0.d3me` present); `UnloadMap` frees
+      the render world's map and clears the selection, and a quit while a map plays stops it first.
+- [ ] The logical renderer's level-load calls do what the PS2 needs. Headless part done
+      (2026-12-02): `BeginLevelLoad` and `EndLevelLoad` run the model manager's purge without its
+      static buffers (the PS2's static cache keeps no bytes; each surface's shadow vertexes, built
+      for them, took 0.5 MB), `Preload`'s manifest is skipped (models, animations, particles and
+      samples load as the spawn names them; only the window GUIs' tokens load first), and
+      `StartWipe` captures and draws nothing. Left for the visible path: free and reload the UI's
+      cached images around the map, and keep presenting the loading screen while the load runs.
+      id's purge also makes every declaration not referenced inside a level load default and
+      unparsed, the startup's and the UI's included (`parsedOutsideLevelLoad` is set only for
+      implicit declarations made outside a load); id's backend reparses a material it draws
+      (`EnsureNotPurged`), and the PS2's 2D path must too, or find again what it holds.
+- [ ] The loading screen (decision above), drawn by `UpdateScreen` during the load. Until then
+      `LoadLoadingGui` is skipped.
+- [x] `usercmdGen` gives empty commands until M3.4 (2026-12-02): `Init`, `InitForNewMap`,
+      `InhibitUsercmd`, `BuildCurrentUsercmd` and `GetCurrentUsercmd` work; no button, key or mouse
+      state is ever down.
+- [x] The autosave is off until M3.6 (2026-12-02): `ExecuteMapChange`'s `SaveGame( "autosave" )`
+      is tagged out in every build.
 - [ ] The `ps2_world` viewer and Common share Common's render world: the viewer refuses `load`
       while the game holds a map, and `Present` takes the game's state for `InGame`.
-- [ ] Gate: `make test-headless-retail` grows a map step: `map game/mars_city1` from
-      `console.txt`, `[D3BFG] MEMORY` after the load, N in-game frames, the map unloaded, three
-      cycles exact. A visible run (`stage-world-retail` with the game data) loads it from the
-      menu's New Game.
+- [ ] Gate: `make test-headless-retail` grows a map step: done 2026-12-02 in both builds' runner
+      (docs/testing/production.md): `map game/mars_city1`, 20 game frames, `ps2_memory`,
+      `disconnect`, three cycles, the warm two exact. A visible run (`stage-world-retail` with the
+      game data) loads it from the menu's New Game.
+
+What the first loads through Common found (2026-12-02), each fixed:
+
+- **The main stack overflowed in the spawn.** `idMaterial::Parse` kept its parse state (about
+  110 KB: 4,096 expression ops and registers, 256 stages) on the stack, and a material parsed under
+  an entity's spawn took the stack to 264 KB of its 256 KiB. The state is the heap's for the parse
+  now (tagged; parses nest, so each takes its own): the deepest stack over three map changes is
+  66 KB, and `startup-decls` reaches 39 KB (121 KB before).
+- **Leaving a map allocated 2.5 MB.** `idUserInterfaceManagerLocal::EndLevelLoad` walks every
+  material with `DeclByIndex( DECL_MATERIAL, i, false )`, which allocates the declaration's object
+  for each of the thousands never parsed. A tagged `idDeclManager::AllocatedDeclByIndex` returns the
+  object only if it exists. `idDeclLocal::Purge` also skips declarations never parsed (id made each
+  a default object).
+- **The map's AAS and animations outlived it.** id keeps the AAS file for a later load of the same
+  map (matched by name and geometry CRC, which every section of a map shares) and frees unused md5
+  animations only at the next spawn: `MapShutdown` frees the AAS (a tagged `idAAS::Shutdown`) and
+  production's level purge, when leaving, flushes the animations (`FlushUnusedAnimations`).
+- **The player:** its view's fullscreen effects pre-captured the screen (tagged out), its HUD and
+  PDA movies are not admitted (production's player has neither handler, as the fixture's, until
+  M3.4), `HideRespawnHudMessage` called the missing HUD (guarded), and `CalcFov` asked the renderer
+  for its size: the PS2 takes the 4:3 picture's aspect (`kDisplayAspect`). Rumble and the working
+  set hint are production no-ops, and the sound hardware's `Update` passes without a device.
 
 ## M3.4: the player's view and input
 

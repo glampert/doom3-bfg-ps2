@@ -1,6 +1,7 @@
 // ================================================================================================
 // File: usercmd_stub.cpp
-// Brief: Preserve native input action metadata and reject sampling until an input source exists.
+// Brief: Preserve native input action metadata and give the game empty user commands until the pad
+// drives them (M3.4): no button, key, mouse or angle is ever down.
 // Copyright (C) 1993-2012 id Software LLC, a ZeniMax Media company.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -76,11 +77,6 @@ idCVar in_joystickRumble("in_joystickRumble", "0", CVAR_SYSTEM | CVAR_ARCHIVE | 
 namespace
 {
 
-[[noreturn]] PS2_COLD_FUNC void Unsupported(const char * method)
-{
-    ps2::FatalError("input capability unavailable: %s", method);
-}
-
 class UsercmdGen final : public idUsercmdGen
 {
 public:
@@ -119,12 +115,13 @@ public:
 
     int ButtonState(int button) override
     {
-        // Preserve the native invalid-index result before entering the unavailable sampling path.
+        // The native invalid-index result; a valid button is never down.
         if (button < 0 || button >= UB_MAX_BUTTONS)
         {
             return -1;
         }
-        Unsupported("idUsercmdGen::ButtonState");
+
+        return 0;
     }
 
     int KeyState(int key) override
@@ -133,37 +130,37 @@ public:
         {
             return -1;
         }
-        Unsupported("idUsercmdGen::KeyState");
+
+        return 0;
     }
 
     void Init() override
     {
-        Unsupported("idUsercmdGen::Init");
     }
 
     void InitForNewMap() override
     {
-        Unsupported("idUsercmdGen::InitForNewMap");
     }
 
     void InhibitUsercmd(inhibit_t, bool) override
     {
-        Unsupported("idUsercmdGen::InhibitUsercmd");
     }
 
-    void MouseState(int *, int *, int *, bool *) override
+    void MouseState(int * x, int * y, int * button, bool * down) override
     {
-        Unsupported("idUsercmdGen::MouseState");
+        *x = 0;
+        *y = 0;
+        *button = 0;
+        *down = false;
     }
 
     void BuildCurrentUsercmd(int) override
     {
-        Unsupported("idUsercmdGen::BuildCurrentUsercmd");
     }
 
     usercmd_t GetCurrentUsercmd() override
     {
-        Unsupported("idUsercmdGen::GetCurrentUsercmd");
+        return usercmd_t();
     }
 };
 

@@ -1503,15 +1503,25 @@ void idCommonLocal::CreateMainMenu() {
 		
 		// create main inside an "empty" game level load - so assets get
 		// purged automagically when we transition to a "real" map
+		// [PS2_D3BFG]: The native menu owns the shell (ps2/ui/menu.cpp) and opens it itself; the level
+		// load alone purges the map's declarations, models and samples.
+#if !defined( ID_PS2 )
 		game->Shell_CreateMenu( false );
 		game->Shell_Show( true );
 		game->Shell_SyncWithSession();
+#endif
 
 		// load
 		renderSystem->EndLevelLoad();
 		soundSystem->EndLevelLoad();
 		declManager->EndLevelLoad();
 		uiManager->EndLevelLoad( "" );
+
+		// [PS2_D3BFG]: The purge freed the model defs that named the map's md5 animations; the game
+		// frees those only at its next spawn, which leaving a map may never reach.
+#if defined( ID_PS2 ) && !PS2_D3BFG_TESTS
+		FlushUnusedAnimations();
+#endif
 	}
 }
 
@@ -1823,7 +1833,12 @@ CONSOLE_COMMAND( writePrecache, "writes precache commands", NULL ) {
 Common_Disconnect_f
 ================
 */
+// [PS2_D3BFG]: Release keeps disconnect, which leaves a map (the map gate cycles maps with it).
+#if defined( ID_PS2 )
+CONSOLE_COMMAND_SHIP( disconnect, "disconnects from a game", NULL ) {
+#else
 CONSOLE_COMMAND( disconnect, "disconnects from a game", NULL ) {
+#endif
 	session->QuitMatch();
 }
 

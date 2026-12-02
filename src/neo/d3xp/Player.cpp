@@ -1313,9 +1313,12 @@ idPlayer::idPlayer():
 	weapon					= NULL;
 	primaryObjective		= NULL;
 
-	// [PS2_D3BFG]: A selected simulation fixture owns no HUD/PDA presentation handlers.
+	// [PS2_D3BFG]: A selected simulation fixture owns no HUD/PDA presentation handlers, nor does
+	// production until the PS2 admits their movies (the HUD with M3.4).
 #if defined( ID_PS2 ) && PS2_D3BFG_TESTS
 	hudManager = ps2::tests::fixture::IsEnabled() ? NULL : new idMenuHandler_HUD();
+#elif defined( ID_PS2 )
+	hudManager = NULL;
 #else
 	hudManager				= new idMenuHandler_HUD();
 #endif
@@ -1323,9 +1326,11 @@ idPlayer::idPlayer():
 	objectiveSystemOpen		= false;
 	memset( quickSlot, -1, sizeof( quickSlot ) );
 
-	// [PS2_D3BFG]: Keep the absent fixture PDA explicit; ordinary construction is unchanged.
+	// [PS2_D3BFG]: Keep the absent fixture PDA explicit; production has none yet either.
 #if defined( ID_PS2 ) && PS2_D3BFG_TESTS
 	pdaMenu = ps2::tests::fixture::IsEnabled() ? NULL : new (TAG_SWF) idMenuHandler_PDA();
+#elif defined( ID_PS2 )
+	pdaMenu = NULL;
 #else
 	pdaMenu = new (TAG_SWF) idMenuHandler_PDA();
 #endif
@@ -7430,7 +7435,7 @@ for example, when a player does respawn.
 ==============
 */
 void idPlayer::HideRespawnHudMessage() {
-	if ( IsLocallyControlled() ) {
+	if ( IsLocallyControlled() && hud != NULL ) {	// [PS2_D3BFG]: A PS2 player may have no HUD yet.
 		hud->ShowRespawnMessage( false );
 	}
 }

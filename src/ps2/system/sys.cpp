@@ -886,12 +886,21 @@ void Sys_GrabMouseCursor(bool)
 
 void Sys_SetRumble(int, int, int)
 {
+#if PS2_D3BFG_TESTS
     Unsupported("Sys_SetRumble");
+#else  // PS2_D3BFG_TESTS
+    // Common stops every device's rumble around a map change and each game frame; the pad's motors
+    // stay off (in_joystickRumble is read-only 0).
+#endif // PS2_D3BFG_TESTS
 }
 
 void Sys_SetPhysicalWorkMemory(int, int)
 {
+#if PS2_D3BFG_TESTS
     Unsupported("Sys_SetPhysicalWorkMemory");
+#else  // PS2_D3BFG_TESTS
+    // A map load ends by resetting the desktop's working-set hint; the EE heap has none.
+#endif // PS2_D3BFG_TESTS
 }
 
 PS2_COLD_FUNC int Sys_GetDriveFreeSpace(const char *)

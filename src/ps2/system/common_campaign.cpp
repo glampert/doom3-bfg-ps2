@@ -1,6 +1,7 @@
 // ================================================================================================
 // File: common_campaign.cpp
-// Brief: Preserve offline Common state cleanup while rejecting deferred network, demo and shell entry.
+// Brief: Preserve offline Common state cleanup while rejecting deferred network, demo and shell entry;
+// production leaves a map without a menu to show.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -55,14 +56,34 @@ void idCommonLocal::StopRecordingRenderDemo()
     }
 }
 
+#if PS2_D3BFG_TESTS
+void idCommonLocal::StartMenu(bool)
+{
+    Unsupported("StartMenu");
+}
+
+void idCommonLocal::ExitMenu()
+{
+    Unsupported("ExitMenu");
+}
+#else  // PS2_D3BFG_TESTS
+// Production's native menu owns the shell (ps2/ui/menu.cpp), and no in-game menu exists yet: leaving
+// a map (Stop, LeaveGame) shows and hides nothing.
+void idCommonLocal::StartMenu(bool)
+{
+}
+
+void idCommonLocal::ExitMenu()
+{
+}
+#endif // PS2_D3BFG_TESTS
+
 #define CAMPAIGN_UNSUPPORTED(result, method, parameters) \
     result idCommonLocal::method parameters              \
     {                                                    \
         Unsupported(#method);                            \
     }
 
-CAMPAIGN_UNSUPPORTED(void, StartMenu, (bool))
-CAMPAIGN_UNSUPPORTED(void, ExitMenu, ())
 CAMPAIGN_UNSUPPORTED(bool, MenuEvent, (const sysEvent_t *))
 
 #undef CAMPAIGN_UNSUPPORTED
