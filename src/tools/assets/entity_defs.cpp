@@ -218,6 +218,35 @@ bool ParseEntityDefs(std::string_view text, EntityDefs & defs, std::string & err
     return true;
 }
 
+void CollectEntityDefKeys(const EntityDefs & defs, std::string_view className, std::map<std::string, std::string> & keys)
+{
+    std::string name = Lower(className);
+
+    for (int depth = 0; depth < kMaxInheritDepth; ++depth)
+    {
+        const auto found = defs.find(name);
+
+        if (found == defs.end())
+        {
+            return;
+        }
+
+        for (const auto & [key, value] : found->second.keys)
+        {
+            keys.emplace(key, value);
+        }
+
+        const auto parent = found->second.keys.find("inherit");
+
+        if (parent == found->second.keys.end())
+        {
+            return;
+        }
+
+        name = Lower(parent->second);
+    }
+}
+
 const std::string * FindEntityDefKey(const EntityDefs & defs, std::string_view className, std::string_view key)
 {
     std::string name = Lower(className);

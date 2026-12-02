@@ -5,12 +5,13 @@
 // past each of its cut doors, the sections every entity spawns in, and every reference that crosses
 // a cut: targets the game queues until their section loads, binds and other names it cannot, and the
 // map script's names. The section cooks (entities, render world, collision, AAS) build on it; the
-// entity lists and render worlds are here.
+// entity lists, render worlds and the model files a section may load are here.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
 #pragma once
 
+#include "assets/entity_defs.h"
 #include "assets/map_entities.h"
 #include "assets/proc.h"
 #include "assets/world.h"
@@ -19,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -173,6 +175,14 @@ static constexpr const char * kSectionStartName = "ps2_section_start";
 // plan is another map's.
 bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, World & output,
                   std::string & error);
+
+// The model files (.lwo, .ase, .ma, .flt values, lowercase with forward slashes) a section may load:
+// the values of worldspawn, of each entity it spawns and of their classes (entityDefs and their
+// parents), of the player's class (worldspawn's def_player, else player_doommarine) and of the classes
+// the map script names, and of every entityDef any of those values names, followed in turn (a
+// monster's projectile and gibs, a weapon's brass, a dropped item).
+std::set<std::string> SectionModelFiles(const std::vector<MapEntity> & entities, const SectionPlan & plan, const EntityDefs & defs,
+                                        std::string_view script, std::size_t section);
 
 const char * SectionPlacementName(SectionPlacement placement);
 const char * SectionReferenceKindName(SectionReferenceKind kind);

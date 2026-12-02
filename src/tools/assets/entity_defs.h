@@ -33,4 +33,8 @@ bool ParseEntityDefs(std::string_view text, EntityDefs & defs, std::string & err
 // "inherit". Null when no class in the chain sets it, or the class is unknown.
 const std::string * FindEntityDefKey(const EntityDefs & defs, std::string_view className, std::string_view key);
 
+// Adds to 'keys' every key 'className' and its parents set that 'keys' lacks (a spawn's own values
+// override its class's, a class's its parents'). Nothing for an unknown class.
+void CollectEntityDefKeys(const EntityDefs & defs, std::string_view className, std::map<std::string, std::string> & keys);
+
 } // namespace assets

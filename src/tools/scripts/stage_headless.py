@@ -99,8 +99,8 @@ def stage_script_program(base: Path, retail: bool) -> None:
 def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
     """Each map (as the map command names it, game/mars_city1): its container from the retail data,
     its cooked entities and its cooked AAS files (make map-cook-retail), which the PS2's idMapFile
-    and idAASFileLocal read instead of text, and its sections' entities when it has a section plan
-    (make sections-retail)."""
+    and idAASFileLocal read instead of text, and its sections' entities and collision preloads when it
+    has a section plan (make sections-retail)."""
     for name in maps:
         stem = Path(name).name
         cooked = MAP_COOK_ROOT / f"{stem}.d3me"
@@ -114,6 +114,9 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
         shutil.copy2(cooked, target)
         for source in aas + sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.d3me")):
             shutil.copy2(source, target.parent / source.name)
+        # A section's collision preload, where idCollisionModelManager::Preload looks (maps/<stem>).
+        for source in sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.preload")):
+            shutil.copy2(source, base / "maps" / source.name)
 
 
 def stage(build: str, output: Path, presentation: str = "headless", retail_data: Path | None = None,

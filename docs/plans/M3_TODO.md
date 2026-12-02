@@ -580,11 +580,29 @@ bind).
       The whole map's D3WD keeps 1,997,824 bytes resident. The saving is `RENDER` (0.90 to 0.94 MB)
       and `SRFTRIS` (0.21 to 0.28 MB: no `_areaN` surfaces for the other areas). `world_tests` cuts
       the graybox's world into sections and has both readers take them.
-- [ ] S4. Section collision: the world model and inline brush models of the section and its fringe,
-      written in id's `.bcm` format so the EE keeps id's loader (a host reader and writer of the
-      binary collision file, the geometry CRC kept), checked with collision hashes of traces inside
-      the section against the whole map's; and a preload manifest naming only the model files the
-      section's entities use.
+- [ ] S4. Section collision, in two parts.
+  - [x] The collision preload (2026-12-02): `make sections-retail` writes
+        `mars_city1.sectionN.preload` (id's manifest format, staged to `base/maps/`; a tagged
+        `idCollisionModelManagerLocal::Preload` reads it for the selected section): the collision
+        models of the map's recorded manifest that the section may load, through the model files its
+        entities, worldspawn, the player's class and the map script's spawns name, following every
+        entityDef their values name (`SectionModelFiles`). Of the manifest's 183 (3.03 MB of
+        `.bcmodel` files) the sections keep 103, 110 and 93 (1.37, 0.97 and 1.20 MB);
+        `powercell1_lo.lwo`, which nothing reaches, stays in all three. No section's spawn loads a
+        model file its manifest leaves out; 81, 88 and 70 of those it preloads have no user after 60
+        frames (the player's weapons and projectiles, gibs, debris: what play loads later), 0.25 to
+        0.57 MB.
+
+        | Section | After 60 frames | Saved | Collision left: world, inline, files |
+        | --- | --- | --- | --- |
+        | 0 | 24.90 MB | 1.26 MB | 4.08, 0.37, 0.73 MB |
+        | 1 | 22.78 MB | 1.28 MB | 4.08, 0.37, 0.70 MB |
+        | 2 | 23.07 MB | 1.16 MB | 4.08, 0.37, 0.84 MB |
+
+  - [ ] The world model and inline brush models of the section and its fringe, written in id's
+        `.bcm` format so the EE keeps id's loader (a host reader and writer of the binary collision
+        file, the geometry CRC kept), checked with collision hashes of traces inside the section
+        against the whole map's.
 - [ ] S5. Section AAS: the AAS areas inside the section and its fringe, reachabilities into dropped
       areas removed. mars_city1 has no monsters; its NPCs walk inside a section. Can wait for S6's
       figure (kept whole, the AAS adds about 0.9 MB to the largest third).

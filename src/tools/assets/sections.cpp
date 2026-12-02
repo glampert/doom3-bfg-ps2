@@ -1,7 +1,8 @@
 // ================================================================================================
 // File: sections.cpp
 // Brief: Plan a map's sections from its area graph, cut at the job's doors, and its entities; and
-// list each section's entities for its D3ME.
+// list each section's entities for its D3ME, cut its render world, and find the model files it may
+// load.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -26,6 +27,12 @@ namespace
 
 using Vec3f = std::array<float, 3>;
 using Axis = std::array<Vec3f, 3>;
+
+// The player's class when worldspawn names none (idGameLocal::SpawnPlayer).
+static constexpr const char * kDefaultPlayerClass = "player_doommarine";
+
+// The extensions of the model files that have collision models (idRenderModelStatic's formats).
+static constexpr const char * kModelFileExtensions[] = { ".lwo", ".ase", ".ma", ".flt" };
 
 // The boxes tried around an origin in solid space, by half extent: an origin a little inside a wall
 // or the floor (a prop's, a light's) still lands in the area beside it. The wider box is tried only
@@ -1245,6 +1252,79 @@ std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, 
     }
 
     return output;
+}
+
+std::set<std::string> SectionModelFiles(const std::vector<MapEntity> & entities, const SectionPlan & plan, const EntityDefs & defs,
+                                        std::string_view script, std::size_t section)
+{
+    std::set<std::string> models;
+    std::set<std::string> followed;
+    std::vector<std::map<std::string, std::string> > work;
+
+    // An entityDef's keys, once each.
+    const auto Follow = [&defs, &followed, &work](const std::string & className)
+    {
+        if (defs.count(className) != 0 && followed.insert(className).second)
+        {
+            std::map<std::string, std::string> keys;
+            CollectEntityDefKeys(defs, className, keys);
+            work.push_back(std::move(keys));
+        }
+    };
+
+    for (std::size_t index = 0; index < entities.size() && index < plan.entities.size(); ++index)
+    {
+        const std::vector<std::size_t> & sections = plan.entities[index].sections;
+
+        if (index != 0 && !std::binary_search(sections.begin(), sections.end(), section))
+        {
+            continue;
+        }
+
+        std::map<std::string, std::string> keys(entities[index].keys.begin(), entities[index].keys.end());
+        CollectEntityDefKeys(defs, entities[index].String("classname"), keys);
+        work.push_back(std::move(keys));
+    }
+
+    Follow(Lower(entities.empty() ? std::string(kDefaultPlayerClass) : entities[0].String("def_player", kDefaultPlayerClass)));
+
+    for (const ScriptToken & token : TokenizeScript(script))
+    {
+        if (token.kind == ScriptToken::Kind::String)
+        {
+            Follow(token.text);
+        }
+    }
+
+    while (!work.empty())
+    {
+        const std::map<std::string, std::string> keys = std::move(work.back());
+        work.pop_back();
+
+        for (const auto & [key, value] : keys)
+        {
+            (void)key;
+
+            for (std::string word : Words(value))
+            {
+                std::replace(word.begin(), word.end(), '\\', '/');
+
+                for (const char * extension : kModelFileExtensions)
+                {
+                    const std::size_t length = std::char_traits<char>::length(extension);
+
+                    if (word.size() > length && word.compare(word.size() - length, length, extension) == 0)
+                    {
+                        models.insert(word);
+                    }
+                }
+
+                Follow(word);
+            }
+        }
+    }
+
+    return models;
 }
 
 bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, World & output,

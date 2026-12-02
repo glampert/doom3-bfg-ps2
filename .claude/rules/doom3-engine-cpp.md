@@ -92,11 +92,11 @@ file keeps only what most engine edits need.
   `src/ps2/game/map_format.h`), never the text `.map`: the tag in `idMapFile::Parse`
   (`ParseCooked`) builds each `idMapEntity` with `idDict::Set` in file order and takes the geometry
   CRC the cook read from the map's `.bcm` (and checked against its `.aas48`). Test images fall back
-  to text for authored maps without one. A sectioned map's section reads `<map>.sectionN.d3me` and
-  `.d3wd` instead (`make sections-retail`) while `ps2::SelectMapSection(N)` (`ps2/map_section.h`)
-  holds: select it before the render world loads and keep it until the map is gone, since every load
-  of the map must read the same section. A section's world keeps surfaces (traces) only in the areas
-  it plays in.
+  to text for authored maps without one. A sectioned map's section reads `<map>.sectionN.d3me`,
+  `.d3wd` and `maps/<stem>.sectionN.preload` (collision only) instead (`make sections-retail`)
+  while `ps2::SelectMapSection(N)` (`ps2/map_section.h`) holds: select it before the render world
+  loads and keep it until the map is gone, since every load of the map must read the same section.
+  A section's world keeps surfaces (traces) only in the areas it plays in.
 - **The EE lexer's numbers are not the PC's.** `idToken::NumberValue` multiplies the fraction digits
   by the float 0.1 (0x3DCCCCCC, the Token.cpp tag that keeps the host script cook bit-exact) where
   id's PC build used the double, so a parsed float can differ in its last bit. Anything that hashes

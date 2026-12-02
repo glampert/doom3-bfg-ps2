@@ -20,6 +20,7 @@
 #include "assets/material.h"
 #include "assets/material_passes.h"
 #include "assets/png.h"
+#include "assets/preload_manifest.h"
 #include "assets/resources.h"
 #include "assets/sections.h"
 #include "assets/static_models.h"
@@ -2668,6 +2669,15 @@ static bool CookMapFile(const fs::path & data, const fs::path & jobPath, const f
     return true;
 }
 
+// idStr::Replace: every occurrence of 'from' in 'text' becomes 'to', left to right.
+static void ReplaceAll(std::string & text, const std::string & from, const std::string & to)
+{
+    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+    {
+        text.replace(at, from.size(), to);
+    }
+}
+
 // A list of numbers as JSON.
 template <typename T>
 static std::string JsonNumbers(const std::vector<T> & values)
@@ -2685,7 +2695,8 @@ static std::string JsonNumbers(const std::vector<T> & values)
 // The world job's sections planned (assets/sections.h) into <output>/<name>.sections.json, with a
 // summary on stdout: each section's areas, fringe, entities, start and size, the detached areas, and
 // every reference and script function that crosses a cut. Each section's entities are cooked into
-// <output>/<name>.sectionN.d3me with the whole map's geometry CRC. --world names the map's cooked
+// <output>/<name>.sectionN.d3me with the whole map's geometry CRC, and the collision models of the
+// map's preload manifest it may load into <output>/<name>.sectionN.preload. --world names the map's cooked
 // D3WD: each area's packet bytes, and each section's render world cut from it into
 // <output>/<name>.sectionN.d3wd (assets/sections.h, SectionWorld).
 static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & worldPath)
@@ -2812,6 +2823,32 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         return Fail(collisionName + ": " + error);
     }
 
+    // The map's preload manifest, named as idCollisionModelManagerLocal::Preload names it
+    // (maps/game/mars_city1 reads maps/mars_city1.preload), and the model files each section may load.
+    std::string manifestStem = map;
+    ReplaceAll(manifestStem, "game/", "maps/");
+    ReplaceAll(manifestStem, "maps/maps/", "maps/");
+    PreloadManifest manifest;
+    const std::string manifestName = manifestStem + ".preload";
+
+    if (!catalog.Read(manifestName, bytes, error) || !ParsePreloadManifest(bytes, manifest, error))
+    {
+        return Fail(manifestName + ": " + error);
+    }
+
+    const auto ModelKey = [](const std::string & name)
+    {
+        std::string key = Lowercase(name);
+        std::replace(key.begin(), key.end(), '\\', '/');
+        return key;
+    };
+    // A model file's collision model's bytes in the containers (generated/collision/<path>.bcmodel).
+    const auto CollisionBytes = [&catalog](const std::string & key)
+    {
+        const ResourceEntry * const entry = catalog.Find("generated/collision/" + key.substr(0, key.rfind('.')) + ".bcmodel");
+        return entry == nullptr ? std::size_t{ 0 } : static_cast<std::size_t>(entry->length);
+    };
+
     // Each mesh model's bounds, read once from its binary render model.
     std::map<std::string, std::pair<std::array<float, 3>, std::array<float, 3> > > modelBounds;
     const ModelBoundsReader readBounds = [&catalog, &modelBounds](const std::string & model, std::array<float, 3> & min, std::array<float, 3> & max,
@@ -2870,6 +2907,36 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
     if (!PlanSections(proc, entities, script, doors, readBounds, classHasModel, plan, error))
     {
         return Fail(map + " sections: " + error);
+    }
+
+    // The model files each section may load, against the manifest's collision models.
+    std::vector<std::set<std::string> > sectionModels;
+    std::set<std::string> reached;
+
+    for (std::size_t section = 0; section < plan.sections.size(); ++section)
+    {
+        sectionModels.push_back(SectionModelFiles(entities, plan, defs, script, section));
+        reached.insert(sectionModels.back().begin(), sectionModels.back().end());
+    }
+
+    // A collision model no section reaches stays in every one: the recording saw it load, somewhere.
+    std::set<std::string> unreached;
+    std::size_t collisionModels = 0;
+    std::size_t collisionBytes = 0;
+
+    for (const PreloadEntry & entry : manifest.entries)
+    {
+        if (entry.type == PreloadType::Collision)
+        {
+            const std::string key = ModelKey(entry.name);
+            ++collisionModels;
+            collisionBytes += CollisionBytes(key);
+
+            if (reached.count(key) == 0)
+            {
+                unreached.insert(key);
+            }
+        }
     }
 
     // The map's cooked world when given: packet bytes per area, and the section worlds cut from it.
@@ -2952,7 +3019,7 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         const std::string fileName = entry.path().filename().string();
 
         if (entry.is_regular_file() && fileName.rfind(sectionPrefix, 0) == 0 &&
-            (entry.path().extension() == ".d3me" || entry.path().extension() == ".d3wd"))
+            (entry.path().extension() == ".d3me" || entry.path().extension() == ".d3wd" || entry.path().extension() == ".preload"))
         {
             fs::remove(entry.path(), status);
         }
@@ -3079,6 +3146,35 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
                       << cut.mirrorPositions.size() << " of " << world.mirrorPositions.size() << " mirror vertices, " << cut.entities.size() << " of "
                       << world.entities.size() << " entity records; " << resident << " resident bytes of the whole map's " << worldResident << "\n";
         }
+
+        // The collision models it preloads, in the map manifest's order.
+        PreloadManifest preload;
+        preload.name = manifestStem + ".section" + std::to_string(section) + ".preload";
+        std::size_t preloadBytes = 0;
+
+        for (const PreloadEntry & entry : manifest.entries)
+        {
+            const std::string key = ModelKey(entry.name);
+
+            if (entry.type == PreloadType::Collision && (sectionModels[section].count(key) != 0 || unreached.count(key) != 0))
+            {
+                preload.entries.push_back(entry);
+                preloadBytes += CollisionBytes(key);
+            }
+        }
+
+        const std::vector<std::uint8_t> preloadFile = WritePreloadManifest(preload);
+        const std::string preloadName = sectionPrefix + std::to_string(section) + ".preload";
+
+        if (!WriteFile(output / preloadName, preloadFile.data(), preloadFile.size()))
+        {
+            return false;
+        }
+
+        worldText += ", \"preload\": { \"collision_models\": " + std::to_string(preload.entries.size()) + ", \"collision_bytes\": " +
+                     std::to_string(preloadBytes) + " }";
+        std::cout << "    " << preloadName << ": " << preload.entries.size() << " of " << collisionModels << " collision models, " << preloadBytes
+                  << " of " << collisionBytes << " bytes of their files\n";
 
         const std::string startText = info.entry == SectionInfo::kNoEntry
                                           ? std::string()
@@ -3228,8 +3324,17 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
                   JsonNumbers(function.sections) + ", \"named\": [" + named + "], \"callers\": [" + callers + "] }";
     }
 
-    report += "\n  ]\n}\n";
+    report += "\n  ]";
     std::cout << "  script functions naming entities: " << plan.functions.size() << ", " << spanning << " of them in more than one section\n";
+    std::string unreachedText;
+
+    for (const std::string & key : unreached)
+    {
+        unreachedText += std::string(unreachedText.empty() ? "" : ", ") + JsonString(key);
+    }
+
+    report += ",\n  \"preload_in_every_section\": [" + unreachedText + "]\n}\n";
+    std::cout << "  " << unreached.size() << " collision model(s) of " << manifestName << " reached by no section, preloaded in every one\n";
     return WriteFile(output / (stem + ".sections.json"), report.data(), report.size());
 }
 
@@ -3252,7 +3357,8 @@ static void Usage()
                  "CRC its generated/<map>.bcm was built against, for the PS2's idMapFile; and each of the\n"
                  "map's AAS files (<map>.aas48, ...) into <output>/<name>.aas48.d3as, for idAASFileLocal.\n"
                  "sections plans the sections a world job's \"sections\" doors cut its map into, writing\n"
-                 "<output>/<name>.sections.json and each section's entities to <output>/<name>.sectionN.d3me;\n"
+                 "<output>/<name>.sections.json, each section's entities to <output>/<name>.sectionN.d3me and\n"
+                 "the collision models it may load to <output>/<name>.sectionN.preload;\n"
                  "--world names the map's cooked D3WD, for each section's packet bytes and its render world\n"
                  "(<output>/<name>.sectionN.d3wd).\n";
 }

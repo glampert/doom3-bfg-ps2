@@ -51,6 +51,11 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "CollisionModel_local.h"
 
+// [PS2_D3BFG]: A sectioned map's selected section (Preload).
+#if defined( ID_PS2 )
+#include "ps2/map_section.h"
+#endif
+
 #define CMODEL_BINARYFILE_EXT	"bcmodel"
 
 idCollisionModelManagerLocal	collisionModelManagerLocal;
@@ -4072,7 +4077,18 @@ void idCollisionModelManagerLocal::Preload( const char *mapName ) {
 	idStrStatic< MAX_OSPATH > manifestName = mapName;
 	manifestName.Replace( "game/", "maps/" );
 	manifestName.Replace( "maps/maps/", "maps/" );
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A sectioned map's section preloads the collision models it may load
+	// (<map>.sectionN.preload, the host's section cook), not the whole map's.
+	manifestName.StripFileExtension();
+	if ( ps2::SelectedMapSection() != ps2::kWholeMap ) {
+		manifestName += ".section";
+		manifestName += ps2::SelectedMapSection();
+	}
+	manifestName += ".preload";
+#else
 	manifestName.SetFileExtension( ".preload" );
+#endif
 	idPreloadManifest manifest;
 	manifest.LoadManifest( manifestName );
 	if ( manifest.NumResources() >= 0 ) {
