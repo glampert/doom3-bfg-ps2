@@ -2700,7 +2700,8 @@ static std::string JsonNumbers(const std::vector<T> & values)
 // map's preload manifest it may load into <output>/<name>.sectionN.preload. --world names the map's cooked
 // D3WD: each area's packet bytes, and each section's render world cut from it into
 // <output>/<name>.sectionN.d3wd (assets/sections.h, SectionWorld), with its collision cut from the
-// map's .bcm into <output>/<name>.sectionN.bcm (SectionCollision).
+// map's .bcm into <output>/<name>.sectionN.bcm (SectionCollision) and its AAS from each of the map's
+// into <output>/<name>.sectionN.aas48.d3as (SectionAas).
 static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & worldPath)
 {
     std::string jobText;
@@ -2839,6 +2840,40 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
     }
 
     const std::size_t collisionFileBytes = bytes.size();
+
+    // The map's AAS files (<map>.aas48, ...), cooked as the map command cooks them; each must read
+    // back and write again byte for byte.
+    std::vector<std::pair<std::string, AasFile> > aasFiles;
+    std::string aasPrefix = map + ".aas";
+    NormalizeResourceName(aasPrefix);
+
+    for (const auto & [name, entry] : catalog.Entries())
+    {
+        if (name.compare(0, aasPrefix.size(), aasPrefix) != 0)
+        {
+            continue;
+        }
+
+        std::vector<std::uint8_t> cooked;
+        std::vector<std::uint8_t> again;
+        std::uint32_t aasCrc = 0;
+        AasFile aas;
+
+        if (!catalog.Read(name, bytes, error) ||
+            !CookAas(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), cooked, aasCrc, error) ||
+            !ReadD3as(cooked, aas, error) || !WriteD3as(aas, again, error))
+        {
+            return Fail(entry.name + ": " + error);
+        }
+
+        if (again != cooked || aasCrc != crc)
+        {
+            return Fail(entry.name + ": does not write back byte for byte, or names another geometry CRC");
+        }
+
+        // "maps/game/mars_city1.aas48" gives the "aas48" of mars_city1.sectionN.aas48.d3as.
+        aasFiles.emplace_back(fs::path(entry.name).extension().string().substr(1), std::move(aas));
+    }
 
     // The map's preload manifest, named as idCollisionModelManagerLocal::Preload names it
     // (maps/game/mars_city1 reads maps/mars_city1.preload), and the model files each section may load.
@@ -3037,7 +3072,7 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
 
         if (entry.is_regular_file() && fileName.rfind(sectionPrefix, 0) == 0 &&
             (entry.path().extension() == ".d3me" || entry.path().extension() == ".d3wd" || entry.path().extension() == ".preload" ||
-             entry.path().extension() == ".bcm"))
+             entry.path().extension() == ".bcm" || entry.path().extension() == ".d3as"))
         {
             fs::remove(entry.path(), status);
         }
@@ -3198,6 +3233,32 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
                       << cutWorld.brushes.size() << " of " << wholeWorld.brushes.size() << " brushes, " << cutWorld.nodes.size() << " of "
                       << wholeWorld.nodes.size() << " nodes; " << sectionCollision.models.size() - 1 << " of " << collision.models.size() - 1
                       << " inline models; " << sectionCollisionBytes.size() << " of " << collisionFileBytes << " bytes\n";
+
+            // Its AAS: the areas it plays in, keeping the routing's structure.
+            for (const auto & [extension, aas] : aasFiles)
+            {
+                AasFile cutAas;
+                std::size_t keptAreas = 0;
+                std::vector<std::uint8_t> aasBytes;
+                const std::string aasName = sectionPrefix + std::to_string(section) + "." + extension + ".d3as";
+
+                if (!SectionAas(aas, proc, areas, cutAas, keptAreas, error) || !WriteD3as(cutAas, aasBytes, error))
+                {
+                    return Fail(aasName + ": " + error);
+                }
+
+                if (!WriteFile(output / aasName, aasBytes.data(), aasBytes.size()))
+                {
+                    return false;
+                }
+
+                worldText += ", \"" + extension + "\": { \"areas\": " + std::to_string(keptAreas) + ", \"reachabilities\": " +
+                             std::to_string(cutAas.reaches.size()) + ", \"faces\": " + std::to_string(cutAas.faces.size()) + ", \"bytes\": " +
+                             std::to_string(aasBytes.size()) + " }";
+                std::cout << "    " << aasName << ": " << keptAreas << " of " << aas.areas.size() << " areas, " << cutAas.reaches.size() << " of "
+                          << aas.reaches.size() << " reachabilities, " << cutAas.faces.size() << " of " << aas.faces.size() << " faces; "
+                          << aasBytes.size() << " bytes\n";
+            }
         }
 
         // The collision models it preloads, in the map manifest's order.
@@ -3413,7 +3474,8 @@ static void Usage()
                  "<output>/<name>.sections.json, each section's entities to <output>/<name>.sectionN.d3me and\n"
                  "the collision models it may load to <output>/<name>.sectionN.preload;\n"
                  "--world names the map's cooked D3WD, for each section's packet bytes, its render world\n"
-                 "(<output>/<name>.sectionN.d3wd) and its collision (<output>/<name>.sectionN.bcm).\n";
+                 "(<output>/<name>.sectionN.d3wd), its collision (<output>/<name>.sectionN.bcm) and its AAS\n"
+                 "(<output>/<name>.sectionN.aas48.d3as, ...).\n";
 }
 
 static int Run(int argc, char ** argv)

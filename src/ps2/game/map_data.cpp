@@ -14,8 +14,9 @@
 // verifycollision it checks collapsing their trees against id's, with collisionhash it hashes
 // every collision model's answers to fixed tests, to compare two builds, and with cliphash the clip
 // world's answers around the folded entities, to compare a spawn with and without folding; section N
-// spawns one section of a sectioned map (its cooked <map>.sectionN.d3me, .bcm and .d3wd), and sectionhash
-// hashes the world model's answers to tests inside it. Debug builds only: they
+// spawns one section of a sectioned map (its cooked <map>.sectionN.d3me, .bcm, .aas48.d3as and .d3wd),
+// sectionhash hashes the world model's answers to tests inside it and aashash its AAS's routes. Debug
+// builds only: they
 // measure and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -1154,6 +1155,58 @@ PS2_COLD_FUNC void HashSectionTrace(CollisionHash & hash, const trace_t & trace)
     }
 }
 
+// The areas the loaded section plays in (its render world's areas that keep surfaces) and their bounds,
+// which the section hashes draw their tests in.
+struct SectionRegions
+{
+    idList<bool> kept;
+    idList<idBounds> regions;
+
+    PS2_COLD_FUNC bool Load(const idRenderWorld & world)
+    {
+        for (int area = 0; area < world.NumAreas(); ++area)
+        {
+            const idRenderModel * const model = renderModelManager->CheckModel(va("_area%d", area));
+            kept.Append(model != nullptr && model->NumSurfaces() > 0);
+            if (kept[area])
+            {
+                regions.Append(model->Bounds());
+            }
+        }
+
+        return regions.Num() > 0;
+    }
+
+    // A point in one kept area's bounds, the area drawn first: every area gets its share.
+    PS2_COLD_FUNC idVec3 Sample(unsigned int & state) const
+    {
+        const int area = Min(static_cast<int>(RandomUnit(state) * static_cast<float>(regions.Num())), regions.Num() - 1);
+        return RandomPoint(state, regions[area]);
+    }
+
+    // A point in a kept area's open space.
+    PS2_COLD_FUNC bool Open(const idRenderWorld & world, const idVec3 & point) const
+    {
+        const int area = world.PointInArea(point);
+        return area >= 0 && kept[area];
+    }
+
+    // Bounds within 1 unit of only kept areas, from and to points in their open space (a box starting
+    // inside a wall passes through its back faces, which play never does).
+    PS2_COLD_FUNC bool Inside(const idRenderWorld & world, const idBounds & bounds, const idVec3 & from, const idVec3 & to) const
+    {
+        int areas[64];
+        const int count = world.BoundsInAreas(bounds.Expand(1.0f), areas, static_cast<int>(ps2::ArrayLength(areas)));
+        bool inside = count > 0 && count < static_cast<int>(ps2::ArrayLength(areas)) && Open(world, from) && Open(world, to);
+        for (int i = 0; i < count && inside; ++i)
+        {
+            inside = kept[areas[i]];
+        }
+
+        return inside;
+    }
+};
+
 // The world model's answers to random point and box translations, box rotations, contents and
 // contacts from and to points in the open space of the areas the loaded section plays in (its render
 // world's areas that keep surfaces) whose bounds touch only those, each drawn in one such area's
@@ -1171,40 +1224,17 @@ PS2_COLD_FUNC void HashSectionCollision()
         handle = model != nullptr && idStr::Icmp(model->name, "worldMap") == 0 ? index : -1;
     }
 
-    idList<bool> kept;
-    idList<idBounds> regions;
+    SectionRegions section;
 
-    for (int area = 0; area < world.NumAreas(); ++area)
-    {
-        const idRenderModel * const model = renderModelManager->CheckModel(va("_area%d", area));
-        kept.Append(model != nullptr && model->NumSurfaces() > 0);
-        if (kept[area])
-        {
-            regions.Append(model->Bounds());
-        }
-    }
-
-    if (handle < 0 || regions.Num() == 0) [[unlikely]]
+    if (handle < 0 || !section.Load(world)) [[unlikely]]
     {
         common->Printf("ps2_mapspawn: sectionhash needs a world model and a render world with surfaces\n");
         return;
     }
 
-    // Bounds within 1 unit of only kept areas, from points in their open space (a box starting inside a
-    // wall passes through its back faces, which play never does).
-    const auto Inside = [&world, &kept](const idBounds & bounds, const idVec3 & from, const idVec3 & to)
+    const auto Inside = [&world, &section](const idBounds & bounds, const idVec3 & from, const idVec3 & to)
     {
-        int areas[64];
-        const int count = world.BoundsInAreas(bounds.Expand(1.0f), areas, static_cast<int>(ps2::ArrayLength(areas)));
-        const int fromArea = world.PointInArea(from);
-        const int toArea = world.PointInArea(to);
-        bool inside = count > 0 && count < static_cast<int>(ps2::ArrayLength(areas)) && fromArea >= 0 && kept[fromArea] && toArea >= 0 && kept[toArea];
-        for (int i = 0; i < count && inside; ++i)
-        {
-            inside = kept[areas[i]];
-        }
-
-        return inside;
+        return section.Inside(world, bounds, from, to);
     };
 
     const idBounds boxBounds(idVec3(-16.0f, -16.0f, 0.0f), idVec3(16.0f, 16.0f, 74.0f));
@@ -1216,11 +1246,9 @@ PS2_COLD_FUNC void HashSectionCollision()
     unsigned int state = 0x2545F491u;
     const uint64 start = Sys_Microseconds();
 
-    // A point in one kept area's bounds, the area drawn first: every area gets its share.
-    const auto Sample = [&regions, &state]()
+    const auto Sample = [&section, &state]()
     {
-        const int area = Min(static_cast<int>(RandomUnit(state) * static_cast<float>(regions.Num())), regions.Num() - 1);
-        return RandomPoint(state, regions[area]);
+        return section.Sample(state);
     };
 
     // Translations, every other one with the box, up to 256 units.
@@ -1305,6 +1333,116 @@ PS2_COLD_FUNC void HashSectionCollision()
              "[D3BFG] SECTION_HASH section=%d translations=%d/%08x rotations=%d/%08x contents=%d/%08x contacts=%d/%08x hash=%08x us=%lld\n",
              ps2::SelectedMapSection(), accepted[0], hashes[0].value, accepted[1], hashes[1].value, accepted[2], hashes[2].value, accepted[3],
              hashes[3].value, total.value, static_cast<long long>(Sys_Microseconds() - start));
+}
+
+// The aas48 AAS's routes between points in the open space of the areas the loaded section plays in,
+// each dropped to the floor with the AAS's box (the world model's answer, the same with either AAS):
+// each point's area (routable ones only), then for the AI's travel flags and for more (ledges,
+// jumps, ladders, elevators) whether a route and a walk path exist ('routes'), and the route's travel
+// time and first reachability and the walk path's next move ('costs'). A section's AAS finds the same
+// routes as the whole map's (ps2_sectionAAS 0) when its cut keeps every area they cross; any AAS area
+// holding a point of a kept area is kept, so both see the same tests. Costs may differ through a cut
+// door's cluster portal, whose crossing time comes from the reachabilities it keeps.
+PS2_COLD_FUNC void HashSectionAas()
+{
+    const idRenderWorld & world = *common->RW();
+    idAAS * const aas = gameLocal.GetAAS("aas48");
+    SectionRegions section;
+
+    if (aas == nullptr || !section.Load(world)) [[unlikely]]
+    {
+        common->Printf("ps2_mapspawn: aashash needs the map's aas48 and a render world with surfaces\n");
+        return;
+    }
+
+    static constexpr int kPairs = 16000;
+    static constexpr int kTravelFlags[2] = { TFL_WALK | TFL_AIR,
+                                             TFL_WALK | TFL_AIR | TFL_WALKOFFLEDGE | TFL_BARRIERJUMP | TFL_JUMP | TFL_LADDER | TFL_ELEVATOR };
+    unsigned int state = 0x6A09E667u;
+    CollisionHash found;
+    CollisionHash costs;
+    int pairs = 0;
+    int routes = 0;
+    const uint64 start = Sys_Microseconds();
+
+    // The world model, which drops the points to the floor.
+    const idCollisionModelManagerLocal & manager = *static_cast<idCollisionModelManagerLocal *>(collisionModelManager);
+    int handle = -1;
+    for (int index = 0; index < manager.LoadedModelCount() && handle < 0; ++index)
+    {
+        const cm_model_t * const model = manager.LoadedModel(index);
+        handle = model != nullptr && idStr::Icmp(model->name, "worldMap") == 0 ? index : -1;
+    }
+
+    const idTraceModel box(aas->GetSettings()->boundingBoxes[0]);
+
+    // A point of a kept area's open space dropped to the floor below it, and the routable area there
+    // (0 for none).
+    const auto Area = [&world, &section, aas, handle, &box](idVec3 & point)
+    {
+        if (handle < 0 || !section.Open(world, point))
+        {
+            return 0;
+        }
+
+        trace_t trace{};
+        collisionModelManager->Translation(&trace, point, point - idVec3(0.0f, 0.0f, 1024.0f), &box, mat3_identity, -1, handle, vec3_origin, mat3_identity);
+        if (trace.fraction <= 0.0f || trace.fraction >= 1.0f || !section.Open(world, trace.endpos))
+        {
+            return 0;
+        }
+
+        point = trace.endpos;
+        const int area = aas->PointAreaNum(point);
+        return area > 0 && (static_cast<unsigned int>(aas->AreaFlags(area)) & static_cast<unsigned int>(AREA_REACHABLE_WALK)) != 0 ? area : 0;
+    };
+
+    for (int i = 0; i < kPairs; ++i)
+    {
+        idVec3 from = section.Sample(state);
+        idVec3 to = section.Sample(state);
+        const int fromArea = Area(from);
+        const int toArea = Area(to);
+        if (fromArea == 0 || toArea == 0)
+        {
+            continue;
+        }
+
+        found.Int(fromArea);
+        found.Int(toArea);
+        ++pairs;
+
+        for (const int flags : kTravelFlags)
+        {
+            int travelTime = 0;
+            idReachability * reach = nullptr;
+            const bool route = aas->RouteToGoalArea(fromArea, from, toArea, flags, travelTime, &reach);
+            found.Int(route ? 1 : 0);
+            costs.Int(travelTime);
+            if (route && reach != nullptr)
+            {
+                costs.Int(reach->toAreaNum);
+                costs.Int(reach->travelType);
+                costs.Floats(reach->start.ToFloatPtr(), 3);
+                costs.Floats(reach->end.ToFloatPtr(), 3);
+            }
+
+            aasPath_t path{};
+            const bool walk = aas->WalkPathToGoal(path, fromArea, from, toArea, to, flags);
+            found.Int(walk ? 1 : 0);
+            if (walk)
+            {
+                costs.Int(path.type);
+                costs.Int(path.moveAreaNum);
+                costs.Floats(path.moveGoal.ToFloatPtr(), 3);
+            }
+
+            routes += route ? 1 : 0;
+        }
+    }
+
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] SECTION_AAS_HASH section=%d pairs=%d routes=%d/%08x costs=%08x us=%lld\n", ps2::SelectedMapSection(),
+             pairs, routes, found.value, costs.value, static_cast<long long>(Sys_Microseconds() - start));
 }
 
 // The answers of the game's clip world (the world model and every linked clip model) to the same
@@ -1514,15 +1652,16 @@ PS2_COLD_FUNC void HashClip(const char * step)
              entities, tests, total.value, stats.folded, stats.clipModels, static_cast<long long>(Sys_Microseconds() - start));
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N] [sectionhash]]: ExecuteMapChange's load (without the renderer's
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N] [sectionhash] [aashash]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
 // verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
 // collision the collision models, verifycollision checks collapsing their trees (load with
 // ps2_cmLeafItems 0), collisionhash hashes every model's answers to fixed tests, cliphash the clip
 // world's around each folded entity (compare with ps2_foldStatics 0); section N spawns the entities,
-// render world and collision of a sectioned map's section N instead of the whole map's, and
-// sectionhash hashes the world model's answers to tests inside it (compare with ps2_sectionCollision 0).
+// render world, collision and AAS of a sectioned map's section N instead of the whole map's,
+// sectionhash hashes the world model's answers to tests inside it (compare with ps2_sectionCollision 0)
+// and aashash the AAS's routes inside it (compare with ps2_sectionAAS 0).
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
@@ -1533,6 +1672,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     bool hashCollision = false;
     bool hashClip = false;
     bool hashSection = false;
+    bool hashAas = false;
     int section = ps2::kWholeMap;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
@@ -1569,6 +1709,10 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             hashSection = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "aashash") == 0)
+        {
+            hashAas = true;
+        }
         else if (idStr::Icmp(args.Argv(i), "section") == 0 && i + 1 < args.Argc() && idStr::IsNumeric(args.Argv(i + 1)))
         {
             section = atoi(args.Argv(++i));
@@ -1582,7 +1726,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N] [sectionhash]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N] [sectionhash] [aashash]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -1718,6 +1862,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     if (hashSection)
     {
         HashSectionCollision();
+    }
+
+    if (hashAas)
+    {
+        HashSectionAas();
     }
 
     const ps2::game::statics::FoldStats folded = ps2::game::statics::GetFoldStats();

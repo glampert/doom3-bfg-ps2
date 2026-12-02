@@ -17,7 +17,9 @@
 // byte layout, round trip and refusals. The binary collision file's round trip and refusals, and a
 // section's cut of it: the world model's faces and brushes by the areas their grown bounds reach
 // (those in solid kept everywhere), edges, vertices and materials renumbered, emptied subtrees made
-// leaves, and the inline models its entities name.
+// leaves, and the inline models its entities name. A section's cut of an AAS file: areas past the
+// section emptied and made unroutable, reachabilities into them dropped with their pairs, faces,
+// edges and vertices renumbered, the routing's tables kept, and the D3AS round trip.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -941,6 +943,112 @@ static bool CollisionFiles()
     return passed;
 }
 
+// The AAS fixture over the section fixture's row: a tree cutting x at 100 and 400 into areas 1, 2 and
+// 3, each with a floor face (four edges), a wall face between areas 2 and 3, and reachabilities 1-2,
+// 2-1, 2-3 (special, one pair) and 3-2.
+static AasFile AasFixture()
+{
+    namespace aas = ps2::game::aas;
+    AasFile file;
+    file.crc = 0x8B89B51CU;
+    file.settings.boundingBoxCount = 1;
+    const float box[6] = { -24.0f, -24.0f, 0.0f, 24.0f, 24.0f, 82.0f };
+    std::memcpy(file.settings.boundingBoxes[0], box, sizeof(box));
+    file.planes = { { 0.0f, 0.0f, 1.0f, 0.0f }, { 1.0f, 0.0f, 0.0f, -100.0f }, { 1.0f, 0.0f, 0.0f, -400.0f } };
+    file.nodes = { { 0, 0, { 0, 0 } }, { 1, 0, { 2, -1 } }, { 2, 0, { -3, -2 } } };
+    file.edges.push_back({ { 0, 0 } });
+    file.faces.push_back({});
+    file.areas.push_back({});
+
+    // A square floor face of four edges for each area, over x in [x0, x0 + 40].
+    for (const float x0 : { 40.0f, 240.0f, 440.0f })
+    {
+        const std::int32_t firstVertex = static_cast<std::int32_t>(file.vertices.size());
+        const std::int32_t firstEdge = static_cast<std::int32_t>(file.edgeIndex.size());
+
+        for (const std::array<float, 2> corner : { std::array<float, 2>{ x0, 0.0f }, { x0 + 40.0f, 0.0f }, { x0 + 40.0f, 40.0f }, { x0, 40.0f } })
+        {
+            file.vertices.push_back({ corner[0], corner[1], 1.0f });
+        }
+
+        for (std::int32_t corner = 0; corner < 4; ++corner)
+        {
+            file.edgeIndex.push_back(static_cast<std::int32_t>(file.edges.size()));
+            file.edges.push_back({ { firstVertex + corner, firstVertex + (corner + 1) % 4 } });
+        }
+
+        const std::int16_t area = static_cast<std::int16_t>(file.areas.size());
+        file.faces.push_back({ 0, 4, 4, firstEdge, { area, 0 } });
+        file.areas.push_back({ 1, static_cast<std::int32_t>(file.faceIndex.size()), 64, 1, 1, static_cast<std::int16_t>(area - 1), 0 });
+        file.faceIndex.push_back(static_cast<std::int32_t>(file.faces.size()) - 1);
+    }
+
+    // The wall between areas 2 and 3 (no edges, as id's non-floor faces have none).
+    file.faces.push_back({ 2, 1, 0, 0, { 2, 3 } });
+    file.faceIndex.insert(file.faceIndex.begin() + 2, 4);
+    file.areas[2].numFaces = 2;
+    file.areas[3].firstFace = 3;
+    file.faceIndex.push_back(-4);
+    file.areas[3].numFaces = 2;
+
+    const auto Reach = [](std::int16_t to, std::int32_t edge, std::uint32_t pairs)
+    {
+        aas::Reach reach{};
+        reach.travelType = pairs != 0 ? aas::kSpecialTravel : 2;
+        reach.toAreaNum = to;
+        reach.travelTime = 10;
+        reach.edgeNum = edge;
+        reach.pairCount = pairs;
+        return reach;
+    };
+
+    file.reaches = { Reach(2, 2, 0), Reach(1, 5, 0), Reach(3, -6, 1), Reach(2, 9, 0) };
+    file.areas[1].reachCount = 1;
+    file.areas[2].reachCount = 2;
+    file.areas[3].reachCount = 1;
+    file.pairs = { { "on_activate", "open" } };
+    file.portals.push_back({});
+    file.clusters = { {}, { 3, 3, 0, 0 } };
+    return file;
+}
+
+static bool AasSections()
+{
+    namespace aas = ps2::game::aas;
+    const AasFile file = AasFixture();
+    std::vector<std::uint8_t> bytes;
+    std::vector<std::uint8_t> again;
+    AasFile read;
+    std::string error;
+    bool passed = Check(WriteD3as(file, bytes, error) && ReadD3as(bytes, read, error) && WriteD3as(read, again, error) && again == bytes &&
+                            read.pairs == file.pairs && read.fileExtension == "aas48",
+                        "a D3AS file reads back and writes again byte for byte");
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "  %s\n", error.c_str());
+        return false;
+    }
+
+    // The section plays in render area 0: AAS areas 1 and 2 reach it with the box, area 3 does not.
+    const ProcFile proc = SectionProc();
+    std::vector<bool> areas(6, false);
+    areas[0] = true;
+    AasFile cut;
+    std::size_t kept = 0;
+    passed = Check(SectionAas(read, proc, areas, cut, kept, error) && WriteD3as(cut, again, error), "a section's AAS cuts and validates") && passed;
+    passed = Check(kept == 3 && cut.areas.size() == 4 && cut.areas[3].numFaces == 0 && cut.areas[3].reachCount == 0 && cut.areas[3].flags == 0 &&
+                       cut.areas[3].cluster == 1 && cut.areas[3].clusterAreaNum == 2,
+                   "an area past the section keeps its index and cluster, and nothing else") && passed;
+    passed = Check(cut.reaches.size() == 2 && cut.areas[2].reachCount == 1 && cut.reaches[1].toAreaNum == 1 && cut.pairs.empty(),
+                   "reachabilities into the dropped area go, with their pairs") && passed;
+    passed = Check(cut.faces.size() == 4 && cut.faceIndex == std::vector<std::int32_t>{ 1, 2, 3 } && cut.faces[3].areas[1] == 3 &&
+                       cut.edges.size() == 9 && cut.vertices.size() == 8 && cut.reaches[1].edgeNum == 5 && cut.edgeIndex.size() == 8 &&
+                       cut.nodes.size() == file.nodes.size() && cut.planes.size() == file.planes.size() && cut.clusters.size() == 2,
+                   "faces, edges and vertices only the dropped area used go; the tree and clusters stay") && passed;
+    return passed;
+}
+
 static bool EntityDefReading()
 {
     EntityDefs defs;
@@ -977,6 +1085,7 @@ int main()
     passed = EntityDefReading() && passed;
     passed = PreloadManifests() && passed;
     passed = CollisionFiles() && passed;
+    passed = AasSections() && passed;
 
     if (!passed)
     {

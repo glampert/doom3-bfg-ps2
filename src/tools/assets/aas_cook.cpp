@@ -1,7 +1,7 @@
 // ================================================================================================
 // File: aas_cook.cpp
 // Brief: The .aas text parser (idAASFileLocal::Load and idAASSettings::FromParser, token for
-// token, with the same narrowing of each field) and the D3AS writer.
+// token, with the same narrowing of each field), and the D3AS reader and writer.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -197,26 +197,7 @@ private:
     bool m_unread = false;
 };
 
-// The file as idAASFileLocal holds it after the text parse, in the format's records.
-struct Parsed
-{
-    std::uint32_t crc = 0;
-    aas::Settings settings{};
-    std::string fileExtension = "aas48";
-    std::vector<aas::Plane> planes;
-    std::vector<aas::Vertex> vertices;
-    std::vector<aas::Edge> edges;
-    std::vector<std::int32_t> edgeIndex;
-    std::vector<aas::Face> faces;
-    std::vector<std::int32_t> faceIndex;
-    std::vector<aas::Area> areas;
-    std::vector<aas::Node> nodes;
-    std::vector<aas::Portal> portals;
-    std::vector<std::int32_t> portalIndex;
-    std::vector<aas::Cluster> clusters;
-    std::vector<aas::Reach> reaches;
-    std::vector<std::pair<std::string, std::string> > pairs;
-};
+using Parsed = AasFile;
 
 class Parser
 {
@@ -908,6 +889,58 @@ bool CookAas(std::string_view text, std::vector<std::uint8_t> & output, std::uin
         return false;
     }
 
+    if (!WriteD3as(file, output, error))
+    {
+        return false;
+    }
+
+    geometryCrc = file.crc;
+    return true;
+}
+
+bool ReadD3as(std::span<const std::uint8_t> data, AasFile & output, std::string & error)
+{
+    output = AasFile();
+    aas::Tables tables;
+    const char * refusal = "";
+
+    // The validator views the file in place: its records need their alignment.
+    std::vector<std::uint32_t> aligned((data.size() + 3) / 4);
+    std::memcpy(aligned.data(), data.data(), data.size());
+
+    if (!aas::Validate(aligned.data(), data.size(), tables, refusal))
+    {
+        error = std::string("not a D3AS file the target takes: ") + refusal;
+        return false;
+    }
+
+    const aas::Header & header = *tables.header;
+    output.crc = header.geometryCrc;
+    output.settings = *tables.settings;
+    output.fileExtension = tables.strings + tables.settings->fileExtension;
+    output.planes.assign(tables.planes, tables.planes + header.planeCount);
+    output.vertices.assign(tables.vertices, tables.vertices + header.vertexCount);
+    output.edges.assign(tables.edges, tables.edges + header.edgeCount);
+    output.edgeIndex.assign(tables.edgeIndex, tables.edgeIndex + header.edgeIndexCount);
+    output.faces.assign(tables.faces, tables.faces + header.faceCount);
+    output.faceIndex.assign(tables.faceIndex, tables.faceIndex + header.faceIndexCount);
+    output.areas.assign(tables.areas, tables.areas + header.areaCount);
+    output.nodes.assign(tables.nodes, tables.nodes + header.nodeCount);
+    output.portals.assign(tables.portals, tables.portals + header.portalCount);
+    output.portalIndex.assign(tables.portalIndex, tables.portalIndex + header.portalIndexCount);
+    output.clusters.assign(tables.clusters, tables.clusters + header.clusterCount);
+    output.reaches.assign(tables.reaches, tables.reaches + header.reachCount);
+
+    for (std::uint32_t index = 0; index < header.pairCount; ++index)
+    {
+        output.pairs.emplace_back(tables.strings + tables.pairs[index].key, tables.strings + tables.pairs[index].value);
+    }
+
+    return true;
+}
+
+bool WriteD3as(const AasFile & file, std::vector<std::uint8_t> & output, std::string & error)
+{
     // Strings once each, the file extension first.
     std::vector<std::uint8_t> strings;
     std::map<std::string, std::uint32_t> offsets;
@@ -927,7 +960,8 @@ bool CookAas(std::string_view text, std::vector<std::uint8_t> & output, std::uin
         return offset;
     };
 
-    file.settings.fileExtension = Intern(file.fileExtension);
+    aas::Settings settings = file.settings;
+    settings.fileExtension = Intern(file.fileExtension);
     std::vector<aas::Pair> pairs;
 
     for (const auto & [key, value] : file.pairs)
@@ -961,8 +995,7 @@ bool CookAas(std::string_view text, std::vector<std::uint8_t> & output, std::uin
 
     // The records are little-endian on every host the tools build for, as on the EE.
     output.assign(sizeof(header), 0);
-    output.insert(output.end(), reinterpret_cast<const std::uint8_t *>(&file.settings),
-                  reinterpret_cast<const std::uint8_t *>(&file.settings) + sizeof(file.settings));
+    output.insert(output.end(), reinterpret_cast<const std::uint8_t *>(&settings), reinterpret_cast<const std::uint8_t *>(&settings) + sizeof(settings));
     output.insert(output.end(), strings.begin(), strings.end());
     Append(output, pairs);
     Append(output, file.planes);
@@ -991,7 +1024,6 @@ bool CookAas(std::string_view text, std::vector<std::uint8_t> & output, std::uin
         return false;
     }
 
-    geometryCrc = file.crc;
     return true;
 }
 

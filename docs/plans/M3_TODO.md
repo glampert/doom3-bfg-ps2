@@ -625,9 +625,32 @@ bind).
 
         The collision tag holds 2.77, 3.13 and 3.02 MB (6.2 MB with the whole map's). Section 0 is
         0.8 MB above S6's 20.5 MB; S5's AAS should take it under.
-- [ ] S5. Section AAS: the AAS areas inside the section and its fringe, reachabilities into dropped
-      areas removed. mars_city1 has no monsters; its NPCs walk inside a section. Can wait for S6's
-      figure (kept whole, the AAS adds about 0.9 MB to the largest third).
+- [x] S5. Section AAS (2026-12-02): `make sections-retail` writes `mars_city1.sectionN.aas48.d3as`
+      from the map's cooked AAS (`assets::ReadD3as` reads a D3AS back, and it must write again byte
+      for byte; staged beside the map's, read by a tagged `idAASFileLocal::LoadCooked`, fatal where
+      the map has the type and the section has none). Every area keeps its index, cluster and
+      cluster number, and the planes, nodes, portals and clusters stay, so the routing keeps its
+      structure. An area whose box, grown by the AAS box (48 x 48 x 82) and a unit, reaches no area
+      the section plays in keeps no faces and no reachabilities and loses its reachable flags; a
+      kept area loses its reachabilities into those. The faces, edges and vertices only dropped
+      areas used go. An area's box comes from the AAS tree, not its faces: an AAS file keeps edges
+      for its floor faces only (9,878 of mars_city1's 11,057 faces have none), so 686 of its areas
+      have no face bounds.
+
+      | Section | Areas kept | Reachabilities | Faces | File | AAS tag | After 60 frames |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | 0 | 592 of 1,833 | 2,847 of 11,039 | 3,505 of 11,058 | 397 KB | 0.61 MB (1.47) | 20.45 MB |
+      | 1 | 554 | 2,850 | 3,344 | 398 KB | 0.61 MB (1.45) | 18.77 MB |
+      | 2 | 973 | 6,829 | 5,953 | 632 KB | 1.01 MB (1.45) | 19.20 MB |
+
+      `ps2_mapspawn ... aashash` drops random points of the section's open areas to the floor with
+      the AAS box and routes between them (the AI's travel flags, and more): whether each route and
+      walk path exists, and their costs. With `ps2_sectionAAS 0` (debug) the section loads the whole
+      map's AAS for the same tests. Every section finds the same routes (1,085, 1,226 and 847 pairs;
+      1,926, 2,162 and 660 routes). Sections 1 and 2 also give the same costs; section 0 differs in
+      9 of 2,170 results, all through area 1163, the cluster portal at `kitchen_door1`: its crossing
+      time comes from the reachabilities it keeps, and the two into section 1 are gone (the whole
+      map's route from it to area 1291 even went through area 1160, past the door).
 - [ ] S6. Measured: each section after the spawn and 60 frames, the largest at most about 20.5 MB
       requested (about 25.6 drawn).
 - [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).

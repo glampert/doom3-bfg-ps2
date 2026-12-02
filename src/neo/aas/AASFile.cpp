@@ -33,11 +33,28 @@ If you have questions concerning this license or the applicable additional terms
 #include "AASFile.h"
 #include "AASFile_local.h"
 
-// [PS2_D3BFG]: The cooked AAS file (idAASFileLocal::LoadCooked).
+// [PS2_D3BFG]: The cooked AAS file (idAASFileLocal::LoadCooked), a sectioned map's section's own.
 #if defined( ID_PS2 )
 #include "ps2/fnv.h"
 #include "ps2/game/aas_format.h"
+#include "ps2/map_section.h"
 #include "ps2/system/streamed_file.h"
+
+// [PS2_D3BFG]: A sectioned map's section loads its own AAS (<map>.sectionN.aas48.d3as, the host's
+// section cook). Debug builds can load the whole map's instead, to compare their routes
+// (ps2_mapspawn ... aashash).
+#if PS2_D3BFG_DEBUG
+idCVar ps2_sectionAAS( "ps2_sectionAAS", "1", CVAR_SYSTEM | CVAR_BOOL,
+	"a sectioned map's section loads its own AAS (<map>.sectionN.aas48.d3as); 0 loads the whole map's, to compare their routes" );
+
+static bool SectionAAS() {
+	return ps2_sectionAAS.GetBool();
+}
+#else
+static bool SectionAAS() {
+	return true;
+}
+#endif
 #endif
 
 
@@ -1168,6 +1185,28 @@ int idAASFileLocal::LoadCooked( const idStr &fileName, unsigned int mapFileCRC )
 
 	idStrStatic< MAX_OSPATH > cookedName = fileName.c_str();
 	cookedName += ".d3as";
+
+	// A section's file inserts .sectionN before the AAS type (maps/game/mars_city1.section1.aas48.d3as).
+	// Where the map has a cooked file of this type, its section must have one.
+	if ( ps2::SelectedMapSection() != ps2::kWholeMap && SectionAAS() ) {
+		idStrStatic< MAX_OSPATH > extension;
+		fileName.ExtractFileExtension( extension );
+		idStrStatic< MAX_OSPATH > sectionName = fileName.c_str();
+		sectionName.StripFileExtension();
+		sectionName += ".section";
+		sectionName += ps2::SelectedMapSection();
+		sectionName += ".";
+		sectionName += extension;
+		sectionName += ".d3as";
+		if ( fileSystem->ReadFile( sectionName, NULL ) < 0 ) {
+			if ( fileSystem->ReadFile( cookedName, NULL ) >= 0 ) {
+				common->FatalError( "idAASFileLocal::Load: no section AAS %s beside the map's", sectionName.c_str() );
+			}
+			return 0;
+		}
+		cookedName = sectionName;
+	}
+
 	idFileLocal file( ps2::system::fs::OpenStreamed( cookedName ) );
 	if ( file == NULL ) {
 		return 0;

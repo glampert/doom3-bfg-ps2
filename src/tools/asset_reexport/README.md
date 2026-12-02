@@ -428,9 +428,9 @@ parse on the target (`ps2_verifyAAS`).
 
 ```sh
 make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json, and
-                         # each section's entities, render world, collision and collision preload
-                         # into build/map (after make world-cook-retail): mars_city1.sectionN.d3me,
-                         # .d3wd, .bcm and .preload
+                         # each section's entities, render world, collision, AAS and collision
+                         # preload into build/map (after make world-cook-retail):
+                         # mars_city1.sectionN.d3me, .d3wd, .bcm, .aas48.d3as and .preload
 build/tools/asset_reexport sections --data gamedata/d3_bfg \
     --job config/world_mars_city1.json --output build/map [--world build/world/mars_city1.d3wd]
 ```
@@ -489,6 +489,16 @@ inline brush models are those the section's entities name. The growth matters: d
 the collision leaves open, clip brushes reach into it, and a box standing in an area reaches faces
 whose own bounds touch only other areas.
 
+Each section's AAS, `<name>.sectionN.aas48.d3as` (one per AAS type the map ships), is cut by
+[`SectionAas`](../assets/sections.cpp) from the map's, cooked as the `map` command cooks it and read
+back with `ReadD3as` (it must write again byte for byte). Every area keeps its index, cluster and
+cluster number, and the planes, nodes, portals and clusters stay, so the routing keeps its
+structure. An area whose box, grown by the file's first bounding box and a unit, reaches no area
+the section plays in keeps no faces and no reachabilities and loses its reachable flags, and the
+kept areas lose their reachabilities into it; the faces, edges and vertices only those areas used
+go. The boxes come from descending the AAS tree, since an AAS file keeps edges for its floor faces
+only.
+
 Each section's collision preload, `<name>.sectionN.preload`
 ([`preload_manifest.h`](../assets/preload_manifest.h), id's `idPreloadManifest` format), holds the
 collision models of the map's manifest (`maps/<name>.preload`, its recorded play) that the section
@@ -502,6 +512,7 @@ resource types stay out: only the collision preload reads the file.
 `ps2::SelectMapSection`, `src/ps2/map_section.h`, before the render world loads).
 `build/tests/map_tests` plans a row of synthetic areas and checks each rule and refusal, and cooks a
 section's entities for the target's validator, follows a fixture's entityDefs to a section's model
-files, round trips a preload manifest and a collision file and cuts a fixture's collision;
+files, round trips a preload manifest, a collision file and a D3AS file and cuts a fixture's
+collision and AAS;
 `build/tests/world_tests` cuts the graybox's world
 into sections and has both readers take them.

@@ -5,12 +5,13 @@
 // past each of its cut doors, the sections every entity spawns in, and every reference that crosses
 // a cut: targets the game queues until their section loads, binds and other names it cannot, and the
 // map script's names. The section cooks (entities, render world, collision, AAS) build on it; the
-// entity lists, render worlds, collision and the model files a section may load are here.
+// entity lists, render worlds, collision, AAS and the model files a section may load are here.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
 #pragma once
 
+#include "assets/aas_cook.h"
 #include "assets/collision_file.h"
 #include "assets/entity_defs.h"
 #include "assets/map_entities.h"
@@ -182,6 +183,15 @@ bool SectionAreas(const World & world, const std::vector<MapEntity> & entities, 
 // and geometry CRC stay the map's. False when the file has no world model first.
 bool SectionCollision(const CollisionFile & file, const ProcFile & proc, const std::vector<MapEntity> & entities, const SectionPlan & plan,
                       std::size_t section, const std::vector<bool> & areas, CollisionFile & output, std::string & error);
+
+// A section's AAS from the map's: every area keeps its index, cluster and cluster number, and the
+// planes, nodes, portals and clusters stay, so routing keeps its structure. An area whose bounds,
+// grown by the file's first bounding box and a unit (its points are the box's origin), reach none of
+// 'areas' (SectionAreas) but some area keeps no faces and no reachabilities and is no longer
+// reachable; a kept area loses its reachabilities into the dropped ones. The faces, edges and vertices
+// only dropped areas used go, the rest renumbered. 'kept' receives how many areas stay.
+bool SectionAas(const AasFile & file, const ProcFile & proc, const std::vector<bool> & areas, AasFile & output, std::size_t & kept,
+                std::string & error);
 
 // A section's render world from the map's cooked one: every area, portal, node, batch and packet (the
 // far side of an open door still draws), but the surfaces and CPU mirror of the areas the section

@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <set>
@@ -34,6 +35,14 @@ using Axis = std::array<Vec3f, 3>;
 // polygon in that space as far away as the box is wide or tall. aas48's monster box is 48 x 48 x 82,
 // the player's 32 x 32 x 74; a map with larger monsters needs more.
 static constexpr float kCollisionAreaSlack[3] = { 49.0f, 49.0f, 83.0f };
+
+// How far past its vertices the AAS tree's descent starts (SectionAas): areas of open air reach past
+// the floor faces that hold the vertices.
+static constexpr float kAasTreeSlack = 1024.0f;
+
+// aasArea_t flags (aas/AASFile.h): an area the routing may enter.
+static constexpr std::uint16_t kAreaReachableWalk = 1U << 6;
+static constexpr std::uint16_t kAreaReachableFly = 1U << 7;
 
 // The player's class when worldspawn names none (idGameLocal::SpawnPlayer).
 static constexpr const char * kDefaultPlayerClass = "player_doommarine";
@@ -1657,6 +1666,302 @@ bool SectionCollision(const CollisionFile & file, const ProcFile & proc, const s
         {
             output.models.push_back(file.models[index]);
         }
+    }
+
+    return true;
+}
+
+bool SectionAas(const AasFile & file, const ProcFile & proc, const std::vector<bool> & areas, AasFile & output, std::size_t & kept,
+                std::string & error)
+{
+    output = AasFile();
+    kept = 0;
+
+    if (areas.size() != static_cast<std::size_t>(proc.areaCount) || file.settings.boundingBoxCount == 0 || file.edges.empty() || file.faces.empty())
+    {
+        error = "the AAS file or the areas are another map's";
+        return false;
+    }
+
+    namespace aas = ps2::game::aas;
+    const float * const box = file.settings.boundingBoxes[0];
+    std::vector<bool> keep(file.areas.size(), true);
+
+    // Each area's box from the AAS tree: an area is a leaf, so descending with a box cut at each axial
+    // plane bounds it (a slanted plane passes the box to both sides, which only grows it). Only floor
+    // faces keep their edges in an AAS file, so faces bound no area that has none. The tree starts
+    // from the vertices' bounds grown by kAasTreeSlack.
+    Box world;
+
+    for (const aas::Vertex & vertex : file.vertices)
+    {
+        world.Add({ vertex.x, vertex.y, vertex.z });
+    }
+
+    std::vector<Box> boxes(file.areas.size());
+    std::vector<std::pair<std::int32_t, Box> > work;
+
+    if (world.valid && file.nodes.size() > 1)
+    {
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            world.min[axis] -= kAasTreeSlack;
+            world.max[axis] += kAasTreeSlack;
+        }
+
+        work.emplace_back(1, world);
+    }
+
+    while (!work.empty())
+    {
+        const auto [node, region] = work.back();
+        work.pop_back();
+
+        if (node < 0)
+        {
+            Box & leaf = boxes[static_cast<std::size_t>(-node)];
+            leaf.Add(region.min);
+            leaf.Add(region.max);
+            continue;
+        }
+
+        if (node == 0 || static_cast<std::size_t>(node) >= file.nodes.size())
+        {
+            continue;
+        }
+
+        const aas::Node & record = file.nodes[static_cast<std::size_t>(node)];
+        const aas::Plane & plane = file.planes[record.planeNum];
+        const float normal[3] = { plane.a, plane.b, plane.c };
+        std::size_t axial = 3;
+
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            axial = std::fabs(normal[axis]) > 0.9999f ? axis : axial;
+        }
+
+        // The front child takes the plane's positive side (idAASFileLocal::PointAreaNum), both keeping the plane itself.
+        if (axial < 3)
+        {
+            const float cut = -plane.d / normal[axial];
+            Box front = region;
+            Box back = region;
+            (normal[axial] > 0.0f ? front.min : front.max)[axial] = cut;
+            (normal[axial] > 0.0f ? back.max : back.min)[axial] = cut;
+
+            if (front.min[axial] <= front.max[axial])
+            {
+                work.emplace_back(record.children[0], front);
+            }
+
+            if (back.min[axial] <= back.max[axial])
+            {
+                work.emplace_back(record.children[1], back);
+            }
+
+            continue;
+        }
+
+        float centre = plane.d;
+        float radius = 0.0f;
+
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            centre += normal[axis] * (region.min[axis] + region.max[axis]) * 0.5f;
+            radius += std::fabs(normal[axis]) * (region.max[axis] - region.min[axis]) * 0.5f;
+        }
+
+        if (centre + radius >= 0.0f)
+        {
+            work.emplace_back(record.children[0], region);
+        }
+
+        if (centre - radius <= 0.0f)
+        {
+            work.emplace_back(record.children[1], region);
+        }
+    }
+
+    // An area the tree never reaches, or whose box reaches no render area, stays.
+    for (std::size_t index = 1; index < file.areas.size(); ++index)
+    {
+        const Box & bounds = boxes[index];
+
+        if (!bounds.valid)
+        {
+            continue;
+        }
+
+        const std::vector<int> reached = BoundsInAreas(proc, { bounds.min[0] + box[0] - 1.0f, bounds.min[1] + box[1] - 1.0f, bounds.min[2] + box[2] - 1.0f },
+                                                       { bounds.max[0] + box[3] + 1.0f, bounds.max[1] + box[4] + 1.0f, bounds.max[2] + box[5] + 1.0f });
+        bool any = reached.empty();
+
+        for (const int renderArea : reached)
+        {
+            any = any || areas[static_cast<std::size_t>(renderArea)];
+        }
+
+        keep[index] = any;
+    }
+
+    output = file;
+    output.edgeIndex.clear();
+    output.faces.clear();
+    output.faceIndex.clear();
+    output.reaches.clear();
+    output.pairs.clear();
+
+    // The kept areas' reachabilities into kept areas, with their pairs.
+    std::size_t reach = 0;
+    std::size_t pair = 0;
+
+    for (std::size_t index = 0; index < file.areas.size(); ++index)
+    {
+        aas::Area & area = output.areas[index];
+        std::uint32_t count = 0;
+
+        for (std::uint32_t local = 0; local < file.areas[index].reachCount; ++local, ++reach)
+        {
+            const aas::Reach & record = file.reaches[reach];
+
+            if (keep[index] && keep[static_cast<std::size_t>(record.toAreaNum)])
+            {
+                output.reaches.push_back(record);
+                output.pairs.insert(output.pairs.end(), file.pairs.begin() + static_cast<std::ptrdiff_t>(pair),
+                                    file.pairs.begin() + static_cast<std::ptrdiff_t>(pair + record.pairCount));
+                ++count;
+            }
+
+            pair += record.pairCount;
+        }
+
+        area.reachCount = count;
+        kept += keep[index] ? 1U : 0U;
+
+        if (!keep[index])
+        {
+            area.numFaces = 0;
+            area.firstFace = 0;
+            area.flags = static_cast<std::uint16_t>(area.flags & ~(kAreaReachableWalk | kAreaReachableFly));
+        }
+    }
+
+    // The faces kept areas name, the edges those faces and the kept reachabilities cross, their
+    // vertices; entry 0 of each stays the dummy it is.
+    std::vector<std::int32_t> faceMap(file.faces.size(), -1);
+    std::vector<std::int32_t> edgeMap(file.edges.size(), -1);
+    std::vector<std::int32_t> vertexMap(file.vertices.size(), -1);
+    std::vector<bool> edgeUsed(file.edges.size(), false);
+    std::vector<bool> vertexUsed(file.vertices.size(), false);
+    faceMap[0] = 0;
+    output.faces.push_back(file.faces[0]);
+    edgeUsed[0] = true;
+
+    for (std::size_t index = 0; index < file.areas.size(); ++index)
+    {
+        if (!keep[index])
+        {
+            continue;
+        }
+
+        const aas::Area & area = file.areas[index];
+
+        for (std::int32_t entry = area.firstFace; entry < area.firstFace + area.numFaces; ++entry)
+        {
+            const std::size_t face = static_cast<std::size_t>(std::abs(file.faceIndex[static_cast<std::size_t>(entry)]));
+
+            if (faceMap[face] < 0)
+            {
+                faceMap[face] = static_cast<std::int32_t>(output.faces.size());
+                output.faces.push_back(file.faces[face]);
+
+                for (std::int32_t edge = file.faces[face].firstEdge; edge < file.faces[face].firstEdge + file.faces[face].numEdges; ++edge)
+                {
+                    edgeUsed[static_cast<std::size_t>(std::abs(file.edgeIndex[static_cast<std::size_t>(edge)]))] = true;
+                }
+            }
+        }
+    }
+
+    for (const aas::Reach & record : output.reaches)
+    {
+        edgeUsed[static_cast<std::size_t>(std::abs(record.edgeNum))] = true;
+    }
+
+    for (std::size_t index = 1; index < file.edges.size(); ++index)
+    {
+        if (edgeUsed[index])
+        {
+            vertexUsed[static_cast<std::size_t>(file.edges[index].vertexNum[0])] = true;
+            vertexUsed[static_cast<std::size_t>(file.edges[index].vertexNum[1])] = true;
+        }
+    }
+
+    output.vertices.clear();
+
+    for (std::size_t index = 0; index < file.vertices.size(); ++index)
+    {
+        if (vertexUsed[index])
+        {
+            vertexMap[index] = static_cast<std::int32_t>(output.vertices.size());
+            output.vertices.push_back(file.vertices[index]);
+        }
+    }
+
+    output.edges.clear();
+
+    for (std::size_t index = 0; index < file.edges.size(); ++index)
+    {
+        if (edgeUsed[index])
+        {
+            aas::Edge edge = file.edges[index];
+
+            if (index != 0)
+            {
+                edge.vertexNum[0] = vertexMap[static_cast<std::size_t>(edge.vertexNum[0])];
+                edge.vertexNum[1] = vertexMap[static_cast<std::size_t>(edge.vertexNum[1])];
+            }
+
+            edgeMap[index] = static_cast<std::int32_t>(output.edges.size());
+            output.edges.push_back(edge);
+        }
+    }
+
+    const auto Remapped = [](const std::vector<std::int32_t> & map, std::int32_t entry)
+    {
+        return entry < 0 ? -map[static_cast<std::size_t>(-entry)] : map[static_cast<std::size_t>(entry)];
+    };
+
+    // Each kept face's edges, in the new face order.
+    for (std::size_t index = 1; index < output.faces.size(); ++index)
+    {
+        aas::Face & face = output.faces[index];
+        const std::int32_t first = static_cast<std::int32_t>(output.edgeIndex.size());
+
+        for (std::int32_t edge = face.firstEdge; edge < face.firstEdge + face.numEdges; ++edge)
+        {
+            output.edgeIndex.push_back(Remapped(edgeMap, file.edgeIndex[static_cast<std::size_t>(edge)]));
+        }
+
+        face.firstEdge = first;
+    }
+
+    for (std::size_t index = 0; index < file.areas.size(); ++index)
+    {
+        aas::Area & area = output.areas[index];
+        const std::int32_t first = static_cast<std::int32_t>(output.faceIndex.size());
+
+        for (std::int32_t entry = area.firstFace; entry < area.firstFace + area.numFaces; ++entry)
+        {
+            output.faceIndex.push_back(Remapped(faceMap, file.faceIndex[static_cast<std::size_t>(entry)]));
+        }
+
+        area.firstFace = keep[index] ? first : 0;
+    }
+
+    for (aas::Reach & record : output.reaches)
+    {
+        record.edgeNum = Remapped(edgeMap, record.edgeNum);
     }
 
     return true;

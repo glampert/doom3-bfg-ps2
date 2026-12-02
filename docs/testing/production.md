@@ -81,10 +81,13 @@ and again after the frames (`CLIP_HASH step=spawn|frames` an entity, with its hi
 `CLIP_HASH_TOTAL`), and `--no-fold` spawns those entities as id does (`ps2_foldStatics 0`): the two
 runs must give the same totals,
 `--section N` spawns one section of a sectioned map (`ps2_mapspawn ... section N`, its
-`<map>.sectionN.d3me`, `.bcm` and `.d3wd` from `make sections-retail`) and `--section-hash` hashes its
-world model's answers to tests inside it (`SECTION_HASH`; run it again with `--before
-"ps2_sectionCollision 0"` for the whole map's collision, and the hashes must match), `--before`/`--after` add console lines (`--before
-"ps2_animCache 256"` makes the cache unload), and `--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
+`<map>.sectionN.d3me`, `.bcm`, `.aas48.d3as` and `.d3wd` from `make sections-retail`),
+`--section-hash` hashes its world model's answers to tests inside it (`SECTION_HASH`; run it again
+with `--before "ps2_sectionCollision 0"` for the whole map's collision, and the hashes must match),
+`--aas-hash` its AAS's routes there (`SECTION_AAS_HASH`; with `--before "ps2_sectionAAS 0"` the
+routes must match, and the costs may differ through a cut door's cluster portal),
+`--before`/`--after` add console lines (`--before "ps2_animCache 256"` makes the cache unload), and
+`--summarise LOG` reads an earlier run's `stdout.txt`. Without `--heap` it runs
 the ordinary debug build, where mars_city1 runs out of memory.
 
 2026-11-29, mars_city1 with the render world and 60 frames: 49.75 MB requested after the spawn
