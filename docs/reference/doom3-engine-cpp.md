@@ -1071,8 +1071,8 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
   `CreateMainMenu`'s level-load bracket, which purges what the map parsed, without the shell. Game
   frames run one per Common frame with the usercmd generator's command, and `ProcessGameReturn`
   handles the game's session commands.
-- Tagged in `ExecuteMapChange`: the wipe captures and draws nothing, `LoadLoadingGui` is skipped
-  until the loading screen exists, the preload manifest is not read (only `uiManager->Preload`'s
+- Tagged in `ExecuteMapChange`: the wipe captures and draws nothing, the PS2's loading screen opens
+  where id loaded its loading GUI (below), the preload manifest is not read (only `uiManager->Preload`'s
   window GUI tokens load first: the manifest names what folded statics and other sections use), a
   map with `maps/<map>.section0.d3me` selects section 0 before the render world loads, the pause
   menu is not created and the autosave does not run.
@@ -1103,3 +1103,18 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
 - `idRenderModelManagerLocal::EndLevelLoad` built static vertex and index buffers, with each
   surface's shadow vertexes, for every loaded model; the PS2's static cache keeps no bytes and nothing
   compiled reads the handles, so the loop is tagged out (0.5 MB of `TAG_TEMP` that stayed).
+- **The loading screen** (`ui/loading_screen.cpp`): the map's loading picture from its container
+  (`guis/assets/loadscreens/<map>`), cooked by the map cook to `maps/<map>.loadscreen.gstx` and
+  admitted by its own tables (`PalettedImage::Open` validates them whole), letterboxed into id's
+  640x480 virtual screen with a bar under it. A map load runs inside the Common frame that asked for
+  it, where `UpdateScreen` coalesces redraws into the frame's present; while the screen is open it
+  presents instead, at most every 100 ms, as a redraw (no frame log mark, no screen advance). The bar
+  is `ps2/load_progress.h`'s fraction: Common sets the stages (begin, render world, game data), the
+  spawn loop counts its entities, the end of the spawn starts the player stage, and the 100 settling
+  frames, which call no load pacifier, count themselves and ask for a redraw. Each stage holds a fixed
+  share measured from mars_city1's first section (PCSX2, debug, visible: begin 0.16 s, world 0.59,
+  game 1.77, spawn 5.39, player 0.91, settle 1.41 of 10.2). The end logs each stage's time
+  (`[D3BFG] LOADSCREEN map=`), in headless packages too, which only time the load.
+- `game->IsInGame()` turns true during the settling frames: the display profile then switched to the
+  in-game one under the loading screen (a GS restart). The load keeps the front end's until the
+  screen closes.

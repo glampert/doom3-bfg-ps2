@@ -401,7 +401,8 @@ exactly its source triangles.
 
 ```sh
 make map-cook-retail     # mars_city1's entities into build/map/mars_city1.d3me, its AAS into
-                         # build/map/mars_city1.aas48.d3as
+                         # build/map/mars_city1.aas48.d3as, its loading picture into
+                         # build/map/mars_city1.loadscreen.gstx
 build/tools/asset_reexport map --data gamedata/d3_bfg \
     --job config/world_mars_city1.json --output build/map
 ```
@@ -427,6 +428,15 @@ own validator (the assets library compiles `aas_format.cpp`). `build/tests/map_t
 a parsed map and the authored headless AAS through the target's validators and refuses each
 corrupted field; the debug retail headless gate compares the cooked mars_city1 AAS with id's text
 parse on the target (`ps2_verifyAAS`).
+
+The map's loading picture (`generated/images/guis/assets/loadscreens/<map>#...`, in the map's
+container; mars_city1's is 900x480 DXT5) becomes `<name>.loadscreen.gstx` for the PS2's loading
+screen (`src/ps2/ui/loading_screen.h`): the GSTX v1 of the UI cook, the whole picture scaled to fit
+the 640x480 screen (640x341), one placement per page-wide column (at most 512 texels each, so each
+rectangle the screen draws samples one page) and one shared 8-bit palette, since columns with
+palettes of their own, or a 4-bit column, meet in a colour step. mars_city1's is 127,760 bytes, two
+pages taking 245,760 bytes of VRAM, RMSE 1.30. A map without a picture cooks none, and the PS2 then
+draws the bar alone.
 
 ## Section plan
 

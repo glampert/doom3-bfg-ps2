@@ -50,7 +50,8 @@ for each feature.
 
 | Profile | Working behavior | Explicit limit |
 | --- | --- | --- |
-| Production headless | Common, native console commands, NOMAP ticks, bounded/live quit and complete shutdown; `map game/mars_city1` loads section 0 with the player through `ExecuteMapChange` and runs it, `disconnect` leaves it (exact ledgers from the second cycle, `make test-headless-retail`) | Empty usercmds, no view, HUD or loading screen (M3.4), no saves (M3.6), the other sections not reached yet (S8) |
+| Production headless | Common, native console commands, NOMAP ticks, bounded/live quit and complete shutdown; `map game/mars_city1` loads section 0 with the player through `ExecuteMapChange` and runs it, `disconnect` leaves it (exact ledgers from the second cycle, `make test-headless-retail`) | Empty usercmds, no view or HUD (M3.4), no saves (M3.6), the other sections not reached yet (S8) |
+| Visible map load | `map game/mars_city1` in a visible package draws the loading screen (the map's cooked picture letterboxed, a progress bar of the load's stages) and loads section 0 (`make test-map-retail`) | Started from the console, not yet the menu's New Game; nothing drawn once in game (M3.4) |
 | Visible console | Native console edit/history, close/reopen, capture/final presentation in NTSC/PAL, drawn with the original `textures/bigchars` charset from the cooked catalog | HostFs injection, the DualShock pad and the debug USB keyboard (hands-on check pending); visible packages need `make ui-cook` |
 | Retail fonts | Five English families, native legacy metrics and resident paletted textures | Font/resource screen only |
 | Retail movie inspection | Original shell/dialog dictionaries, full English dictionary and isolated native edit-text layout | Inactive imported timelines |
@@ -355,14 +356,21 @@ host-emulator crashes; a fresh retry is new evidence, not a passing crashed run.
 | Retail resources/timelines/menu | Host guards plus `make test-ui` (one retail session per standard and every invalid-resource case), debug/release |
 | Common/frame/presentation ownership | `make test-headless`, `make test-ui`, debug/release |
 | Heap, declarations, scripts or containers | `make test-headless-retail` (its startup ledgers), plus `make test-headless` |
+| Map loads through Common, the loading screen | `make test-headless-retail` and `make test-map-retail` |
 | Game/map behavior | Existing `make test-game` / `make test-map`, debug/release; not a reason to resume standalone movement-fixture expansion |
 | Documentation/path-only changes | Local links/targets, source inventory, fixture `--check`; fixture moves also use host tests and package staging |
 | Include/Makefile paths, toolchain or CI | `make`, `make release`, plus the case-sensitive Linux check in [ci.md](../.claude/rules/ci.md) |
 
-Current gates: `make test-ui`, `test-world`, `test-headless-retail`, `test-renderer`, `test-core`,
+Current gates: `make test-ui`, `test-world`, `test-headless-retail`, `test-map-retail`, `test-renderer`, `test-core`,
 `test-platform`, `test-common`, `test-game`, `test-map`, `test-script` and `test-host`.
 Run IDs are in PORT_STATUS "Current snapshot". The 2026-10-30/31 size work has build and
 ledger checks and no emulator-gate sweep recorded here.
+
+Open (2026-12-02): release `make test-ui` fails its NTSC dialog step at HEAD too: one pixel of the
+pulsing focus highlight (`x=170 y=387`) lies a column outside the region `verify_dialog_render_captures`
+estimates from its frame pairs, so the reload comparison counts it. The check needs a margin or a
+region that covers the pulse's full extent. The release PAL session can also stop on the HostFs
+`_request_end` flake at a fixed startup read for a given ELF layout (PORT_STATUS, "The loading screen").
 
 Previous (2026-10-20, debug only by the user's direction): the retail boot and its
 startup ledgers, with host, core smoke, headless and console gates. Last feature

@@ -39,6 +39,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <sstream>
 #include <string>
@@ -2493,6 +2494,92 @@ static bool ReadMapInput(const fs::path & data, ResourceCatalog * catalog, const
     return true;
 }
 
+// The PS2's virtual screen, which the loading picture is letterboxed into whole.
+static constexpr int kScreenWidth = 640;
+static constexpr int kScreenHeight = 480;
+
+// The map's loading picture (generated/images/guis/assets/loadscreens/<stem>, 900x480 in the retail
+// containers) cooked into <output>/<stem>.loadscreen.gstx for the PS2's loading screen
+// (src/ps2/ui/loading_screen.h): scaled whole to fit 640x480, one placement per page-wide column so
+// that each rectangle the screen draws samples one page. A map without a picture cooks none.
+static bool CookLoadScreen(ResourceCatalog & catalog, const std::string & stem, const fs::path & output)
+{
+    std::string prefix = "generated/images/guis/assets/loadscreens/" + stem + "#";
+    NormalizeResourceName(prefix);
+    std::string name;
+
+    for (const auto & [key, entry] : catalog.Entries())
+    {
+        if (key.compare(0, prefix.size(), prefix) == 0)
+        {
+            name = entry.name;
+            break;
+        }
+    }
+
+    if (name.empty())
+    {
+        std::cout << stem << ": no loading screen picture\n";
+        return true;
+    }
+
+    std::vector<std::uint8_t> bytes;
+    RgbaImage image;
+    std::string error;
+
+    if (!catalog.Read(name, bytes, error) || !DecodeBimage(bytes, 0, image, error))
+    {
+        return Fail(name + ": " + error);
+    }
+
+    const double scale = std::min(static_cast<double>(kScreenWidth) / image.width, static_cast<double>(kScreenHeight) / image.height);
+    const int column = static_cast<int>(std::floor(kGstxMaxPageExtent / scale));
+    std::vector<PlacementRequest> placements;
+
+    for (int x = 0; x < image.width; x += column)
+    {
+        const Rect source{ x, 0, std::min(column, image.width - x), image.height };
+        placements.push_back({ source, source, scale });
+    }
+
+    // One picture, one palette: columns with palettes of their own (or a 4-bit column) would meet in
+    // a colour step.
+    ConvertPolicy policy;
+    policy.t4MaxRmse = -1.0;
+    policy.group8 = { 256, std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), 0 };
+    ConvertResult result;
+    std::vector<std::uint8_t> file;
+    GstxSizes sizes;
+    GstxTexture check;
+
+    if (!ConvertTexture(image, placements, policy, result, error) || !WriteGstx(result.texture, file, sizes, error) ||
+        !ReadGstx(file, check, error))
+    {
+        return Fail(name + ": " + error);
+    }
+
+    const fs::path target = output / (stem + ".loadscreen.gstx");
+
+    if (!WriteFile(target, file.data(), file.size()))
+    {
+        return false;
+    }
+
+    double rmse = 0.0;
+
+    for (const PlacementResult & placement : result.placements)
+    {
+        rmse = std::max(rmse, placement.quality.rmse);
+    }
+
+    char rmseText[16] = {};
+    std::snprintf(rmseText, sizeof(rmseText), "%.2f", rmse);
+    std::cout << target.string() << ": " << image.width << "x" << image.height << " at " << std::lround(image.width * scale) << "x"
+              << std::lround(image.height * scale) << ", " << check.pages.size() << " page(s), " << check.cluts.size() << " CLUT(s), "
+              << sizes.fileBytes << " bytes, " << sizes.vramBytes << " bytes of VRAM, RMSE " << rmseText << "\n";
+    return true;
+}
+
 // The world job's map cooked into <output>/<name>.d3me: its entities (but the lights the PS2 never
 // spawns, UnspawnedLights) and the geometry CRC its generated/<map>.bcm was built against; and each <map>.aasN into <output>/<name>.aasN.d3as,
 // which must name the same CRC.
@@ -2700,7 +2787,7 @@ static bool CookMapFile(const fs::path & data, const fs::path & jobPath, const f
                   << ReadLe32(header + 16) << " planes, " << ReadLe32(header + 44) << " nodes, " << aasCooked.size() << " bytes\n";
     }
 
-    return true;
+    return source == nullptr || CookLoadScreen(*source, fs::path(map).filename().string(), output);
 }
 
 // idStr::Replace: every occurrence of 'from' in 'text' becomes 'to', left to right.
@@ -3502,7 +3589,8 @@ static void Usage()
                  "writes each texture's original and cooked level 0 as PNGs.\n"
                  "map cooks a world job's <map>.map into <output>/<name>.d3me: its entities and the geometry\n"
                  "CRC its generated/<map>.bcm was built against, for the PS2's idMapFile; and each of the\n"
-                 "map's AAS files (<map>.aas48, ...) into <output>/<name>.aas48.d3as, for idAASFileLocal.\n"
+                 "map's AAS files (<map>.aas48, ...) into <output>/<name>.aas48.d3as, for idAASFileLocal; and\n"
+                 "the map's loading picture into <output>/<name>.loadscreen.gstx, for the loading screen.\n"
                  "sections plans the sections a world job's \"sections\" doors cut its map into, writing\n"
                  "<output>/<name>.sections.json, each section's entities to <output>/<name>.sectionN.d3me and\n"
                  "the collision models it may load to <output>/<name>.sectionN.preload;\n"

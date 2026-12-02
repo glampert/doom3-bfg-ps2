@@ -6,6 +6,7 @@
 
 #include "ps2/input/devices.h"
 #include "ps2/input/pad.h"
+#include "ps2/load_progress.h"
 #include "ps2/renderer/capture.h"
 #include "ps2/renderer/image_backend.h"
 #include "ps2/renderer/render_system.h"
@@ -22,6 +23,7 @@
 #include "ps2/ui/draw.h"
 #include "ps2/ui/font_backend.h"
 #include "ps2/ui/assets.h"
+#include "ps2/ui/loading_screen.h"
 #include "ps2/ui/movie.h"
 
 #include <cerrno>
@@ -51,6 +53,9 @@ static bool s_drawing = false;
 static int s_frames = 0;
 static u32 s_redraws = 0;
 static char s_captureName[64] = {};
+// A capture's loading screen threshold (ps2_capture NAME PERMILLE): the first map load redraw whose bar
+// has reached it takes the capture. Negative: the next present.
+static int s_capturePermille = -1;
 
 // The world viewer (ps2_world): one fixed camera over Common's render world, drawn under the
 // console and screens until the game draws its own views.
@@ -81,6 +86,16 @@ static idCVar s_pipelineFrames("ps2_pipelineFrames", "1", CVAR_SYSTEM | CVAR_BOO
 
 // The display mode the cvars ask for; the front end may draw it in a smaller profile (Effective).
 static ps2::renderer::DisplayMode s_preferred;
+
+// A map load (runtime::BeginLoadingScreen to EndLoadingScreen) runs inside one Common frame, and
+// redraws the loading screen from UpdateScreen at most every kLoadingRedrawMs: each waits for a vsync.
+static constexpr int kLoadingRedrawMs = 100;
+static bool s_loading = false;
+static int s_loadingStarted = 0;
+static int s_loadingLastPresent = 0;
+static u32 s_loadingPresents = 0;
+static int s_loadingPresentMs = 0;
+static idStrStatic<MAX_OSPATH> s_loadingMap;
 
 // A render world loaded by ps2_world stands in for a game map until production loads maps.
 static bool s_worldLoaded = false;
@@ -164,9 +179,19 @@ PS2_COLD_FUNC void ConsoleKey(const idCmdArgs & args)
 
 PS2_COLD_FUNC void Capture(const idCmdArgs & args)
 {
-    RequireConsole(args, 2);
+    if (!ps2::system::runtime::HasPresentation() || (args.Argc() != 2 && args.Argc() != 3)) [[unlikely]]
+    {
+        ps2::FatalError("ps2_capture requires a visible console, a .tga basename and an optional loading permille");
+    }
 
     const char * name = args.Argv(1);
+    const int permille = args.Argc() == 3 ? atoi(args.Argv(2)) : -1;
+
+    if (args.Argc() == 3 && (permille < 0 || permille > 1000)) [[unlikely]]
+    {
+        ps2::FatalError("ps2_capture's loading permille must be 0 to 1000");
+    }
+
     const size_t length = strlen(name);
 
     if (s_captureName[0] != '\0' || length <= 4 || length >= sizeof(s_captureName) ||
@@ -186,6 +211,7 @@ PS2_COLD_FUNC void Capture(const idCmdArgs & args)
     }
 
     memcpy(s_captureName, name, length + 1);
+    s_capturePermille = permille;
 }
 
 PS2_COLD_FUNC void LogWorldStatus(const char * event)
@@ -1185,7 +1211,8 @@ ps2::renderer::DisplayMode Effective(const ps2::renderer::DisplayMode & preferre
 {
     ps2::renderer::DisplayMode mode = preferred;
 
-    if (!InGame() && mode.format == ps2::renderer::gs::FrameFormat::Color32)
+    // A map load keeps the front end's profile until its loading screen closes.
+    if ((!InGame() || ps2::ui::IsLoadingScreenOpen()) && mode.format == ps2::renderer::gs::FrameFormat::Color32)
     {
         mode.format = ps2::renderer::gs::FrameFormat::Color32Display16;
     }
@@ -1211,7 +1238,8 @@ void UpdateDisplayMode()
     }
 }
 
-void Present()
+// frame: the Common frame's present, which advances the screen and the frame log; otherwise a redraw.
+void Present(const bool frame)
 {
     PS2_AssertMsg(!s_drawing && !ps2::renderer::FrameStarted(), "nested native console presentation");
 
@@ -1220,25 +1248,39 @@ void Present()
     s_drawing = true;
 
     // A redraw between Common frames is no frame of the log's.
-    if (s_inFrame)
+    if (frame)
     {
         ps2::system::frame_log::Mark(ps2::system::frame_log::Point::Present);
     }
 
-    ps2::ui::AdvanceScreen(s_inFrame);
-    ps2::renderer::BeginFrame({ 16, 24, 40, 255 });
+    ps2::ui::AdvanceScreen(frame);
+
+    // A map load draws its loading screen alone: the world it builds is not drawable yet, and the
+    // menu that started it is hidden.
+    const bool loading = ps2::ui::IsLoadingScreenOpen();
+    const int permille = loading ? ps2::LoadPermille() : 0;
+    ps2::renderer::BeginFrame(loading ? ps2::renderer::gs::Color{ 0, 0, 0, 255 } : ps2::renderer::gs::Color{ 16, 24, 40, 255 });
     ps2::renderer::scene::BeginFrame();
+
+    if (loading)
+    {
+        renderSystem->SetGLState(0);
+        renderSystem->SetColor(colorWhite);
+        ps2::ui::DrawLoadingScreen(permille);
+        console->Draw(false);
+    }
+    else
     {
         if (s_worldView)
         {
             // Once per Common frame: a redraw between frames shows the same pose.
-            if (s_path != nullptr && s_inFrame)
+            if (s_path != nullptr && frame)
             {
                 UpdatePath();
             }
 
 #if PS2_D3BFG_DEBUG
-            if (s_fly && s_inFrame)
+            if (s_fly && frame)
             {
                 UpdateFly();
             }
@@ -1246,40 +1288,41 @@ void Present()
 
             common->RW()->RenderScene(&s_view);
 
-            if (s_inFrame)
+            if (frame)
             {
                 const idVec3 & eye = s_view.vieworg;
                 ps2::system::frame_log::SetView(eye.x, eye.y, eye.z, s_view.viewaxis[0].ToYaw());
             }
         }
 
-        if (s_inFrame)
+        if (frame)
         {
             ps2::system::frame_log::Mark(ps2::system::frame_log::Point::View);
         }
 
         renderSystem->SetGLState(0);
         renderSystem->SetColor(colorWhite);
-        ps2::ui::RenderScreen(s_inFrame);
+        ps2::ui::RenderScreen(frame);
         console->Draw(false);
 
-        if (s_inFrame)
+        if (frame)
         {
             ps2::system::frame_log::Mark(ps2::system::frame_log::Point::Ui);
         }
     }
 
     // A capture reads the frame once it is on screen, and a redraw between frames has no next frame
-    // to present it.
-    const bool pipelined = s_inFrame && s_captureName[0] == '\0' && s_pipelineFrames.GetBool();
+    // to present it. One that waits for a loading screen's bar takes only a redraw that reached it.
+    const bool capture = s_captureName[0] != '\0' && (s_capturePermille < 0 || (loading && permille >= s_capturePermille));
+    const bool pipelined = frame && !capture && s_pipelineFrames.GetBool();
     ps2::renderer::EndFrame(pipelined ? ps2::renderer::gs::PresentMode::Pipelined : ps2::renderer::gs::PresentMode::Immediate);
 
-    if (s_inFrame)
+    if (frame)
     {
         ps2::system::frame_log::Mark(ps2::system::frame_log::Point::Presented);
     }
 
-    if (s_captureName[0] != '\0')
+    if (capture)
     {
         char path[ps2::system::fs::kPathCapacity];
         ps2::system::runtime::PackageFile(path, sizeof(path), s_captureName);
@@ -1293,10 +1336,27 @@ void Present()
                  s_captureName, s_frames, ps2::renderer::FrameCount(), s_redraws,
                  ps2::renderer::gs::FrameFormatBits(ps2::renderer::gs::GetFrameFormat()));
 
+        if (loading)
+        {
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] LOADSCREEN capture=%s permille=%d picture=%d\n", s_captureName, permille,
+                     static_cast<int>(ps2::ui::HasLoadingPicture()));
+        }
+
         s_captureName[0] = '\0';
+        s_capturePermille = -1;
     }
 
     s_drawing = false;
+}
+
+// One loading screen redraw inside the Common frame that loads a map, timed for the load's log line.
+void PresentLoading()
+{
+    const int started = Sys_Milliseconds();
+    Present(false);
+    s_loadingLastPresent = Sys_Milliseconds();
+    s_loadingPresentMs += s_loadingLastPresent - started;
+    ++s_loadingPresents;
 }
 
 } // namespace
@@ -1452,7 +1512,7 @@ PS2_COLD_FUNC void InitPresentation()
 
     cmdSystem->AddCommand("ps2_consoleText", ConsoleText, CMD_FL_SYSTEM, CMD_DESC("type quoted ASCII into the native console edit field"));
     cmdSystem->AddCommand("ps2_consoleKey", ConsoleKey, CMD_FL_SYSTEM, CMD_DESC("send a named native console key"));
-    cmdSystem->AddCommand("ps2_capture", Capture, CMD_FL_SYSTEM, CMD_DESC("capture the next completed console frame to a HostFs .tga basename"));
+    cmdSystem->AddCommand("ps2_capture", Capture, CMD_FL_SYSTEM, CMD_DESC("capture the next completed console frame, or with a permille the first map loading redraw whose bar reached it, to a HostFs .tga basename"));
     cmdSystem->AddCommand("ps2_world", World, CMD_FL_SYSTEM, CMD_DESC("load, view and query a render world under the console"));
 #if PS2_D3BFG_FRAME_LOG
     cmdSystem->AddCommand("ps2_framelog", FrameLog, CMD_FL_SYSTEM, CMD_DESC("record per-frame timings and counters to a package file"));
@@ -1491,7 +1551,7 @@ void PresentConsoleFrame(int frames)
     PS2_AssertMsg(s_inFrame && frames > s_frames, "invalid console frame boundary");
 
     s_frames = frames;
-    Present();
+    Present(true);
     s_inFrame = false;
 }
 
@@ -1511,8 +1571,79 @@ void UpdateScreen(bool captureToImage)
     // Outside a Common frame, a synchronous redraw preserves the clock and logical/game stamps.
     if (!s_inFrame)
     {
-        Present();
+        Present(false);
+        return;
     }
+
+    // A map load runs inside the Common frame that asked for it: its loading screen redraws.
+    if (s_loading && ps2::ui::IsLoadingScreenOpen() && Sys_Milliseconds() - s_loadingLastPresent >= kLoadingRedrawMs)
+    {
+        PresentLoading();
+    }
+}
+
+PS2_COLD_FUNC void BeginLoadingScreen(const char * map)
+{
+    if (s_loading || map == nullptr) [[unlikely]]
+    {
+        FatalError("invalid loading screen begin");
+    }
+
+    s_loading = true;
+    s_loadingMap = map;
+    s_loadingStarted = Sys_Milliseconds();
+    s_loadingPresents = 0;
+    s_loadingPresentMs = 0;
+
+    // Headless packages only time the load.
+    if (HasPresentation())
+    {
+        ui::OpenLoadingScreen(map);
+        PresentLoading();
+    }
+}
+
+PS2_COLD_FUNC void EndLoadingScreen()
+{
+    if (!s_loading) [[unlikely]]
+    {
+        FatalError("invalid loading screen end");
+    }
+
+    const bool picture = ui::HasLoadingPicture();
+    ps2::SetLoadStage(ps2::LoadStage::Done);
+
+    // The full bar, once, then the screen goes with the load.
+    if (ui::IsLoadingScreenOpen())
+    {
+        PresentLoading();
+        ui::CloseLoadingScreen();
+    }
+
+    // Runner marker: each stage's time and the redraws' (src/tools/scripts/run_headless.py).
+    const int ended = Sys_Milliseconds();
+    const auto & progress = ps2::g_loadProgress;
+    int stages[ps2::kLoadStageCount] = {};
+
+    // A stage lasts until the next one that ran begins.
+    for (int stage = 1; stage < static_cast<int>(ps2::LoadStage::Done); ++stage)
+    {
+        int next = stage + 1;
+
+        while (progress.began[next] == 0)
+        {
+            ++next;
+        }
+
+        stages[stage] = progress.began[stage] != 0 ? progress.began[next] - progress.began[stage] : 0;
+    }
+
+    Log(LogLevel::Info, "[D3BFG] LOADSCREEN map=%s picture=%d presents=%u present_ms=%d ms=%d begin=%d world=%d game=%d spawn=%d player=%d settle=%d\n",
+        s_loadingMap.c_str(), static_cast<int>(picture), s_loadingPresents, s_loadingPresentMs, ended - s_loadingStarted,
+        stages[static_cast<int>(ps2::LoadStage::Begin)], stages[static_cast<int>(ps2::LoadStage::World)],
+        stages[static_cast<int>(ps2::LoadStage::Game)], stages[static_cast<int>(ps2::LoadStage::Spawn)],
+        stages[static_cast<int>(ps2::LoadStage::Player)], stages[static_cast<int>(ps2::LoadStage::Settle)]);
+    s_loading = false;
 }
 
 PS2_COLD_FUNC void LogPresentationStatus(int frames)

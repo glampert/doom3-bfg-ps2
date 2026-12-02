@@ -7,7 +7,7 @@ the gate you are changing or diagnosing:
 | Gate | Detail |
 | --- | --- |
 | `test-renderer`, `run-renderer`, `test-host`, `test-platform`, `test-core`, `test-script`, `test-common` | [core.md](../../docs/testing/core.md) |
-| `test-headless`, `test-headless-retail`, `test-script-image`, `test-ui` (every step), `test-world`, `test-world-retail`, input devices | [production.md](../../docs/testing/production.md) |
+| `test-headless`, `test-headless-retail`, `test-map-retail`, `test-script-image`, `test-ui` (every step), `test-world`, `test-world-retail`, input devices | [production.md](../../docs/testing/production.md) |
 | `test-game`, `test-map` | [game.md](../../docs/testing/game.md) |
 
 Run IDs, captures and measured budgets are in [PORT_STATUS](../../docs/PORT_STATUS.md);

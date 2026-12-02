@@ -38,6 +38,7 @@
 #   make test-map                # native authored map/world/PVS/AAS/AI startup and ticks
 #   make test-headless           # 120 frames, live console commands and shutdown
 #   make test-headless-retail    # retail startup ledgers, three loads of mars_city1's first section through Common, 120 frames and shutdown
+#   make test-map-retail         # visible: mars_city1's first section through Common under its loading screen (needs make ui-cook)
 #   make test-script-image       # the host-cooked retail program equals an EE compile's, byte for byte
 #   make test-ui                 # every UI screen: one retail session per standard (boot menu, console, fonts, movies, dialog, shell, menu screens, quit dialog) and the invalid-resource cases
 #   make test-world              # the cooked graybox through id's render world: portal culling and captures, one production session per standard
@@ -391,7 +392,7 @@ $(SCRIPT_OBJS): $(OUTPUT_DIR)/script/src/%.o: src/%.cpp $(OUTPUT_DIR)/.script-fl
 $(OUTPUT_DIR)/src/tests/smoketests/script_boot.o: CXX_VENDOR_INCS_FOR = $(ENGINE_BRIDGE_INCS) -UID_PS2_CORE $(SCRIPT_COMPILER_FLAGS)
 endif
 
-.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
+.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail test-map-retail stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
 
 release: all
 build-platform: core-test-image
@@ -604,6 +605,11 @@ run-headless-retail: stage-headless-retail
 
 test-headless-retail: all script-cook-retail sections-retail
 	$(PYTHON) $(SCRIPTS)/run_headless.py --build $(BUILD) --emulator $(PCSX2) --case retail --data-root "$(RETAIL_DATA_ROOT)"
+
+# One visible production session per standard loads mars_city1's first section through Common under
+# its loading screen (the map's cooked picture and the load's bar), then leaves it. Needs make ui-cook.
+test-map-retail: all script-cook-retail sections-retail
+	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
 
 stage-console: all script-cook
 	$(PYTHON) $(SCRIPTS)/stage_headless.py --build $(BUILD) --presentation $(CONSOLE_STANDARD) --catalog "$(UI_COOK_OUTPUT)"

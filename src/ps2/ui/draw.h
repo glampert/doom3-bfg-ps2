@@ -16,6 +16,8 @@ class idMaterial;
 namespace ps2::ui
 {
 
+class PagedImage;
+
 // Device ownership remains with the renderer; initialize after it, shut down before it.
 PS2_COLD_FUNC bool Init();
 PS2_COLD_FUNC void Shutdown();
@@ -66,6 +68,10 @@ void DrawIndexed(const idDrawVert * vertices, int vertexCount, const u16 * index
 // current color and GL state, so a font's pre-rendered glyph draws like its atlas quad would.
 void DrawImageRect(float x, float y, float width, float height, float s0, float t0, float s1, float t1,
                    const idImage * image, const idMaterial * material);
+
+// Draws a virtual-screen rectangle of a paged image the caller owns rather than an idImage (the
+// loading screen's picture), untinted with straight alpha. Its UVs must lie in one placement.
+void DrawPagedRect(PagedImage & image, float x, float y, float width, float height, float s0, float t0, float s1, float t1);
 
 // Native SWF draws: normal, additive and screen blends, color transform terms and line-mode
 // outlines map to GS passes. Scope it explicitly; ordinary UI callers retain their stricter

@@ -1,7 +1,7 @@
 # Production package procedures
 
 Detailed acceptance for the production ELF's packages: `make test-headless`,
-`test-headless-retail`, `test-ui`, `test-world` and `test-world-retail`. The shared rules are in
+`test-headless-retail`, `test-map-retail`, `test-ui`, `test-world` and `test-world-retail`. The shared rules are in
 [testing-pcsx2.md](../../.claude/rules/testing-pcsx2.md).
 
 ## Headless and retail boot
@@ -58,6 +58,31 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   `[D3BFG] SCRIPT_IMAGE bytes=N fnv=X` line whose size and FNV-1a equal the host-cooked file's:
   the image the cook's writer makes of the EE compile must be the host cook's byte for byte.
   2026-11-18: 1,531,584 bytes, `aca1421d` (`20261118T032312Z_headless_230e8d44faa6`).
+
+## Visible map load (`make test-map-retail`)
+
+- One visible production session per standard (`run_map_retail.py`; `--standard ntsc|pal` for one)
+  on the retail containers, the cooked retail program, mars_city1's cooked game data, sections and
+  loading picture (`make sections-retail`, which runs the map cook) and the cooked retail UI for the
+  console (`make ui-cook` first). HostFs commands run `ps2_capture loading_<standard>.tga 500`, `map
+  game/mars_city1`, 20 game frames, `ps2_memory maploaded`, `disconnect`, `ps2_memory mapleft` and
+  `quit`. The capture's permille makes it the first loading redraw whose bar has reached 500.
+- The log must show that capture once (`[D3BFG] LOADSCREEN capture=... permille=N picture=1`, N at
+  least 500), the load's line (`[D3BFG] LOADSCREEN map=game/mars_city1 picture=1 presents=`) with at
+  least 10 redraws and every stage timed (begin, world, game, spawn, player, settle), section 0
+  played with its player and left, both ledger checkpoints, and the startup ledger recovered at
+  shutdown.
+- The capture (the front end's 640-wide buffer: 640x448 NTSC, 640x512 PAL) must hold the cooked
+  picture where the loading screen places it, letterboxed into the 640x480 virtual screen: every
+  third pixel two pixels inside its rectangle against `ui_gstx.py`'s GS sampling of the staged GSTX
+  at the pixel's integer coordinate, 99.5 % within 8 levels and a mean difference of at most 2. The
+  bands above and below are the black clear (within 8), the bar's fill grey 199 up to the logged
+  fraction and its track grey 46 beyond (within 8, three pixels clear of each edge).
+  `test_map_retail_runner.py` rejects false acceptance on the host.
+- 2026-12-02, debug: both standards match the picture to a mean of 0.46 levels, every sampled pixel
+  within 8; the load takes 10.2 s with 54 to 58 redraws (0.57 to 0.62 s of them); 23.68 MB requested
+  loaded and 7.07 MB left, against the headless gate's 22.85 and 6.24 MB (what the visible package
+  holds from boot). Captures: `docs/images/game-loading-1-mars_city1-{ntsc,pal}.png`.
 
 ## Measuring a map that does not fit (`run_mapspawn.py`)
 

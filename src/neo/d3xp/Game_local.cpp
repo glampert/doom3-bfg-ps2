@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "ps2/deferred_object.h"
 #include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
+#include "ps2/load_progress.h"
 #include "ps2/system/video_mode.h"
 #endif
 
@@ -3684,10 +3685,14 @@ void idGameLocal::SpawnMapEntities() {
 #if defined( ID_PS2 )
 	ps2::game::guis::BeginSpawn( *mapFile );	// [PS2_D3BFG]: Far GUIs page out as their entities spawn.
 	ps2::game::statics::BeginSpawn( gameRenderWorld );	// [PS2_D3BFG]: The cooked world's folded entities.
+	ps2::SetLoadStage( ps2::LoadStage::Spawn );	// [PS2_D3BFG]: The loading screen's bar.
 	int folded = 0;
 #endif
 
 	for ( i = 1 ; i < numEntities ; i++ ) {
+#if defined( ID_PS2 )
+		ps2::SetLoadStep( i, numEntities );	// [PS2_D3BFG]: The loading screen's bar.
+#endif
 		common->UpdateLevelLoadPacifier();
 
 
@@ -3725,6 +3730,7 @@ void idGameLocal::SpawnMapEntities() {
 
 #if defined( ID_PS2 )
 	ps2::game::statics::EndSpawn();
+	ps2::SetLoadStage( ps2::LoadStage::Player );	// [PS2_D3BFG]: The loading screen's bar.
 	Printf( "...%i entities spawned, %i inhibited, %i folded into the world\n\n", num, inhibit, folded );	// [PS2_D3BFG]
 #else
 	Printf( "...%i entities spawned, %i inhibited\n\n", num, inhibit );

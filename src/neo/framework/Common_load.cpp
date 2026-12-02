@@ -33,6 +33,10 @@ If you have questions concerning this license or the applicable additional terms
 #include "../sys/sys_lobby_backend.h"
 #if defined( ID_PS2 )
 #include "ps2/map_section.h"	// [PS2_D3BFG]: The section a sectioned map loads.
+#include "ps2/load_progress.h"	// [PS2_D3BFG]: The loading screen's bar.
+#if !PS2_D3BFG_TESTS
+#include "ps2/system/runtime.h"	// [PS2_D3BFG]: The loading screen.
+#endif
 #endif
 
 
@@ -501,8 +505,14 @@ void idCommonLocal::ExecuteMapChange() {
 
 	// load / program a gui to stay up on the screen while loading
 	// set the loading gui that we will wipe to
-	// [PS2_D3BFG]: The PS2's loading screen is not chosen yet (M3_TODO, M3.3); the load draws none.
-#if !defined( ID_PS2 )
+	// [PS2_D3BFG]: The PS2's loading screen is the map's cooked picture over a bar of the load's
+	// progress (ps2/load_progress.h), which UpdateScreen draws while the load runs.
+#if defined( ID_PS2 )
+	ps2::SetLoadStage( ps2::LoadStage::Begin );
+#if !PS2_D3BFG_TESTS
+	ps2::system::runtime::BeginLoadingScreen( currentMapName );
+#endif
+#else
 	bool hellMap = false;
 	LoadLoadingGui( currentMapName, hellMap );
 #endif
@@ -560,10 +570,18 @@ void idCommonLocal::ExecuteMapChange() {
 	}
 #endif
 
+#if defined( ID_PS2 )
+	ps2::SetLoadStage( ps2::LoadStage::World );	// [PS2_D3BFG]: The loading screen's bar.
+#endif
+
 	// let the renderSystem load all the geometry
 	if ( !renderWorld->InitFromMap( fullMapName ) ) {
 		common->Error( "couldn't load %s", fullMapName.c_str() );
 	}
+
+#if defined( ID_PS2 )
+	ps2::SetLoadStage( ps2::LoadStage::Game );	// [PS2_D3BFG]: The loading screen's bar.
+#endif
 
 	// for the synchronous networking we needed to roll the angles over from
 	// level to level, but now we can just clear everything
@@ -637,11 +655,19 @@ void idCommonLocal::ExecuteMapChange() {
 		// In single player, run a bunch of frames to make sure ragdolls are settled
 		idUserCmdMgr emptyCommandManager;
 		gameReturn_t emptyGameReturn;
+#if defined( ID_PS2 )
+		ps2::SetLoadStage( ps2::LoadStage::Settle );	// [PS2_D3BFG]: The loading screen's bar.
+#endif
 		for ( int i = 0; i < 100; i++ ) {
 			for ( int playerIndex = 0; playerIndex < idUserCmdMgr::USERCMD_MAX_PLAYERS; ++playerIndex ) {	// [PS2_D3BFG]: USERCMD_MAX_PLAYERS
 				emptyCommandManager.PutUserCmdForPlayer( playerIndex, usercmd_t() );
 			}
 			game->RunFrame( emptyCommandManager, emptyGameReturn );
+#if defined( ID_PS2 )
+			// [PS2_D3BFG]: The bar advances through the frames, which call no load pacifier.
+			ps2::SetLoadStep( i + 1, 100 );
+			UpdateScreen( false );
+#endif
 		}
 
 		// kick off an auto-save of the game (so we can always continue in this map if we die before hitting an autosave)
@@ -693,6 +719,14 @@ void idCommonLocal::ExecuteMapChange() {
 	// at this point we should be done with the loading gui so we kill it
 	delete loadGUI;
 	loadGUI = NULL;
+
+	// [PS2_D3BFG]: The loading screen goes with the load.
+#if defined( ID_PS2 )
+#if !PS2_D3BFG_TESTS
+	ps2::system::runtime::EndLoadingScreen();
+#endif
+	ps2::SetLoadStage( ps2::LoadStage::Idle );
+#endif
 
 
 	// capture the current screen and start a wipe

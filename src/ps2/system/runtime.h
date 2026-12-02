@@ -24,6 +24,11 @@ bool HasPresentation();
 void BeginPresentationFrame();
 void PresentConsoleFrame(int frames);
 void UpdateScreen(bool captureToImage);
+// A map load (ExecuteMapChange) shows the map's loading screen (ui/loading_screen.h), which
+// UpdateScreen redraws with ps2/load_progress.h's bar; the end logs each stage's time. Headless
+// packages only time the load.
+PS2_COLD_FUNC void BeginLoadingScreen(const char * map);
+PS2_COLD_FUNC void EndLoadingScreen();
 void LogPresentationStatus(int frames);
 
 // The visible presentation registers its device poll; Sys_GenerateEvents calls it each frame.

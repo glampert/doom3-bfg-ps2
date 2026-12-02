@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# ================================================================================================
+# File: test_map_retail_runner.py
+# Brief: Reject false visible map loads: a loading screen without its picture, redraws or timed stages, a capture that misplaces the picture, the bands or the bar, and a map that did not play or leave.
+# This source code is released under the GNU GPL-3.0-or-later license.
+# ================================================================================================
+
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gstx_fixture
+import run_map_retail as runner
+import ui_gstx
+
+IDENTITY = "run"
+
+
+def completed(standard="ntsc", permille=516):
+    return (f'{IDENTITY}_ready\n'
+            f"[D3BFG] LOADSCREEN capture=loading_{standard}.tga permille={permille} picture=1\n"
+            "[D3BFG] LOADSCREEN map=game/mars_city1 picture=1 presents=58 present_ms=569 ms=10248 begin=143 world=598 game=1773 "
+            "spawn=5390 player=927 settle=1405\n"
+            "[D3BFG] MAP loaded map=game/mars_city1 section=0 in_game=1 entities=587 spawned=580 player=1 ms=10288\n"
+            "[D3BFG] MEMORY maploaded requested=23678066 backing=23866784 allocations=78691\n"
+            "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
+            "[D3BFG] MEMORY mapleft requested=7071714 backing=7119232 allocations=35108\n"
+            "Memory baseline=0/0/0 final=0/0/0 peak=10/20 arena=30\n")
+
+
+class MapLog(unittest.TestCase):
+    def test_completed(self):
+        passed, reason, details = runner.classify(completed(), IDENTITY, "ntsc")
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["capture_permille"], 516)
+        self.assertEqual(details["loading"]["stages"]["spawn"], 5390)
+
+    def test_rejects(self):
+        cases = {
+            "identity": completed().replace(f"{IDENTITY}_ready", "stale_ready"),
+            "capture standard": completed().replace("loading_ntsc.tga", "loading_pal.tga"),
+            "capture below the threshold": completed(permille=499),
+            "capture without picture": completed().replace("permille=516 picture=1", "permille=516 picture=0"),
+            "load without picture": completed().replace("mars_city1 picture=1", "mars_city1 picture=0"),
+            "few redraws": completed().replace("presents=58", "presents=9"),
+            "untimed stage": completed().replace("world=598", "world=0"),
+            "other section": completed().replace("section=0", "section=1"),
+            "no player": completed().replace("player=1", "player=0"),
+            "not left": completed().replace("game_nomap=1", "game_nomap=0"),
+            "ledger missing": completed().replace("MEMORY mapleft", "MEMORY elsewhere"),
+            "leak": completed().replace("final=0/0/0", "final=0/0/1"),
+        }
+        for name, log in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(runner.classify(log, IDENTITY, "ntsc")[0])
+
+
+PICTURE_SIZE = (200, 100)
+PICTURE_COLOR = (180, 90, 40, 255)
+
+
+def capture(standard: str, permille: int, picture=PICTURE_COLOR[:3], track=runner.TRACK, fill=runner.FILL, band=0) -> bytes:
+    """A capture drawn as the loading screen draws: the picture's rectangle, the bar, black elsewhere."""
+    width, height = runner.SCREEN[standard]
+    place = runner.layout(*PICTURE_SIZE)
+    sx, sy = width / runner.VIRTUAL_WIDTH, height / runner.VIRTUAL_HEIGHT
+    edge = place["bar_left"] + runner.BAR_WIDTH * permille / 1000.0
+    rows = []
+    for y in range(height):
+        vy = y / sy
+        row = bytearray()
+        for x in range(width):
+            vx = x / sx
+            color = (band, band, band)
+            if place["top"] <= vy < place["bottom"] and place["left"] <= vx < place["right"]:
+                color = picture
+            elif place["bar_top"] <= vy < place["bar_top"] + runner.BAR_HEIGHT and \
+                    place["bar_left"] <= vx < place["bar_left"] + runner.BAR_WIDTH:
+                grey = fill if vx < edge else track
+                color = (grey, grey, grey)
+            row += bytes((color[2], color[1], color[0]))
+        rows.append(bytes(row))
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, width, height, 24, 0x20)
+    return header + b"".join(rows)
+
+
+class LoadingCapture(unittest.TestCase):
+    def setUp(self):
+        self.picture = ui_gstx.Texture(gstx_fixture.solid_texture(*PICTURE_SIZE, PICTURE_COLOR))
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "loading.tga"
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def verify(self, standard: str, permille: int, **colors) -> dict:
+        self.path.write_bytes(capture(standard, permille, **colors))
+        return runner.verify_capture(self.path, self.picture, standard, permille)
+
+    def test_layout_letterboxes_wide_pictures(self):
+        place = runner.layout(900, 480)
+        self.assertAlmostEqual(place["top"], 69.333, places=2)
+        self.assertAlmostEqual(place["bottom"], 410.667, places=2)
+        self.assertAlmostEqual(place["bar_top"], 442.333, places=2)
+        full = runner.layout(640, 480)
+        self.assertEqual((full["top"], full["bottom"]), (0.0, 480.0))
+        self.assertEqual(full["bar_top"], 480.0 - runner.BAR_MINIMUM_BAND * 0.5 - runner.BAR_HEIGHT * 0.5)
+
+    def test_drawn_screens_pass(self):
+        for standard in ("ntsc", "pal"):
+            with self.subTest(standard=standard):
+                result = self.verify(standard, 516)
+                self.assertEqual(result["picture_matched"], 1.0)
+                self.assertGreater(result["bar_pixels"]["fill"], 0)
+                self.assertGreater(result["bar_pixels"]["track"], 0)
+
+    def test_defects_fail(self):
+        cases = {
+            "picture colour": {"picture": (170, 90, 40)},
+            "track": {"track": runner.TRACK + 20},
+            "fill": {"fill": runner.FILL - 20},
+            "band": {"band": 20},
+        }
+        for name, colors in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(ValueError):
+                    self.verify("ntsc", 516, **colors)
+
+    def test_fill_must_reach_the_logged_fraction(self):
+        self.path.write_bytes(capture("ntsc", 400))
+        with self.assertRaises(ValueError):
+            runner.verify_capture(self.path, self.picture, "ntsc", 516)
+
+    def test_other_standard_size_fails(self):
+        self.path.write_bytes(capture("pal", 516))
+        with self.assertRaises(ValueError):
+            runner.verify_capture(self.path, self.picture, "ntsc", 516)
+
+
+if __name__ == "__main__":
+    unittest.main()

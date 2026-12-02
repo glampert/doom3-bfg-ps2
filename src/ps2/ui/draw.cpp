@@ -1089,6 +1089,43 @@ void DrawImageRect(float x, float y, float width, float height, float s0, float 
     }
 }
 
+void DrawPagedRect(PagedImage & image, float x, float y, float width, float height, float s0, float t0, float s1, float t1)
+{
+#if PS2_D3BFG_ASSERTS
+    Require(&tr, "native UI paged rectangle", true);
+
+    if (s_swfDraw || s_captureMask != nullptr || s_maskCount != 0 || s_depthMaskKey != nullptr || !image.IsOpen()) [[unlikely]]
+    {
+        FatalError("native UI paged rectangle inside a SWF scope or from a closed image");
+    }
+#endif // PS2_D3BFG_ASSERTS
+
+    const Vertex corners[] = {
+        { x, y, s0, t0, 255, 255, 255, 255 },
+        { x + width, y, s1, t0, 255, 255, 255, 255 },
+        { x + width, y + height, s1, t1, 255, 255, 255, 255 },
+        { x, y + height, s0, t1, 255, 255, 255, 255 }
+    };
+    const Vertex triangles[][3] = {
+        { corners[0], corners[1], corners[2] },
+        { corners[0], corners[2], corners[3] }
+    };
+
+    // Older collected runs draw first, as for any direct quad.
+    Flush();
+    const renderer::Shading shading;
+
+    for (const auto & triangle : triangles)
+    {
+        PS2_AssertMsg(image.ValidateTriangle(triangle), "invalid native UI paged rectangle");
+
+        const u32 before = image.GetStats().triangles;
+        const bool drawn = image.DrawTriangle(triangle, shading);
+        PS2_AssertMsg(drawn, "native UI paged rectangle failed");
+        CountTriangles(image.GetStats().triangles - before);
+    }
+}
+
 idDrawVert * AllocTrisForImage(int vertices, const u16 * indexes, int indexCount, const idImage * image, renderer::gs::BlendMode blend)
 {
     return Allocate(vertices, indexes, indexCount, { image, blend, { 255, 255, 255, 255 }, true, true });

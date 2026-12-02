@@ -71,9 +71,12 @@ out of scope: the game must run with them present and undrawn.
       checks against the `.aas48`. The text parse took 12 to 52 s of EE time at an 18.9 MB peak, and
       its CRC came out wrong (M3.1 below). `idGameLocal::GetLevelMap`, which parses the `.map` again
       with primitives, serves only `idGameEdit`'s editor calls.
-- [ ] **The loading screen:** id's `loading/<map>` SWF and its images, or a PS2 screen (the console
-      backdrop and a progress line). id's wipes capture the frame (`CaptureRenderToImage`), which
-      the PS2 skips either way.
+- [x] **The loading screen** (2026-12-02, the user's call): a PS2 screen, not id's `loading/<map>`
+      SWF: the map's own loading picture from the game's data (`guis/assets/loadscreens/<map>`, in
+      every map's container), whole and letterboxed into the 4:3 screen, over a simple progress bar.
+      The picture is game data the port does not distribute, so the map cook converts it
+      (`<map>.loadscreen.gstx`). id's wipes capture the frame (`CaptureRenderToImage`), which the PS2
+      skips.
 - [ ] **Where saves go first:** the package folder (host, USB, HDD: works in every gate) before the
       memory card (libmc, rom0 MCMAN/MCSERV, [ps2-platform.md](../../.claude/rules/ps2-platform.md)).
 - [x] **What `s_noSound` loads** (2026-11-28, the user's call): the default sample for every sound
@@ -714,8 +717,16 @@ The same load through Common, from the console and from the menu's New Game.
       unparsed, the startup's and the UI's included (`parsedOutsideLevelLoad` is set only for
       implicit declarations made outside a load); id's backend reparses a material it draws
       (`EnsureNotPurged`), and the PS2's 2D path must too, or find again what it holds.
-- [ ] The loading screen (decision above), drawn by `UpdateScreen` during the load. Until then
-      `LoadLoadingGui` is skipped.
+- [x] The loading screen (2026-12-02): `make map-cook-retail` cooks the map's loading picture
+      (900x480 DXT5 for mars_city1) into `<map>.loadscreen.gstx`: scaled to 640x341, two page-wide
+      columns sharing one 8-bit palette, 127,760 bytes (240 KiB of VRAM), RMSE 1.30. `ExecuteMapChange`
+      opens it where id loaded its loading GUI (`ui/loading_screen.h`), and the load's redraws draw it
+      with a bar of `ps2/load_progress.h`'s fraction: Common marks the stages, the spawn counts its
+      entities and the settling frames count themselves, each stage a share measured from mars_city1's
+      first section. Inside the Common frame that loads the map, `UpdateScreen` redraws at most every
+      100 ms (id's pacifier asks every 50 ms; each redraw waits for a vsync): 54 to 58 redraws, 0.57 to
+      0.62 s of a 10.2 s load. The load keeps the front end's display profile until the screen
+      closes, which draws the full bar once. `make test-map-retail` checks it per standard.
 - [x] `usercmdGen` gives empty commands until M3.4 (2026-12-02): `Init`, `InitForNewMap`,
       `InhibitUsercmd`, `BuildCurrentUsercmd` and `GetCurrentUsercmd` work; no button, key or mouse
       state is ever down.
@@ -725,8 +736,9 @@ The same load through Common, from the console and from the menu's New Game.
       while the game holds a map, and `Present` takes the game's state for `InGame`.
 - [ ] Gate: `make test-headless-retail` grows a map step: done 2026-12-02 in both builds' runner
       (docs/testing/production.md): `map game/mars_city1`, 20 game frames, `ps2_memory`,
-      `disconnect`, three cycles, the warm two exact. A visible run (`stage-world-retail` with the
-      game data) loads it from the menu's New Game.
+      `disconnect`, three cycles, the warm two exact. A visible run: `make test-map-retail`
+      (2026-12-02) loads the section from a console command under the loading screen, captures it
+      mid-load against the cooked picture and leaves the map; it grows the menu's New Game.
 
 What the first loads through Common found (2026-12-02), each fixed:
 

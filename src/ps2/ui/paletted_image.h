@@ -47,6 +47,8 @@ public:
     bool IsOpen() const override;
     PageImageStats GetStats() const override;
     const gstx::Header & GetHeader() const;
+    // Placement `index` of the open image's tables (index < GetHeader().placementCount).
+    gstx::Placement GetPlacement(u32 index) const;
     // Every CLUT entry with coverage has RGB 255, so one CLUT serves each screen channel.
     bool IsWhite() const;
     bool SupportsScreen() const override;

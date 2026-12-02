@@ -7178,3 +7178,35 @@ in production"; memory-budget reference, "Section 0 through Common's map change"
 | `make test-headless-retail` (debug) | Passed (`20261202T065245Z_headless_a96c6e48b611`): three loads of section 0 with the player, 580 entities spawned, warm cycles exact at 23,078,432 / 6,471,316 bytes requested loaded / left |
 | `make test-headless`, `test-common`, `test-renderer`, `test-game`, `test-map`, `test-world`, `test-world-retail`, `test-ui` (debug) | Passed (`20261202T070332Z_headless_9386b3a39b5f`, `20261202T070450Z_world_0e73939f0739`, `20261202T070530Z_world_retail_4f2ca147c1d0`, `20261202T070818Z_session_68810e653872` and the rest of each set) |
 | Release gates | Not run |
+
+## The loading screen (2026-12-02)
+
+M3.3's loading screen, by the user's choice: a PS2 screen, not id's `loading/<map>` SWF. A map load
+shows the map's own loading picture from the game's data, whole and letterboxed into the 4:3 screen,
+over a simple progress bar ([NTSC](images/game-loading-1-mars_city1-ntsc.png),
+[PAL](images/game-loading-1-mars_city1-pal.png), captured mid-spawn at 516 of 1,000). Engine
+reference, "Common's map change in production"; `asset_reexport` README, "Map cook".
+- **The cook:** `make map-cook-retail` converts `guis/assets/loadscreens/<map>` from the map's
+  container (mars_city1: 900x480 DXT5; all 60 retail map containers have one) into
+  `<map>.loadscreen.gstx`, a GSTX v1 at 640x341: two page-wide columns sharing one 8-bit palette,
+  127,760 bytes, 245,760 bytes of VRAM, RMSE 1.30. Staging copies it beside the map's cooked files;
+  the picture stays out of the repo.
+- **The screen:** `ExecuteMapChange` opens it where id loaded its loading GUI and closes it with the
+  load, after one full-bar redraw. Inside the loading Common frame `UpdateScreen` redraws it at most
+  every 100 ms; the bar is `ps2/load_progress.h`'s fraction of six stages, the spawn counting its
+  entities and the settling frames themselves. A load (debug, PCSX2) takes 10.2 s with 54 to 58
+  redraws, 0.57 to 0.62 s of it. The load keeps the front end's display profile until the screen
+  closes (the in-game one restarted the GS under it). `ps2_capture NAME PERMILLE` captures the first
+  loading redraw whose bar reached PERMILLE.
+- **Memory** (visible package, debug): 23,678,066 bytes requested loaded and 7,071,714 left, 0.83 MB
+  above the headless figures both ways; the picture holds about 0.25 MB during the load only.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release`, host tools | Passed, no warnings |
+| `make test-host` | Passed: 433 Python tests (`test_map_retail_runner.py` new) and the C++ harnesses |
+| `make test-map-retail` (new; debug) | NTSC `20261202T112944Z_map_retail_a3a80d7d06fb`, PAL `20261202T113006Z_map_retail_fc6cd517dd28`: every sampled picture pixel within 8 levels of the cooked GSTX (mean 0.46 / 0.48), bands black, bar filled to 516 |
+| `make test-map-retail` (release) | NTSC `20261202T120416Z_map_retail_e22a4438fe02`, PAL `20261202T120431Z_map_retail_fdcdfe9c42f8` |
+| Debug gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world`, `test-world-retail`, `test-ui` | Passed (`20261202T113433Z_headless_35a83cb74f64`, `20261202T114024Z_world_retail_0297a8230e56`, `20261202T114249Z_session_980f3b83cfe4` and the rest of each set) |
+| Release gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world`, `test-world-retail` | Passed (`20261202T120336Z_headless_8bd3a0aad52a`, `20261202T121250Z_world_retail_4c085826362e` and the rest of each set) |
+| Release `test-ui` | Not passed, for two reasons neither in this change's code: the NTSC session's dialog check fails (`20261202T121456Z_session_99e46b5e536d`, twice; `x=170 y=387`, one column past the animated region the check estimates from its frame pairs) and HEAD fails it identically (`20261202T122252Z_session_51ed885ebdd1`; the last recorded release pass was 2026-10-30). The PAL session hits the HostFs flake (`TLB Miss` in `_request_end`) at the same startup read in all three runs of this exact ELF (`20261202T123233Z_session_a7314a633a05`); HEAD's ELF passes (`20261202T122827Z_session_76c2e88989fe`), and so does this one with an unused 256-byte array added to shift its layout (`20261202T123322Z_session_43ad43ec6d9d`). Its retail UI and movie failure cases pass |

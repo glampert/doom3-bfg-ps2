@@ -156,9 +156,12 @@ file keeps only what most engine edits need.
   light). Data or code that names a light must be seen by the cook, which then keeps it.
 - **`map MAP` runs id's `ExecuteMapChange`** (2026-12-02, `FrameProduction`): a sectioned map
   loads section 0, `UnloadMap` frees the render world's map, `MapShutdown` the AAS, and leaving
-  (`disconnect`, `LeaveGame`) runs id's level purge without the shell. No wipe, loading GUI, preload
-  manifest, pause menu or autosave; the player has no HUD or PDA handler until their movies are
-  admitted. Details in the reference, "Common's map change in production".
+  (`disconnect`, `LeaveGame`) runs id's level purge without the shell. No wipe, preload manifest,
+  pause menu or autosave; the player has no HUD or PDA handler until their movies are admitted. The
+  load draws the PS2's loading screen (the map's cooked `<map>.loadscreen.gstx` and a bar), redrawn
+  from `UpdateScreen` inside the loading Common frame; its bar reads `ps2/load_progress.h`, whose
+  stages Common and the spawn set: a new long step in a load should count itself there. Details in
+  the reference, "Common's map change in production".
 - **The map file is freed after each load** (2026-11-30, tagged in `Game_local.cpp`): `gameLocal.mapFile` is
   null during play. Read the map's entities through `GetLevelMap` (it parses the `.d3me` again) or keep what
   you need at the spawn; `LoadMap` parses it again even for the same map.

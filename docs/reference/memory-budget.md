@@ -1710,3 +1710,10 @@ later cycle loads and leaves on exactly the same ledgers. Before the fixes the f
 buffers' shadow vertexes) and the second load ran out of heap in `R_CreateStaticBuffersForTri`.
 The retail gate's figures are a little higher (23,078,432 loaded, 6,471,316 left), since its
 `ps2_mapdata` steps warm a few caches first.
+
+The same load in a visible package (`make test-map-retail`, debug, NTSC and PAL alike within 1.4 KB)
+holds 23,678,066 bytes requested loaded (23,866,784 backing, 78,691 allocations; peak 23,936,014,
+arena 24,605,296 committed) and 7,071,714 left: 0.83 MB more both ways, which the visible package
+holds from boot (its catalog, console charset and fonts; not broken down by tag yet). The loading screen holds its picture only during
+the load: the GSTX's two decoded pages (245,760 bytes), its CLUT texture and its tables, about
+0.25 MB, freed before the map's first frame.

@@ -309,6 +309,12 @@ bool PalettedImage::BuildGrid()
     return true;
 }
 
+gstx::Placement PalettedImage::GetPlacement(u32 index) const
+{
+    PS2_AssertMsg(m_open && index < m_header.placementCount, "paletted placement out of range");
+    return gstx::GetPlacement(m_tables, m_header, index);
+}
+
 bool PalettedImage::IsWhite() const
 {
     return m_open && m_white;
