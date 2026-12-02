@@ -9,8 +9,9 @@
 // order, their fringes and entry starts, every entity's sections (by model bounds, origin, a box near
 // it, links before a wider box, a light's volume, a detached area joining through a bind, a
 // model-less entity carried into the sections naming it), the targets and script functions that
-// cross a cut, each section's entities cooked for the target's validator, and refuses doors that are
-// missing, unbounded, repeated, bridged by a loop of portals or without a standing point past them.
+// cross a cut, the lights nothing names left unspawned, each section's entities cooked for the
+// target's validator, and refuses doors that are missing, unbounded, repeated, bridged by a loop of
+// portals or without a standing point past them.
 // The entityDef reader: inherit chains, the default type, and a block left open swallowing the rest
 // of its file as id's lexer does. The model files a section may load, through its entities' classes,
 // the player's and the script's, and the entityDefs their values name; and the preload manifest's
@@ -638,7 +639,7 @@ static bool SectionPlanning()
 
     passed = Check(first.size() > 1 && first[1].String("name") == "start" && first.back().String("name") != kSectionStartName,
                    "the first section keeps the map's player start") && passed;
-    passed = Check(names == ",door_a,door_b,t1,relay,lamp,obj,cam,aim,talk,ps2_section_start," &&
+    passed = Check(names == ",door_a,door_b,t1,relay,obj,cam,aim,talk,ps2_section_start," &&
                        second.back().String("classname") == "info_player_start" && second.back().String("origin") == "248 0 1" &&
                        second.back().String("angle") == "180",
                    "a later section's entities end with its entry start") && passed;
@@ -653,6 +654,18 @@ static bool SectionPlanning()
                    "a script function, what it names and who calls it") && passed;
     passed = Check(plan.functions.size() == 2 && plan.functions[1].name == "map_test::both" && Same(plan.functions[1].named, { 5, 6 }) &&
                        Same(plan.functions[1].sections, { 1, 2 }), "a function naming two sections, a string included") && passed;
+
+    // Lights nothing names stay unspawned; one with a model or a sound, or named by an entity or the
+    // script, spawns.
+    const std::vector<MapEntity> lit = SectionFixture("{ \"classname\" \"light\" \"name\" \"lit_model\" \"model\" \"models/lamp.lwo\" }\n"
+                                                      "{ \"classname\" \"Light\" \"name\" \"lit_sound\" \"s_shader\" \"hum\" }\n"
+                                                      "{ \"classname\" \"light\" \"name\" \"lit_script\" }\n"
+                                                      "{ \"classname\" \"light\" \"name\" \"lit_string\" }\n");
+    const std::vector<bool> unspawned = UnspawnedLights(lit, "void f() { $LIT_SCRIPT.On(); sys.getEntity(\"lit_string\"); }");
+    passed = Check(unspawned.size() == 25 && !unspawned[6] && unspawned[9] && unspawned[12] && unspawned[15] && !unspawned[0] && !unspawned[1] &&
+                       !unspawned[21] && !unspawned[22] && !unspawned[23] && !unspawned[24] && Same(plan.entities[9].sections, { 1 }) &&
+                       plan.unspawned.size() == entities.size() && plan.unspawned[9],
+                   "lights nothing names stay unspawned") && passed;
 
     // The model files each section may load. The fixture's classes: an objective whose debris def
     // names a model (spelt with capitals and backslashes) and names the objective back, the player's

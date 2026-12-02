@@ -145,6 +145,10 @@ file keeps only what most engine edits need.
   `FindEntity` does not find it and nothing loads its model. New data or code that names one must be seen
   by the cook (`assets::MarkFoldedEntities`), which then keeps it; check with `ps2_mapspawn ... cliphash`
   against `ps2_foldStatics 0`.
+- **Lights nothing names are not in the D3ME** (2026-12-02, `assets::UnspawnedLights`): a `light` with no
+  model and no sound key, named by no other entity's value and no string or `$name` of the map script,
+  is left out of the map's and its sections' D3MEs (its light is baked; the PS2 draws no dynamic
+  light). Data or code that names a light must be seen by the cook, which then keeps it.
 - **The map file is freed after each load** (2026-11-30, tagged in `Game_local.cpp`): `gameLocal.mapFile` is
   null during play. Read the map's entities through `GetLevelMap` (it parses the `.d3me` again) or keep what
   you need at the spawn; `LoadMap` parses it again even for the same map.

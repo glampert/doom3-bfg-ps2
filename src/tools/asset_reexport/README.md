@@ -411,7 +411,11 @@ The job's `map` and `containers` name the `.map`, its `generated/<map>.bcm` and 
 ([`src/ps2/game/map_format.h`](../../ps2/game/map_format.h)) holds every entity's key/value
 pairs as the file spells them, in order, with trailing whitespace stripped, and the geometry CRC
 read from the `.bcm`'s header, which each AAS file must name too: the PS2's `idMapFile` loads it
-without the lexer, whose number conversion gives the text another CRC.
+without the lexer, whose number conversion gives the text another CRC. It leaves out the lights
+the PS2 never spawns ([`UnspawnedLights`](../assets/sections.cpp)): a `light` with no model and
+no sound key that no other entity's value and no string or `$name` of the job's map script names.
+Their light is baked into the cooked world and the PS2 draws no dynamic light (mars_city1: 432 of
+its 486 lights).
 
 Each AAS file becomes a D3AS ([`src/ps2/game/aas_format.h`](../../ps2/game/aas_format.h),
 [`assets/aas_cook.cpp`](../assets/aas_cook.cpp)): its settings and tables in the layouts of
@@ -462,7 +466,8 @@ queues until their section loads, binds, and names of entities with a model); an
 functions with the sections of the entities they name.
 
 Each section's entities are cooked into `<name>.sectionN.d3me` (the D3ME format, with the whole
-map's geometry CRC): worldspawn and every entity whose sections hold it, in map order. A section
+map's geometry CRC): worldspawn and every entity whose sections hold it, in map order, but the
+lights the map cook leaves out too. A section
 after the first drops the map's player starts and ends with its own, `ps2_section_start`: past its
 entry door (the first cut that reaches it), in the fringe area the player comes from, its feet at
 the portal's lowest point, 48 units out (64, 96 or 128 when the knees or head would leave the area),

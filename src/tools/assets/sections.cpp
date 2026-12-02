@@ -1465,7 +1465,55 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
         plan.functions.push_back(std::move(entry));
     }
 
+    plan.unspawned = UnspawnedLights(entities, script);
     return true;
+}
+
+std::vector<bool> UnspawnedLights(const std::vector<MapEntity> & entities, std::string_view script)
+{
+    // Every word of every value but a name, and the script's strings and $names.
+    std::set<std::string> named;
+
+    for (const MapEntity & entity : entities)
+    {
+        for (const auto & [key, value] : entity.keys)
+        {
+            if (key != "name")
+            {
+                for (std::string & word : Words(value))
+                {
+                    named.insert(std::move(word));
+                }
+            }
+        }
+    }
+
+    for (const ScriptToken & token : TokenizeScript(script))
+    {
+        if (token.kind == ScriptToken::Kind::String || token.kind == ScriptToken::Kind::Entity)
+        {
+            named.insert(token.text);
+        }
+    }
+
+    std::vector<bool> unspawned(entities.size(), false);
+
+    for (std::size_t index = 1; index < entities.size(); ++index)
+    {
+        const MapEntity & entity = entities[index];
+        bool keep = Lower(entity.String("classname")) != "light" || !entity.String("model").empty() ||
+                    named.count(Lower(entity.String("name"))) != 0;
+
+        for (const auto & [key, value] : entity.keys)
+        {
+            (void)value;
+            keep = keep || key.rfind("s_", 0) == 0 || key.rfind("snd_", 0) == 0;
+        }
+
+        unspawned[index] = !keep;
+    }
+
+    return unspawned;
 }
 
 std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section)
@@ -1476,7 +1524,8 @@ std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, 
     {
         const std::vector<std::size_t> & sections = plan.entities[index].sections;
 
-        if (index != 0 && !std::binary_search(sections.begin(), sections.end(), section))
+        if (index != 0 && (!std::binary_search(sections.begin(), sections.end(), section) ||
+                           (index < plan.unspawned.size() && plan.unspawned[index])))
         {
             continue;
         }

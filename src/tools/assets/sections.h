@@ -154,6 +154,8 @@ struct SectionPlan
     std::vector<SectionReference> crossings;
     // Every script function that names an entity, in script order.
     std::vector<SectionScriptFunction> functions;
+    // Per map entity: a light no section spawns (UnspawnedLights).
+    std::vector<bool> unspawned;
 };
 
 // Plans the sections 'cuts' (door teams or entity names, at least one) make of the map: each door's
@@ -163,9 +165,15 @@ struct SectionPlan
 bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities, std::string_view script, const std::vector<std::string> & cuts,
                   const ModelBoundsReader & readBounds, const ClassModelTest & classHasModel, SectionPlan & plan, std::string & error);
 
-// The entities a section spawns, in map order: worldspawn and every entity whose sections hold it. A
-// section after the first drops the map's player starts and ends with one at its entry
-// (SectionInfo::start), named kSectionStartName.
+// The lights a PS2 spawn leaves out, per map entity: a light (class light) with no model and no sound
+// key (s_ or snd_), named by no other entity's value and by no string or $name of the map script. Its
+// light is baked into the cooked world and the PS2 draws no dynamic light, so spawning it would cost
+// its entity, render light and dict for nothing. The map cook and the section cook leave them out.
+std::vector<bool> UnspawnedLights(const std::vector<MapEntity> & entities, std::string_view script);
+
+// The entities a section spawns, in map order: worldspawn and every entity whose sections hold it,
+// but the lights no section spawns (SectionPlan::unspawned). A section after the first drops the map's
+// player starts and ends with one at its entry (SectionInfo::start), named kSectionStartName.
 std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section);
 
 static constexpr const char * kSectionStartName = "ps2_section_start";

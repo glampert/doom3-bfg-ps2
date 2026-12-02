@@ -2493,8 +2493,8 @@ static bool ReadMapInput(const fs::path & data, ResourceCatalog * catalog, const
     return true;
 }
 
-// The world job's map cooked into <output>/<name>.d3me: its entities and the geometry CRC its
-// generated/<map>.bcm was built against; and each <map>.aasN into <output>/<name>.aasN.d3as,
+// The world job's map cooked into <output>/<name>.d3me: its entities (but the lights the PS2 never
+// spawns, UnspawnedLights) and the geometry CRC its generated/<map>.bcm was built against; and each <map>.aasN into <output>/<name>.aasN.d3as,
 // which must name the same CRC.
 static bool CookMapFile(const fs::path & data, const fs::path & jobPath, const fs::path & output)
 {
@@ -2526,7 +2526,13 @@ static bool CookMapFile(const fs::path & data, const fs::path & jobPath, const f
 
     if (!containers.empty())
     {
+        // The map's containers, and the material containers that hold its script.
         std::vector<fs::path> inputs;
+
+        for (const std::string & container : textures.materialContainers)
+        {
+            inputs.push_back(data / container);
+        }
 
         for (const std::string & container : containers)
         {
@@ -2618,6 +2624,32 @@ static bool CookMapFile(const fs::path & data, const fs::path & jobPath, const f
         aasFiles.emplace_back(fs::path(aasName).filename().string() + ".d3as", std::move(aasCooked));
     }
 
+    // The lights the PS2 never spawns stay out (assets/sections.h, UnspawnedLights).
+    std::string script;
+
+    if (!lightingJob.script.empty())
+    {
+        if (!ReadMapInput(data, source, lightingJob.script, bytes, error))
+        {
+            return Fail(lightingJob.script + ": " + error);
+        }
+
+        script.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    }
+
+    const std::vector<bool> unspawned = UnspawnedLights(entities, script);
+    std::vector<MapEntity> spawned;
+
+    for (std::size_t index = 0; index < entities.size(); ++index)
+    {
+        if (!unspawned[index])
+        {
+            spawned.push_back(entities[index]);
+        }
+    }
+
+    const std::size_t lightsLeftOut = entities.size() - spawned.size();
+    entities = std::move(spawned);
     std::vector<std::uint8_t> cooked;
 
     if (!WriteCookedMap(entities, crc, cooked, error))
@@ -2649,7 +2681,8 @@ static bool CookMapFile(const fs::path & data, const fs::path & jobPath, const f
 
     char crcText[16] = {};
     std::snprintf(crcText, sizeof(crcText), "0x%08x", crc);
-    std::cout << target.string() << ": " << entities.size() << " entities, " << pairs << " pairs, " << cooked.size()
+    std::cout << target.string() << ": " << entities.size() << " entities (" << lightsLeftOut << " lights nothing names left out), " << pairs
+              << " pairs, " << cooked.size()
               << " bytes, geometry CRC " << crcText << (aasFiles.empty() ? " (no AAS)" : " (collision and AAS agree)") << "\n";
 
     for (const auto & [aasFile, aasCooked] : aasFiles)

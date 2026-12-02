@@ -653,6 +653,18 @@ bind).
       map's route from it to area 1291 even went through area 1160, past the door).
 - [ ] S6. Measured: each section after the spawn and 60 frames, the largest at most about 20.5 MB
       requested (about 25.6 drawn).
+  - [x] More headroom for section 0 (2026-12-02): the map cook and the section cook leave out the
+        lights the PS2 never spawns (`UnspawnedLights`: no model, no sound key, named by no other
+        entity's value and no string or `$name` of the map script; their light is baked and the PS2
+        draws no dynamic light): 432 of mars_city1's 486, 170 of section 0's 184. After 60 frames the
+        sections hold 19.97, 18.33 and 18.90 MB (0.49, 0.44 and 0.30 MB less; `IDCLASS` 0.25 MB,
+        `RENDER_LIGHT` 0.09 MB and the lights' dicts in section 0). Looked at and left: the window
+        GUIs' paging distance (the 24 GUIs section 0 keeps all lie within a hop of its start), the
+        render models of entities merged whole but named (two in section 0, 115 KB), and the CPU
+        mirror (world decals need it). The rest cost a load hitch or a larger change: the view
+        weapons' meshes cached for the weapon items lying in a section (0.25 MB in section 0, read
+        at the pickup instead), the preloaded collision models play loads later (0.25 MB), and a
+        script program cut to what a map uses.
 - [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).
 - [ ] S8. Transitions at doors (after M3.5): a tagged check in `idDoor::Use` starts the change for a
       cut door into another section (the render world and the collision must load again:
