@@ -599,10 +599,32 @@ bind).
         | 1 | 22.78 MB | 1.28 MB | 4.08, 0.37, 0.70 MB |
         | 2 | 23.07 MB | 1.16 MB | 4.08, 0.37, 0.84 MB |
 
-  - [ ] The world model and inline brush models of the section and its fringe, written in id's
-        `.bcm` format so the EE keeps id's loader (a host reader and writer of the binary collision
-        file, the geometry CRC kept), checked with collision hashes of traces inside the section
-        against the whole map's.
+  - [x] The world collision (2026-12-02): `make sections-retail` cuts `mars_city1.sectionN.bcm`
+        from the map's `generated/maps/game/mars_city1.bcm` in id's binary format
+        (`assets/collision_file.cpp`, which writes the retail file back byte for byte; staged beside
+        the section's D3ME, read by a tagged `LoadCollisionModelFile`, fatal when missing or refused):
+        the world model's polygons and brushes whose bounds, grown by the largest box that moves
+        through the section (aas48's 48 x 48 x 82 plus a unit), reach an area it plays in, and the
+        few that reach no area at all; edges and vertices renumbered with their flags as written,
+        subtrees left empty made leaves, unused materials dropped, the bounds and geometry CRC kept;
+        and the inline brush models its entities name. The slack is needed: dmap fills some space the
+        collision leaves open (clip brushes reach into it), and a box standing in an area reaches
+        faces in it whose bounds touch only other areas. A map with larger monsters needs more.
+        `ps2_mapspawn ... section N sectionhash` hashes the world model's answers to random
+        translations, box rotations, contents and contacts from and to points in the section's open
+        areas whose bounds touch only those; with `ps2_sectionCollision 0` (debug) the section loads
+        the whole map's `.bcm` for the same tests. All three sections answer as the whole map
+        (12,911 to 19,195 translations, 3,453 to 4,131 rotations, 7,038 to 8,211 contents, 3,465 to
+        4,061 contact queries each).
+
+        | Section | World polygons | Brushes | Nodes | Inline models | File | After 60 frames | Saved |
+        | --- | --- | --- | --- | --- | --- | --- | --- |
+        | 0 | 6,579 of 19,886 | 1,682 of 3,966 | 5,839 of 12,149 | 168 of 424 | 1.95 MB | 21.31 MB | 3.59 MB |
+        | 1 | 8,860 | 1,824 | 6,429 | 142 | 2.33 MB | 19.62 MB | 3.16 MB |
+        | 2 | 8,360 | 1,384 | 4,715 | 120 | 2.12 MB | 19.64 MB | 3.43 MB |
+
+        The collision tag holds 2.77, 3.13 and 3.02 MB (6.2 MB with the whole map's). Section 0 is
+        0.8 MB above S6's 20.5 MB; S5's AAS should take it under.
 - [ ] S5. Section AAS: the AAS areas inside the section and its fringe, reachabilities into dropped
       areas removed. mars_city1 has no monsters; its NPCs walk inside a section. Can wait for S6's
       figure (kept whole, the AAS adds about 0.9 MB to the largest third).
@@ -610,12 +632,13 @@ bind).
       requested (about 25.6 drawn).
 - [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).
 - [ ] S8. Transitions at doors (after M3.5): a tagged check in `idDoor::Use` starts the change for a
-      cut door into another section (the render world must load again: `InitFromMap` keeps a loaded
-      world of the same map name in production mode); the change keeps the script program (no
-      `program.Restart`, no second `main`), places the player from the carried state and locks the
-      door behind; the loading screen of M3.3. An activation of an entity of a section not loaded
-      (the plan's crossing targets) is queued and replayed after the section spawns, and a script
-      event on an entity of another section is skipped with a warning (a tagged interpreter change).
+      cut door into another section (the render world and the collision must load again:
+      `InitFromMap` and the collision manager's `LoadMap` keep a loaded map of the same name); the
+      change keeps the script program (no `program.Restart`, no second `main`), places the player
+      from the carried state and locks the door behind; the loading screen of M3.3. An activation of
+      an entity of a section not loaded (the plan's crossing targets) is queued and replayed after
+      the section spawns, and a script event on an entity of another section is skipped with a
+      warning (a tagged interpreter change).
 - [ ] S9. Two-way, if one-way blocks another map: each left section's state kept (in memory or the
       package folder) and applied when it loads again.
 - [ ] S10. Saves (M3.6) record the section, and the left sections' state when two-way.

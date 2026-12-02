@@ -14,7 +14,8 @@
 // verifycollision it checks collapsing their trees against id's, with collisionhash it hashes
 // every collision model's answers to fixed tests, to compare two builds, and with cliphash the clip
 // world's answers around the folded entities, to compare a spawn with and without folding; section N
-// spawns one section of a sectioned map (its cooked <map>.sectionN.d3me and .d3wd). Debug builds only: they
+// spawns one section of a sectioned map (its cooked <map>.sectionN.d3me, .bcm and .d3wd), and sectionhash
+// hashes the world model's answers to tests inside it. Debug builds only: they
 // measure and check, and the game's own load replaces them.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -1129,6 +1130,183 @@ PS2_COLD_FUNC void HashCollision()
              manager.LoadedModelCount(), tests, total.value, static_cast<long long>(Sys_Microseconds() - start));
 }
 
+// A contact without its polygon: a section's world model numbers its polygons anew.
+PS2_COLD_FUNC void HashSectionContact(CollisionHash & hash, const contactInfo_t & c)
+{
+    hash.Int(static_cast<int>(c.type));
+    hash.Floats(c.point.ToFloatPtr(), 3);
+    hash.Floats(c.normal.ToFloatPtr(), 3);
+    hash.Floats(&c.dist, 1);
+    hash.Int(c.contents);
+    const char * const material = c.material != nullptr ? c.material->GetName() : "";
+    hash.Bytes(material, strlen(material));
+    hash.Int(c.trmFeature);
+}
+
+PS2_COLD_FUNC void HashSectionTrace(CollisionHash & hash, const trace_t & trace)
+{
+    hash.Floats(&trace.fraction, 1);
+    hash.Floats(trace.endpos.ToFloatPtr(), 3);
+    hash.Floats(trace.endAxis.ToFloatPtr(), 9);
+    if (trace.fraction < 1.0f)
+    {
+        HashSectionContact(hash, trace.c);
+    }
+}
+
+// The world model's answers to random point and box translations, box rotations, contents and
+// contacts from and to points in the open space of the areas the loaded section plays in (its render
+// world's areas that keep surfaces) whose bounds touch only those, each drawn in one such area's
+// bounds. A section's collision answers as the whole
+// map's (ps2_sectionCollision 0) to every such test when its cut kept all they can touch.
+PS2_COLD_FUNC void HashSectionCollision()
+{
+    const idCollisionModelManagerLocal & manager = *static_cast<idCollisionModelManagerLocal *>(collisionModelManager);
+    const idRenderWorld & world = *common->RW();
+    int handle = -1;
+
+    for (int index = 0; index < manager.LoadedModelCount() && handle < 0; ++index)
+    {
+        const cm_model_t * const model = manager.LoadedModel(index);
+        handle = model != nullptr && idStr::Icmp(model->name, "worldMap") == 0 ? index : -1;
+    }
+
+    idList<bool> kept;
+    idList<idBounds> regions;
+
+    for (int area = 0; area < world.NumAreas(); ++area)
+    {
+        const idRenderModel * const model = renderModelManager->CheckModel(va("_area%d", area));
+        kept.Append(model != nullptr && model->NumSurfaces() > 0);
+        if (kept[area])
+        {
+            regions.Append(model->Bounds());
+        }
+    }
+
+    if (handle < 0 || regions.Num() == 0) [[unlikely]]
+    {
+        common->Printf("ps2_mapspawn: sectionhash needs a world model and a render world with surfaces\n");
+        return;
+    }
+
+    // Bounds within 1 unit of only kept areas, from points in their open space (a box starting inside a
+    // wall passes through its back faces, which play never does).
+    const auto Inside = [&world, &kept](const idBounds & bounds, const idVec3 & from, const idVec3 & to)
+    {
+        int areas[64];
+        const int count = world.BoundsInAreas(bounds.Expand(1.0f), areas, static_cast<int>(ps2::ArrayLength(areas)));
+        const int fromArea = world.PointInArea(from);
+        const int toArea = world.PointInArea(to);
+        bool inside = count > 0 && count < static_cast<int>(ps2::ArrayLength(areas)) && fromArea >= 0 && kept[fromArea] && toArea >= 0 && kept[toArea];
+        for (int i = 0; i < count && inside; ++i)
+        {
+            inside = kept[areas[i]];
+        }
+
+        return inside;
+    };
+
+    const idBounds boxBounds(idVec3(-16.0f, -16.0f, 0.0f), idVec3(16.0f, 16.0f, 74.0f));
+    const idBounds turnBounds(idVec3(-23.0f, -23.0f, 0.0f), idVec3(23.0f, 23.0f, 74.0f));
+    const idTraceModel box(boxBounds);
+    CollisionHash hashes[4];
+    int accepted[4] = {};
+    static constexpr int kCandidates[4] = { 40000, 5000, 10000, 5000 };
+    unsigned int state = 0x2545F491u;
+    const uint64 start = Sys_Microseconds();
+
+    // A point in one kept area's bounds, the area drawn first: every area gets its share.
+    const auto Sample = [&regions, &state]()
+    {
+        const int area = Min(static_cast<int>(RandomUnit(state) * static_cast<float>(regions.Num())), regions.Num() - 1);
+        return RandomPoint(state, regions[area]);
+    };
+
+    // Translations, every other one with the box, up to 256 units.
+    for (int i = 0; i < kCandidates[0]; ++i)
+    {
+        const idVec3 from = Sample();
+        idVec3 dir(RandomUnit(state) - 0.5f, RandomUnit(state) - 0.5f, RandomUnit(state) - 0.5f);
+        dir.Normalize();
+        const idVec3 to = from + dir * (256.0f * RandomUnit(state));
+        const bool withBox = (i & 1) != 0;
+        idBounds swept = withBox ? boxBounds.Translate(from) : idBounds(from);
+        swept.AddBounds(withBox ? boxBounds.Translate(to) : idBounds(to));
+        if (!Inside(swept, from, to))
+        {
+            continue;
+        }
+
+        trace_t trace{};
+        collisionModelManager->Translation(&trace, from, to, withBox ? &box : nullptr, mat3_identity, -1, handle, vec3_origin, mat3_identity);
+        HashSectionTrace(hashes[0], trace);
+        ++accepted[0];
+    }
+
+    for (int i = 0; i < kCandidates[1]; ++i)
+    {
+        const idVec3 at = Sample();
+        const idRotation rotation(at, idVec3(0.0f, 0.0f, 1.0f), 180.0f * RandomUnit(state));
+        if (!Inside(turnBounds.Translate(at), at, at))
+        {
+            continue;
+        }
+
+        trace_t trace{};
+        collisionModelManager->Rotation(&trace, at, rotation, &box, mat3_identity, -1, handle, vec3_origin, mat3_identity);
+        HashSectionTrace(hashes[1], trace);
+        ++accepted[1];
+    }
+
+    for (int i = 0; i < kCandidates[2]; ++i)
+    {
+        const idVec3 at = Sample();
+        if (!Inside(boxBounds.Translate(at), at, at))
+        {
+            continue;
+        }
+
+        hashes[2].Int(collisionModelManager->Contents(at, &box, mat3_identity, -1, handle, vec3_origin, mat3_identity));
+        ++accepted[2];
+    }
+
+    // A box resting on what lies under it, 4 units down.
+    for (int i = 0; i < kCandidates[3]; ++i)
+    {
+        const idVec3 at = Sample();
+        idBounds reach = boxBounds.Translate(at);
+        reach.AddPoint(at - idVec3(0.0f, 0.0f, 4.0f));
+        if (!Inside(reach, at, at))
+        {
+            continue;
+        }
+
+        contactInfo_t contacts[8];
+        const int count = collisionModelManager->Contacts(contacts, static_cast<int>(ps2::ArrayLength(contacts)), at,
+                                                          idVec6(0.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f), 4.0f, &box, mat3_identity, -1, handle,
+                                                          vec3_origin, mat3_identity);
+        hashes[3].Int(count);
+        for (int c = 0; c < count; ++c)
+        {
+            HashSectionContact(hashes[3], contacts[c]);
+        }
+
+        ++accepted[3];
+    }
+
+    CollisionHash total;
+    for (const CollisionHash & hash : hashes)
+    {
+        total.Int(static_cast<int>(hash.value));
+    }
+
+    ps2::Log(ps2::LogLevel::Info,
+             "[D3BFG] SECTION_HASH section=%d translations=%d/%08x rotations=%d/%08x contents=%d/%08x contacts=%d/%08x hash=%08x us=%lld\n",
+             ps2::SelectedMapSection(), accepted[0], hashes[0].value, accepted[1], hashes[1].value, accepted[2], hashes[2].value, accepted[3],
+             hashes[3].value, total.value, static_cast<long long>(Sys_Microseconds() - start));
+}
+
 // The answers of the game's clip world (the world model and every linked clip model) to the same
 // tests around each folded entity of the cooked world: point and box translations, box rotations,
 // contents and contacts. A hit's entity counts by name, and a folded entity's (spawned with
@@ -1336,14 +1514,15 @@ PS2_COLD_FUNC void HashClip(const char * step)
              entities, tests, total.value, stats.folded, stats.clipModels, static_cast<long long>(Sys_Microseconds() - start));
 }
 
-// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N]]: ExecuteMapChange's load (without the renderer's
+// ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N] [sectionhash]]: ExecuteMapChange's load (without the renderer's
 // and sound system's level-load calls, which M3.3 gives the PS2), FRAMES game frames, then
 // MapShutdown. noworld spawns into Common's empty render world, to measure the game side alone;
 // verifyanims checks the md5 animations' frames after the game frames, guis reports the window GUIs,
 // collision the collision models, verifycollision checks collapsing their trees (load with
 // ps2_cmLeafItems 0), collisionhash hashes every model's answers to fixed tests, cliphash the clip
-// world's around each folded entity (compare with ps2_foldStatics 0); section N spawns the entities and
-// render world of a sectioned map's section N instead of the whole map's.
+// world's around each folded entity (compare with ps2_foldStatics 0); section N spawns the entities,
+// render world and collision of a sectioned map's section N instead of the whole map's, and
+// sectionhash hashes the world model's answers to tests inside it (compare with ps2_sectionCollision 0).
 PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 {
     bool noWorld = false;
@@ -1353,6 +1532,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     bool verifyCollision = false;
     bool hashCollision = false;
     bool hashClip = false;
+    bool hashSection = false;
     int section = ps2::kWholeMap;
     bool usage = args.Argc() < 2;
     for (int i = 3; i < args.Argc(); ++i)
@@ -1385,6 +1565,10 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
         {
             hashClip = true;
         }
+        else if (idStr::Icmp(args.Argv(i), "sectionhash") == 0)
+        {
+            hashSection = true;
+        }
         else if (idStr::Icmp(args.Argv(i), "section") == 0 && i + 1 < args.Argc() && idStr::IsNumeric(args.Argv(i + 1)))
         {
             section = atoi(args.Argv(++i));
@@ -1398,7 +1582,7 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
 
     if (usage) [[unlikely]]
     {
-        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N]] (as the map command names it, such as "
+        common->Printf("usage: ps2_mapspawn MAP [FRAMES [noworld] [verifyanims] [guis] [collision] [verifycollision] [collisionhash] [cliphash] [section N] [sectionhash]] (as the map command names it, such as "
                        "game/mars_city1)\n");
         return;
     }
@@ -1415,13 +1599,13 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     idStrStatic<MAX_OSPATH> mapName = args.Argv(1);
     mapName.StripPath();
 
-    // A section's entities and render world (unless noworld) are loose files beside the map's (make
-    // sections-retail).
+    // A section's entities, collision and render world (unless noworld) are loose files beside the
+    // map's (make sections-retail).
     if (section != ps2::kWholeMap)
     {
-        static constexpr const char * kSectionFiles[] = { ".d3me", ".d3wd" };
+        static constexpr const char * kSectionFiles[] = { ".d3me", ".bcm", ".d3wd" };
 
-        for (int file = 0; file < (noWorld ? 1 : 2); ++file)
+        for (int file = 0; file < (noWorld ? 2 : 3); ++file)
         {
             idStrStatic<MAX_OSPATH> sectionName = fullMapName;
             sectionName += ".section";
@@ -1529,6 +1713,11 @@ PS2_COLD_FUNC void MapSpawn(const idCmdArgs & args)
     if (hashClip)
     {
         HashClip("frames");
+    }
+
+    if (hashSection)
+    {
+        HashSectionCollision();
     }
 
     const ps2::game::statics::FoldStats folded = ps2::game::statics::GetFoldStats();

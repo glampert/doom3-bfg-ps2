@@ -5,12 +5,13 @@
 // past each of its cut doors, the sections every entity spawns in, and every reference that crosses
 // a cut: targets the game queues until their section loads, binds and other names it cannot, and the
 // map script's names. The section cooks (entities, render world, collision, AAS) build on it; the
-// entity lists, render worlds and the model files a section may load are here.
+// entity lists, render worlds, collision and the model files a section may load are here.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
 #pragma once
 
+#include "assets/collision_file.h"
 #include "assets/entity_defs.h"
 #include "assets/map_entities.h"
 #include "assets/proc.h"
@@ -167,6 +168,20 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
 std::vector<MapEntity> SectionEntities(const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section);
 
 static constexpr const char * kSectionStartName = "ps2_section_start";
+
+// The areas a section plays in: its own and the detached areas joined to it, its fringe, and the areas
+// its drawn entities stand in (the cooked world's records). False when the plan is another map's.
+bool SectionAreas(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, std::vector<bool> & areas,
+                  std::string & error);
+
+// A section's collision from the map's .bcm: the world model's polygons and brushes whose bounds reach
+// one of 'areas' (SectionAreas; by the proc's area BSP, a touching plane counting), its edges and
+// vertices renumbered with their flags as written (an internal edge stays one, so traces inside the
+// section answer as the whole map's), its emptied subtrees collapsed to leaves, its unused materials
+// dropped and its bounds kept; and the inline brush models the section's entities name. The header
+// and geometry CRC stay the map's. False when the file has no world model first.
+bool SectionCollision(const CollisionFile & file, const ProcFile & proc, const std::vector<MapEntity> & entities, const SectionPlan & plan,
+                      std::size_t section, const std::vector<bool> & areas, CollisionFile & output, std::string & error);
 
 // A section's render world from the map's cooked one: every area, portal, node, batch and packet (the
 // far side of an open door still draws), but the surfaces and CPU mirror of the areas the section

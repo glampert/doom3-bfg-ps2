@@ -10,6 +10,7 @@
 #include "assets/aas_cook.h"
 #include "assets/bimage.h"
 #include "assets/bytes.h"
+#include "assets/collision_file.h"
 #include "assets/entity_defs.h"
 #include "assets/glyph_set.h"
 #include "assets/json.h"
@@ -2698,7 +2699,8 @@ static std::string JsonNumbers(const std::vector<T> & values)
 // <output>/<name>.sectionN.d3me with the whole map's geometry CRC, and the collision models of the
 // map's preload manifest it may load into <output>/<name>.sectionN.preload. --world names the map's cooked
 // D3WD: each area's packet bytes, and each section's render world cut from it into
-// <output>/<name>.sectionN.d3wd (assets/sections.h, SectionWorld).
+// <output>/<name>.sectionN.d3wd (assets/sections.h, SectionWorld), with its collision cut from the
+// map's .bcm into <output>/<name>.sectionN.bcm (SectionCollision).
 static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & worldPath)
 {
     std::string jobText;
@@ -2822,6 +2824,21 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
     {
         return Fail(collisionName + ": " + error);
     }
+
+    // The map's collision, which each section's is cut from; it must write back as read.
+    CollisionFile collision;
+
+    if (!ParseCollisionFile(bytes, collision, error))
+    {
+        return Fail(collisionName + ": " + error);
+    }
+
+    if (WriteCollisionFile(collision) != bytes)
+    {
+        return Fail(collisionName + ": does not write back byte for byte");
+    }
+
+    const std::size_t collisionFileBytes = bytes.size();
 
     // The map's preload manifest, named as idCollisionModelManagerLocal::Preload names it
     // (maps/game/mars_city1 reads maps/mars_city1.preload), and the model files each section may load.
@@ -3019,7 +3036,8 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         const std::string fileName = entry.path().filename().string();
 
         if (entry.is_regular_file() && fileName.rfind(sectionPrefix, 0) == 0 &&
-            (entry.path().extension() == ".d3me" || entry.path().extension() == ".d3wd" || entry.path().extension() == ".preload"))
+            (entry.path().extension() == ".d3me" || entry.path().extension() == ".d3wd" || entry.path().extension() == ".preload" ||
+             entry.path().extension() == ".bcm"))
         {
             fs::remove(entry.path(), status);
         }
@@ -3138,6 +3156,7 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
 
             const std::uint32_t resident =
                 ReadLe32(worldFile.data() + kD3wdHeaderBytes + kD3wdDirectoryRecordBytes * static_cast<std::size_t>(D3wdSection::Packets));
+
             worldText = ", \"d3wd\": { \"surfaces\": " + std::to_string(cut.surfaces.size()) + ", \"mirror_vertices\": " +
                         std::to_string(cut.mirrorPositions.size()) + ", \"mirror_indices\": " + std::to_string(cut.mirrorIndices.size()) +
                         ", \"entity_records\": " + std::to_string(cut.entities.size()) + ", \"resident_bytes\": " + std::to_string(resident) +
@@ -3145,6 +3164,40 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
             std::cout << "    " << worldName << ": " << cut.surfaces.size() << " of " << world.surfaces.size() << " surfaces, "
                       << cut.mirrorPositions.size() << " of " << world.mirrorPositions.size() << " mirror vertices, " << cut.entities.size() << " of "
                       << world.entities.size() << " entity records; " << resident << " resident bytes of the whole map's " << worldResident << "\n";
+
+            // Its collision: the world model in the areas it plays in, its entities' inline models.
+            std::vector<bool> areas;
+            CollisionFile sectionCollision;
+            const std::string collisionFileName = sectionPrefix + std::to_string(section) + ".bcm";
+
+            if (!SectionAreas(world, entities, plan, section, areas, error) ||
+                !SectionCollision(collision, proc, entities, plan, section, areas, sectionCollision, error))
+            {
+                return Fail(collisionFileName + ": " + error);
+            }
+
+            const std::vector<std::uint8_t> sectionCollisionBytes = WriteCollisionFile(sectionCollision);
+            CollisionFile reread;
+
+            if (!ParseCollisionFile(sectionCollisionBytes, reread, error))
+            {
+                return Fail(collisionFileName + " does not read back: " + error);
+            }
+
+            if (!WriteFile(output / collisionFileName, sectionCollisionBytes.data(), sectionCollisionBytes.size()))
+            {
+                return false;
+            }
+
+            const CollisionModel & cutWorld = sectionCollision.models[0];
+            const CollisionModel & wholeWorld = collision.models[0];
+            worldText += ", \"collision\": { \"polygons\": " + std::to_string(cutWorld.polygons.size()) + ", \"brushes\": " +
+                         std::to_string(cutWorld.brushes.size()) + ", \"nodes\": " + std::to_string(cutWorld.nodes.size()) + ", \"inline_models\": " +
+                         std::to_string(sectionCollision.models.size() - 1) + ", \"bytes\": " + std::to_string(sectionCollisionBytes.size()) + " }";
+            std::cout << "    " << collisionFileName << ": world " << cutWorld.polygons.size() << " of " << wholeWorld.polygons.size() << " polygons, "
+                      << cutWorld.brushes.size() << " of " << wholeWorld.brushes.size() << " brushes, " << cutWorld.nodes.size() << " of "
+                      << wholeWorld.nodes.size() << " nodes; " << sectionCollision.models.size() - 1 << " of " << collision.models.size() - 1
+                      << " inline models; " << sectionCollisionBytes.size() << " of " << collisionFileBytes << " bytes\n";
         }
 
         // The collision models it preloads, in the map manifest's order.
@@ -3359,8 +3412,8 @@ static void Usage()
                  "sections plans the sections a world job's \"sections\" doors cut its map into, writing\n"
                  "<output>/<name>.sections.json, each section's entities to <output>/<name>.sectionN.d3me and\n"
                  "the collision models it may load to <output>/<name>.sectionN.preload;\n"
-                 "--world names the map's cooked D3WD, for each section's packet bytes and its render world\n"
-                 "(<output>/<name>.sectionN.d3wd).\n";
+                 "--world names the map's cooked D3WD, for each section's packet bytes, its render world\n"
+                 "(<output>/<name>.sectionN.d3wd) and its collision (<output>/<name>.sectionN.bcm).\n";
 }
 
 static int Run(int argc, char ** argv)

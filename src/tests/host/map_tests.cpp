@@ -14,12 +14,16 @@
 // The entityDef reader: inherit chains, the default type, and a block left open swallowing the rest
 // of its file as id's lexer does. The model files a section may load, through its entities' classes,
 // the player's and the script's, and the entityDefs their values name; and the preload manifest's
-// byte layout, round trip and refusals.
+// byte layout, round trip and refusals. The binary collision file's round trip and refusals, and a
+// section's cut of it: the world model's faces and brushes by the areas their grown bounds reach
+// (those in solid kept everywhere), edges, vertices and materials renumbered, emptied subtrees made
+// leaves, and the inline models its entities name.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
 #include "assets/aas_cook.h"
 #include "assets/bytes.h"
+#include "assets/collision_file.h"
 #include "assets/entity_defs.h"
 #include "assets/map_cook.h"
 #include "assets/map_entities.h"
@@ -759,6 +763,184 @@ static bool PreloadManifests()
     return passed;
 }
 
+// A triangle face of the collision fixture: vertices 3k..3k+2, edges 3k+1..3k+3 (some run backwards),
+// flat at height z over x in [x0, x1].
+static void AddCollisionTriangle(CollisionModel & model, std::int32_t material, float x0, float x1, float z)
+{
+    const std::int32_t first = static_cast<std::int32_t>(model.vertices.size());
+
+    for (const float x : { x0, x1, x0 })
+    {
+        CollisionVertex vertex;
+        vertex.point = { x, x == x0 && model.vertices.size() % 3 == 2 ? 10.0f : 0.0f, z };
+        model.vertices.push_back(vertex);
+    }
+
+    for (std::int32_t corner = 0; corner < 3; ++corner)
+    {
+        CollisionEdge edge;
+        edge.vertices = { first + corner, first + (corner + 1) % 3 };
+        edge.internal = static_cast<std::uint16_t>(corner == 1 ? 1 : 0);
+        edge.users = 1;
+        model.edges.push_back(edge);
+    }
+
+    CollisionPolygon polygon;
+    polygon.material = material;
+    polygon.bounds = { x0, 0.0f, z, x1, 10.0f, z };
+    polygon.contents = 1;
+    polygon.plane = { 0.0f, 0.0f, 1.0f, -z };
+    const std::int32_t edge = static_cast<std::int32_t>(model.edges.size()) - 3;
+    polygon.edges = { edge, -(edge + 1), edge + 2 };
+    model.polygons.push_back(std::move(polygon));
+}
+
+static CollisionBrush CollisionFixtureBrush(std::int32_t material, float x0, float x1)
+{
+    CollisionBrush brush;
+    brush.material = material;
+    brush.bounds = { x0, 0.0f, -10.0f, x1, 10.0f, 0.0f };
+    brush.contents = 1;
+    brush.planes = { { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, -1.0f, -10.0f } };
+    return brush;
+}
+
+// The section fixture's collision: a world model with faces over areas 0 (x 20-30), 1-3 (x 220-280)
+// and 4 (x 470-480) and one deep in the floor's solid, brushes under areas 0 and 4, and a tree whose
+// first child holds only area 4's; then door_a's inline model and one nothing names.
+static CollisionFile CollisionFixture()
+{
+    CollisionFile file;
+    file.crc = 0x8B89B51CU;
+    file.fileId = "CM";
+    file.fileVersion = "1.00";
+    CollisionModel world;
+    world.name = "worldMap";
+    world.timestamp = 1344544377;
+    world.bounds = { 0.0f, 0.0f, -500.0f, 500.0f, 10.0f, 0.0f };
+    world.contents = 1;
+    world.internalEdges = 4;
+    world.materials = { "m0", "m1", "m2", "" };
+    world.edges.emplace_back();
+    AddCollisionTriangle(world, 0, 20.0f, 30.0f, 0.0f);
+    AddCollisionTriangle(world, 1, 220.0f, 280.0f, 0.0f);
+    AddCollisionTriangle(world, 2, 470.0f, 480.0f, 0.0f);
+    AddCollisionTriangle(world, 3, 20.0f, 30.0f, -500.0f);
+    world.brushes = { CollisionFixtureBrush(0, 20.0f, 30.0f), CollisionFixtureBrush(2, 470.0f, 480.0f) };
+    world.nodes.resize(7);
+    world.nodes[0] = { 0, 250.0f, {}, {}, { 1, 4 } };
+    world.nodes[1] = { 0, 475.0f, {}, {}, { 2, 3 } };
+    world.nodes[2] = { -1, 0.0f, { 2 }, {}, { -1, -1 } };
+    world.nodes[3] = { -1, 0.0f, {}, { 1 }, { -1, -1 } };
+    world.nodes[4] = { 0, 100.0f, {}, {}, { 5, 6 } };
+    world.nodes[5] = { -1, 0.0f, { 1 }, {}, { -1, -1 } };
+    world.nodes[6] = { -1, 0.0f, { 3, 0 }, { 0 }, { -1, -1 } };
+    file.models.push_back(world);
+
+    for (const char * name : { "door_a", "prop_inline" })
+    {
+        CollisionModel model;
+        model.name = name;
+        model.materials = { "m1" };
+        model.edges.emplace_back();
+        AddCollisionTriangle(model, 0, 196.0f, 204.0f, 50.0f);
+        model.nodes = { { -1, 0.0f, { 0 }, {}, { -1, -1 } } };
+        file.models.push_back(model);
+    }
+
+    return file;
+}
+
+static bool CollisionFiles()
+{
+    const CollisionFile file = CollisionFixture();
+    const std::vector<std::uint8_t> bytes = WriteCollisionFile(file);
+    CollisionFile read;
+    std::string error;
+    bool passed = Check(ParseCollisionFile(bytes, read, error) && read.models.size() == 3 && read.models[0].polygons.size() == 4 &&
+                            read.models[0].nodes.size() == 7 && read.models[0].polygonRecordBytes == 60 && WriteCollisionFile(read) == bytes,
+                        "a collision file round trips");
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "  %s\n", error.c_str());
+    }
+
+    // Header: count, empty map name, CRC, "CM", "1.00"; the first model's magic follows.
+    passed = Check(ReadBe32(bytes.data()) == 3 && ReadBe32(bytes.data() + 8) == 0x8B89B51CU && ReadBe32(bytes.data() + 26) == 0x424F0064U,
+                   "a collision file's header follows idFile's order") && passed;
+
+    // The refusal's message when the file is refused, else empty.
+    const auto Refused = [&bytes](std::size_t offset, std::uint8_t value, bool truncate)
+    {
+        std::vector<std::uint8_t> broken = bytes;
+
+        if (truncate)
+        {
+            broken.resize(broken.size() - 1);
+        }
+        else
+        {
+            broken[offset] = value;
+        }
+
+        CollisionFile ignored;
+        std::string refusal;
+        return ParseCollisionFile(broken, ignored, refusal) ? std::string() : refusal;
+    };
+    const auto Says = [](const std::string & refusal, const char * text)
+    {
+        return refusal.find(text) != std::string::npos;
+    };
+
+    passed = Check(Says(Refused(0, 0, true), "truncated") && Says(Refused(26, 0x41, false), "not a binary collision model"),
+                   "a truncated collision file or a bad model magic is refused") && passed;
+
+    // The world model's polygon memory, its first edge of the first face, and its node count.
+    const std::size_t counts = 26 + 4 + 8 + 4 + 8 + 24 + 4 + 1;
+    // 12 vertices of 24 bytes, the dummy edge and 12 more of 36.
+    const std::size_t polygonMemory = counts + 44 + 12 * 24 + 13 * 36;
+    passed = Check(Says(Refused(polygonMemory + 3, 61, false), "polygon memory"), "polygon memory that does not divide into its polygons is refused") &&
+             passed;
+    passed = Check(Says(Refused(counts + 16 + 3, 9, false), "disagree with its tree"), "counts that disagree with the tree are refused") && passed;
+    const std::size_t firstEdge = polygonMemory + 12 + (4 + 2) * 3 + 4 + 8 + 24 + 8 + 16;
+    passed = Check(Says(Refused(firstEdge + 3, 99, false), "missing edge"), "a face naming a missing edge is refused") && passed;
+
+    // Section 1 of the fixture plays in areas 0 and 1.
+    const ProcFile proc = SectionProc();
+    const std::vector<MapEntity> entities = SectionFixture();
+    SectionPlan plan;
+    passed = Check(PlanSections(proc, entities, kSectionScript, { "d12", "d34" }, SectionBounds, SectionClassHasModel, plan, error), "the fixture plans") &&
+             passed;
+    std::vector<bool> areas(6, false);
+    areas[0] = true;
+    areas[1] = true;
+    CollisionFile cut;
+    passed = Check(SectionCollision(read, proc, entities, plan, 1, areas, cut, error), "a section's collision cuts") && passed;
+
+    if (cut.models.size() != 2)
+    {
+        return Check(false, "a section keeps the world and its entities' inline models");
+    }
+
+    const CollisionModel & world = cut.models[0];
+    passed = Check(cut.crc == file.crc && cut.models[1].name == "door_a", "a section keeps the CRC and its entities' inline models only") && passed;
+    passed = Check(world.polygons.size() == 3 && world.brushes.size() == 1 && world.materials == std::vector<std::string>{ "m0", "m1", "" } &&
+                       world.polygons[2].material == 2 && world.polygons[1].material == 1,
+                   "faces and brushes reaching a kept area, or no area, stay with their materials") && passed;
+    passed = Check(world.edges.size() == 10 && world.vertices.size() == 9 && world.polygons[1].edges == std::vector<std::int32_t>{ 4, -5, 6 } &&
+                       world.edges[5].internal == 1 && world.edges[5].vertices == std::array<std::int32_t, 2>{ 4, 5 } &&
+                       world.bounds == file.models[0].bounds,
+                   "edges and vertices are renumbered with their flags, the bounds kept") && passed;
+    passed = Check(world.nodes.size() == 5 && world.nodes[1].planeType == -1 && world.nodes[1].polygons.empty() && world.nodes[0].children[1] == 2 &&
+                       world.nodes[4].polygons == std::vector<std::int32_t>{ 2, 0 } && world.nodes[4].brushes == std::vector<std::int32_t>{ 0 },
+                   "a subtree keeping nothing becomes a leaf") && passed;
+    const std::vector<std::uint8_t> cutBytes = WriteCollisionFile(cut);
+    CollisionFile reread;
+    passed = Check(ParseCollisionFile(cutBytes, reread, error), "a section's collision reads back") && passed;
+    return passed;
+}
+
 static bool EntityDefReading()
 {
     EntityDefs defs;
@@ -794,6 +976,7 @@ int main()
     passed = SectionPlanning() && passed;
     passed = EntityDefReading() && passed;
     passed = PreloadManifests() && passed;
+    passed = CollisionFiles() && passed;
 
     if (!passed)
     {

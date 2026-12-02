@@ -28,6 +28,13 @@ namespace
 using Vec3f = std::array<float, 3>;
 using Axis = std::array<Vec3f, 3>;
 
+// How far a collision polygon's or brush's bounds grow (x, y, z) before its areas are looked up
+// (SectionCollision): the largest box that moves through a section, plus a unit. dmap fills some space
+// the collision leaves open (clip brushes reach into it), and a box standing in an area can reach a
+// polygon in that space as far away as the box is wide or tall. aas48's monster box is 48 x 48 x 82,
+// the player's 32 x 32 x 74; a map with larger monsters needs more.
+static constexpr float kCollisionAreaSlack[3] = { 49.0f, 49.0f, 83.0f };
+
 // The player's class when worldspawn names none (idGameLocal::SpawnPlayer).
 static constexpr const char * kDefaultPlayerClass = "player_doommarine";
 
@@ -605,6 +612,240 @@ static int Root(std::vector<int> & parents, int area)
     }
 
     return area;
+}
+
+// The names of the entities a section spawns, lowercase.
+static std::set<std::string> SectionNames(const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section)
+{
+    std::set<std::string> names;
+
+    for (std::size_t index = 1; index < entities.size() && index < plan.entities.size(); ++index)
+    {
+        const std::vector<std::size_t> & sections = plan.entities[index].sections;
+
+        if (std::binary_search(sections.begin(), sections.end(), section))
+        {
+            names.insert(Lower(entities[index].String("name")));
+        }
+    }
+
+    return names;
+}
+
+// Copies a cut model's tree in preorder: each node's kept references renumbered, and a node whose
+// children keep nothing made a leaf (traces find nothing below it either way).
+struct NodeCopier
+{
+    const CollisionModel & model;
+    const std::vector<bool> & keeps;
+    const std::vector<std::int32_t> & polygonMap;
+    const std::vector<std::int32_t> & brushMap;
+    CollisionModel & output;
+
+    std::int32_t Copy(std::size_t index)
+    {
+        const CollisionNode & source = model.nodes[index];
+        const std::size_t at = output.nodes.size();
+        output.nodes.emplace_back();
+        output.nodes[at].planeDist = source.planeDist;
+
+        for (const std::int32_t polygon : source.polygons)
+        {
+            if (polygonMap[static_cast<std::size_t>(polygon)] >= 0)
+            {
+                output.nodes[at].polygons.push_back(polygonMap[static_cast<std::size_t>(polygon)]);
+            }
+        }
+
+        for (const std::int32_t brush : source.brushes)
+        {
+            if (brushMap[static_cast<std::size_t>(brush)] >= 0)
+            {
+                output.nodes[at].brushes.push_back(brushMap[static_cast<std::size_t>(brush)]);
+            }
+        }
+
+        if (source.planeType != -1 && (keeps[static_cast<std::size_t>(source.children[0])] || keeps[static_cast<std::size_t>(source.children[1])]))
+        {
+            output.nodes[at].planeType = source.planeType;
+            const std::int32_t first = Copy(static_cast<std::size_t>(source.children[0]));
+            output.nodes[at].children[0] = first;
+            const std::int32_t second = Copy(static_cast<std::size_t>(source.children[1]));
+            output.nodes[at].children[1] = second;
+        }
+
+        return static_cast<std::int32_t>(at);
+    }
+};
+
+// A collision model cut to the polygons and brushes whose bounds reach a kept area (SectionCollision).
+static void CutCollisionModel(const CollisionModel & model, const ProcFile & proc, const std::vector<bool> & kept, CollisionModel & output)
+{
+    // Grown by kCollisionAreaSlack. One that reaches no area even so stays in every section.
+    const auto Reaches = [&proc, &kept](const std::array<float, 6> & bounds)
+    {
+        const float * const slack = kCollisionAreaSlack;
+        const std::vector<int> areas = BoundsInAreas(proc, { bounds[0] - slack[0], bounds[1] - slack[1], bounds[2] - slack[2] },
+                                                     { bounds[3] + slack[0], bounds[4] + slack[1], bounds[5] + slack[2] });
+
+        for (const int area : areas)
+        {
+            if (static_cast<std::size_t>(area) < kept.size() && kept[static_cast<std::size_t>(area)])
+            {
+                return true;
+            }
+        }
+
+        return areas.empty();
+    };
+
+    std::vector<std::int32_t> polygonMap(model.polygons.size(), -1);
+    std::vector<std::int32_t> brushMap(model.brushes.size(), -1);
+    std::vector<std::int32_t> edgeMap(model.edges.size(), -1);
+    std::vector<std::int32_t> vertexMap(model.vertices.size(), -1);
+    std::vector<std::int32_t> materialMap(model.materials.size(), -1);
+    std::vector<bool> edgeUsed(model.edges.size(), false);
+    std::vector<bool> vertexUsed(model.vertices.size(), false);
+    std::vector<bool> materialUsed(model.materials.size(), false);
+    std::int32_t polygons = 0;
+    std::int32_t brushes = 0;
+
+    // The dummy edge 0 stays as it is.
+    if (!edgeUsed.empty())
+    {
+        edgeUsed[0] = true;
+    }
+
+    for (std::size_t index = 0; index < model.polygons.size(); ++index)
+    {
+        const CollisionPolygon & polygon = model.polygons[index];
+
+        if (Reaches(polygon.bounds))
+        {
+            polygonMap[index] = polygons++;
+            materialUsed[static_cast<std::size_t>(polygon.material)] = true;
+
+            for (const std::int32_t edge : polygon.edges)
+            {
+                edgeUsed[static_cast<std::size_t>(edge < 0 ? -edge : edge)] = true;
+            }
+        }
+    }
+
+    for (std::size_t index = 0; index < model.brushes.size(); ++index)
+    {
+        if (Reaches(model.brushes[index].bounds))
+        {
+            brushMap[index] = brushes++;
+            materialUsed[static_cast<std::size_t>(model.brushes[index].material)] = true;
+        }
+    }
+
+    for (std::size_t index = 1; index < model.edges.size(); ++index)
+    {
+        if (edgeUsed[index])
+        {
+            vertexUsed[static_cast<std::size_t>(model.edges[index].vertices[0])] = true;
+            vertexUsed[static_cast<std::size_t>(model.edges[index].vertices[1])] = true;
+        }
+    }
+
+    output = model;
+    output.vertices.clear();
+    output.edges.clear();
+    output.materials.clear();
+    output.polygons.clear();
+    output.brushes.clear();
+    output.nodes.clear();
+
+    for (std::size_t index = 0; index < model.vertices.size(); ++index)
+    {
+        if (vertexUsed[index])
+        {
+            vertexMap[index] = static_cast<std::int32_t>(output.vertices.size());
+            output.vertices.push_back(model.vertices[index]);
+        }
+    }
+
+    for (std::size_t index = 0; index < model.edges.size(); ++index)
+    {
+        if (edgeUsed[index])
+        {
+            CollisionEdge edge = model.edges[index];
+
+            if (index != 0)
+            {
+                edge.vertices = { vertexMap[static_cast<std::size_t>(edge.vertices[0])], vertexMap[static_cast<std::size_t>(edge.vertices[1])] };
+            }
+
+            edgeMap[index] = static_cast<std::int32_t>(output.edges.size());
+            output.edges.push_back(edge);
+        }
+    }
+
+    for (std::size_t index = 0; index < model.materials.size(); ++index)
+    {
+        if (materialUsed[index])
+        {
+            materialMap[index] = static_cast<std::int32_t>(output.materials.size());
+            output.materials.push_back(model.materials[index]);
+        }
+    }
+
+    for (std::size_t index = 0; index < model.polygons.size(); ++index)
+    {
+        if (polygonMap[index] >= 0)
+        {
+            CollisionPolygon polygon = model.polygons[index];
+            polygon.material = materialMap[static_cast<std::size_t>(polygon.material)];
+
+            for (std::int32_t & edge : polygon.edges)
+            {
+                edge = edge < 0 ? -edgeMap[static_cast<std::size_t>(-edge)] : edgeMap[static_cast<std::size_t>(edge)];
+            }
+
+            output.polygons.push_back(std::move(polygon));
+        }
+    }
+
+    for (std::size_t index = 0; index < model.brushes.size(); ++index)
+    {
+        if (brushMap[index] >= 0)
+        {
+            CollisionBrush brush = model.brushes[index];
+            brush.material = materialMap[static_cast<std::size_t>(brush.material)];
+            output.brushes.push_back(std::move(brush));
+        }
+    }
+
+    if (model.nodes.empty())
+    {
+        return;
+    }
+
+    // Whether a node's subtree keeps a reference: children follow their parent in preorder.
+    std::vector<bool> keeps(model.nodes.size(), false);
+
+    for (std::size_t index = model.nodes.size(); index-- > 0;)
+    {
+        const CollisionNode & node = model.nodes[index];
+        bool any = node.planeType != -1 && (keeps[static_cast<std::size_t>(node.children[0])] || keeps[static_cast<std::size_t>(node.children[1])]);
+
+        for (const std::int32_t polygon : node.polygons)
+        {
+            any = any || polygonMap[static_cast<std::size_t>(polygon)] >= 0;
+        }
+
+        for (const std::int32_t brush : node.brushes)
+        {
+            any = any || brushMap[static_cast<std::size_t>(brush)] >= 0;
+        }
+
+        keeps[index] = any;
+    }
+
+    NodeCopier copier{ model, keeps, polygonMap, brushMap, output };
+    copier.Copy(0);
 }
 
 } // namespace
@@ -1327,10 +1568,10 @@ std::set<std::string> SectionModelFiles(const std::vector<MapEntity> & entities,
     return models;
 }
 
-bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, World & output,
+bool SectionAreas(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, std::vector<bool> & areas,
                   std::string & error)
 {
-    output = World();
+    areas.assign(world.areas.size(), false);
 
     if (section >= plan.sections.size() || plan.areaSections.size() != world.areas.size() || plan.entities.size() != entities.size())
     {
@@ -1338,56 +1579,109 @@ bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, 
         return false;
     }
 
-    // The entities the section spawns, by name.
-    std::set<std::string> names;
-
-    for (std::size_t index = 1; index < entities.size(); ++index)
-    {
-        const std::vector<std::size_t> & sections = plan.entities[index].sections;
-
-        if (std::binary_search(sections.begin(), sections.end(), section))
-        {
-            names.insert(Lower(entities[index].String("name")));
-        }
-    }
-
-    // The areas it plays in.
-    std::vector<bool> kept(world.areas.size(), false);
-
     for (std::size_t area = 0; area < world.areas.size(); ++area)
     {
-        kept[area] = std::binary_search(plan.areaSections[area].begin(), plan.areaSections[area].end(), section);
+        areas[area] = std::binary_search(plan.areaSections[area].begin(), plan.areaSections[area].end(), section);
     }
 
     for (const int area : plan.sections[section].fringe)
     {
-        if (area >= 0 && static_cast<std::size_t>(area) < kept.size())
+        if (area >= 0 && static_cast<std::size_t>(area) < areas.size())
         {
-            kept[static_cast<std::size_t>(area)] = true;
+            areas[static_cast<std::size_t>(area)] = true;
         }
     }
 
-    std::vector<const ProcMergedEntity *> records;
+    const std::set<std::string> names = SectionNames(entities, plan, section);
 
     for (const ProcMergedEntity & entity : world.entities)
     {
-        if (names.count(Lower(entity.name)) == 0)
+        if (entity.drawn && names.count(Lower(entity.name)) != 0)
         {
-            continue;
-        }
-
-        if (entity.drawn)
-        {
-            if (entity.area >= kept.size())
+            if (entity.area >= areas.size())
             {
                 error = "entity " + entity.name + " is drawn in an area the world lacks";
                 return false;
             }
 
-            kept[entity.area] = true;
+            areas[entity.area] = true;
         }
+    }
 
-        records.push_back(&entity);
+    return true;
+}
+
+bool SectionCollision(const CollisionFile & file, const ProcFile & proc, const std::vector<MapEntity> & entities, const SectionPlan & plan,
+                      std::size_t section, const std::vector<bool> & areas, CollisionFile & output, std::string & error)
+{
+    output = CollisionFile();
+
+    if (file.models.empty() || Lower(file.models[0].name) != "worldmap" || areas.size() != static_cast<std::size_t>(proc.areaCount) ||
+        section >= plan.sections.size() || plan.entities.size() != entities.size())
+    {
+        error = "the collision file or the plan is another map's (no world model first, or other areas)";
+        return false;
+    }
+
+    // An inline brush model is named by its entity's model key; any word of the section's values counts.
+    std::set<std::string> words;
+
+    for (std::size_t index = 0; index < entities.size(); ++index)
+    {
+        const std::vector<std::size_t> & sections = plan.entities[index].sections;
+
+        if (index == 0 || std::binary_search(sections.begin(), sections.end(), section))
+        {
+            for (const auto & [key, value] : entities[index].keys)
+            {
+                (void)key;
+
+                for (const std::string & word : Words(value))
+                {
+                    words.insert(word);
+                }
+            }
+        }
+    }
+
+    output.mapName = file.mapName;
+    output.crc = file.crc;
+    output.fileId = file.fileId;
+    output.fileVersion = file.fileVersion;
+    output.models.emplace_back();
+    CutCollisionModel(file.models[0], proc, areas, output.models.back());
+
+    for (std::size_t index = 1; index < file.models.size(); ++index)
+    {
+        if (words.count(Lower(file.models[index].name)) != 0)
+        {
+            output.models.push_back(file.models[index]);
+        }
+    }
+
+    return true;
+}
+
+bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, const SectionPlan & plan, std::size_t section, World & output,
+                  std::string & error)
+{
+    output = World();
+    std::vector<bool> kept;
+
+    if (!SectionAreas(world, entities, plan, section, kept, error))
+    {
+        return false;
+    }
+
+    const std::set<std::string> names = SectionNames(entities, plan, section);
+    std::vector<const ProcMergedEntity *> records;
+
+    for (const ProcMergedEntity & entity : world.entities)
+    {
+        if (names.count(Lower(entity.name)) != 0)
+        {
+            records.push_back(&entity);
+        }
     }
 
     output = world;

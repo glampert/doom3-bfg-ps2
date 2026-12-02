@@ -40,8 +40,10 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "CollisionModel_local.h"
 
-// [PS2_D3BFG]: The generated collision file is read in pieces (LoadCollisionModelFile).
+// [PS2_D3BFG]: The generated collision file is read in pieces (LoadCollisionModelFile), and a
+// sectioned map's section reads its own.
 #if defined( ID_PS2 )
+#include "ps2/map_section.h"
 #include "ps2/system/streamed_file.h"
 #endif
 
@@ -49,6 +51,24 @@ If you have questions concerning this license or the applicable additional terms
 #define CM_BINARYFILE_EXT	"bcm"
 #define CM_FILEID			"CM"
 #define CM_FILEVERSION		"1.00"
+
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: A sectioned map's section loads its own collision (<map>.sectionN.bcm, the host's
+// section cook). Debug builds can load the whole map's instead, to compare the two
+// (ps2_mapspawn ... sectionhash).
+#if PS2_D3BFG_DEBUG
+idCVar ps2_sectionCollision( "ps2_sectionCollision", "1", CVAR_SYSTEM | CVAR_BOOL,
+	"a sectioned map's section loads its own collision (<map>.sectionN.bcm); 0 loads the whole map's, to compare their traces" );
+
+static bool SectionCollision() {
+	return ps2_sectionCollision.GetBool();
+}
+#else
+static bool SectionCollision() {
+	return true;
+}
+#endif
+#endif
 
 
 /*
@@ -579,6 +599,20 @@ bool idCollisionModelManagerLocal::LoadCollisionModelFile( const char *name, uns
 	generatedFileName.Insert( "generated/", 0 );
 	generatedFileName.SetFileExtension( CM_BINARYFILE_EXT );
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A section's collision lies beside its entities; it has no source to fall back on.
+	// Only the map's file is a section's: BuildModels asks for it with the map's geometry CRC, while a
+	// model's .cm comes with 0 (LoadModel).
+	const bool section = mapFileCRC != 0 && ps2::SelectedMapSection() != ps2::kWholeMap && SectionCollision();
+	if ( section ) {
+		generatedFileName = fileName;
+		generatedFileName.StripFileExtension();
+		generatedFileName += ".section";
+		generatedFileName += ps2::SelectedMapSection();
+		generatedFileName += "." CM_BINARYFILE_EXT;
+	}
+#endif
+
 	// if we are reloading the same map, check the timestamp
 	// and try to skip all the work
 	ID_TIME_T currentTimeStamp = fileSystem->GetTimestamp( fileName );
@@ -610,6 +644,12 @@ bool idCollisionModelManagerLocal::LoadCollisionModelFile( const char *name, uns
 			loaded = true;
 		}
 	}
+
+#if defined( ID_PS2 )
+	if ( section && !loaded ) {
+		common->FatalError( "LoadCollisionModelFile: section collision %s is missing or refused", generatedFileName.c_str() );
+	}
+#endif
 
 	if ( !loaded ) {
 
