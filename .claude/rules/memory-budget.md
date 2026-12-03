@@ -183,6 +183,11 @@ have not been re-measured.
 - Shrinking retail UI art is the real lever: paletted PSMT8/PSMT4 with one CLUT per atlas
   image, halved where never enlarged, English-only 16-level fonts (gs-renderer.md has the
   quality rules). RGBA32 pages would not fit GS memory beside the framebuffers.
+- Debug time can move by seconds with allocation order alone: until 2026-12-03 the tracking heap
+  refilled a merged free block whole on every large release, so a big free block beside the churn
+  cost megabytes of writes per release (mars_city1's section load 12.1 s, 7.05 s without them).
+  When a debug load slows and its reads and parses did not change, profile the heap's tracking
+  before the change itself.
 - Arena commitment can move by allocation order alone (the dialog's rose 160,000 bytes
   while requested peaks stayed within 15 KB).
 - Quake II reference: one program-wide dlmalloc heap with per-tag accounting and

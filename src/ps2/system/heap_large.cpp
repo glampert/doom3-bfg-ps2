@@ -307,14 +307,29 @@ void Allocator::MarkUsed(std::uint32_t offset)
 
 // Frees a block: merges it with free neighbours, then returns it to the gap if it is on top or
 // files it in its bin.
-void Allocator::ReleaseBlock(std::uint32_t offset)
+void Allocator::ReleaseBlock(std::uint32_t offset, bool bodyPoisoned)
 {
     BlockHeader * block = BlockAt(offset);
     std::uint32_t bytes = block->sizeFlags & ~kFlagMask;
     std::uint32_t next = offset + bytes;
 
+#if PS2_D3BFG_ASSERTS
+    // Poison only what was not free before: the released block's body (unless it already is), its
+    // header when it merges into the block below, and the header and links of a free block above it.
+    // Free neighbours keep the poison they have; filling a merged block whole cost each release next
+    // to a large free block megabytes of writes (seconds of a debug map load).
+    std::uint8_t * const released = reinterpret_cast<std::uint8_t *>(block);
+    const std::uint32_t releasedBytes = bytes;
+    bool absorbedNext = false;
+#else
+    static_cast<void>(bodyPoisoned);
+#endif // PS2_D3BFG_ASSERTS
+
     if (next < m_largeTop && (BlockAt(next)->sizeFlags & kFree) != 0)
     {
+#if PS2_D3BFG_ASSERTS
+        absorbedNext = true;
+#endif // PS2_D3BFG_ASSERTS
         RemoveFree(next);
         bytes += BlockSize(next);
 
@@ -342,8 +357,16 @@ void Allocator::ReleaseBlock(std::uint32_t offset)
     }
 
 #if PS2_D3BFG_ASSERTS
-    // Merged headers sit inside the block now; poison everything past the links.
-    Fill(reinterpret_cast<std::uint8_t *>(block) + kPoisonOffset, bytes - kPoisonOffset, kFreedPattern);
+    const bool mergedBelow = reinterpret_cast<std::uint8_t *>(block) != released;
+    const std::uint32_t from = mergedBelow ? 0 : kPoisonOffset;
+    const std::uint32_t to = bodyPoisoned ? (mergedBelow ? kPoisonOffset : from) : releasedBytes;
+    Fill(released + from, to - from, kFreedPattern);
+
+    if (absorbedNext)
+    {
+        Fill(released + releasedBytes, kPoisonOffset, kFreedPattern);
+    }
+
     block->magic = 0;
 #endif // PS2_D3BFG_ASSERTS
 
@@ -363,7 +386,7 @@ void Allocator::ReleaseBlock(std::uint32_t offset)
 }
 
 // Trims a used block to `blockBytes`, freeing the tail when it can hold a block.
-void Allocator::Split(std::uint32_t offset, std::uint32_t blockBytes)
+void Allocator::Split(std::uint32_t offset, std::uint32_t blockBytes, bool restPoisoned)
 {
     BlockHeader * block = BlockAt(offset);
     const std::uint32_t bytes = block->sizeFlags & ~kFlagMask;
@@ -390,7 +413,7 @@ void Allocator::Split(std::uint32_t offset, std::uint32_t blockBytes)
         BlockAt(rest + restBytes)->prevPhys = rest;
     }
 
-    ReleaseBlock(rest);
+    ReleaseBlock(rest, restPoisoned);
 }
 
 void * Allocator::AllocLarge(size_t size, size_t alignment)
@@ -405,6 +428,7 @@ void * Allocator::AllocLarge(size_t size, size_t alignment)
     const std::uint32_t search = align <= kGranule ? blockBytes : blockBytes + align + kMinBlockBytes;
 
     std::uint32_t offset = FindFree(search);
+    const bool fromBin = offset != kNoBlock;
 
     if (offset == kNoBlock)
     {
@@ -463,7 +487,8 @@ void * Allocator::AllocLarge(size_t size, size_t alignment)
         }
     }
 
-    Split(offset, blockBytes);
+    // A block from a bin is poisoned past its header; one from the gap holds whatever was there.
+    Split(offset, blockBytes, fromBin);
 
     BlockHeader * block = BlockAt(offset);
     void * payload = reinterpret_cast<std::uint8_t *>(block) + kBlockHeaderBytes;
@@ -491,7 +516,7 @@ size_t Allocator::FreeLarge(void * pointer)
 #endif // PS2_D3BFG_ASSERTS
 
     const std::uint32_t bytes = block->sizeFlags & ~kFlagMask;
-    ReleaseBlock(offset);
+    ReleaseBlock(offset, false);
     return bytes;
 }
 
@@ -509,7 +534,7 @@ bool Allocator::ResizeLargeInPlace(void * pointer, size_t size)
 
     if (blockBytes <= bytes)
     {
-        Split(offset, blockBytes);
+        Split(offset, blockBytes, false);
         return true;
     }
 
@@ -539,7 +564,8 @@ bool Allocator::ResizeLargeInPlace(void * pointer, size_t size)
     BlockHeader * after = BlockAt(offset + merged);
     after->prevPhys = offset;
     after->sizeFlags &= ~kPrevFree;
-    Split(offset, blockBytes);
+    // The rest starts at least a granule past the free block's header: its body was poisoned.
+    Split(offset, blockBytes, true);
     return true;
 }
 

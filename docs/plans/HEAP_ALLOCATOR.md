@@ -255,6 +255,11 @@ keeps the record in its own memory.
 - Fresh allocations are filled with `0xCDCDCDCD`.
 - On reuse the poison is checked: every word of a small slot, and the first and last 256 bytes of a binned large
   block. A mismatch is fatal and names the address, size and word.
+- A large release poisons only what was not free before (2026-12-03): the released block's body, its header when
+  it merges into a free block below, and the header and links of a free block above it it absorbs; the rest of
+  an allocation's free block keeps its poison when the allocation splits it. Filling the merged block whole made
+  every release beside a large free block write megabytes: a debug mars_city1 load took 9.3 s, 7.4 with this.
+  `test_heap_core.py`'s merge, shrink and split modes write into each region a release now skips or fills.
 
 **Release**
 - No checks. The ledger's underflow check is an assertion too.

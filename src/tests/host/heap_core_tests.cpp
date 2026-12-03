@@ -579,6 +579,43 @@ int RunDefect(const char * mode)
         static_cast<std::uint8_t *>(large)[100] = 1;
         allocator.Alloc(4000, 16, 1, backing);
     }
+    else if (std::strcmp(mode, "large-write-after-merge") == 0)
+    {
+        // The lower block keeps the poison of its own free when the one above merges into it.
+        allocator.Alloc(5000, 16, 1, backing);
+        allocator.Free(large);
+        allocator.Free(guard);
+        static_cast<std::uint8_t *>(large)[100] = 1;
+        allocator.Alloc(9000, 16, 1, backing);
+    }
+    else if (std::strcmp(mode, "large-write-after-merge-above") == 0)
+    {
+        // The released block merging into a free one below is poisoned whole, its header included.
+        allocator.Alloc(5000, 16, 1, backing);
+        allocator.Free(large);
+        allocator.Free(guard);
+        static_cast<std::uint8_t *>(guard)[4992] = 1;
+        allocator.Alloc(9000, 16, 1, backing);
+    }
+    else if (std::strcmp(mode, "large-write-after-split") == 0)
+    {
+        // The rest of a free block an allocation splits keeps its poison.
+        allocator.Alloc(5000, 16, 1, backing);
+        allocator.Free(guard);
+        allocator.Free(large);
+        allocator.Alloc(4000, 16, 1, backing);
+        static_cast<std::uint8_t *>(guard)[4992] = 1;
+        allocator.Alloc(5000, 16, 1, backing);
+    }
+    else if (std::strcmp(mode, "large-write-after-shrink") == 0)
+    {
+        // The rest a shrink frees held live data: it is poisoned whole.
+        size_t oldBacking = 0;
+        size_t newBacking = 0;
+        allocator.Realloc(large, 1000, 16, 1, oldBacking, newBacking);
+        static_cast<std::uint8_t *>(large)[1108] = 1;
+        allocator.Alloc(3000, 16, 1, backing);
+    }
     else if (std::strcmp(mode, "small-double-free") == 0)
     {
         allocator.Free(small);

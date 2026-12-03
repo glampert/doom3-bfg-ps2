@@ -24,6 +24,10 @@ class HeapCoreTests(unittest.TestCase):
         cases = (
             ("small-write-after-free", r"64-byte slot 0x[0-9a-f]+ was written after it was freed \(word 10 is 0xdeadbe01"),
             ("large-write-after-free", r"5024-byte block 0x[0-9a-f]+ was written after it was freed \(payload word 25 is 0xdeadbe01\)"),
+            ("large-write-after-merge", r"10048-byte block 0x[0-9a-f]+ was written after it was freed \(payload word 25 is 0xdeadbe01\)"),
+            ("large-write-after-merge-above", r"10048-byte block 0x[0-9a-f]+ was written after it was freed \(payload word 2504 is 0xdeadbe01\)"),
+            ("large-write-after-shrink", r"4000-byte block 0x[0-9a-f]+ was written after it was freed \(payload word 21 is 0xdeadbe01\)"),
+            ("large-write-after-split", r"\d+-byte block 0x[0-9a-f]+ was written after it was freed \(payload word \d+ is 0xdeadbe01\)"),
             ("small-double-free", r"double free of 64-byte slot"),
             ("large-double-free", r"0x[0-9a-f]+ is not a live allocation"),
         )

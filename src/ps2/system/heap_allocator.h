@@ -295,8 +295,8 @@ private:
     std::uint32_t FindFree(std::uint32_t blockBytes);
     std::uint32_t Extend(std::uint32_t blockBytes);
     void MarkUsed(std::uint32_t offset);
-    void Split(std::uint32_t offset, std::uint32_t blockBytes);
-    void ReleaseBlock(std::uint32_t offset);
+    void Split(std::uint32_t offset, std::uint32_t blockBytes, bool restPoisoned);
+    void ReleaseBlock(std::uint32_t offset, bool bodyPoisoned);
     size_t LargestFreeBlock() const;
 
     // The gap between the tiers.

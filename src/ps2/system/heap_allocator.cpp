@@ -64,7 +64,7 @@ PS2_COLD_FUNC size_t Allocator::ReleaseHeld()
     }
 
     m_heldBlockBytes = 0;
-    ReleaseBlock(m_large.begin);
+    ReleaseBlock(m_large.begin, false);
     return bytes;
 }
 

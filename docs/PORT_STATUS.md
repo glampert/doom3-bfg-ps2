@@ -7268,3 +7268,23 @@ demand"; memory-budget reference, same title.
 | Debug gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world` | Passed (`20261203T055136Z_headless_763fb8af6c82`, `20261203T055628Z_world_66920ab81986` and the rest of each gate's runs) |
 | `test-world-retail`, `test-ui` (debug) | This ELF trips the HostFs flake (`TLB Miss` in `_request_end`) at the same read in every `test-world-retail` run (three, during the stand-in materials' reopens; `20261203T055705Z_world_retail_195e14c7a528`) and in `test-ui`'s NTSC quit step after every earlier step passed (`20261203T060355Z_session_55934ab9f4a8`); `HEAD` passes (`20261203T061930Z_world_retail_722ce6ba57eb`). A 256-byte `.bss` shift changed nothing; a timing-only probe (2,000 `nop`s in `fs::Open`, not committed) passed `test-world-retail` both standards (`20261203T062520Z_world_retail_018d6ed10e2d`, `20261203T062627Z_world_retail_7920a395c73e`) and the whole `test-ui`: both sessions (`20261203T062808Z_session_2e6f48fd875d`, `20261203T063733Z_session_5f15034e3897`), the 5 retail-UI cases and the 13 movie cases, the tampered dictionary refused by its checksum (`20261203T064742Z_movies_f908ca219b95`) |
 | Release gates | Not run |
+
+## The debug heap's poisoning limited to what a release frees (2026-12-03)
+
+Tracking builds poison freed memory and check it on reuse. A large release refilled the whole free
+block it merged into, so each release beside a large free block wrote megabytes, and debug time came
+to depend on allocation order alone. A release now poisons only what was not free before: the released
+block's body (not the rest of a free block an allocation splits, poisoned already), its header when it
+merges into a free block below, and the header and links of a free block above it. HEAP_ALLOCATOR.md,
+"Poison"; memory-budget rule, "Recurring lessons".
+- Found through the next entry's change, whose debug loads came out slower (a section load 12.1 s
+  against 9.3) with the same reads and parses: the preload it removed used to fill the free block the
+  menu's release (or `ps2_mapdata`) left, which then sat beside the spawn.
+- One headless load of mars_city1's section 0 (debug): 9.34 → 7.39 s at the previous commit. The
+  menu's spawn, 1.3 to 2.2 s slower than the console's since the New Game work, now takes the same time.
+  Ledgers unchanged; release builds never poisoned.
+
+| Check | Result |
+| --- | --- |
+| `make test-host` | Passed: `heap_core_tests_0`/`_1`, and `test_heap_core.py` with four new defect modes (a write into the lower block after a merge, into the released upper block after one, into the rest a shrink frees, into the rest of a split free block); seeding the defect each guards (the released block left unpoisoned, a shrink's rest taken as poisoned) fails them |
+| Emulator gates | Run with the next entry's change (below) |
