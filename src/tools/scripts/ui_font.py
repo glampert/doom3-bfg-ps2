@@ -264,6 +264,21 @@ def inspect_language(data: bytes) -> dict:
             "font_aliases": aliases, "codepoints": codepoints, "entries": entries}
 
 
+def language_records(data: bytes) -> list[tuple[str, str]]:
+    """The dictionary's keys, as the file spells them, and values in file order, after
+    inspect_language admits it. The cook (ui_language.py) keeps both."""
+    inspect_language(data)
+    text = data[3:].decode("utf-8") if data.startswith(b"\xef\xbb\xbf") else data.decode("ascii")
+    lexer = _LanguageLexer(text)
+    lexer.token()
+    records = []
+    while True:
+        key = lexer.token()
+        if key == ("}", None):
+            return records
+        records.append((key[1], lexer.token()[1]))
+
+
 def language_coverage(language: dict, keys, available_codepoints=None) -> dict:
     """Resolve native redirects and describe a selected label set without its text."""
     entries = language["entries"]

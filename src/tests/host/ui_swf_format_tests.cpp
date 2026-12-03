@@ -86,28 +86,9 @@ int main(int argc, char ** argv)
     assert(!ps2::ui::swf::ValidateBytes(nullptr, 0, summary));
     Check(Read("src/tests/data/ui/base/generated/swf/ps2_demo.bswf"), true);
 
-    const char language[] = "{\n\"#str_a\" \"Text\\nLine\"\n}\n";
-    std::uint32_t entries = 99;
-    assert(ps2::ui::swf::ValidateEnglishBytes(language, sizeof(language) - 1, entries) && entries == 1);
-    const char badEscape[] = "{\n\"#str_a\" \"Text\\";
-    assert(!ps2::ui::swf::ValidateEnglishBytes(badEscape, sizeof(badEscape) - 1, entries));
-    assert(entries == 1);
-    const char sameLine[] = "{ \"#str_a\" \"A\" \"#str_b\" \"B\" }";
-    assert(!ps2::ui::swf::ValidateEnglishBytes(sameLine, sizeof(sameLine) - 1, entries));
-
     for (int argument = 1; argument < argc; ++argument)
     {
-        const Bytes bytes = Read(argv[argument]);
-
-        if (std::strstr(argv[argument], ".lang") != nullptr)
-        {
-            assert(ps2::ui::swf::ValidateEnglishBytes(bytes.data(), bytes.size(), entries));
-            std::printf("English storage validator: bytes=%zu entries=%u\n", bytes.size(), entries);
-        }
-        else
-        {
-            Check(bytes, false);
-        }
+        Check(Read(argv[argument]), false);
     }
 
     return 0;

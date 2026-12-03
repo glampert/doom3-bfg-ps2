@@ -44,8 +44,4 @@ bool ValidateBytes(const void * bytes, std::size_t length, Summary & output,
 // is performed. Rendering features and dynamic runtime budgets remain separately gated.
 bool ValidateExecutionBytes(const void * bytes, std::size_t length, ExecutionSummary & output);
 
-// Check the native one-entry-per-line dictionary grammar before its legacy parser. UTF-8 validity
-// is checked separately by native VerifyUTF8 in every configuration. Counts publish only on success.
-bool ValidateEnglishBytes(const void * bytes, std::size_t length, std::uint32_t & entries);
-
 } // namespace ps2::ui::swf

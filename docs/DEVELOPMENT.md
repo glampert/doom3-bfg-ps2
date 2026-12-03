@@ -670,7 +670,11 @@ one RPC completed twice under PCSX2's HostFs. Its other face is a wild `pc` belo
 with `mips64r5900el-ps2-elf-addr2line -f -e <unstripped elf> <pc>` before deciding. Re-run
 before investigating: across three identical Quake II 39-map cycles, one died, one was clean and
 one logged it and still finished. VIF1 chains only read RAM, so the renderer cannot cause it, and
-a capture from a run that logged it stays valid.
+a capture from a run that logged it stays valid. It depends on timing, and one ELF can trip it at
+the same read on every run: 2026-12-03's dictionary build did, three times, in `test-world-retail`'s
+burst of `world_stand_in.mtr` reopens while `HEAD` passed. Moving `.bss` by 256 bytes changed
+nothing (every SIF buffer kept its 64-byte alignment); 2,000 `nop`s in `fs::Open`, which change
+only timing, passed both standards. Use such a probe, uncommitted, to tell it from a defect.
 
 The standalone symbolization helper lives in `src/tools/scripts/`.
 

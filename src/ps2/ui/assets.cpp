@@ -12,6 +12,7 @@
 #include "ps2/system/log.h"
 #include "ps2/ui/draw.h"
 #include "ps2/ui/font_format.h"
+#include "ps2/ui/language.h"
 #include "ps2/ui/paletted_image.h"
 
 #include <idlib/precompiled.h>
@@ -162,7 +163,7 @@ PS2_COLD_FUNC void ShutdownCatalog()
 
     if (s_language)
     {
-        idLocalization::GetDictionary().ReleaseResources();
+        language::Close();
         s_language = false;
     }
 
@@ -289,29 +290,13 @@ PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
 
     if (!s_language)
     {
-        if (idLocalization::GetDictionary().GetNumKeyVals() != 0) [[unlikely]]
+        if (language::IsOpen()) [[unlikely]]
         {
             FatalError("retail English dictionary requires exclusive localization ownership");
         }
 
-        auto * const bytes = static_cast<byte *>(Snapshot("retail/english.lang", s_profile[5], s_profile[6]));
-        std::uint32_t entries = 0;
-
-        if (!swf::ValidateEnglishBytes(bytes, s_profile[5], entries) || entries != s_profile[7])
-        {
-            system::heap::Free(bytes);
-            FatalError("retail English dictionary structural preflight failed");
-        }
-
-        idLocalization::VerifyUTF8(bytes, static_cast<int>(s_profile[5]), "retail/english.lang");
-        const bool loaded = idLocalization::LoadDictionary(bytes, static_cast<int>(s_profile[5]), "retail/english.lang");
-        system::heap::Free(bytes);
-
-        if (!loaded || idLocalization::GetDictionary().GetNumKeyVals() != static_cast<int>(s_profile[7])) [[unlikely]]
-        {
-            FatalError("retail English dictionary entry count invalid");
-        }
-
+        // The cooked dictionary (ui_language.py) stays on the drive but for its index.
+        language::Open("retail/english.uilg", s_profile[5], s_profile[6], s_profile[7]);
         s_language = true;
         Log(LogLevel::Info, "[D3BFG] RETAIL English ready entries=%lu bytes=%lu\n",
             static_cast<unsigned long>(s_profile[7]), static_cast<unsigned long>(s_profile[5]));

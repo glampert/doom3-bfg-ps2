@@ -231,8 +231,12 @@ file keeps only what most engine edits need.
 - Teardown order: movies, then the font cache, then UI images/geometry, then the GS device,
   before declarations and idlib. Fonts borrow materials/images and movies borrow fonts;
   a movie reload may keep the warm font/image cache, full shutdown must recover the ledger.
-- `idLangDict::Clear` retains keys; PS2 `ReleaseResources` frees them only after every
-  borrowed string/`idStrId` user, movie and font is gone.
+- **Localized strings are read on demand** (2026-12-03, `ps2/ui/language.h`): on the PS2
+  `idLocalization::GetString`/`FindString` and `idStrId` read the UI's cooked dictionary through an
+  8-page cache, so a returned string stays valid only until eight other pages have been read. Copy
+  it (an `idStr`) before looking up more; never keep the pointer. Only a movie package opens the
+  dictionary; without it a key comes back unchanged. No text dictionary loads (`LoadDictionary`,
+  `InitLanguageDict` are compiled out); id's `idLangDict` class remains for the localize tools.
 
 ## Reference index
 
@@ -248,4 +252,4 @@ BSWF atlas records; Cooked script program; Retail map game data; The map's spawn
 without silhouette data; md5 animation frames on first use; Window GUIs paged by distance; Dicts
 sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
 models folded into the world; The map file freed after the spawn; Common's map change in production; The
-menu's New Game on the game's data.
+menu's New Game on the game's data; The English dictionary on demand.

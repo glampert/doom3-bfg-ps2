@@ -777,6 +777,13 @@ The menu's New Game (2026-12-03):
   the dictionary while no screen shows text, and the levers S6's headroom survey left (above, "More
   headroom for section 0"). Release has about 1 MB more (its loaded image is 0.89 MB smaller and it
   keeps no tracking shadows).
+- [x] **The English dictionary on demand** (2026-12-03, 0.91 MB of the 3 MB): staging cooks
+  `strings/english.lang` into `retail/english.uilg` and `idLocalization`/`idStrId` read it through
+  `ps2/ui/language.h`, a 72,784-byte hash index and an 8-page cache of 8 KB (1,051,732 bytes held
+  before, 138,320 now). The map loaded from the menu holds 23.70 MB (peak 23.96, arena 24.64 MB
+  committed). The menu's labels stay cached (9 page reads over its screens), and mars_city1's
+  load reads 60 pages (engine reference, "The English dictionary on demand"). About 2.1 MB remain
+  to find for M3.4.
 
 What the first loads through Common found (2026-12-02), each fixed:
 

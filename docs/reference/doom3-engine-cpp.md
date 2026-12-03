@@ -111,11 +111,10 @@ before touching that subsystem.
   native edit-text record's metrics, alignment and color via RenderResourceText.
   GetTextLength caches an int even though it returns float; source oracles must retain
   native truncation rather than compare an unrounded floating glyph sum.
-- idLangDict::Clear frees values but deliberately retains keys, indices and pools so
-  existing idStrIds survive language reloads. It is not full shutdown. PS2
-  ReleaseResources additionally clears key storage/hash and shuts down blockAlloc;
-  call it only after every borrowed string/idStrId user and native movie/font is gone.
-  Target English loading checks grammar, escapes/counts and UTF-8 in release too.
+- The PS2 holds no `idLangDict`: `idLocalization` and `idStrId` read the cooked English dictionary
+  on demand (below, "The English dictionary on demand"). The text loader, `ClearDictionary`,
+  `LoadDictionary` and `InitLanguageDict`'s body are compiled out; the localize tools keep their
+  own `idLangDict` instances.
 
 ## Retail containers and declaration residency
 
@@ -1149,4 +1148,48 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
   materials are made outside a load as at boot: the released pages load again (in every visible
   package, since a resource screen opened later draws them too), then a menu the load closed opens
   without `MoveToPressStart`, so the offline session's signed-in user sees the root screen. The
-  fonts stay registered throughout, and the English dictionary the menu loaded stays for the game.
+  fonts stay registered throughout, and the English dictionary the menu opened stays for the game
+  (read on demand since 2026-12-03, below).
+
+## The English dictionary on demand (2026-12-03)
+
+The menu loaded id's whole `idLangDict` (9,097 keys, 563,876 bytes of text) into 1,051,732 bytes:
+925,708 of `BLOCKALLOC` (its `idDynamicBlockAlloc` pools of keys and values), 72,776 of key-value
+list and 53,248 of hash, kept for the game's `#str_` strings. The PS2 now cooks it at staging into
+`retail/english.uilg` (`ui_language.py`, layout in `ps2/ui/language_format.h`) and reads it through
+`ps2/ui/language.h`: a 72,784-byte hash index and an 8-page cache of 8 KB stay resident (`STRING`,
+138,320 bytes), 913,412 bytes less. `idLocalization::GetString`/`FindString` and
+`idStrId::Set`/`GetKey`/`GetLocalizedString` are tagged in `LangDict.cpp` to use it.
+
+- **Who looks strings up, and when.** Every frame: the SWF render path resolves each edit text
+  (`SWF_Render.cpp`), and text bound to a variable or an `idStrId` script value comes back from the
+  dictionary each frame. At a map load: `idEntity::FixupLocalizedStrings` (every spawnArg value
+  starting `#str_`), the window GUIs' parse (`RegExp.cpp` localizes every string register; a page-in
+  parses again), the PDA declarations' parse. On events: a weapon's name, the HUD's location and
+  cursor text, key names, dialogs. Text already English is no key: every key starts with `#`, so
+  other text reads nothing.
+- **Measured** (mars_city1's menu session, `ps2_memory`'s `[D3BFG] LANGUAGE` line): the menu asked
+  2,148 times for 30 distinct strings over its screens, the map load 1,070 times for 367 (the
+  section's GUIs alone name 527 keys of the map's .bgui over 31 of the 4 KB pages), leaving and the
+  reopened menu 676 more. A trace of the record reads, replayed for other caches:
+
+  | Cache | Menu | Map load | Leave and reopen |
+  | --- | --- | --- | --- |
+  | 8 x 4 KB (32 KB) | 10 | 86 | 17 |
+  | 8 x 8 KB (64 KB), chosen | 9 | 60 | 15 |
+  | 8 x 16 KB (128 KB) | 7 | 39 | 10 |
+  | 16 x 16 KB (256 KB) | 7 | 18 | 6 |
+
+  Four slots of any size thrash on the menu's labels alone (300 to 600 reads). A console read costs
+  about 12 ms from the HDD and 33 ms from USB (`aio.h` notes), so the load's 60 add roughly 0.7 to
+  2 s there; PCSX2's load time did not move (13.07 s against 12.99). The load's keys are scattered
+  through the file's order: grouping each map's GUI and entity keys at the cook would make its
+  reads a few, should a console load show them.
+- **Pointer lifetime.** A returned string points into a cached page and stays valid until eight
+  other pages have been read. id's callers copy it at once (into an `idStr`, `va`, a dict); a
+  redirection's value is the most recently used page, so the lookup it starts cannot evict it.
+- **Validation.** Opening reads the file once in 64 KB chunks: header, index (sorted, every
+  record inside its page), every page's records (a `#` key of printable ASCII, NUL-terminated
+  strings, zero padding, each record named by exactly one entry with its key's hash) and the file's
+  FNV-1a against the movie profile, in every build. Page reads later trust it; a failed read is
+  fatal.

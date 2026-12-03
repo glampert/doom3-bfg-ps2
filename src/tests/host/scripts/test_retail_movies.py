@@ -24,6 +24,7 @@ WIDTH = renderer_capture.production_size("ntsc")[0]
 import stage_retail_ui as staging
 from ui_font import inspect_language, inspect_font
 from ui_gstx import fnv1a32
+from ui_language import cook_language, read_language
 from ui_swf import Inspector, Reader, inspect_swf
 
 
@@ -711,14 +712,25 @@ class MovieResourcesTests(unittest.TestCase):
             compare(variant(), phases=shell_phases)
 
     def test_profile_records_exact_sources_and_dictionary_text_prototype(self):
-        raw, assets = staging.movie_resources(self.source, self.manifest)
+        raw, assets, language = staging.movie_resources(self.source, self.manifest)
         words = struct.unpack("<16I", raw)
         self.assertEqual(words[:5], (0x564D4955, 1, 64, 1, 2))
-        self.assertEqual(words[5:8], (len(self.language), fnv1a32(self.language), 3))
+        self.assertEqual(language, cook_language(self.language))
+        self.assertEqual(words[5:8], (len(language), fnv1a32(language), 3))
         self.assertEqual(words[8:12], (len(self.movie), fnv1a32(self.movie), 29, 10))
         self.assertEqual(words[8:12], words[12:16])
-        self.assertEqual([name for _, name in assets], ["english.lang", "shell.bswf", "dialog.bswf"])
+        self.assertEqual([name for _, name in assets], ["shell.bswf", "dialog.bswf"])
         self.assertEqual(staging.movie_resources(self.source, self.manifest)[0], raw)
+
+    def test_english_mutation_changes_a_value_and_keeps_the_cooked_structure(self):
+        directory = self.source / "english/base/retail"
+        directory.mkdir(parents=True)
+        cooked = cook_language(self.language)
+        (directory / staging.LANGUAGE_FILE).write_bytes(cooked)
+        runner.mutate(self.source / "english", "english")
+        mutated = (directory / staging.LANGUAGE_FILE).read_bytes()
+        self.assertEqual(sum(1 for old, new in zip(cooked, mutated) if old != new), 1)
+        self.assertNotEqual(read_language(mutated), read_language(cooked))
 
     def test_changed_source_or_stale_inventory_cannot_enter_profile(self):
         asset = self.manifest["cooked"]["assets"]["generated/swf/shell.bswf"]
@@ -766,7 +778,7 @@ class MovieResourcesTests(unittest.TestCase):
             output = self.source / case
             directory = output / "base/retail"
             directory.mkdir(parents=True)
-            profile, _ = staging.movie_resources(self.source, self.manifest)
+            profile, _, _ = staging.movie_resources(self.source, self.manifest)
             (directory / "movies.uim").write_bytes(profile)
             (directory / "shell.bswf").write_bytes(self.movie)
             runner.mutate(output, case)
@@ -784,7 +796,7 @@ class MovieResourcesTests(unittest.TestCase):
             output = self.source / case
             directory = output / "base/retail"
             directory.mkdir(parents=True)
-            profile, _ = staging.movie_resources(self.source, self.manifest)
+            profile, _, _ = staging.movie_resources(self.source, self.manifest)
             (directory / "movies.uim").write_bytes(profile)
             (directory / "shell.bswf").write_bytes(self.movie)
             runner.mutate(output, case)
@@ -797,7 +809,7 @@ class MovieResourcesTests(unittest.TestCase):
     def test_instruction_budget_mutation_is_valid_backward_branch_not_a_parser_failure(self):
         directory = self.source / "budget/base/retail"
         directory.mkdir(parents=True)
-        profile, _ = staging.movie_resources(self.source, self.manifest)
+        profile, _, _ = staging.movie_resources(self.source, self.manifest)
         (directory / "movies.uim").write_bytes(profile)
         (directory / "shell.bswf").write_bytes(self.movie)
         runner.mutate(self.source / "budget", "movie-budget")
@@ -814,7 +826,7 @@ class MovieResourcesTests(unittest.TestCase):
         self.manifest["swfs"][logical] = inspect_swf(bytes(minimal))
         directory = self.source / "alias/base/retail"
         directory.mkdir(parents=True)
-        profile, _ = staging.movie_resources(self.source, self.manifest)
+        profile, _, _ = staging.movie_resources(self.source, self.manifest)
         (directory / "movies.uim").write_bytes(profile)
         (directory / "shell.bswf").write_bytes(minimal)
         runner.mutate(self.source / "alias", "movie-native-alias")

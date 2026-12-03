@@ -731,6 +731,8 @@ idCommonLocal::InitLanguageDict
 */
 extern idCVar sys_lang;
 void idCommonLocal::InitLanguageDict() {
+	// [PS2_D3BFG]: The PS2's dictionary is the cooked one the UI opens with its movies (ps2/ui/language.h).
+#if !defined( ID_PS2 )
 	idStr fileName;
 
 	//D3XP: Instead of just loading a single lang file for each language
@@ -767,6 +769,7 @@ void idCommonLocal::InitLanguageDict() {
 	}
 
 	fileSystem->FreeFileList(langFiles);
+#endif
 }
 
 /*

@@ -11,6 +11,7 @@
 #include "ps2/system/heap.h"
 #include "ps2/system/log.h"
 #include "ps2/ui/draw.h"
+#include "ps2/ui/language.h"
 #include "ps2/ui/paletted_image.h"
 #include "ps2/ui/assets.h"
 #include "ps2/ui/menu.h"
@@ -182,7 +183,7 @@ PS2_COLD_FUNC void Status()
                  "[D3BFG] RETAIL movie=%d state=loaded frames=%u dictionary=%lu texts=%lu preview=%lu english=%d scripts=%s heap=%zu/%zu/%zu\n",
                  s_movieIndex, s_frames, static_cast<unsigned long>(summary.dictionary),
                  static_cast<unsigned long>(summary.editTexts), static_cast<unsigned long>(summary.previewText),
-                 idLocalization::GetDictionary().GetNumKeyVals(), s_resourceMovie->IsResourceExecution() ? "active" : "inactive", heap.requestedBytes, heap.backingBytes, heap.allocationCount);
+                 static_cast<int>(ps2::ui::language::Count()), s_resourceMovie->IsResourceExecution() ? "active" : "inactive", heap.requestedBytes, heap.backingBytes, heap.allocationCount);
 
         ExecutionStatus();
 

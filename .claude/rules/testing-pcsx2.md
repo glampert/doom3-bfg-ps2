@@ -93,8 +93,10 @@ memory figures in [memory-budget.md](memory-budget.md).
   < log` resolves the whole trace. The runners stop the emulator at the FATAL line.
 - **Known flake, never game code:** one to three `TLB Miss, pc=<same> addr=0x10|0x18`
   lines in `_request_end` (ps2sdk `sifrpc.c`) during `host:` I/O, or a wild `pc` below
-  `.text`. One HostFs RPC completed twice. **Re-run before investigating.** Details are in
-  the [developer guide](../../docs/DEVELOPMENT.md#smoke-tests-and-diagnostics).
+  `.text`. One HostFs RPC completed twice. **Re-run before investigating.** An ELF can trip it
+  at the same read on every run; it is the flake when a timing-only probe (a short delay loop in
+  `fs::Open`, not committed) passes. Details are in the
+  [developer guide](../../docs/DEVELOPMENT.md#smoke-tests-and-diagnostics).
 - A null load/store in PCSX2 logs `TLB Miss ... [store]` and skips the access without
   raising an exception; use `teq $zero, $zero` to test an exception path.
 

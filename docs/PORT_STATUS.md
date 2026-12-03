@@ -7241,3 +7241,30 @@ beside them). Engine reference, "The menu's New Game on the game's data"; memory
 | `make test-map-retail` (debug) | Console NTSC `20261203T031448Z_map_retail_d441476e9fa7`, PAL `20261203T031801Z_map_retail_0ef652a49610`; menu NTSC `20261203T031510Z_map_menu_5c4ebc9e7abf`, PAL `20261203T031823Z_map_menu_60fb80f32500` |
 | Debug gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world`, `test-world-retail`, `test-ui` | Passed (`20261203T014453Z_headless_4f4b5f725753`, `20261203T015527Z_world_retail_904300a06ef7`, `20261203T015752Z_session_7345380d7bfa`, `20261203T024513Z_session_1eb9db2afa3f` and the rest of each set). The headless gates ran before the hook that restores the front end took its final form, which only acts in visible packages |
 | Release gates | Not run |
+
+## The English dictionary on demand (2026-12-03)
+
+The menu held id's whole English dictionary (1,051,732 bytes) for the game's `#str_` strings. Staging
+now cooks `strings/english.lang` into `retail/english.uilg` (`ui_language.py`, 588,928 bytes:
+a hash index and 63 pages of 8 KB), and `idLocalization`/`idStrId` read it through
+`ps2/ui/language.h`: the 72,784-byte index and an 8-page cache stay resident (138,320 bytes), and
+opening it checks the whole file in every build. Engine reference, "The English dictionary on
+demand"; memory-budget reference, same title.
+- **Is a cache needed?** Yes: the SWF screens resolve their texts every frame (the menu asked
+  2,148 times for 30 distinct strings, served by 9 page reads). In game, lookups come in bursts: a
+  map load (1,070 for 367 strings: entity spawnArgs, window GUIs' parse, PDA declarations), a GUI
+  paging in, a weapon's name, the HUD's location. A trace of the record reads replayed for other
+  caches chose 8 x 8 KB: the load reads 60 pages (86 with 4 KB pages, 39 with 16 KB), roughly 0.7
+  to 2 s on a console's HDD or USB; PCSX2's load time did not move (13.07 s against 12.99).
+- **Memory** (debug): the menu 13.17 MB (14.09), the map loaded from it 23.70 MB (24.62; peak
+  23.96, arena 24.64 MB committed), back at the menu 14.94 MB (15.85): 913,412 bytes less. PAL
+  within 10 KB, the same reads. M3.4 still needs about 2.1 MB.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release` | Passed, no warnings |
+| `make test-host` | Passed: the new `ui_language_format_tests` (admission and every refusal) and 443 Python tests (`test_ui_language.py`: id's value decoding, the layout, case-free hashing; the movie profile and tamper tests) |
+| `make test-map-retail` (debug) | Console NTSC `20261203T055724Z_map_retail_88078bcbc2ce`, PAL `20261203T060035Z_map_retail_20305f0fe620`; menu NTSC `20261203T055746Z_map_menu_2a65e6853489`, PAL `20261203T060057Z_map_menu_f00d39020e14` |
+| Debug gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world` | Passed (`20261203T055136Z_headless_763fb8af6c82`, `20261203T055628Z_world_66920ab81986` and the rest of each gate's runs) |
+| `test-world-retail`, `test-ui` (debug) | This ELF trips the HostFs flake (`TLB Miss` in `_request_end`) at the same read in every `test-world-retail` run (three, during the stand-in materials' reopens; `20261203T055705Z_world_retail_195e14c7a528`) and in `test-ui`'s NTSC quit step after every earlier step passed (`20261203T060355Z_session_55934ab9f4a8`); `HEAD` passes (`20261203T061930Z_world_retail_722ce6ba57eb`). A 256-byte `.bss` shift changed nothing; a timing-only probe (2,000 `nop`s in `fs::Open`, not committed) passed `test-world-retail` both standards (`20261203T062520Z_world_retail_018d6ed10e2d`, `20261203T062627Z_world_retail_7920a395c73e`) and the whole `test-ui`: both sessions (`20261203T062808Z_session_2e6f48fd875d`, `20261203T063733Z_session_5f15034e3897`), the 5 retail-UI cases and the 13 movie cases, the tampered dictionary refused by its checksum (`20261203T064742Z_movies_f908ca219b95`) |
+| Release gates | Not run |

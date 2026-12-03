@@ -28,11 +28,17 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 #include "precompiled.h"
 
+// [PS2_D3BFG]: idLocalization and idStrId read the UI's cooked dictionary on the PS2.
+#if defined( ID_PS2 )
+#include "ps2/ui/language.h"
+#else
 // This is the default language dict that the entire system uses, but you can instantiate your own idLangDict classes to manipulate a language dictionary in a tool
 idLangDict	idLocalization::languageDict;
+#endif
 
 DEV_CVAR( idCVar lang_maskLocalizedStrings( "lang_maskLocalizedStrings", "0", CVAR_BOOL, "Masks all localized strings to help debugging.  When set will replace strings with an equal length of W's and ending in an X.  Note: The masking occurs at string table load time." ) );	// [PS2_D3BFG]
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No text dictionary loads on the PS2.
 /*
 ========================
 idLocalization::ClearDictionary
@@ -50,6 +56,7 @@ idLocalization::LoadDictionary
 bool idLocalization::LoadDictionary( const byte * data, int dataLen, const char * fileName ) {
 	return languageDict.Load( data, dataLen, fileName );
 }
+#endif
 
 /*
 ========================
@@ -57,7 +64,12 @@ idLocalization::GetString
 ========================
 */
 const char * idLocalization::GetString( const char * inString ) {
+#if defined( ID_PS2 )	// [PS2_D3BFG]: The cooked dictionary, as idLangDict::GetString.
+	const char * localized = ps2::ui::language::Find( inString );
+	return localized != NULL ? localized : inString;
+#else
 	return languageDict.GetString( inString );
+#endif
 }
 
 /*
@@ -66,7 +78,11 @@ idLocalization::FindString
 ========================
 */
 const char * idLocalization::FindString( const char * inString ) {
+#if defined( ID_PS2 )	// [PS2_D3BFG]: The cooked dictionary.
+	return ps2::ui::language::Find( inString );
+#else
 	return languageDict.FindString( inString );
+#endif
 }
 
 /*
@@ -569,7 +585,11 @@ void idStrId::Set( const char * key ) {
 	if ( key == NULL || key[0] == 0 ) {
 		index = -1;
 	} else {
+#if defined( ID_PS2 )	// [PS2_D3BFG]: An index into the cooked dictionary.
+		index = ps2::ui::language::FindIndex( key );
+#else
 		index = idLocalization::languageDict.FindStringIndex( key );
+#endif
 		if ( index < 0 ) {
 			// don't allow setting of string ID's to an unknown ID... this should only be allowed from 
 			// the string table tool because additions from anywhere else are not guaranteed to be 
@@ -585,10 +605,15 @@ idStrId::GetKey
 ========================
 */
 const char * idStrId::GetKey() const {
+#if defined( ID_PS2 )	// [PS2_D3BFG]: The cooked dictionary.
+	const char * key = ps2::ui::language::Key( index );
+	return key != NULL ? key : "";
+#else
 	if ( index >= 0 && index < idLocalization::languageDict.keyVals.Num() ) {
 		return idLocalization::languageDict.keyVals[index].key;
 	}
 	return "";
+#endif
 }
 
 /*
@@ -597,17 +622,10 @@ idStrId::GetLocalizedString
 ========================
 */
 const char * idStrId::GetLocalizedString() const {
+#if defined( ID_PS2 )	// [PS2_D3BFG]: The cooked dictionary's value, unresolved as idLangDict's.
+	const char * value = ps2::ui::language::Value( index );
+	return value != NULL ? value : "";
+#else
 	return idLocalization::languageDict.GetLocalizedString( *this );
-}
-
-
-// [PS2_D3BFG]: Clear preserves key identity for language reloads; full console shutdown must free it.
-#if defined( ID_PS2 )
-void idLangDict::ReleaseResources()
-{
-	Clear();
-	keyVals.Clear();
-	keyIndex.Free();
-	blockAlloc.Shutdown();
-}
 #endif
+}

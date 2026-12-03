@@ -404,19 +404,23 @@ ignored. Execution and full drawing are later, separate admissions; see
 
 Staging creates a fixed **64-byte UIMV v1** descriptor at `base/retail/movies.uim`.
 All sixteen words are little endian: magic `UIMV`, version 1, length 64, English flag
-1, movie count 2, language byte count/FNV1a32/entry count, then four words each for
-shell and dialog (byte count, FNV1a32, dictionary count, preview edit-text index).
-Resource paths are fixed `retail/{shell,dialog}.bswf` and `retail/english.lang`; the
+1, movie count 2, the cooked dictionary's byte count/FNV1a32/entry count, then four words
+each for shell and dialog (byte count, FNV1a32, dictionary count, preview edit-text index).
+Resource paths are fixed `retail/{shell,dialog}.bswf` and `retail/english.uilg`; the
 profile contains no dynamic paths. Host staging rechecks source SHA-256 and the full
 structural inventory. Target storage preflight still runs after length/checksum
 validation; checksums do not replace parser checks or authenticate resource files.
 
-The target admits at most 1 MiB and 16,384 English entries. It validates the native
-one-pair-per-line grammar and bounded escapes before the legacy loader, and verifies
-UTF-8 in release too. The local dictionary contains **9,097 entries / 563,876 bytes**.
-Native `ClearDictionary` intentionally retains keys and allocator pools for language
-reloads. The PS2 full-release operation invalidates borrowed strings/`idStrId` values
-and frees keys, indices and pools after movies/fonts have shut down.
+**The English dictionary is cooked** (2026-12-03): staging turns `strings/english.lang`
+(9,097 entries, 563,876 bytes) into `retail/english.uilg` (`src/tools/scripts/ui_language.py`,
+layout in `src/ps2/ui/language_format.h`, 588,928 bytes): a 72,784-byte hash index (FNV-1a of
+the key with ASCII letters lowered, sorted) and 63 pages of 8 KB holding each key as written and
+its decoded value, NUL-terminated, in file order. The target admits at most 1 MiB and 16,384
+entries; opening it reads the file once, in every build, checking the header, the index, every
+page's records against the index and the whole file's checksum. It then keeps only the index
+and an 8-page cache (64 KB): `idLocalization` and `idStrId` read each record on demand
+(`ps2/ui/language.h`). A key's lookup reads its page unless cached; text that does not start
+with `#` is no key and reads nothing. Closing the catalog closes the dictionary.
 
 The local shell retains **618 dictionary records / 117 edit texts / 256 sprites /
 15,600 commands**; dialog retains **56 / 5 / 26 / 280**. Their selected original text

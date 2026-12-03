@@ -10,6 +10,7 @@
 #include "ps2/input/devices.h"
 #include "ps2/renderer/image_backend.h"
 #include "ps2/ui/font_backend.h"
+#include "ps2/ui/language.h"
 #include "ps2/renderer/logical_renderer.h"
 #include "ps2/system/filesystem.h"
 #include "ps2/system/heap.h"
@@ -160,7 +161,8 @@ void PollConsole()
 }
 
 // ps2_memory LABEL: the allocation ledgers under LABEL ([D3BFG] MEMORY, ARENA, HEAP and in tracking
-// builds STACK and TAG lines), for checkpoints a session chooses, such as between map loads.
+// builds STACK and TAG lines), for checkpoints a session chooses, such as between map loads, and
+// with the English dictionary open what its lookups have read ([D3BFG] LANGUAGE).
 PS2_COLD_FUNC void Memory(const idCmdArgs & args)
 {
     if (args.Argc() != 2) [[unlikely]]
@@ -170,6 +172,13 @@ PS2_COLD_FUNC void Memory(const idCmdArgs & args)
     }
 
     ps2::system::lifecycle::PrintMemory(args.Argv(1));
+
+    if (ps2::ui::language::IsOpen())
+    {
+        const ps2::ui::language::Stats stats = ps2::ui::language::GetStats();
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] LANGUAGE %s entries=%u pages=%u lookups=%u found=%u page_reads=%u page_hits=%u\n",
+                 args.Argv(1), stats.entries, stats.pages, stats.lookups, stats.found, stats.pageReads, stats.pageHits);
+    }
 }
 
 #if PS2_D3BFG_ASSERTS

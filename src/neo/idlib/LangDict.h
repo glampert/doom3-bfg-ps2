@@ -54,10 +54,6 @@ public:
 	~idLangDict();
 
 	void					Clear();
-	// [PS2_D3BFG]: Full shutdown invalidates borrowed strings/idStrIds and releases retained keys/pools.
-#if defined( ID_PS2 )
-	void ReleaseResources();
-#endif
 	bool					Load( const byte * buffer, const int bufferLen, const char * name );
 	bool					Save( const char * fileName );
 
@@ -102,16 +98,23 @@ public:
 	static const char *		GetString( const char * inString );		// returns inString if string not found
 	static const char *		FindString( const char * inString );	// Returns NULL if string not found
 
+	// [PS2_D3BFG]: The PS2 reads the cooked dictionary the UI opens (ps2/ui/language.h), on demand
+	// through a few cached pages: nothing loads text into a resident idLangDict, and a returned string
+	// stays valid only until those pages have been reused.
+#if !defined( ID_PS2 )
 	static void				ClearDictionary();
 	static bool				LoadDictionary( const byte * buffer, const int bufferLen, const char * name );
 
 	// This is only here for tools, normal code should only ever call GetString
 	static idLangDict &		GetDictionary() { return languageDict; }
+#endif
 
 	static utf8Encoding_t	VerifyUTF8( const uint8 * buffer, const int bufferLen, const char * name );
 
 private:
+#if !defined( ID_PS2 )
 	static idLangDict					languageDict;
+#endif
 	friend class idStrId;
 };
 

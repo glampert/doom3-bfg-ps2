@@ -1745,3 +1745,26 @@ session, debug; NTSC and PAL within 3 KB):
   (`20261203T013227Z_map_menu_60b5e61b4ec5`). Drawing added 1.92 MB. In debug the player's view
   (M3.4) begins at the arena's edge; release has about 1 MB more (a 0.89 MB smaller loaded image,
   no tracking shadows).
+
+### The English dictionary on demand (2026-12-03)
+
+The dictionary is cooked at staging (`retail/english.uilg`, 588,928 bytes) and read through an
+8-page cache (`ps2/ui/language.h`; engine reference, "The English dictionary on demand"). Debug,
+NTSC menu session of `test-map-retail` (`20261203T054653Z_map_menu_3e56115fe05d` against
+`20261203T031510Z_map_menu_5c4ebc9e7abf`):
+
+| Checkpoint | Before | After | Less |
+| --- | --- | --- | --- |
+| Menu on Difficulty | 14,087,709 | 13,174,297 | 913,412 |
+| Map loaded, 20 frames in | 24,615,664 | 23,702,252 | 913,412 |
+| Its peak | 24,873,548 | 23,960,136 | 913,412 |
+| Arena committed with the map | 25,548,928 | 24,637,600 | 911,328 |
+| Map left, menu back | 15,850,775 | 14,935,467 | 915,308 |
+
+- At the menu the tags moved by `BLOCKALLOC` −925,708 (`idLangDict`'s pools), `IDLIB_LIST` −72,776
+  (its key-value list), `IDLIB_HASH` −53,248 (its hash) and `STRING` +138,320 (the cooked index,
+  72,784, and the cache, 65,536).
+- The map load from the menu still holds 0.13 MB more than the console's: the dictionary's index
+  and cache now (the menu path's 0.94 MB above the console's was the dictionary).
+- With the drawn figure above (26.54 MB, the arena's edge), the player's view starts about 0.91 MB
+  further from it in debug; M3.4's 3 MB need about 2.1 MB more.

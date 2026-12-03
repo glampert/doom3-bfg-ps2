@@ -25,9 +25,10 @@ import run_headless
 import run_pcsx2_test as smoke
 from run_console import TARGET_CRASH_RE, echoed
 from stage_headless import REPO_ROOT, boot_data, sha256
-from stage_retail_ui import stage_retail
+from stage_retail_ui import LANGUAGE_FILE, stage_retail
 from ui_font import inspect_language
 from ui_gstx import fnv1a32
+from ui_language import first_value_offset
 from run_retail_ui import TEXTURES_RE, resident_images, resident_textures, texture_counters
 
 
@@ -1089,7 +1090,13 @@ def mutate(output: Path, case: str) -> None:
     if case == "profile":
         path = profile
     elif case == "english":
-        path = output / "base/retail/english.lang"
+        # A changed character in a value keeps the cooked dictionary's structure: only its checksum
+        # against the movie profile refuses it.
+        path = output / "base/retail" / LANGUAGE_FILE
+        raw = bytearray(path.read_bytes())
+        raw[first_value_offset(raw)] ^= 1
+        path.write_bytes(raw)
+        return
     raw = bytearray(path.read_bytes())
     if case == "movie-count":
         raw[24:28] = b"\xff\xff\xff\xff"

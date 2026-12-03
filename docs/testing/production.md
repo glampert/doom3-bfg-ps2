@@ -314,7 +314,8 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   far, plus the Doom 3 cover once the shell executes, plus what earlier steps left warm.
   Triangles rise, evictions stay zero and uploads stay fixed after the first phase. Executable
   phases require fresh real callback/owner traces and bounded hierarchy/work counters.
-  Twelve fresh processes reject bad profile, missing movie, corrupt movie/English bytes,
+  Twelve fresh processes reject bad profile, missing movie, corrupt movie/English bytes (one
+  character of the cooked dictionary's first value, which only the profile's checksum refuses),
   oversized counts and init actions. Count/init cases recompute FNV to reach storage
   preflight. Placement/opcode/branch/operand cases reach execution preflight; a valid
   infinite loop and an alias to a different native service reach their runtime guards.
@@ -674,7 +675,8 @@ Summary of the production packages, their controls and the UI screens `make test
   dictionaries, English text and timeline execution; full drawing and offline Shell
   integration remain pending.
   `make stage-ui-movies` / `make run-ui-movies` stage/run original shell/dialog BSWFs
-  and the complete English dictionary under `build/<config>/ui-movies/`.
+  and the complete English dictionary, cooked (`retail/english.uilg`, read on demand), under
+  `build/<config>/ui-movies/`.
   `ps2_uiRetail movie shell|dialog|none` selects inactive native dictionaries and
   isolated English text layout. The session's inactive step checks native storage/layout,
   warm reloads and resident textures; malformed resources fail in fresh processes.

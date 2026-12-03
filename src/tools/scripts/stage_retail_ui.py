@@ -14,6 +14,7 @@ import struct
 
 from ui_font import inspect_language
 from ui_gstx import fnv1a32
+from ui_language import cook_language
 from ui_swf import inspect_swf
 
 from stage_headless import REPO_ROOT, boot_data, sha256, stage
@@ -21,6 +22,8 @@ from ui_retail_catalog import build_catalog
 
 
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+# The cooked English dictionary a movie package holds (src/ps2/ui/language_format.h).
+LANGUAGE_FILE = "english.uilg"
 
 
 def _under_build(path: Path) -> Path:
@@ -78,8 +81,9 @@ def inspect_package(source: Path) -> tuple[dict, list[tuple[Path, dict]], Path]:
     return manifest, list(assets.values()), catalog
 
 
-def movie_resources(source: Path, manifest: dict) -> tuple[bytes, list[tuple[Path, str]]]:
-    """Bind the two original movies and complete English dictionary to a fixed inactive profile."""
+def movie_resources(source: Path, manifest: dict) -> tuple[bytes, list[tuple[Path, str]], bytes]:
+    """Bind the two original movies and the complete English dictionary, cooked (ui_language.py), to a
+    fixed inactive profile; returns the profile, the movies to copy and the cooked dictionary."""
     resources = []
     language_name = "strings/english.lang"
     language, _ = _asset(source, manifest["cooked"]["assets"][language_name], ".lang")
@@ -88,8 +92,10 @@ def movie_resources(source: Path, manifest: dict) -> tuple[bytes, list[tuple[Pat
     if (len(raw_language) > 1024 * 1024 or inspected_language["entry_count"] != manifest["language"]["entry_count"] or
             not 1 <= inspected_language["entry_count"] <= 16384 or inspected_language["duplicate_keys"]):
         raise ValueError("retail movie English dictionary exceeds the native profile")
-    resources.append((language, "english.lang"))
-    words = [0x564D4955, 1, 64, 1, 2, len(raw_language), fnv1a32(raw_language), inspected_language["entry_count"]]
+    cooked_language = cook_language(raw_language)
+    if len(cooked_language) > 1024 * 1024:
+        raise ValueError("retail movie English dictionary exceeds the native profile once cooked")
+    words = [0x564D4955, 1, 64, 1, 2, len(cooked_language), fnv1a32(cooked_language), inspected_language["entry_count"]]
     for name in ("shell", "dialog"):
         logical = "generated/swf/" + name + ".bswf"
         asset, _ = _asset(source, manifest["cooked"]["assets"][logical], ".bswf")
@@ -104,7 +110,7 @@ def movie_resources(source: Path, manifest: dict) -> tuple[bytes, list[tuple[Pat
             raise ValueError("retail movie requires a native text prototype")
         words.extend((len(raw), fnv1a32(raw), len(entries), preview))
         resources.append((asset, name + ".bswf"))
-    return struct.pack("<16I", *words), resources
+    return struct.pack("<16I", *words), resources, cooked_language
 
 
 def stage_catalog(source: Path, output: Path) -> tuple[dict, list[tuple[Path, dict]], Path]:
@@ -150,7 +156,7 @@ def stage_retail(build: str, output: Path, standard: str, source: Path, movies: 
     if source == output or source.is_relative_to(output) or output.is_relative_to(source):
         raise ValueError("retail UI proof staging must not overlap the source cook")
     manifest, assets, _ = inspect_package(source)
-    movie_profile, movie_assets = movie_resources(source, manifest) if movies else (None, [])
+    movie_profile, movie_assets, movie_language = movie_resources(source, manifest) if movies else (None, [], b"")
     config_existed = (output / "base/d3bfg.cfg").exists()
     # The visible package staging copies the catalog and assets through stage_catalog.
     output = stage(build, output, standard, retail_data=retail_data, catalog=source, menu=menu, maps=maps)
@@ -161,6 +167,14 @@ def stage_retail(build: str, output: Path, standard: str, source: Path, movies: 
             if target.is_symlink():
                 raise ValueError("retail movie output must not contain symlinks")
             shutil.copy2(path, target)
+        language_path = destination.parent / LANGUAGE_FILE
+        if language_path.is_symlink():
+            raise ValueError("retail movie output must not contain symlinks")
+        language_path.write_bytes(movie_language)
+        # Packages staged before the dictionary was cooked held its text.
+        stale = destination.parent / "english.lang"
+        if stale.is_file() and not stale.is_symlink():
+            stale.unlink()
         profile_path = destination.parent / "movies.uim"
         if profile_path.is_symlink():
             raise ValueError("retail movie profile output must not be a symlink")
@@ -177,7 +191,9 @@ def stage_retail(build: str, output: Path, standard: str, source: Path, movies: 
                 "assets": [identity for _, identity in assets],
                 "fonts": sorted(manifest["fonts"]), "runtime_ready": False, "inactive_movies": movies, "boot_menu": menu,
                 "movie_resources": [{"path": name, "bytes": path.stat().st_size, "sha256": sha256(path)}
-                                    for path, name in movie_assets]}
+                                    for path, name in movie_assets] +
+                                   ([{"path": LANGUAGE_FILE, "bytes": len(movie_language),
+                                      "sha256": sha256(destination.parent / LANGUAGE_FILE)}] if movies else [])}
     (output / "retail-proof.json").write_text(json.dumps(metadata, indent=2) + "\n")
     (output / "boot-data.json").write_text(json.dumps(boot_data(output), indent=2) + "\n")
     return output
