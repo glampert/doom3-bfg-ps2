@@ -102,6 +102,13 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   24.62 MB requested (peak 24.87, arena 25.55 MB committed), 15.85 MB with the menu back; their
   loading captures match the picture as the console's (memory-budget reference, "The menu's New
   Game").
+- By hand: `make run-game-menu` (after `make ui-cook`; `BUILD=release`, `CONSOLE_STANDARD=pal`)
+  stages the same menu package under `build/<config>/game-menu/` and launches it
+  (`stage_retail_ui.py --retail-data DIR --map game/mars_city1`). Staging empties its `console.txt`,
+  so lines appended in an earlier run do not replay. No player view draws yet (M3.4): with the map
+  loaded the screen is the clear and the console, `ps2_world view -3632 -3416 260 -3632 -3116 260`
+  draws the game's world from the player start (in debug at the arena's edge), and `disconnect`
+  reopens the menu.
 
 ## Measuring a map that does not fit (`run_mapspawn.py`)
 

@@ -24,6 +24,7 @@
 #   make stage-ui-fonts          # the English font resource screen
 #   make stage-ui-movies         # inactive shell/dialog SWFs and the English dictionary
 #   make stage-ui-menu           # boots into the native shell menu
+#   make stage-game-menu         # the menu on the retail data: New Game plays mars_city1's first section
 #   make run-<package>           # stage and launch any of these, until quit (make run = run-headless)
 #
 # Tests:
@@ -649,7 +650,7 @@ stage-perf-world-retail: all world-cook-retail script-cook
 run-perf-world-retail: stage-perf-world-retail
 	$(PCSX2) -batch -elf $(abspath $(OUTPUT_DIR))/perf-world-retail/d3bfg.elf
 
-.PHONY: stage-ui-fonts run-ui-fonts stage-ui-movies run-ui-movies stage-ui-menu run-ui-menu
+.PHONY: stage-ui-fonts run-ui-fonts stage-ui-movies run-ui-movies stage-ui-menu run-ui-menu stage-game-menu run-game-menu
 
 stage-ui-fonts: all script-cook
 	$(PYTHON) $(SCRIPTS)/stage_retail_ui.py --build $(BUILD) --standard $(CONSOLE_STANDARD) --source "$(UI_COOK_OUTPUT)"
@@ -668,6 +669,15 @@ stage-ui-menu: all script-cook
 
 run-ui-menu: stage-ui-menu
 	$(PCSX2) -batch -elf $(abspath $(OUTPUT_DIR))/ui-menu/d3bfg.elf
+
+# The menu on the game's own data (needs make ui-cook): New Game starts mars_city1's first section
+# under its loading screen, and leaving it (disconnect, appended to the package's console.txt, which
+# staging empties) reopens the menu.
+stage-game-menu: all script-cook-retail sections-retail
+	$(PYTHON) $(SCRIPTS)/stage_retail_ui.py --build $(BUILD) --standard $(CONSOLE_STANDARD) --source "$(UI_COOK_OUTPUT)" --movies --menu --retail-data "$(RETAIL_DATA_ROOT)" --map game/mars_city1
+
+run-game-menu: stage-game-menu
+	$(PCSX2) -batch -elf $(abspath $(OUTPUT_DIR))/game-menu/d3bfg.elf
 
 test-core: build-core
 	$(PYTHON) $(SCRIPTS)/run_pcsx2_test.py --emulator $(PCSX2) --elf $(TEST_ELF) --scenario core

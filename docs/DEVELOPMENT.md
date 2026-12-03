@@ -305,6 +305,11 @@ and `unload` end or move the flight. `fly input LX LY RX RY BUTTONS FRAMES` scri
 `make run-world-retail` (debug, after `make ui-cook`; `CONSOLE_STANDARD=pal` for PAL) stages mars_city1
 under `build/debug/world-retail/` with a `console.txt` that closes the console, loads the map and
 starts flying from the player start.
+`make run-game-menu` (after `make ui-cook`; `BUILD=release` and `CONSOLE_STANDARD=pal` select the
+others) stages the native menu on the retail data under `build/<config>/game-menu/`: Campaign, New
+Game, Doom 3 and a difficulty (the pad's cross) load mars_city1's first section under its loading
+screen, and `disconnect` appended to the package's `console.txt` (emptied by staging) reopens the
+menu. Nothing draws the player's view yet; `ps2_world view` draws the game's world.
 
 `ps2_framelog start [FRAMES] [FILE] | stop | status` (visible mode, builds with
 `PS2_D3BFG_FRAME_LOG`) records one row per Common frame in EE memory (TAG_DEBUG, about 190 bytes a

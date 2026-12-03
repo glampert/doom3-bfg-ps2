@@ -191,13 +191,23 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--movies", action="store_true", help="stage inactive shell/dialog dictionaries and English text")
     parser.add_argument("--menu", action="store_true", help="with --movies, boot into the native shell menu")
+    parser.add_argument("--retail-data", type=Path,
+                        help="the game's own containers and cooked program instead of the authored data (a game- package)")
+    parser.add_argument("--map", action="append", default=[], dest="maps",
+                        help="with --retail-data, stage this map's cooks (game/mars_city1); repeatable")
     args = parser.parse_args()
     try:
-        output = args.output or REPO_ROOT / "build" / args.build / ("ui-menu" if args.menu else "ui-movies" if args.movies else "ui-fonts")
-        package = stage_retail(args.build, output, args.standard, args.source, args.movies, args.menu)
+        kind = "menu" if args.menu else "movies" if args.movies else "fonts"
+        output = args.output or REPO_ROOT / "build" / args.build / (("game-" if args.retail_data else "ui-") + kind)
+        package = stage_retail(args.build, output, args.standard, args.source, args.movies, args.menu,
+                               retail_data=args.retail_data, maps=tuple(args.maps))
+        if args.retail_data is not None:
+            # A package for playing by hand starts with no queued commands: lines appended to
+            # console.txt in an earlier run (disconnect, quit) would run again at boot.
+            (package / "console.txt").write_text("")
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, "error: " + str(error) + "\n")
-    print("Production native English font package: " + str(package))
+    print("Production retail UI package: " + str(package))
     return 0
 
 
