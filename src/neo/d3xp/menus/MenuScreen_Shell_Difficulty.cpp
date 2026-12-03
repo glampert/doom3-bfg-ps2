@@ -26,8 +26,11 @@ If you have questions concerning this license or the applicable additional terms
 ===========================================================================
 */
 #pragma hdrstop
-#include "../../idLib/precompiled.h"
+// [PS2_D3BFG]: Include paths match the on-disk case for case-sensitive build hosts.
+#include "../../idlib/precompiled.h"
 #include "../Game_local.h"
+// [PS2_D3BFG]: Checked portable queries preserve the original cast rejection behavior.
+#include "ps2/type_query.h"
 
 const static int NUM_SETTING_OPTIONS = 8;
 extern idCVar g_nightmare;
@@ -164,7 +167,7 @@ void idMenuScreen_Shell_Difficulty::ShowScreen( const mainMenuTransition_t trans
 
 	nightmareUnlocked = false;
 
-	idMenuHandler_Shell * shell = dynamic_cast< idMenuHandler_Shell * >( menuData );
+	idMenuHandler_Shell * shell = ps2::DynCast< idMenuHandler_Shell * >( menuData );
 	int type = 0;
 	if ( shell != NULL ) {
 		type = shell->GetNewGameType();
@@ -266,7 +269,7 @@ bool idMenuScreen_Shell_Difficulty::HandleAction( idWidgetAction & action, const
 				options->SetViewIndex( options->GetViewOffset() + selectionIndex );
 			}
 
-			idMenuHandler_Shell * shell = dynamic_cast< idMenuHandler_Shell * >( menuData );
+			idMenuHandler_Shell * shell = ps2::DynCast< idMenuHandler_Shell * >( menuData );
 			int type = 0;
 			if ( shell != NULL ) {
 				type = shell->GetNewGameType();
@@ -274,7 +277,7 @@ bool idMenuScreen_Shell_Difficulty::HandleAction( idWidgetAction & action, const
 
 			g_skill.SetInteger( selectionIndex );
 
-			idMenuHandler_Shell * shellMgr = dynamic_cast< idMenuHandler_Shell * >( menuData );
+			idMenuHandler_Shell * shellMgr = ps2::DynCast< idMenuHandler_Shell * >( menuData );
 			if ( shellMgr ) {
 				if ( type == 0 ) {
 					shellMgr->ShowDoomIntro();

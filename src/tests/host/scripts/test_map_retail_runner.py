@@ -59,6 +59,56 @@ class MapLog(unittest.TestCase):
                 self.assertFalse(runner.classify(log, IDENTITY, "ntsc")[0])
 
 
+def menu_completed(standard="ntsc"):
+    log = f"{IDENTITY}_ready\n"
+    for step, _, _, screen, session in runner.MENU_STEPS:
+        log += f"[D3BFG] RETAIL menu screen={screen} next={screen} session={session} platform=1 callbacks=5 root_focus=0\n"
+        log += f"{IDENTITY}_{step} \n"
+    log += ("[D3BFG] MEMORY menu requested=14087709 backing=14172656 allocations=37456\n"
+            "--------- Execute Map Change ---------\n"
+            f"[D3BFG] LOADSCREEN capture=menu_loading_{standard}.tga permille=505 picture=1\n"
+            "[D3BFG] MAP loaded map=game/mars_city1 section=0 in_game=1 entities=587 spawned=580 player=1 ms=13041\n"
+            "[D3BFG] MEMORY maploaded requested=24615664 backing=24804828 allocations=78860\n"
+            f"{runner.WORLD_REFUSED}\n"
+            "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
+            "[D3BFG] MEMORY mapleft requested=15830607 backing=15954252 allocations=49122\n"
+            "[D3BFG] RETAIL menu screen=1 next=1 session=IDLE platform=1 callbacks=5 root_focus=0\n"
+            f"{IDENTITY}_back \n"
+            "[D3BFG] MEMORY menuback requested=15848879 backing=15972764 allocations=49168\n"
+            "Memory baseline=0/0/0 final=0/0/0 peak=10/20 arena=30\n")
+    return log
+
+
+class MenuLog(unittest.TestCase):
+    def test_completed(self):
+        passed, reason, details = runner.classify_menu(menu_completed(), IDENTITY, "ntsc")
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["steps"]["difficulty"], {"screen": 23, "session": "IDLE"})
+        self.assertEqual(details["ledgers"]["maploaded"]["requested"], 24615664)
+
+    def test_rejects(self):
+        cases = {
+            "identity": menu_completed().replace(f"{IDENTITY}_ready", "stale_ready"),
+            "step on another screen": menu_completed().replace("screen=23 next=23", "screen=3 next=3"),
+            "step not reached": menu_completed().replace(f"{IDENTITY}_newgame \n", ""),
+            "map from the console": menu_completed() + "]map game/mars_city1\n",
+            "two map changes": menu_completed() + "--------- Execute Map Change ---------\n",
+            "capture standard": menu_completed().replace("menu_loading_ntsc", "menu_loading_pal"),
+            "capture early": menu_completed().replace("permille=505", "permille=100"),
+            "no player": menu_completed().replace("player=1", "player=0"),
+            "not left": menu_completed().replace("game_nomap=1", "game_nomap=0"),
+            "viewer loaded": menu_completed().replace(runner.WORLD_REFUSED + "\n", ""),
+            "menu signed out": menu_completed().replace("screen=1 next=1 session=IDLE platform=1 callbacks=5 root_focus=0\n"
+                                                        f"{IDENTITY}_back", "screen=0 next=0 session=PRESS_START platform=1 "
+                                                        f"callbacks=5 root_focus=0\n{IDENTITY}_back"),
+            "ledger missing": menu_completed().replace("MEMORY menuback", "MEMORY elsewhere"),
+            "leak": menu_completed().replace("final=0/0/0", "final=0/0/1"),
+        }
+        for name, log in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(runner.classify_menu(log, IDENTITY, "ntsc")[0])
+
+
 PICTURE_SIZE = (200, 100)
 PICTURE_COLOR = (180, 90, 40, 255)
 

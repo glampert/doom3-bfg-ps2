@@ -404,9 +404,9 @@ void idMenuHandler_Shell::Initialize( const char * swfFile, idSoundWorld * sw ) 
 		menuScreens[ i ] = NULL;
 	}
 
-	// [PS2_D3BFG]: The reviewed console shell binds the start, root, campaign, settings and credits
-	// screens. The intro movies (build touches), the other screens, the in-game menu, intro and
-	// Mars cinematics and menu sounds remain unavailable.
+	// [PS2_D3BFG]: The reviewed console shell binds the start, root, campaign, new game, difficulty,
+	// settings and credits screens. The intro movies (build touches), the other screens, the in-game
+	// menu, intro and Mars cinematics and menu sounds remain unavailable.
 #if defined( ID_PS2 )
 	if ( inGame ) {
 		idLib::FatalError( "shell capability unavailable: in-game menu" );
@@ -415,6 +415,8 @@ void idMenuHandler_Shell::Initialize( const char * swfFile, idSoundWorld * sw ) 
 	BIND_SHELL_SCREEN( SHELL_AREA_START, idMenuScreen_Shell_PressStart, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_ROOT, idMenuScreen_Shell_Root, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_CAMPAIGN, idMenuScreen_Shell_Singleplayer, this );
+	BIND_SHELL_SCREEN( SHELL_AREA_NEW_GAME, idMenuScreen_Shell_NewGame, this );
+	BIND_SHELL_SCREEN( SHELL_AREA_DIFFICULTY, idMenuScreen_Shell_Difficulty, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_SETTINGS, idMenuScreen_Shell_Settings, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_CREDITS, idMenuScreen_Shell_Credits, this );
 #else
@@ -1240,6 +1242,13 @@ idMenuHandler_Shell::ShowIntroVideo
 */
  void idMenuHandler_Shell::ShowDoomIntro() {
 
+	// [PS2_D3BFG]: The intro's text crawl and its cinematic are not admitted on the PS2: the game
+	// starts as the intro's end would start it.
+#if defined( ID_PS2 )
+	StartGame( 0 );
+	return;
+#endif
+
 	StopSound();
 
 	showingIntro = true;
@@ -1395,6 +1404,13 @@ idMenuHandler_Shell::ShowROEIntro
 */
 void idMenuHandler_Shell::ShowROEIntro() {
 
+	// [PS2_D3BFG]: The intro's text crawl and its cinematic are not admitted on the PS2: the game
+	// starts as the intro's end would start it.
+#if defined( ID_PS2 )
+	StartGame( 1 );
+	return;
+#endif
+
 	StopSound();
 
 	showingIntro = true;
@@ -1543,6 +1559,13 @@ idMenuHandler_Shell::ShowLEIntro
 ========================
 */
 void idMenuHandler_Shell::ShowLEIntro() {
+
+	// [PS2_D3BFG]: The intro's text crawl and its cinematic are not admitted on the PS2: the game
+	// starts as the intro's end would start it.
+#if defined( ID_PS2 )
+	StartGame( 2 );
+	return;
+#endif
 
 	StopSound();
 

@@ -501,8 +501,8 @@ texture/capture, console, SWF and menu gates. 2D-1–4 passed (the placeholder a
 resource/timeline profiles, additive blend 8, convex masks and the fully drawn original
 dialog are accepted. Asset recompression and the 32 MiB budget landed
 (resident paletted UI textures accepted in the debug emulator gates). The shell and offline
-menu navigation through Campaign and Settings are accepted; remaining 2D work is the screens
-below them, additive alpha terms, dynamic artwork residency and hardware validation. World
+menu navigation through Campaign and Settings are accepted, and New Game and Difficulty start the
+campaign (2026-12-03); remaining 2D work is the other screens below them, additive alpha terms, dynamic artwork residency and hardware validation. World
 rendering is under way (R0–R2); sound output remains later work.
 
 Preserve the completed headless path and pause further standalone movement fixtures.

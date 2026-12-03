@@ -706,17 +706,18 @@ The same load through Common, from the console and from the menu's New Game.
       `died` branch only prints until M3.7's death menu). `disconnect` ships in release. A map
       cooked into sections loads its first (`maps/<map>.section0.d3me` present); `UnloadMap` frees
       the render world's map and clears the selection, and a quit while a map plays stops it first.
-- [ ] The logical renderer's level-load calls do what the PS2 needs. Headless part done
-      (2026-12-02): `BeginLevelLoad` and `EndLevelLoad` run the model manager's purge without its
+- [x] The logical renderer's level-load calls do what the PS2 needs (headless 2026-12-02, visible
+      2026-12-03): `BeginLevelLoad` and `EndLevelLoad` run the model manager's purge without its
       static buffers (the PS2's static cache keeps no bytes; each surface's shadow vertexes, built
       for them, took 0.5 MB), `Preload`'s manifest is skipped (models, animations, particles and
       samples load as the spawn names them; only the window GUIs' tokens load first), and
-      `StartWipe` captures and draws nothing. Left for the visible path: free and reload the UI's
-      cached images around the map, and keep presenting the loading screen while the load runs.
-      id's purge also makes every declaration not referenced inside a level load default and
-      unparsed, the startup's and the UI's included (`parsedOutsideLevelLoad` is set only for
-      implicit declarations made outside a load); id's backend reparses a material it draws
-      (`EnsureNotPurged`), and the PS2's 2D path must too, or find again what it holds.
+      `StartWipe` captures and draws nothing. A visible load releases the front end first
+      (`ui::UnloadScreen`): the menu, its dialog and the pages of every retail image but the
+      console's charset (`ReleaseRetailImages`, 1.7 MB); leaving the map reopens the menu, signed in,
+      after the reload of exactly those pages (`ReturnToFrontEnd` in `CreateMainMenu`). id's purge makes
+      every file declaration a load did not name default and unparsed (`parsedOutsideLevelLoad` holds
+      only for implicit ones made outside a load), the menu's included: the 2D path's
+      `MaterialProfile` parses a purged material again as id's backend does (`EnsureNotPurged`).
 - [x] The loading screen (2026-12-02): `make map-cook-retail` cooks the map's loading picture
       (900x480 DXT5 for mars_city1) into `<map>.loadscreen.gstx`: scaled to 640x341, two page-wide
       columns sharing one 8-bit palette, 127,760 bytes (240 KiB of VRAM), RMSE 1.30. `ExecuteMapChange`
@@ -732,13 +733,50 @@ The same load through Common, from the console and from the menu's New Game.
       state is ever down.
 - [x] The autosave is off until M3.6 (2026-12-02): `ExecuteMapChange`'s `SaveGame( "autosave" )`
       is tagged out in every build.
-- [ ] The `ps2_world` viewer and Common share Common's render world: the viewer refuses `load`
-      while the game holds a map, and `Present` takes the game's state for `InGame`.
-- [ ] Gate: `make test-headless-retail` grows a map step: done 2026-12-02 in both builds' runner
-      (docs/testing/production.md): `map game/mars_city1`, 20 game frames, `ps2_memory`,
-      `disconnect`, three cycles, the warm two exact. A visible run: `make test-map-retail`
-      (2026-12-02) loads the section from a console command under the loading screen, captures it
-      mid-load against the cooked picture and leaves the map; it grows the menu's New Game.
+- [x] The `ps2_world` viewer and Common share Common's render world (2026-12-03): the viewer refuses
+      `load` and `unload` while the game holds a map (it still views and queries the game's world), a
+      map load takes the world from it (its view, path and flight end), and `Present` takes the
+      game's state for `InGame`.
+- [x] Gate: `make test-headless-retail` grows a map step (2026-12-02, docs/testing/production.md):
+      `map game/mars_city1`, 20 game frames, `ps2_memory`, `disconnect`, three cycles, the warm two
+      exact. `make test-map-retail` (2026-12-02/03) loads the section visibly from a console command
+      and, in a second session per standard, from the menu's New Game: sign in, Campaign, New Game,
+      Doom 3, Marine; each loads under the loading screen, captured mid-load against the cooked
+      picture, and leaves the map, after which the menu is back on its root, signed in.
+
+The menu's New Game (2026-12-03):
+
+- **The menu on the game's data.** With the retail containers mounted, names the cooked UI catalog
+  draws are also file declarations (retail `guis.mtr`'s `guiSolid` is `colored`, more than the 2D
+  path's one constant stage): `idMaterial::Parse` takes the catalog's text for them (a tag, as
+  `SetDefaultText` already did for implicit ones). Staging takes `retail_data` and maps for a menu
+  package (`stage_retail_ui.stage_retail`).
+- **New Game and Difficulty** are bound (`MenuScreen_Shell_NewGame.cpp`, `_Difficulty.cpp` moved
+  from the deferred sources to the campaign's, their casts `ps2::DynCast`). The intros, a typed text
+  crawl over a cinematic in their own movie, are not admitted: each `Show*Intro` starts its game at
+  once (`StartGame`, the `map` command the intro's end would append). The Resurrection of Evil and
+  Lost Episodes choices start maps that are not cooked yet. The shell's `map` command runs after
+  every command already queued in Common's buffer, so a script must not queue more behind the
+  selection.
+- **Memory** (debug, NTSC; PAL within 3 KB): the menu holds 14.09 MB; releasing it for the load
+  leaves 8.17 MB, then about 6.5 MB once the image pages go (estimated, not logged apart): about
+  1.4 MB above a console-only package, mostly the English dictionary the menu loaded (0.93 MB,
+  which the game's strings need). The map loaded from the menu holds
+  24.62 MB (peak 24.87, arena 25.55 MB committed with 1.68 MB of gap); leaving it and reopening
+  the menu, 15.85 MB (1.76 MB of id's purge shells above the first menu, as headless). The load
+  takes 11.5 to 13.0 s, against 10.2 s from the console: 0.7 to 0.9 s releasing the front end and
+  1.3 to 2.2 s more in the spawn, whose cause is not measured (the dictionary is the only
+  difference in what the load does; with it the window GUIs hold their real text).
+- **The drawn figure.** With the map loaded from the menu, the viewer drawing the game's own world
+  from the player start looking north (textures and lightmaps on, 192 batches, 89 textures
+  resident, 0.5 MB of packet copies) takes the heap to 26.54 MB and the arena to 27.23 MB
+  committed with 448 bytes of gap: the capture's 80 KB scratch no longer fit
+  (`20261203T013227Z_map_menu_60b5e61b4ec5`). The player's view (M3.4) starts at the arena's edge
+  in debug: walking streams more texture and packet copies (up to 2 MiB and 1.5 MiB) and the HUD
+  adds its movie. M3.4 needs about 3 MB found before it draws: candidates are the copy budgets,
+  the dictionary while no screen shows text, and the levers S6's headroom survey left (above, "More
+  headroom for section 0"). Release has about 1 MB more (its loaded image is 0.89 MB smaller and it
+  keeps no tracking shadows).
 
 What the first loads through Common found (2026-12-02), each fixed:
 

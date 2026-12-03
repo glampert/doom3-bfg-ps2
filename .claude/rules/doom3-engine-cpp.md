@@ -160,8 +160,14 @@ file keeps only what most engine edits need.
   pause menu or autosave; the player has no HUD or PDA handler until their movies are admitted. The
   load draws the PS2's loading screen (the map's cooked `<map>.loadscreen.gstx` and a bar), redrawn
   from `UpdateScreen` inside the loading Common frame; its bar reads `ps2/load_progress.h`, whose
-  stages Common and the spawn set: a new long step in a load should count itself there. Details in
-  the reference, "Common's map change in production".
+  stages Common and the spawn set: a new long step in a load should count itself there. A visible
+  load releases the menu and every retail image's pages but the console charset; leaving reopens the
+  menu signed in (`ReturnToFrontEnd`). Details in the reference, "Common's map change in production" and
+  "The menu's New Game on the game's data".
+- **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
+  a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
+  that reads a material's stages itself must do the same. Names the cooked catalog draws take the
+  catalog's one-stage text even where a file declares them (tagged in `idMaterial::Parse`).
 - **The map file is freed after each load** (2026-11-30, tagged in `Game_local.cpp`): `gameLocal.mapFile` is
   null during play. Read the map's entities through `GetLevelMap` (it parses the `.d3me` again) or keep what
   you need at the spawn; `LoadMap` parses it again even for the same map.
@@ -241,4 +247,5 @@ player fixture; Scoped retail execution; Native shell menu; Native edit-text dra
 BSWF atlas records; Cooked script program; Retail map game data; The map's spawn; Binary models
 without silhouette data; md5 animation frames on first use; Window GUIs paged by distance; Dicts
 sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
-models folded into the world; The map file freed after the spawn; Common's map change in production.
+models folded into the world; The map file freed after the spawn; Common's map change in production; The
+menu's New Game on the game's data.

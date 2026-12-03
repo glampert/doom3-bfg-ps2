@@ -262,6 +262,10 @@ uint64 CombinedState(uint64 stageState)
 Profile MaterialProfile(const idMaterial * material, ps2::renderer::gs::Color base)
 {
     PS2_Assert(material != nullptr);
+
+    // id's level purge resets every declaration a map load did not name, the menu's file-declared
+    // materials included; id's backend parses a material it draws again (EnsureNotPurged), as this does.
+    const_cast<idMaterial *>(material)->EnsureNotPurged();
     const shaderStage_t & stage = *material->GetStage(0);
 
 #if PS2_D3BFG_ASSERTS

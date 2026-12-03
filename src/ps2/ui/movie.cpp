@@ -384,8 +384,9 @@ PS2_COLD_FUNC void LoadResourceMovie(unsigned index, bool execute = false, bool 
 }
 
 // The native shell menu over the loaded resource screen: the game's shell handler owns the movie,
-// which this harness advances, draws and reports like the other executing movies.
-PS2_COLD_FUNC void LoadMenu()
+// which this harness advances, draws and reports like the other executing movies. pressStart: the
+// session returns to press-start first, as at boot; a menu reopened after a map keeps its sign-in.
+PS2_COLD_FUNC void LoadMenu(bool pressStart = true)
 {
     if (!s_loaded || ps2::renderer::FrameStarted()) [[unlikely]]
     {
@@ -393,7 +394,7 @@ PS2_COLD_FUNC void LoadMenu()
     }
 
     CloseResourceMovie();
-    s_resourceMovie = ps2::ui::OpenMenu();
+    s_resourceMovie = ps2::ui::OpenMenu(pressStart);
     s_menu = true;
     s_movieIndex = 0;
     s_nativeSteps = 1;
@@ -643,6 +644,33 @@ PS2_COLD_FUNC void ShutdownScreen()
 bool IsScreenLoaded()
 {
     return s_loaded;
+}
+
+bool IsMenuOpen()
+{
+    return s_menu;
+}
+
+PS2_COLD_FUNC void UnloadScreen()
+{
+    if (s_loaded)
+    {
+        Unload(false);
+    }
+
+    renderer::ReleaseRetailImages();
+}
+
+PS2_COLD_FUNC void ReopenMenu()
+{
+    if (!s_initialized || s_loaded) [[unlikely]]
+    {
+        FatalError("the native menu reopens only over an unloaded retail screen");
+    }
+
+    renderer::RestoreRetailImages();
+    Load();
+    LoadMenu(false);
 }
 
 PS2_COLD_FUNC void OpenBootMenu()

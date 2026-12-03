@@ -26,8 +26,11 @@ If you have questions concerning this license or the applicable additional terms
 ===========================================================================
 */
 #pragma hdrstop
-#include "../../idLib/precompiled.h"
+// [PS2_D3BFG]: Include paths match the on-disk case for case-sensitive build hosts.
+#include "../../idlib/precompiled.h"
 #include "../Game_local.h"
+// [PS2_D3BFG]: Checked portable queries preserve the original cast rejection behavior.
+#include "ps2/type_query.h"
 
 const static int NUM_NEW_GAME_OPTIONS = 8;
 /*
@@ -192,7 +195,7 @@ bool idMenuScreen_Shell_NewGame::HandleAction( idWidgetAction & action, const id
 				options->SetFocusIndex( selectionIndex );
 			}
 
-			idMenuHandler_Shell * shell = dynamic_cast< idMenuHandler_Shell * >( menuData );
+			idMenuHandler_Shell * shell = ps2::DynCast< idMenuHandler_Shell * >( menuData );
 			if ( shell != NULL ) {
 				shell->SetNewGameType( selectionIndex );
 				menuData->SetNextScreen( SHELL_AREA_DIFFICULTY, MENU_TRANSITION_SIMPLE );

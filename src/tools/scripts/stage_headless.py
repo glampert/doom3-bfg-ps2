@@ -133,7 +133,7 @@ def stage(build: str, output: Path, presentation: str = "headless", retail_data:
     if presentation not in PRESENTATIONS:
         raise ValueError("presentation must be headless, ntsc or pal")
     # The native menu opens at startup only in a visible mode, and only the retail movie package stages it.
-    if menu and (presentation == "headless" or retail_data is not None):
+    if menu and presentation == "headless":
         raise ValueError("the menu startup policy needs a visible retail movie package")
     # A visible presentation opens the cooked retail catalog at startup for the console charset.
     if presentation != "headless" and catalog is None:

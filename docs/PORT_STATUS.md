@@ -7210,3 +7210,34 @@ reference, "Common's map change in production"; `asset_reexport` README, "Map co
 | Debug gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world`, `test-world-retail`, `test-ui` | Passed (`20261202T113433Z_headless_35a83cb74f64`, `20261202T114024Z_world_retail_0297a8230e56`, `20261202T114249Z_session_980f3b83cfe4` and the rest of each set) |
 | Release gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world`, `test-world-retail` | Passed (`20261202T120336Z_headless_8bd3a0aad52a`, `20261202T121250Z_world_retail_4c085826362e` and the rest of each set) |
 | Release `test-ui` | Not passed, for two reasons neither in this change's code: the NTSC session's dialog check fails (`20261202T121456Z_session_99e46b5e536d`, twice; `x=170 y=387`, one column past the animated region the check estimates from its frame pairs) and HEAD fails it identically (`20261202T122252Z_session_51ed885ebdd1`; the last recorded release pass was 2026-10-30). The PAL session hits the HostFs flake (`TLB Miss` in `_request_end`) at the same startup read in all three runs of this exact ELF (`20261202T123233Z_session_a7314a633a05`); HEAD's ELF passes (`20261202T122827Z_session_76c2e88989fe`), and so does this one with an unused 256-byte array added to shift its layout (`20261202T123322Z_session_43ad43ec6d9d`). Its retail UI and movie failure cases pass |
+
+## The menu's New Game (2026-12-03)
+
+M3.3's visible path (M3_TODO.md, "The menu's New Game"): a menu package on the game's data starts
+mars_city1 from Campaign → New Game → Doom 3 → a difficulty, under the loading screen, and leaving
+the map reopens the menu on its root, signed in ([New Game](images/game-menu-1-newgame-ntsc.png),
+[Difficulty](images/game-menu-1-difficulty-ntsc.png), [back](images/game-menu-1-back-ntsc.png); PAL
+beside them). Engine reference, "The menu's New Game on the game's data"; memory-budget reference,
+"The menu's New Game".
+- **What it took:** New Game and Difficulty bound (their sources moved into the campaign's), the
+  intros starting their game at once (no intro movie or cinematic); the catalog's UI materials
+  parse the catalog's text where the game's data declares them too (`guiSolid`); the 2D path
+  parses purged materials again (`EnsureNotPurged`); a map load releases the menu, its dialog and
+  every retail image's pages but the console charset, and leaving loads the pages again and
+  reopens the menu without returning to press-start; the `ps2_world` viewer refuses `load` and
+  `unload` while the game holds a map and lets go of the render world at a map load; staging takes
+  the retail data and maps for a menu package.
+- **Memory** (debug): menu 14.09 MB; the map loaded from it 24.62 MB (peak 24.87, arena 25.55 MB
+  committed, 1.68 MB of gap); back at the menu 15.85 MB. Drawing the map with the viewer from the
+  player start reached 26.54 MB and the arena's edge (448 bytes of gap): the player's view (M3.4)
+  needs about 3 MB found first.
+- **Load time:** 11.5 to 13.0 s from the menu against 10.2 s from the console: 0.7 to 0.9 s
+  releasing the front end and 1.3 to 2.2 s more in the spawn, not yet explained.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release` | Passed, no warnings |
+| `make test-host` | Passed: the C++ harnesses and 435 Python tests (`test_map_retail_runner.py` covers the menu session; the staging test now admits a menu package on the retail data) |
+| `make test-map-retail` (debug) | Console NTSC `20261203T031448Z_map_retail_d441476e9fa7`, PAL `20261203T031801Z_map_retail_0ef652a49610`; menu NTSC `20261203T031510Z_map_menu_5c4ebc9e7abf`, PAL `20261203T031823Z_map_menu_60fb80f32500` |
+| Debug gates: `test-headless`, `test-headless-retail`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world`, `test-world-retail`, `test-ui` | Passed (`20261203T014453Z_headless_4f4b5f725753`, `20261203T015527Z_world_retail_904300a06ef7`, `20261203T015752Z_session_7345380d7bfa`, `20261203T024513Z_session_1eb9db2afa3f` and the rest of each set). The headless gates ran before the hook that restores the front end took its final form, which only acts in visible packages |
+| Release gates | Not run |

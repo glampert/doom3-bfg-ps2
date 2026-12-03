@@ -1118,3 +1118,35 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
 - `game->IsInGame()` turns true during the settling frames: the display profile then switched to the
   in-game one under the loading screen (a GS restart). The load keeps the front end's until the
   screen closes.
+
+## The menu's New Game on the game's data (2026-12-03)
+
+- **Catalog materials that the game's data also declares.** A menu package used to run on the
+  authored data, where every UI material the cooked catalog names is implicit: `SetDefaultText`
+  gives it the catalog's one constant stage (`ps2::ui::MaterialText`). With the retail containers
+  mounted, some of those names are file declarations too: retail `guis.mtr`'s `guiSolid` is
+  `colored`, whose registers are not constant, and the 2D path stopped on "native UI requires one
+  constant material stage". `idMaterial::Parse` now loads the catalog's text in place of the file's
+  for those names (tagged). Headless packages have no catalog and parse the file's.
+- **id's purge and the 2D path.** `idDeclManagerLocal::BeginLevelLoad` purges every declaration
+  whose `parsedOutsideLevelLoad` is false, and only implicit declarations made outside a level load
+  set it: every file-declared material the menu drew is unparsed after a map load. id's backend
+  parses a material it is about to draw (`EnsureNotPurged` in `tr_backend_draw.cpp`, as `Font.cpp`
+  does for glyph materials); the PS2's `MaterialProfile` (`ui/draw.cpp`), which every 2D draw goes
+  through, does the same, so the reopened menu parses them again on its first frame.
+- **The shell's map command is queued last.** `idMenuHandler_Shell::StartGame` appends `map MAP N`
+  to Common's command buffer, after every command already there: a boot config or a HostFs batch
+  that queues lines behind the key that starts a game runs them first.
+- **The intros.** Difficulty's choice calls `ShowDoomIntro` (or `ShowROEIntro`, `ShowLEIntro`),
+  which loads the `doomIntro` movie, types its text over a cinematic and calls `StartGame` when it
+  ends. The PS2 admits neither: each starts its game at once (tagged), and `showingIntro` stays
+  false.
+- **The front end around a map** (`presentation.cpp`, `ui/movie.cpp`, `image_backend.cpp`): the
+  loading screen's start releases the menu (`UnloadScreen`: the shell and its handler's widgets, the
+  dialog manager's movie) and the pages of every retail image but the console's charset
+  (`ReleaseRetailImages`; the materials keep their `idImage`s, purged). Leaving the map, the PS2's
+  `CreateMainMenu` calls `ReturnToFrontEnd` after its level-load bracket, so the menu's implicit
+  materials are made outside a load as at boot: the released pages load again (in every visible
+  package, since a resource screen opened later draws them too), then a menu the load closed opens
+  without `MoveToPressStart`, so the offline session's signed-in user sees the root screen. The
+  fonts stay registered throughout, and the English dictionary the menu loaded stays for the game.

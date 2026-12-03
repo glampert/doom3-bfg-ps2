@@ -49,4 +49,11 @@ ui::PagedImage * UiPageImage(const idImage * image);
 // channel CLUTs it needs. Outside a frame; white images need none.
 PS2_COLD_FUNC void EnableScreenBlending(const idImage * image);
 
+// A map load frees the pages of every loaded retail image but the console's charset (the menu's
+// atlases, fonts and prompt art, about 1.7 MB); the materials keep their images, and the front end
+// loads exactly those pages again before it draws (channel CLUTs come back with the next movie).
+// Outside a frame.
+PS2_COLD_FUNC void ReleaseRetailImages();
+PS2_COLD_FUNC void RestoreRetailImages();
+
 } // namespace ps2::renderer

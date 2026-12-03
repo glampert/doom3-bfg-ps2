@@ -7,7 +7,8 @@ timelines can load and execute through separate admission profiles. The original
 and the shell's start screen draw in full through a third one, their text from
 [pre-rendered glyphs](#pre-rendered-glyphs), and the native shell handler drives the
 [start and root screens](#native-shell-menu) from key events, with Common's quit
-confirmation. The Campaign and Settings screens are bound too; the screens below them are not admitted.
+confirmation. The Campaign and Settings screens are bound too, and below Campaign the New Game and
+Difficulty screens, which start the campaign; the other screens below them are not admitted.
 
 Retail artwork and fonts are converted to paletted, RLE-compressed **GSTX** textures by
 the host tool `asset_reexport`; the target keeps each open image's pages resident instead
@@ -348,7 +349,7 @@ kept the two halves of an outline pair apart.
 Layout, alignment, colors and masks stay native. Drop shadows, rotated or sheared text,
 and sizes or glyphs a set lacks keep the native quads.
 
-Limits: only the sizes of the dialog and the bound shell screens (start, root, Campaign, Settings) are cooked, so any screen below them would draw the filtered quads and log its sizes as they are reached. A set
+Limits: only the sizes of the dialog and the bound shell screens (start, root, Campaign, Settings) are cooked, so any screen below them would draw the filtered quads and log its sizes as they are reached. New Game and Difficulty use Campaign's heading and option sizes and log none. A set
 holds up to sixteen 512 × 512 pages, far more than the English glyphs of any listed size
 need. Entries cost 20 catalog bytes per glyph and size: the 128 KiB catalog bound leaves
 room for about 2,800 more, roughly 27 sizes of 103 glyphs (a set holds at most 32 sizes).
@@ -626,13 +627,17 @@ owns the movie, its widgets and its screens; the harness only advances and draws
 on the fixed clock when `ps2_uiRetail clock fixed` came first. Each frame syncs the
 handler with the session and runs its update before the timeline advances.
 
-- **Screens.** The handler binds the start, root, campaign, settings and credits screens.
+- **Screens.** The handler binds the start, root, campaign, new game, difficulty, settings and
+  credits screens.
   The start screen's carousel holds the Doom 3 cover alone; the root screen lists
   Campaign, Settings, Credits and Quit (no development map list or multiplayer). Campaign
   offers New Game and Load Game (the offline session has no save game manager, so
   nothing can be continued) and Settings offers Controls, Game Options and System (the
-  PS2 renderer reports no stereoscopic mode); their back returns to the root, and the
-  screens below them fail by name.
+  PS2 renderer reports no stereoscopic mode); their back returns to the root. New Game lists
+  Doom 3, Resurrection of Evil and the Lost Mission, and Difficulty its four skills (Nightmare
+  locked); choosing one starts its game at once, without the intro movie (its typed text crawl and
+  cinematic are not admitted), through the `map` command the intro's end appends. Only Doom 3's
+  first map is cooked so far. The other screens below Campaign and Settings fail by name.
 - **Platform.** Handlers and movies report platform 1, the PS3 face-button layout: the
   command bar shows the PlayStation cross and circle with SELECT and BACK.
 - **Input.** Common routes each event the console leaves to the menu,
@@ -641,7 +646,7 @@ handler with the session and runs its update before the timeline advances.
   `cross`, `circle`, `dpad_*`. Accept on the start screen signs in the first local user and
   the next session sync shows the root screen; the arrows move its focus (the help line
   follows) and back returns to press-start, signing out. Campaign and Settings open from the root; the screens below them fail by
-  name.
+  name, but for New Game and Difficulty.
 - **Quit.** The menu initializes Common's dialog manager, which opens the admitted dialog
   movie inactive beside the shell. The root's Quit shows the native confirmation over the
   menu; while shown, the dialog takes every event first. Its options take focus left to

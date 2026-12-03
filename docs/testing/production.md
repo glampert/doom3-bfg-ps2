@@ -61,7 +61,8 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
 
 ## Visible map load (`make test-map-retail`)
 
-- One visible production session per standard (`run_map_retail.py`; `--standard ntsc|pal` for one)
+- Two visible production sessions per standard (`run_map_retail.py`; `--standard ntsc|pal` and
+  `--session console|menu` for one), the console's map command first. The console session runs
   on the retail containers, the cooked retail program, mars_city1's cooked game data, sections and
   loading picture (`make sections-retail`, which runs the map cook) and the cooked retail UI for the
   console (`make ui-cook` first). HostFs commands run `ps2_capture loading_<standard>.tga 500`, `map
@@ -83,6 +84,24 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   within 8; the load takes 10.2 s with 54 to 58 redraws (0.57 to 0.62 s of them); 23.68 MB requested
   loaded and 7.07 MB left, against the headless gate's 22.85 and 6.24 MB (what the visible package
   holds from boot). Captures: `docs/images/game-loading-1-mars_city1-{ntsc,pal}.png`.
+- The menu session (2026-12-03) boots a menu package on the same data (`stage_retail` with the movies,
+  the menu policy, the retail data and the map): it waits 60 frames on the start screen, then presses
+  enter for each of sign-in (90 frames), Campaign, New Game and Doom 3 (60 frames each), logging
+  `ps2_uiRetail status` and an echo barrier after each; the shell must be on screen 0
+  (`PRESS_START`), then 1, 3, 6 and 23 (`IDLE`), `MenuHandler.h`'s start, root, Campaign, New
+  Game and Difficulty. New Game and Difficulty are captured for inspection. It then logs `ps2_memory
+  menu`, queues `ps2_capture menu_loading_<standard>.tga 500` and presses enter on Marine, and sends
+  nothing more until `[D3BFG] MAP loaded` (the shell's map command runs after every queued line).
+  Then 20 frames, `ps2_memory maploaded`, `ps2_world load game/mars_city1` (which must log `WORLD load
+  refused: the game holds a map` once), `disconnect`, 90 frames, `ps2_memory mapleft`, a status (the
+  menu back on screen 1, `IDLE`), its capture, `ps2_memory menuback` and `quit`. The map must start
+  once, from the menu (no console `map`, one `Execute Map Change`), play section 0 with its player
+  and be left; the loading capture is checked as above; all four ledgers must be there and shutdown
+  must recover the startup ledger. `test_map_retail_runner.py` covers it too.
+- 2026-12-03, debug: the console sessions as before; the menu sessions load in 11.5 to 13.0 s, at
+  24.62 MB requested (peak 24.87, arena 25.55 MB committed), 15.85 MB with the menu back; their
+  loading captures match the picture as the console's (memory-budget reference, "The menu's New
+  Game").
 
 ## Measuring a map that does not fit (`run_mapspawn.py`)
 
@@ -294,8 +313,9 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   infinite loop and an alias to a different native service reach their runtime guards.
   The minimal owner uses
   the real carousel/Credits callbacks and only one Doom 3 option; shell navigation is
-  covered by the `menu`, `screens` and `quit` steps below, while the screens below
-  Campaign and Settings and physical PS2 acceptance remain pending.
+  covered by the `menu`, `screens` and `quit` steps below and New Game's path by
+  `make test-map-retail`, while the other screens below Campaign and Settings and physical PS2
+  acceptance remain pending.
 - The `dialog` step draws the original dialog in full with Common's quit message: one 120-frame load and
   two 30-frame warm reloads. Each load needs exactly one draw admission matching the
   inventory (ten masks; no outlines, screen blends or additive color), the native quit
@@ -675,8 +695,9 @@ Summary of the production packages, their controls and the UI screens `make test
   or pad button (cross, circle, dpad_*) through the event loop: accept signs in and shows
   the root screen, the arrows move its focus and back returns to press-start. The
   Campaign (New Game, Load Game; no save to continue) and Settings (Controls, Game
-  Options, System) screens open from the root and return to it; a move into any screen
-  below them fails by name. The menu also initializes Common's
+  Options, System) screens open from the root and return to it. Campaign's New Game and its
+  Difficulty screen are bound too (`make test-map-retail` walks them to the map); a move into any
+  other screen below them fails by name. The menu also initializes Common's
   dialog manager, which opens the admitted dialog movie inactive beside the shell (retail
   admission is per movie): the root's Quit shows the native confirmation, an active dialog
   takes events first, its choices are pinned by identity, and accept quits through
@@ -696,5 +717,5 @@ Summary of the production packages, their controls and the UI screens `make test
   is `K_JOY1`, the keyboard's grave key toggles the console and typed characters reach its
   edit field. The idle keyboard is read every 250 ms, every frame only while in use. Converted pages stay resident: a debug PCSX2 frame
   takes about 60 ms for the dialog and 100–140 ms for the shell on the fixed clock. The
-  screens below Campaign and Settings, dynamic resources and artwork residency remain
-  pending.
+  screens below Campaign and Settings other than New Game and Difficulty, dynamic resources and
+  artwork residency remain pending.

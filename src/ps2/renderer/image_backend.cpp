@@ -42,6 +42,9 @@ static idImage * s_charsetImage = nullptr;
 static idImage * s_retailImages[ps2::ui::kMaxImages] = {};
 static u32 s_retailImageCount = 0;
 
+// The retail images a map load released (ReleaseRetailImages), which the front end loads again.
+static bool s_releasedImages[ps2::ui::kMaxImages] = {};
+
 // The game images (ShutdownGameImages), found by name without case as id's image manager does.
 // They exist in every presentation, headless included: the world pass draws a material's cooked
 // textures by the material's name (D3TX), so a stage's image is only ever a name here.
@@ -291,6 +294,52 @@ ui::PagedImage * UiPageImage(const idImage * image)
 {
     ValidateUiImage(image);
     return image->backendState->pages;
+}
+
+PS2_COLD_FUNC void ReleaseRetailImages()
+{
+    if (renderer::FrameStarted()) [[unlikely]]
+    {
+        FatalError("retail images released during a frame");
+    }
+
+    for (u32 index = 0; index < s_retailImageCount; ++index)
+    {
+        idImage * const image = s_retailImages[index];
+
+        if (image != s_charsetImage && image->IsLoaded())
+        {
+            image->PurgeImage();
+            s_releasedImages[index] = true;
+        }
+    }
+}
+
+PS2_COLD_FUNC void RestoreRetailImages()
+{
+    if (renderer::FrameStarted() || !ui::IsCatalogInitialized()) [[unlikely]]
+    {
+        FatalError("retail images restored during a frame or without the catalog");
+    }
+
+    for (u32 index = 0; index < s_retailImageCount; ++index)
+    {
+        if (!s_releasedImages[index])
+        {
+            continue;
+        }
+
+        idImage * const image = s_retailImages[index];
+        ui::ImageRecord record;
+
+        if (!ui::GetCatalog().FindImage(image->GetName(), record)) [[unlikely]]
+        {
+            FatalError("released retail image missing from the catalog: %s", image->GetName());
+        }
+
+        image->LoadRetailPageImage(record);
+        s_releasedImages[index] = false;
+    }
 }
 
 PS2_COLD_FUNC void EnableScreenBlending(const idImage * image)

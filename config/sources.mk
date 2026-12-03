@@ -54,6 +54,8 @@ ENGINE_SIZE_OPT_CXX_SRC = \
 	neo/d3xp/menus/MenuScreen_PDA_UserEmails.cpp \
 	neo/d3xp/menus/MenuScreen_PDA_VideoDisks.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Credits.cpp \
+	neo/d3xp/menus/MenuScreen_Shell_Difficulty.cpp \
+	neo/d3xp/menus/MenuScreen_Shell_NewGame.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_PressStart.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Root.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Settings.cpp \
@@ -284,6 +286,8 @@ CORE_BOOT_CXX_SRC = \
 
 CAMPAIGN_CXX_SRC = \
 	neo/d3xp/menus/MenuScreen_Shell_Credits.cpp \
+	neo/d3xp/menus/MenuScreen_Shell_Difficulty.cpp \
+	neo/d3xp/menus/MenuScreen_Shell_NewGame.cpp \
 	neo/aas/AASFile.cpp \
 	neo/aas/AASFileManager.cpp \
 	neo/aas/AASFile_optimize.cpp \

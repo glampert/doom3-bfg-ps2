@@ -137,7 +137,11 @@ def stage_catalog(source: Path, output: Path) -> tuple[dict, list[tuple[Path, di
     return manifest, assets, catalog
 
 
-def stage_retail(build: str, output: Path, standard: str, source: Path, movies: bool = False, menu: bool = False) -> Path:
+def stage_retail(build: str, output: Path, standard: str, source: Path, movies: bool = False, menu: bool = False,
+                 retail_data: Path | None = None, maps: tuple[str, ...] = ()) -> Path:
+    """A visible package of the cooked retail UI: its fonts, with movies its shell and dialog, and with
+    menu a boot into the native menu. With retail_data the game's own containers, cooked program and
+    maps (stage_headless.stage_maps) replace the authored data, so the menu can start the campaign."""
     if standard not in ("ntsc", "pal"):
         raise ValueError("retail UI proof requires ntsc or pal presentation")
     if menu and not movies:
@@ -149,7 +153,7 @@ def stage_retail(build: str, output: Path, standard: str, source: Path, movies: 
     movie_profile, movie_assets = movie_resources(source, manifest) if movies else (None, [])
     config_existed = (output / "base/d3bfg.cfg").exists()
     # The visible package staging copies the catalog and assets through stage_catalog.
-    output = stage(build, output, standard, catalog=source, menu=menu)
+    output = stage(build, output, standard, retail_data=retail_data, catalog=source, menu=menu, maps=maps)
     destination = output / "base/retail/assets"
     if movies:
         for path, name in movie_assets:

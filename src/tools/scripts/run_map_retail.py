@@ -15,6 +15,14 @@ picture where the loading screen places it, sampled as the GS samples it (ui_gst
 above and below, and the bar filled to the logged fraction. The load must log every stage's time and
 redraw at least MIN_PRESENTS times; the section plays with its player for MAP_FRAMES frames, the map
 is left, and shutdown recovers the startup ledger.
+
+A second session per standard starts the same map from the native menu, which the package opens at
+boot on the retail data: it signs in, enters Campaign, New Game and Doom 3's Difficulty, and selects
+Marine, which starts the map without the intro (the PS2 admits neither its text crawl nor its
+cinematic). Each screen must be the shell's own when its step ends. The map load releases the menu,
+draws the loading screen, captured and checked as above, and loads the section; leaving the map
+opens the menu again on its root screen, still signed in. With the map loaded, the world viewer must
+refuse to load another into the game's render world.
 """
 
 import argparse
@@ -28,6 +36,7 @@ import run_world
 import ui_gstx
 from run_console import BASELINE
 from stage_headless import REPO_ROOT, stage
+from stage_retail_ui import stage_retail
 
 MAP = "game/mars_city1"
 PICTURE = REPO_ROOT / "build/map/mars_city1.loadscreen.gstx"
@@ -189,6 +198,97 @@ def verify_capture(path: Path, picture: ui_gstx.Texture, standard: str, permille
             "picture_matched": round(matched, 5), "picture_mean_difference": round(mean, 3), "bar_pixels": checked}
 
 
+# The menu session's steps: keys pressed, frames waited, then the shell's active screen and session
+# state (MenuHandler.h's shellAreas_t: 0 start, 1 root, 3 Campaign, 6 New Game, 23 Difficulty).
+MENU_STEPS = (("start", (), 60, 0, "PRESS_START"), ("root", ("enter",), 90, 1, "IDLE"), ("campaign", ("enter",), 60, 3, "IDLE"),
+              ("newgame", ("enter",), 60, 6, "IDLE"), ("difficulty", ("enter",), 60, 23, "IDLE"))
+# Captured on these steps, for inspection; the loading screen's capture is checked.
+MENU_CAPTURES = ("newgame", "difficulty")
+# After leaving the map, the reopened menu draws for this many frames before its status and capture.
+MENU_RETURN_FRAMES = 90
+MENU_STATUS_RE = re.compile(r"\[D3BFG\] RETAIL menu screen=(-?\d+) next=(-?\d+) session=(\w+)")
+# The world viewer shares the game's render world: it refuses to load another over a played map.
+WORLD_REFUSED = "[D3BFG] WORLD load refused: the game holds a map"
+MENU_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY (menu|maploaded|mapleft|menuback) requested=(\d+) backing=(\d+) allocations=(\d+)")
+
+
+def menu_capture_name(standard: str, step: str) -> str:
+    return f"menu_{step}_{standard}.tga"
+
+
+def menu_driver(identity: str, standard: str):
+    """The menu's steps to Difficulty, then Marine, which starts the map; nothing more may be queued
+    until it loads (Common runs the shell's map command after every line already queued). Then the
+    map is left, and the reopened menu's status and capture."""
+    commands = []
+    for step, keys, frames, _, _ in MENU_STEPS:
+        commands += [*(f"ps2_uiRetail key {key}" for key in keys), f"wait {frames}", "ps2_uiRetail status",
+                     f'echo "{run_world.barrier(identity, step)}"']
+        if step in MENU_CAPTURES:
+            commands += [f"ps2_capture {menu_capture_name(standard, step)}", "wait 1"]
+    commands += ["ps2_memory menu", f"ps2_capture {menu_capture_name(standard, 'loading')} {CAPTURE_PERMILLE}", "ps2_uiRetail key enter"]
+    yield commands, lambda log: run_headless.MAP_LOADED_RE.search(log) is not None
+    yield ([f"wait {MAP_FRAMES}", "ps2_memory maploaded", f"ps2_world load {MAP}", "disconnect", f"wait {MENU_RETURN_FRAMES}", "ps2_memory mapleft",
+            "ps2_uiRetail status", f'echo "{run_world.barrier(identity, "back")}"', f"ps2_capture {menu_capture_name(standard, 'back')}",
+            "wait 1", "ps2_memory menuback", f'echo "{run_world.barrier(identity, "left")}"'],
+           lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
+    yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
+
+
+def menu_state(log: str, identity: str, step: str) -> tuple | None:
+    """The shell's screen and session in the last menu status before a step's barrier."""
+    marker = re.search(re.escape(run_world.barrier(identity, step)) + r" +\r?\n", log)
+    if marker is None:
+        return None
+    states = MENU_STATUS_RE.findall(log[:marker.start()])
+    return (int(states[-1][0]), states[-1][2]) if states else None
+
+
+def classify_menu(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
+    """Every menu step on its screen, the map started from Difficulty under the loading screen, played
+    and left, the menu back on its root signed in, and the startup ledger recovered at shutdown."""
+    if f"{identity}_ready" not in log:
+        return False, "stale or missing run identity", {}
+    steps = {}
+    for step, _, _, screen, session in MENU_STEPS:
+        state = menu_state(log, identity, step)
+        if state != (screen, session):
+            return False, f"the menu's {step} step shows screen and session {state}, not {(screen, session)}", {}
+        steps[step] = {"screen": state[0], "session": state[1]}
+    if "]map " in log or log.count("Execute Map Change") != 1:
+        return False, "the map did not start once, from the menu", {}
+    captures = LOADING_CAPTURE_RE.findall(log)
+    if len(captures) != 1 or captures[0][0] != menu_capture_name(standard, "loading") or captures[0][2] != "1":
+        return False, "the loading screen's picture was not captured once", {}
+    permille = int(captures[0][1])
+    if not CAPTURE_PERMILLE <= permille <= 1000:
+        return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
+    changes = run_headless.map_change(log)
+    if (len(changes) != 1 or changes[0]["map"] != MAP or changes[0]["section"] != 0 or not changes[0]["in_game"] or
+            not changes[0]["player"] or not changes[0]["left"]):
+        return False, "the map did not play its first section with its player and leave it", {}
+    if log.count(WORLD_REFUSED) != 1:
+        return False, "the world viewer loaded over the game's map instead of refusing", {}
+    back = menu_state(log, identity, "back")
+    if back != (1, "IDLE"):
+        return False, f"the menu did not reopen on its root, signed in: {back}", {}
+    ledgers = {kind: {"requested": int(requested), "backing": int(backing), "allocations": int(count)}
+               for kind, requested, backing, count in MENU_MEMORY_RE.findall(log)}
+    if set(ledgers) != {"menu", "maploaded", "mapleft", "menuback"}:
+        return False, "the menu session's ledger checkpoints are missing", {}
+    memory = run_headless.MEMORY_RE.findall(log)
+    if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
+        return False, "production shutdown did not recover the startup allocation ledger", {}
+    return True, "the menu's New Game loaded mars_city1's first section under the loading screen, and leaving it reopened the menu", \
+        {"steps": steps, "capture_permille": permille, "map": changes[0], "ledgers": ledgers}
+
+
+def stage_menu_package(args: argparse.Namespace, output: Path, standard: str) -> Path:
+    if not PICTURE.is_file():
+        raise ValueError(f"missing loading picture {PICTURE}; run make map-cook-retail")
+    return stage_retail(args.build, output, standard, args.catalog, movies=True, menu=True, retail_data=args.data, maps=(MAP,))
+
+
 def stage_package(args: argparse.Namespace, output: Path, standard: str) -> Path:
     if not PICTURE.is_file():
         raise ValueError(f"missing loading picture {PICTURE}; run make map-cook-retail")
@@ -196,15 +296,23 @@ def stage_package(args: argparse.Namespace, output: Path, standard: str) -> Path
 
 
 def run(args: argparse.Namespace, standard: str, version: str) -> bool:
-    def verify(output: Path) -> dict:
-        log = run_headless.read_log(output)
-        permille = int(LOADING_CAPTURE_RE.findall(log)[0][1])
-        picture = ui_gstx.read_texture(output / "base/maps" / (MAP + ".loadscreen.gstx"))
-        return verify_capture(output / capture_name(standard), picture, standard, permille)
+    def verify(name: str):
+        def check(output: Path) -> dict:
+            log = run_headless.read_log(output)
+            permille = int(LOADING_CAPTURE_RE.findall(log)[0][1])
+            picture = ui_gstx.read_texture(output / "base/maps" / (MAP + ".loadscreen.gstx"))
+            return verify_capture(output / name, picture, standard, permille)
+        return check
 
-    return run_world.run_session(args, standard, version, "map_retail", lambda output: stage_package(args, output, standard),
-                                 lambda identity: driver(identity, standard),
-                                 lambda log, identity: classify(log, identity, standard), verify, PICTURE)
+    if args.session in (None, "console") and not run_world.run_session(
+            args, standard, version, "map_retail", lambda output: stage_package(args, output, standard),
+            lambda identity: driver(identity, standard), lambda log, identity: classify(log, identity, standard),
+            verify(capture_name(standard)), PICTURE):
+        return False
+    return args.session == "console" or run_world.run_session(
+        args, standard, version, "map_menu", lambda output: stage_menu_package(args, output, standard),
+        lambda identity: menu_driver(identity, standard), lambda log, identity: classify_menu(log, identity, standard),
+        verify(menu_capture_name(standard, "loading")), PICTURE)
 
 
 def main() -> int:
@@ -214,6 +322,7 @@ def main() -> int:
                         help="the cooked retail UI (make ui-cook) the visible console draws its charset from")
     parser.add_argument("--data", type=Path, default=REPO_ROOT / "gamedata/d3_bfg", help="the retail installation")
     parser.add_argument("--standard", choices=("ntsc", "pal"), help="default: both, one session each")
+    parser.add_argument("--session", choices=("console", "menu"), help="default: both, the console's map command and the menu's New Game")
     parser.add_argument("--emulator", type=Path, default=smoke.DEFAULT_EMULATOR)
     parser.add_argument("--config", type=Path, default=smoke.DEFAULT_CONFIG)
     parser.add_argument("--timeout-scale", type=float, default=1.0, help="multiplies the watchdogs")

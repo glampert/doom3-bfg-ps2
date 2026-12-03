@@ -15,6 +15,12 @@ namespace ps2::ui
 PS2_COLD_FUNC void InitScreen();
 PS2_COLD_FUNC void ShutdownScreen();
 bool IsScreenLoaded();
+bool IsMenuOpen();
+
+// A map load releases the loaded screen (the menu, its dialog and their images do not fit beside a
+// map); the fonts stay registered. Leaving the map reopens the menu, keeping the session's sign-in.
+PS2_COLD_FUNC void UnloadScreen();
+PS2_COLD_FUNC void ReopenMenu();
 
 // The package's startup policy opens the native menu before the first frame, on real time.
 PS2_COLD_FUNC void OpenBootMenu();

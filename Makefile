@@ -38,7 +38,7 @@
 #   make test-map                # native authored map/world/PVS/AAS/AI startup and ticks
 #   make test-headless           # 120 frames, live console commands and shutdown
 #   make test-headless-retail    # retail startup ledgers, three loads of mars_city1's first section through Common, 120 frames and shutdown
-#   make test-map-retail         # visible: mars_city1's first section through Common under its loading screen (needs make ui-cook)
+#   make test-map-retail         # visible: mars_city1's first section under its loading screen, from a console command and from the menu's New Game (needs make ui-cook)
 #   make test-script-image       # the host-cooked retail program equals an EE compile's, byte for byte
 #   make test-ui                 # every UI screen: one retail session per standard (boot menu, console, fonts, movies, dialog, shell, menu screens, quit dialog) and the invalid-resource cases
 #   make test-world              # the cooked graybox through id's render world: portal culling and captures, one production session per standard
@@ -606,8 +606,9 @@ run-headless-retail: stage-headless-retail
 test-headless-retail: all script-cook-retail sections-retail
 	$(PYTHON) $(SCRIPTS)/run_headless.py --build $(BUILD) --emulator $(PCSX2) --case retail --data-root "$(RETAIL_DATA_ROOT)"
 
-# One visible production session per standard loads mars_city1's first section through Common under
-# its loading screen (the map's cooked picture and the load's bar), then leaves it. Needs make ui-cook.
+# Two visible production sessions per standard load mars_city1's first section through Common under
+# its loading screen (the map's cooked picture and the load's bar), then leave it: one from a console
+# map command, one from the native menu's New Game, which reopens after the map. Needs make ui-cook.
 test-map-retail: all script-cook-retail sections-retail
 	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
 

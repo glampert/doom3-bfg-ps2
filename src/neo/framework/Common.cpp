@@ -1521,6 +1521,11 @@ void idCommonLocal::CreateMainMenu() {
 		// frees those only at its next spawn, which leaving a map may never reach.
 #if defined( ID_PS2 ) && !PS2_D3BFG_TESTS
 		FlushUnusedAnimations();
+
+		// [PS2_D3BFG]: The front end a map load released comes back (the retail image pages, and the
+		// native menu if the load closed it) after the purge, so the menu's implicit materials are made
+		// outside a level load and survive the next one's.
+		ps2::system::runtime::ReturnToFrontEnd();
 #endif
 	}
 }

@@ -2234,6 +2234,15 @@ bool idMaterial::Parse( const char *text, const int textLength, bool allowBinary
 	mtrParsingData_t parsingData;
 #endif
 
+	// [PS2_D3BFG]: A material the cooked UI catalog draws takes the catalog's constant stage even where
+	// the game's data declares it too (retail guis.mtr's guiSolid is "colored"), as an implicit one
+	// does (SetDefaultText): the native 2D path draws one constant stage.
+#if defined( ID_PS2 )
+	char nativeUI[1024];
+	if ( ps2::ui::MaterialText( GetName(), nativeUI, sizeof( nativeUI ) ) ) {
+		src.LoadMemory( nativeUI, idStr::Length( nativeUI ), GetFileName(), GetLineNum() );
+	} else
+#endif
 	src.LoadMemory( text, textLength, GetFileName(), GetLineNum() );
 	src.SetFlags( DECL_LEXER_FLAGS );
 	src.SkipUntilString( "{" );

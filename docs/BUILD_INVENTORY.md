@@ -93,7 +93,10 @@ Make; `ID_PS2_CORE` and `PS2_D3BFG_FOUNDATION` still control engine header bound
 `PS2_CXX_SRC` owns production entry, the Common loop provider and the strict optional
 presentation, movie and loading screen providers (`ui/loading_screen.cpp`, 2026-12-02, which draws
 through resident support's `PalettedImage` and `ui::DrawPagedRect`; the load's progress is the
-header-only `ps2/load_progress.h`, which Common and the game set in every image). Production links 346 direct inputs, retaining all eleven
+header-only `ps2/load_progress.h`, which Common and the game set in every image). The menu's New
+Game (2026-12-03) moves `MenuScreen_Shell_NewGame.cpp` and `MenuScreen_Shell_Difficulty.cpp` from the
+`deferred_runtime` disposition to `campaign_runtime` (both in `CAMPAIGN_CXX_SRC` and the `-Os`
+`ENGINE_SIZE_OPT_CXX_SRC`), their casts through `ps2::DynCast`. Production links 346 direct inputs, retaining all eleven
 registration roots with no test inputs or fixture symbols. Native game initialization,
 declarations, key/console and event services, CPU worlds and silent sound bookkeeping
 precede the console loop.

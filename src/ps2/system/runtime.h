@@ -29,6 +29,9 @@ void UpdateScreen(bool captureToImage);
 // packages only time the load.
 PS2_COLD_FUNC void BeginLoadingScreen(const char * map);
 PS2_COLD_FUNC void EndLoadingScreen();
+// idCommonLocal::CreateMainMenu after a map: the retail image pages a map load released load again,
+// and the native menu it closed opens again, signed in.
+PS2_COLD_FUNC void ReturnToFrontEnd();
 void LogPresentationStatus(int frames);
 
 // The visible presentation registers its device poll; Sys_GenerateEvents calls it each frame.

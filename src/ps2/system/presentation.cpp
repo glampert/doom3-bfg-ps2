@@ -97,6 +97,10 @@ static u32 s_loadingPresents = 0;
 static int s_loadingPresentMs = 0;
 static idStrStatic<MAX_OSPATH> s_loadingMap;
 
+// A map load releases the front end's screen and retail image pages; leaving the map loads the pages
+// again, and a menu the load closed opens again.
+static bool s_menuAfterMap = false;
+
 // A render world loaded by ps2_world stands in for a game map until production loads maps.
 static bool s_worldLoaded = false;
 
@@ -778,7 +782,8 @@ PS2_COLD_FUNC void StartPath(const char * name, int limit)
 // the first world surface between two points. A decal projects a SIZE square of MATERIAL along
 // the direction D onto the surfaces around O, as the game's idGameLocal::ProjectDecal does it
 // unrotated and parallel; the entities build it the next time a view sees them, and decals
-// reports what they hold.
+// reports what they hold. While the game holds a map the viewer shares its render world: it views and
+// queries it, but loads and unloads none.
 PS2_COLD_FUNC void World(const idCmdArgs & args)
 {
     if (!ps2::system::runtime::HasPresentation() || args.Argc() < 2) [[unlikely]]
@@ -796,6 +801,12 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         return;
     }
 #endif // PS2_D3BFG_DEBUG
+
+    if ((strcmp(verb, "load") == 0 || strcmp(verb, "unload") == 0) && game != nullptr && game->IsInGame())
+    {
+        ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD %s refused: the game holds a map\n", verb);
+        return;
+    }
 
     if (strcmp(verb, "load") == 0 && args.Argc() == 3)
     {
@@ -1595,11 +1606,37 @@ PS2_COLD_FUNC void BeginLoadingScreen(const char * map)
     s_loadingPresents = 0;
     s_loadingPresentMs = 0;
 
-    // Headless packages only time the load.
+    // Headless packages only time the load. A visible one releases the menu or resource screen first:
+    // the menu, its dialog and their images (about 9 MB) do not fit beside a map. The viewer lets go of
+    // Common's render world, which now holds the game's map.
     if (HasPresentation())
     {
+        s_worldView = false;
+        s_worldLoaded = false;
+        FreePath();
+        StopFly();
+
+        s_menuAfterMap = s_menuAfterMap || ui::IsMenuOpen();
+        ui::UnloadScreen();
         ui::OpenLoadingScreen(map);
         PresentLoading();
+    }
+}
+
+PS2_COLD_FUNC void ReturnToFrontEnd()
+{
+    if (!HasPresentation())
+    {
+        return;
+    }
+
+    // Every visible package gets its released pages back: a resource screen opened later draws them too.
+    renderer::RestoreRetailImages();
+
+    if (s_menuAfterMap)
+    {
+        s_menuAfterMap = false;
+        ui::ReopenMenu();
     }
 }
 

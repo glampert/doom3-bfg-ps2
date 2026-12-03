@@ -256,10 +256,10 @@ class ConsoleStaging(unittest.TestCase):
         self.assertEqual((self.output / "presentation.cfg").read_text(), "pal menu\n")
         staging.stage("debug", self.output, "pal", catalog=self.cook)
         self.assertEqual((self.output / "presentation.cfg").read_text(), "pal\n")
-        for kwargs in ({"presentation": "headless"}, {"presentation": "ntsc", "retail_data": self.root / "retail"}):
-            with self.assertRaisesRegex(ValueError, "menu startup policy"):
-                staging.stage("debug", self.root / "menu-invalid", catalog=self.cook, menu=True, **kwargs)
-            self.assertFalse((self.root / "menu-invalid").exists())
+        # A menu package may mount the game's data (the menu's New Game starts its maps); headless may not boot a menu.
+        with self.assertRaisesRegex(ValueError, "menu startup policy"):
+            staging.stage("debug", self.root / "menu-invalid", "headless", catalog=self.cook, menu=True)
+        self.assertFalse((self.root / "menu-invalid").exists())
 
     def test_default_policy_is_explicit_headless(self):
         staging.stage("debug", self.output)

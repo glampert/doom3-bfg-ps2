@@ -1717,3 +1717,31 @@ arena 24,605,296 committed) and 7,071,714 left: 0.83 MB more both ways, which th
 holds from boot (its catalog, console charset and fonts; not broken down by tag yet). The loading screen holds its picture only during
 the load: the GSTX's two decoded pages (245,760 bytes), its CLUT texture and its tables, about
 0.25 MB, freed before the map's first frame.
+
+### The menu's New Game (2026-12-03)
+
+The same section loaded from the native menu on the retail data (`make test-map-retail`'s menu
+session, debug; NTSC and PAL within 3 KB):
+
+| Checkpoint | Requested | Backing | Allocations |
+| --- | --- | --- | --- |
+| Menu on Difficulty | 14,087,709 | 14,172,656 | 37,456 |
+| Menu released (the image pages not measured apart: about 1.7 MB less) | 8,170,746 | 8,179,792 | 23,402 |
+| Map loaded, 20 frames in (peak 24,873,548; arena 25,548,928 committed, 1,681,280 gap) | 24,615,664 | 24,804,828 | 78,860 |
+| Map left, menu reopened | 15,821,439 | 15,944,988 | 49,092 |
+
+- A visible package that never opened the menu holds 5,073,760 bytes before a map. The closed menu
+  left 2.86 MB above it until the image pages went too: `RENDER` +1.78 MB, the 19 catalog images'
+  pages, CLUT textures and tables (1,581,056 bytes of pixels), now released for the map; and
+  `BLOCKALLOC` +0.93 MB, the English dictionary's strings (`idLangDict`), which the game's
+  `#str_` strings need and which stays. With the menu still open the load ran out of heap at
+  26.56 MB live.
+- Leaving keeps 1.76 MB above the first menu, id's purge shells (as headless, 1.84 MB).
+- **Drawn.** With the map loaded from the menu, `ps2_world view` drawing the game's own world from
+  the player start looking north (textures and lightmaps on: 192 batches, 89 textures resident in
+  1,180,160 bytes of VRAM and their EE copies, 7 areas' packet copies, 495,040 bytes) took the heap
+  to 26,540,656 bytes requested (26,731,516 backing) and the arena to 27,229,760 committed with
+  448 bytes of gap; the next 80 KB request (a capture's strip storage) failed
+  (`20261203T013227Z_map_menu_60b5e61b4ec5`). Drawing added 1.92 MB. In debug the player's view
+  (M3.4) begins at the arena's edge; release has about 1 MB more (a 0.89 MB smaller loaded image,
+  no tracking shadows).
