@@ -104,8 +104,8 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
     its cooked entities and its cooked AAS files (make map-cook-retail), which the PS2's idMapFile
     and idAASFileLocal read instead of text, its loading screen's picture (the same cook) when the
     map has one, its cooked render world (make world-cook-retail) when
-    there is one, and its sections' entities, collision, AAS, render worlds and collision preloads
-    when it has a section plan (make sections-retail)."""
+    there is one, and its sections' entities, collision, AAS and render worlds when it has a section
+    plan (make sections-retail)."""
     for name in maps:
         stem = Path(name).name
         cooked = MAP_COOK_ROOT / f"{stem}.d3me"
@@ -123,9 +123,6 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
         pictures = [picture for picture in (MAP_COOK_ROOT / f"{stem}.loadscreen.gstx",) if picture.is_file()]
         for source in aas + sections + worlds + pictures:
             shutil.copy2(source, target.parent / source.name)
-        # A section's collision preload, where idCollisionModelManager::Preload looks (maps/<stem>).
-        for source in sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.preload")):
-            shutil.copy2(source, base / "maps" / source.name)
 
 
 def stage(build: str, output: Path, presentation: str = "headless", retail_data: Path | None = None,

@@ -315,7 +315,8 @@ their remainder is known.
         "Collision trees collapsed").
   - [x] Model files with their entities: measured and dropped (2026-11-29). Without the preload
         manifest 8 models (53 KB) wait for first use, and `CacheDictionaryMedia` loads 58 more (182 KB,
-        dropped items and shrapnel); either would read a file mid-fight for 0.24 MB.
+        dropped items and shrapnel); either would read a file mid-fight for 0.24 MB. Taken on
+        2026-12-03 for M3.4's memory (M3.3, "Weapon view models and collision models on first use").
   - [x] Vertices and edges without their per-trace state (2026-11-29): `checkcount`, `side` and
         `sideSet` in the manager's arrays (sized by the world: 0.92 MB), edges with 16-bit vertex
         indexes; read straight from id's files, no cooked format needed. `TAG_COLLISION` **8.29 →
@@ -594,7 +595,8 @@ bind).
         `powercell1_lo.lwo`, which nothing reaches, stays in all three. No section's spawn loads a
         model file its manifest leaves out; 81, 88 and 70 of those it preloads have no user after 60
         frames (the player's weapons and projectiles, gibs, debris: what play loads later), 0.25 to
-        0.57 MB.
+        0.57 MB. Removed on 2026-12-03: nothing preloads collision now, each model loading with its
+        first user (M3.3, "Weapon view models and collision models on first use").
 
         | Section | After 60 frames | Saved | Collision left: world, inline, files |
         | --- | --- | --- | --- |
@@ -670,7 +672,8 @@ bind).
         mirror (world decals need it). The rest cost a load hitch or a larger change: the view
         weapons' meshes cached for the weapon items lying in a section (0.25 MB in section 0, read
         at the pickup instead), the preloaded collision models play loads later (0.25 MB), and a
-        script program cut to what a map uses.
+        script program cut to what a map uses. The first two were taken on 2026-12-03 with the
+        player spawned, who caches every weapon: 1.33 MB (M3.3).
 - [ ] S7. M3.3 to M3.5 run on a section (`map game/mars_city1` loads the first).
   - [x] Headless (2026-12-02): `map game/mars_city1` loads section 0 through Common with the player
         (587 entities, 580 spawned) in 8.2 s of debug EE time. After the spawn and 120 game frames
@@ -766,7 +769,10 @@ The menu's New Game (2026-12-03):
   the menu, 15.85 MB (1.76 MB of id's purge shells above the first menu, as headless). The load
   takes 11.5 to 13.0 s, against 10.2 s from the console: 0.7 to 0.9 s releasing the front end and
   1.3 to 2.2 s more in the spawn, whose cause is not measured (the dictionary is the only
-  difference in what the load does; with it the window GUIs hold their real text).
+  difference in what the load does; with it the window GUIs hold their real text). Found later that
+  day: the debug heap refilled every merged free block whole, and the menu's release left a large
+  one beside the spawn; with poisoning limited to what each release frees, the menu's load takes
+  7.6 s and its spawn the console's time.
 - **The drawn figure.** With the map loaded from the menu, the viewer drawing the game's own world
   from the player start looking north (textures and lightmaps on, 192 batches, 89 textures
   resident, 0.5 MB of packet copies) takes the heap to 26.54 MB and the arena to 27.23 MB
@@ -784,6 +790,16 @@ The menu's New Game (2026-12-03):
   committed). The menu's labels stay cached (9 page reads over its screens), and mars_city1's
   load reads 60 pages (engine reference, "The English dictionary on demand"). About 2.1 MB remain
   to find for M3.4.
+- [x] **Weapon view models and collision models on first use** (2026-12-03, 1.33 MB): nothing
+  preloads a collision model any more (no manifest; `CacheDictionaryMedia`, `idTarget_SetModel` and
+  `CacheWeapon`'s brass skip theirs): a model file's loads when a clip model first names it. A
+  weapon's view and world models load when the player selects it (`GetWeaponDef`): the player
+  cached all 15 weapons of `player.def`'s `def_weapon*`, each an md5 mesh and its animations'
+  headers. The headless map holds 21.75 MB (23.08): meshes and animations 0.99 MB less, collision
+  0.13, their materials and declarations 0.21. The reads now come in play (below, "Reads in play").
+  About 0.8 MB remain to find for M3.4. Debug loads first got slower (12.1 s against 9.3), from the
+  debug heap's poisoning, not the loads: limited to what each release frees, a load takes 7.05 s
+  (memory-budget reference, same title).
 
 What the first loads through Common found (2026-12-02), each fixed:
 
@@ -806,6 +822,28 @@ What the first loads through Common found (2026-12-02), each fixed:
   M3.4), `HideRespawnHudMessage` called the missing HUD (guarded), and `CalcFov` asked the renderer
   for its size: the PS2 takes the 4:3 picture's aspect (`kDisplayAspect`). Rumble and the working
   set hint are production no-ops, and the sound hardware's `Update` passes without a device.
+
+## Reads in play, for the background loader (2026-12-03)
+
+Loads that M3.4's memory moved out of the map load happen when play first needs them, on the main
+thread, synchronously: a hitch of one file read each (a console's 8 KB reads took 12 ms from the HDD
+and 33 ms from USB, 2026-11-26). Revisit them together on `system/aio.h`'s loader, which today
+streams only world textures and packets:
+
+- [ ] **A weapon's first selection.** `idWeapon::GetWeaponDef` sets the view model, whose modelDef's
+      parse reads its text, its `.bmd5mesh` and every animation's header (5 to 12 animations per
+      weapon), then the world model's: 10 to 20 reads, 0.15 to 0.6 s on a console, while the
+      previous weapon lowers. A weapon is given before it is selected (`idInventory::Give`, a pickup or
+      a script), so the reads could start there, the raise waiting for them.
+- [ ] **A collision model's first user.** `idCollisionModelManagerLocal::LoadModel` reads a model
+      file's `.bcmodel` when a clip model first names it: projectiles, brass, gibs, debris and dropped
+      items, the first time one launches (one read each; section 0 preloaded 81 models no spawn used).
+      A trace needs the model at once, so its read must start earlier, from the entityDefs a spawned
+      or given entity names (a weapon's projectile and brass when it is given, a monster's gibs and
+      debris when it wakes). The section cook's closure of what a section may load (`SectionModelFiles`,
+      removed with the section preloads; `edf4b0b`) is one way to find those names.
+- [ ] Already read in play, for the same loader: md5 animations' frames on first use (memory plan,
+      step 1), the English dictionary's pages (above), and window GUIs paging back in (step 4).
 
 ## M3.4: the player's view and input
 

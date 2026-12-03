@@ -107,7 +107,6 @@ add_library(assets STATIC
     assets/material_passes.cpp
     assets/palette.cpp
     assets/png.cpp
-    assets/preload_manifest.cpp
     assets/proc.cpp
     assets/rect_pack.cpp
     assets/resources.cpp

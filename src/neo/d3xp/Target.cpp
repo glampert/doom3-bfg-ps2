@@ -742,8 +742,10 @@ void idTarget_SetModel::Spawn() {
 	if ( declManager->FindType( DECL_MODELDEF, model, false ) == NULL ) {
 		// precache the render model
 		renderModelManager->FindModel( model );
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: A collision model loads when a clip model first names it.
 		// precache .cm files only
 		collisionModelManager->LoadModel( model );
+#endif
 	}
 }
 

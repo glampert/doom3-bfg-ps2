@@ -442,9 +442,9 @@ draws the bar alone.
 
 ```sh
 make sections-retail     # mars_city1's sections into build/map/mars_city1.sections.json, and
-                         # each section's entities, render world, collision, AAS and collision
-                         # preload into build/map (runs map-cook-retail and world-cook-retail first):
-                         # mars_city1.sectionN.d3me, .d3wd, .bcm, .aas48.d3as and .preload
+                         # each section's entities, render world, collision and AAS into build/map
+                         # (runs map-cook-retail and world-cook-retail first):
+                         # mars_city1.sectionN.d3me, .d3wd, .bcm and .aas48.d3as
 build/tools/asset_reexport sections --data gamedata/d3_bfg \
     --job config/world_mars_city1.json --output build/map [--world build/world/mars_city1.d3wd]
 ```
@@ -514,20 +514,15 @@ kept areas lose their reachabilities into it; the faces, edges and vertices only
 go. The boxes come from descending the AAS tree, since an AAS file keeps edges for its floor faces
 only.
 
-Each section's collision preload, `<name>.sectionN.preload`
-([`preload_manifest.h`](../assets/preload_manifest.h), id's `idPreloadManifest` format), holds the
-collision models of the map's manifest (`maps/<name>.preload`, its recorded play) that the section
-may load ([`SectionModelFiles`](../assets/sections.cpp)): the model files named by worldspawn, the
-section's entities, the player's class (worldspawn's `def_player`, else `player_doommarine`) and the
-classes the map script names, through their entityDefs and every entityDef their values name in turn
-(projectiles, gibs, debris, dropped items). A model no section reaches stays in every one. The other
-resource types stay out: only the collision preload reads the file.
+No section has a collision preload: the PS2 loads a model file's collision model when a clip model
+first names it (2026-12-03). The per-section manifests of 2026-12-02 (`<name>.sectionN.preload`,
+the map manifest's collision models a section's entities, player and script could reach through
+their entityDefs) went with it; `edf4b0b` has their closure, should a background prefetch want it.
 
 `ps2_mapspawn MAP FRAMES section N` spawns one (debug builds; the game selects it with
 `ps2::SelectMapSection`, `src/ps2/map_section.h`, before the render world loads).
 `build/tests/map_tests` plans a row of synthetic areas and checks each rule and refusal, and cooks a
-section's entities for the target's validator, follows a fixture's entityDefs to a section's model
-files, round trips a preload manifest, a collision file and a D3AS file and cuts a fixture's
-collision and AAS;
+section's entities for the target's validator, round trips a collision file and a D3AS file and
+cuts a fixture's collision and AAS;
 `build/tests/world_tests` cuts the graybox's world
 into sections and has both readers take them.

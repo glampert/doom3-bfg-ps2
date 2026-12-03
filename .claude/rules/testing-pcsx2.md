@@ -95,7 +95,10 @@ memory figures in [memory-budget.md](memory-budget.md).
   lines in `_request_end` (ps2sdk `sifrpc.c`) during `host:` I/O, or a wild `pc` below
   `.text`. One HostFs RPC completed twice. **Re-run before investigating.** An ELF can trip it
   at the same read on every run; it is the flake when a timing-only probe (a short delay loop in
-  `fs::Open`, not committed) passes. Details are in the
+  `fs::Open`, not committed) passes. A wrong result can also pass silently: a short length for
+  `console.txt` makes the HostFs console replay it from its start (its truncation path), so an
+  earlier step's captures and keys run again and the first one out of place is fatal (2026-12-03,
+  passed on re-run). Details are in the
   [developer guide](../../docs/DEVELOPMENT.md#smoke-tests-and-diagnostics).
 - A null load/store in PCSX2 logs `TLB Miss ... [store]` and skips the access without
   raising an exception; use `teq $zero, $zero` to test an exception path.

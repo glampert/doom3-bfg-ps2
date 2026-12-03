@@ -51,11 +51,6 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "CollisionModel_local.h"
 
-// [PS2_D3BFG]: A sectioned map's selected section (Preload).
-#if defined( ID_PS2 )
-#include "ps2/map_section.h"
-#endif
-
 #define CMODEL_BINARYFILE_EXT	"bcmodel"
 
 idCollisionModelManagerLocal	collisionModelManagerLocal;
@@ -72,7 +67,9 @@ idBounds						cm_modelBounds;
 int								cm_vertexShift;
 
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 preloads no collision model (Preload).
 idCVar preLoad_Collision( "preLoad_Collision", "1", CVAR_SYSTEM | CVAR_BOOL, "preload collision beginlevelload" );
+#endif
 
 #if defined( ID_PS2 )
 // [PS2_D3BFG]: The most distinct polygons and brushes a subtree may hold to become one leaf when
@@ -4070,25 +4067,19 @@ idCollisionModelManagerLocal::Preload
 ================
 */
 void idCollisionModelManagerLocal::Preload( const char *mapName ) {
-
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A model file's collision model loads when a clip model first names it
+	// (LoadModel), during the spawn or in play. The map's manifest listed what a whole play of
+	// it loaded (the player's weapons, projectiles, gibs and debris), held from the load on.
+	( void )mapName;
+#else
 	if ( !preLoad_Collision.GetBool() ) {
 		return;
 	}
 	idStrStatic< MAX_OSPATH > manifestName = mapName;
 	manifestName.Replace( "game/", "maps/" );
 	manifestName.Replace( "maps/maps/", "maps/" );
-#if defined( ID_PS2 )
-	// [PS2_D3BFG]: A sectioned map's section preloads the collision models it may load
-	// (<map>.sectionN.preload, the host's section cook), not the whole map's.
-	manifestName.StripFileExtension();
-	if ( ps2::SelectedMapSection() != ps2::kWholeMap ) {
-		manifestName += ".section";
-		manifestName += ps2::SelectedMapSection();
-	}
-	manifestName += ".preload";
-#else
 	manifestName.SetFileExtension( ".preload" );
-#endif
 	idPreloadManifest manifest;
 	manifest.LoadManifest( manifestName );
 	if ( manifest.NumResources() >= 0 ) {
@@ -4106,6 +4097,7 @@ void idCollisionModelManagerLocal::Preload( const char *mapName ) {
 		common->Printf( "%05d collision models preloaded ( or were already loaded ) in %5.1f seconds\n", numLoaded, ( end - start ) * 0.001 );
 		common->Printf( "----------------------------------------\n" );
 	}
+#endif
 }
 
 /*

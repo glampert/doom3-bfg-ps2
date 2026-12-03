@@ -1544,7 +1544,8 @@ and brushes becomes one leaf (`CollapseTree`, `ps2_cmLeafItems`). A host model o
   (53,408 bytes: weapons' and the flashlight's world models) wait for first use; 58 more (182,192 bytes:
   dropped items, shrapnel) are loaded by `CacheDictionaryMedia`'s precache of every `model*` key. Either
   would read a file in the middle of play when first used (an item dropped, a weapon fired), 12 to 33 ms
-  a read on a console, for 0.24 MB. id's preload and precache stay.
+  a read on a console, for 0.24 MB. id's preload and precache stay. (Both went on 2026-12-03, below:
+  "Weapon view models and collision models on first use".)
 
 ### Collision per-trace state apart from the models (2026-11-29)
 
@@ -1768,3 +1769,53 @@ NTSC menu session of `test-map-retail` (`20261203T054653Z_map_menu_3e56115fe05d`
   and cache now (the menu path's 0.94 MB above the console's was the dictionary).
 - With the drawn figure above (26.54 MB, the arena's edge), the player's view starts about 0.91 MB
   further from it in debug; M3.4's 3 MB need about 2.1 MB more.
+
+### Weapon view models and collision models on first use (2026-12-03)
+
+Two loads left the map load for M3.4's memory (engine reference, same title): no collision model is
+preloaded (the section manifests, `CacheDictionaryMedia`'s precache of every `model*` key,
+`idTarget_SetModel`'s and `CacheWeapon`'s brass), and a weapon's view and world models wait for its
+selection. The player's `Init` caches all 15 weapons `player.def` names (`def_weapon*`), and each
+weapon def's media cache parsed its `viewmodel_*` and `worldmodel_*` modelDefs: md5 meshes and their
+animations' headers, though weapons are disabled at mars_city1's start. Debug, `make
+test-headless-retail`, the warm second cycle (`20261203T093906Z_headless_f8b733e8d6a1` against
+`20261203T093301Z_headless_4af981a1a769`):
+
+| Checkpoint | Before | After | Less |
+| --- | ---: | ---: | ---: |
+| Map loaded, 20 frames in (requested) | 23,076,320 | 21,745,255 | 1,331,065 |
+| Backing (allocations) | 23,272,672 (80,146) | 21,922,740 (77,002) | 1,349,932 (3,144) |
+| Map left | 6,471,316 | 6,290,904 | 180,412 |
+
+The visible sessions of `make test-map-retail` (NTSC; PAL within 2 KB) hold 1.25 MB less, since the
+headless gate's `ps2_mapdata` steps leave a few caches warm before its maps:
+
+| Checkpoint | Before | After | Less |
+| --- | ---: | ---: | ---: |
+| Console's map loaded | 23,675,954 | 22,425,661 | 1,250,293 |
+| Menu's map loaded (peak) | 23,702,252 (23,960,136) | 22,451,959 (22,709,843) | 1,250,293 |
+| Arena committed with the menu's map | 24,637,600 | 23,358,608 | 1,278,992 |
+| Menu back | 14,935,467 | 14,837,723 | 97,744 |
+
+- With the drawn figure of 2026-12-03 (26.54 MB, the arena's edge, before the dictionary), the
+  player's view now starts 2.16 MB from it in debug; M3.4's 3 MB need about 0.8 MB more.
+- By tag, loaded: `TRI_VERTS` −534,368, `TRI_INDEXES` −142,638, `MD5_ANIM` −167,136, `ANIM` −72,440 and
+  `MODEL` −72,119 (the meshes and animations, 0.99 MB); `COLLISION` −133,356; `MATERIAL` −47,488,
+  `DECL` −43,828, `STRING` −39,264, `IMAGE` −24,688, `OLD_UI` −17,616, `RENDER_STATIC` −15,620 and
+  the rest −37,708 (their materials, skins, sounds and declarations, 0.21 MB).
+- Left: 0.18 MB fewer of id's purge shells (the models and declarations no longer named).
+- Still loaded at the spawn: the held weapon's view model (the fists', `fists.md5mesh`, parsed by
+  `GetWeaponDef`), and every weapon def's pickup mesh (`w_*.lwo`, about 130 KB with the brass and
+  rocket meshes) and effects, which the player's `CacheWeapon` parses for all 15.
+- The S6 survey (2026-12-02, no player) put each lever at 0.25 MB; with the player the view models
+  are all 15 weapons', and the collision models not preloaded hold 0.13 MB once loaded.
+- **Load time.** Alone, the change made debug loads slower: one headless load of section 0 (`map`,
+  no `ps2_mapdata` before it) took 12.10 s against 9.34, and the menu's 19.4 s against 13.1. The
+  spawn's reads and parses barely moved (container reads 291 → 320 ms, the same 375 material parses),
+  and the 79 collision models it now loads took 375 ms. The cost was the debug heap's poisoning: a
+  large release refilled the whole merged free block, and the free block the preload used to fill
+  (the menu's release, or `ps2_mapdata`'s) now sat beside the spawn's churn, so each release beside it
+  rewrote megabytes. With poisoning limited to what each release frees (HEAP_ALLOCATOR.md, "Poison")
+  the same load takes 7.39 s at the previous commit and 7.05 s with this change; release builds never
+  poisoned. The menu's load takes 7.6 s (`20261203T114111Z_map_menu_996cad48d0de`), its spawn as
+  long as the console's: the release of the menu had left the large free block.

@@ -1746,14 +1746,24 @@ void idGameLocal::CacheDictionaryMedia( const idDict *dict ) {
 
 	kv = dict->MatchPrefix( "model" );
 	while( kv ) {
-		if ( kv->GetValue().Length() ) {
+#if defined( ID_PS2 )
+		// [PS2_D3BFG]: A weapon's view and world models (md5 meshes and their animations) load
+		// when the player selects it (idWeapon::GetWeaponDef), not for every weapon the player
+		// may hold or an item lying in the map names.
+		const bool weaponModel = !idStr::Icmp( kv->GetKey(), "model_view" ) || !idStr::Icmp( kv->GetKey(), "model_world" );
+#else
+		const bool weaponModel = false;
+#endif
+		if ( kv->GetValue().Length() && !weaponModel ) {
 			declManager->MediaPrint( "Precaching model %s\n", kv->GetValue().c_str() );
 			// precache model/animations
 			if ( declManager->FindType( DECL_MODELDEF, kv->GetValue(), false ) == NULL ) {
 				// precache the render model
 				renderModelManager->FindModel( kv->GetValue() );
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: A collision model loads when a clip model first names it.
 				// precache .cm files only
 				collisionModelManager->LoadModel( kv->GetValue() );
+#endif
 			}
 		}
 		kv = dict->MatchPrefix( "model", kv );

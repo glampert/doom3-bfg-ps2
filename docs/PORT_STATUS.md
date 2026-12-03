@@ -7288,3 +7288,36 @@ merges into a free block below, and the header and links of a free block above i
 | --- | --- |
 | `make test-host` | Passed: `heap_core_tests_0`/`_1`, and `test_heap_core.py` with four new defect modes (a write into the lower block after a merge, into the released upper block after one, into the rest a shrink frees, into the rest of a split free block); seeding the defect each guards (the released block left unpoisoned, a shrink's rest taken as poisoned) fails them |
 | Emulator gates | Run with the next entry's change (below) |
+
+## Weapon view models and collision models on first use (2026-12-03)
+
+M3.4's memory: two of id's caches held models mars_city1's opening never uses. Nothing preloads a
+collision model now (no `.preload` manifest, no precache in `CacheDictionaryMedia`, `idTarget_SetModel`
+or `CacheWeapon`'s brass): a model file's `.bcmodel` loads when a clip model first names it. A
+weapon's view and world models load when the player selects it (`GetWeaponDef`): the player caches
+all 15 weapons `player.def` names, and each weapon def's media cache parsed its `viewmodel_*` and
+`worldmodel_*` md5 meshes and animation headers, though weapons are disabled at the map's start. The
+section cook's `.preload` manifests, their closure (`SectionModelFiles`), the manifest reader and
+writer and their staging are gone. Engine reference and memory-budget reference, same title.
+- **Memory** (debug): the headless map 23.08 → 21.75 MB (meshes and animations 0.99 MB, collision
+  0.13, their materials and declarations 0.21); the visible console's and the menu's 1.25 MB less
+  (22.43 and 22.45 MB, arena 23.36 MB committed with the menu's). With the dictionary, the drawn view
+  of 2026-12-03 now starts 2.16 MB from the debug arena's edge: M3.4 needs about 0.8 MB more.
+- **Load time** (debug, with the heap entry above): the headless gate's loads 6.6 to 6.8 s (8.2), the
+  console's visible load 7.7 s (10.2), the menu's 7.6 s (13.1).
+- **Reads in play:** a weapon's first selection reads its modelDef, mesh and 5 to 12 animation
+  headers (10 to 20 reads, 0.15 to 0.6 s on a console), a collision model's first user one `.bcmodel`;
+  M3_TODO "Reads in play, for the background loader" lists them for `system/aio.h`. Checked: the
+  held weapon's view model loads on demand at the spawn (`fists.md5mesh`, `listModels`,
+  `20261203T094410Z_give_e2b99f508c0f`); `give weapon_chainsaw` gives it, but weapons are disabled
+  at the map's start, so no selection in play was exercised.
+
+| Check | Result |
+| --- | --- |
+| `make`, `make release` | Passed, no warnings |
+| `make test-host` | Passed: `map_tests` without the closure and manifest tests, 443 Python tests |
+| `make test-headless-retail` (debug) | Passed (`20261203T105824Z_headless_cd174b4fe388`): 21,745,255 bytes loaded, 6,290,904 left, the warm cycles exact |
+| `make test-map-retail` (debug) | Console NTSC `20261203T112627Z_map_retail_cd79f2444048`, PAL `20261203T113755Z_map_retail_56d5ad607346`, menu PAL `20261203T113812Z_map_menu_41e58505710e`. Menu NTSC: this ELF trips the HostFs flake (`_request_end`) at the same `console.txt` poll on New Game in both runs (`20261203T110736Z_map_menu_7979f762ff48`, `20261203T112645Z_map_menu_c38db4ec438e`); a timing-only probe build (2,000 `nop`s in `fs::Open`, not committed) passed (`20261203T114111Z_map_menu_996cad48d0de`), as did both menu sessions before the heap change (`20261203T100515Z_map_menu_f2fdfc327bfb`, `20261203T100835Z_map_menu_d3390d111f92`) |
+| `make test-ui` (debug) | NTSC session `20261203T110921Z_session_347c398dff08`; PAL session passed on re-run (`20261203T112821Z_session_aa45fc798ddb`) after a HostFs short length replayed `console.txt` from its start (`20261203T111706Z_session_5f4443d16fea`); the 5 retail-UI cases and the 13 movie cases passed |
+| Other debug gates: `test-headless`, `test-common`, `test-renderer`, `test-core`, `test-platform`, `test-script`, `test-game`, `test-map`, `test-world`, `test-world-retail` | Passed (`20261203T105800Z_headless_6da68b0765db`, `20261203T110359Z_world_3e1e1bd1887c`, `20261203T110438Z_world_retail_2cb0c4c1f102`, `20261203T110541Z_world_retail_decb8f71d7d3` and the rest of each gate's runs) |
+| Release gates | Not run |

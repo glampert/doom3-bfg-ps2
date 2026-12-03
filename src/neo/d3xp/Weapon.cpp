@@ -272,9 +272,11 @@ idWeapon::CacheWeapon
 */
 void idWeapon::CacheWeapon( const char *weaponName ) {
 	const idDeclEntityDef *weaponDef;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The brass's collision model is not precached (below).
 	const char *brassDefName;
 	const char *clipModelName;
 	idTraceModel trm;
+#endif
 	const char *guiName;
 
 	weaponDef = gameLocal.FindEntityDef( weaponName, false );
@@ -282,6 +284,8 @@ void idWeapon::CacheWeapon( const char *weaponName ) {
 		return;
 	}
 
+	// [PS2_D3BFG]: The brass's collision model loads with the first brass ejected (idDebris::Launch).
+#if !defined( ID_PS2 )
 	// precache the brass collision model
 	brassDefName = weaponDef->dict.GetString( "def_ejectBrass" );
 	if ( brassDefName[0] ) {
@@ -295,6 +299,7 @@ void idWeapon::CacheWeapon( const char *weaponName ) {
 			collisionModelManager->TrmFromModel( clipModelName, trm );
 		}
 	}
+#endif
 
 	guiName = weaponDef->dict.GetString( "gui" );
 	if ( guiName[0] ) {

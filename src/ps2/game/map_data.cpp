@@ -145,10 +145,9 @@ PS2_COLD_FUNC void MapData(const idCmdArgs & args)
     const bool collision = haveCollision && collisionCrc == geometryCrc;
     if (collision)
     {
+        // The map's own models; a model file's loads when a clip model names it (nothing preloads).
         start = Sys_Milliseconds();
-        // The full name, as idGameLocal::LoadMap passes it: Preload reads maps/<map>.preload.
         collisionModelManager->LoadMap(mapFile);
-        collisionModelManager->Preload(mapFileName);
         Checkpoint("collision", start);
     }
 

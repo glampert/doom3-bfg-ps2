@@ -851,7 +851,8 @@ ledgers in [memory-budget.md](memory-budget.md), "Retail map game data").
 M3.2's survey (`ps2_mapspawn`, debug) found, in the order the spawn reaches them:
 - **Collision preloads.** `idGameLocal::LoadMap` calls `collisionModelManager->Preload` with the full
   map name, which reads `maps/game/<map>.preload` and loads every `PRELOAD_COLLISION` model it lists:
-  183 `.bcmodel`s for mars_city1, 3.8 MB.
+  183 `.bcmodel`s for mars_city1, 3.8 MB. (The PS2 preloads none since 2026-12-03: "Weapon view
+  models and collision models on first use".)
 - **Sounds.** The map's sound shaders load their samples at spawn; with `s_noSound` the PS2 makes
   each the default sample (`ps2/audio/sound_backend.cpp`), sharing one static square wave.
 - **Window GUIs.** `CacheDictionaryMedia` loads every `gui`/`guiN` key's GUI through
@@ -1193,3 +1194,30 @@ list and 53,248 of hash, kept for the game's `#str_` strings. The PS2 now cooks 
   strings, zero padding, each record named by exactly one entry with its key's hash) and the file's
   FNV-1a against the movie profile, in every build. Page reads later trust it; a failed read is
   fatal.
+
+## Weapon view models and collision models on first use (2026-12-03)
+
+M3.4 needed memory, and two of id's caches held models the map's opening never uses (memory-budget
+reference, same title: 1.33 MB). Both now load with their first user, a synchronous file read in
+play (M3_TODO "Reads in play, for the background loader" lists them for the background loader).
+
+- **No collision model is preloaded.** id loads every model of the map's `.preload` manifest in
+  `idCollisionModelManagerLocal::Preload`, and `idGameLocal::CacheDictionaryMedia` calls `LoadModel`
+  for each `model*` key of every dict it caches (map entities, entityDefs as they parse),
+  `idTarget_SetModel::Spawn` for its `newmodel` and `idWeapon::CacheWeapon` for the brass's trace
+  model. On the PS2 all four are tagged out (`preLoad_Collision` too): a model file's `.bcmodel`
+  loads when a clip model first names it (`idClipModel::CheckModel`, `LoadModel`, `TrmFromModel`),
+  during the spawn for the entities that have one and in play for projectiles, brass, gibs, debris
+  and dropped items. The section cook's `.preload` manifests of 2026-12-02 went too (`edf4b0b` has
+  their closure), and `ps2_mapdata`'s collision step loads the map's own models alone.
+- **A weapon's view and world models wait for its selection.** `idPlayer::Init` calls `CacheWeapon`
+  for every `def_weapon*` of `player.def` (15 weapons), whose entityDef's parse caches its media:
+  `model_view` and `model_world` name modelDefs (`viewmodel_shotgun`), whose parse loads an md5
+  mesh and every animation's header. `CacheDictionaryMedia` skips those two keys on the PS2 (only
+  weapon defs carry them, and only `idWeapon` reads them); `idWeapon::GetWeaponDef` parses them when
+  the player selects the weapon, as id's code already did for a weapon nothing cached. The held
+  weapon's loads at the spawn (the fists' in mars_city1, where weapons are disabled).
+- **Still cached:** each weapon def's other media (its pickup mesh, `w_*.lwo`, its projectile defs,
+  particles, materials and GUI), through the player's `CacheWeapon` of all 15.
+- New code that needs a collision model or a weapon's models must load them through these paths
+  (`LoadModel`, `SetModel`), never assume a preload put them there.

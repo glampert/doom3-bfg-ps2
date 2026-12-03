@@ -30,7 +30,6 @@
 #include "assets/entity_defs.h"
 #include "assets/map_cook.h"
 #include "assets/map_entities.h"
-#include "assets/preload_manifest.h"
 #include "assets/proc.h"
 #include "assets/sections.h"
 #include "ps2/game/aas_format.h"
@@ -41,7 +40,6 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
-#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -667,24 +665,6 @@ static bool SectionPlanning()
                        plan.unspawned.size() == entities.size() && plan.unspawned[9],
                    "lights nothing names stay unspawned") && passed;
 
-    // The model files each section may load. The fixture's classes: an objective whose debris def
-    // names a model (spelt with capitals and backslashes) and names the objective back, the player's
-    // weapon, and a crate the script spawns.
-    EntityDefs defs;
-    const bool defsParsed = ParseEntityDefs("entityDef item_objective { \"model\" \"models/items/obj.lwo\" \"def_debris\" \"debris_bit\" }\n"
-                                            "entityDef debris_bit { \"model\" \"Models\\Debris\\Bit.ASE\" \"def_spawn\" \"item_objective\" }\n"
-                                            "entityDef player_doommarine { \"def_weapon0\" \"weapon_pistol\" }\n"
-                                            "entityDef weapon_pistol { \"model\" \"models/weapons/pistol.lwo\" }\n"
-                                            "entityDef moveable_crate { \"model\" \"models/crate.lwo\" }\n",
-                                            defs, error);
-    const char * const spawnScript = "void spawn_crate() { sys.spawn(\"moveable_crate\"); }\n";
-    const std::set<std::string> models0 = SectionModelFiles(entities, plan, defs, spawnScript, 0);
-    const std::set<std::string> models1 = SectionModelFiles(entities, plan, defs, spawnScript, 1);
-    passed = Check(defsParsed && models0 == std::set<std::string>{ "models/crate.lwo", "models/door.lwo", "models/prop.lwo", "models/weapons/pistol.lwo" },
-                   "a section's model files: its entities', the player's and the script's") && passed;
-    passed = Check(models1 == std::set<std::string>{ "models/crate.lwo", "models/debris/bit.ase", "models/items/obj.lwo", "models/weapons/pistol.lwo" },
-                   "a class's entityDefs are followed, loops included") && passed;
-
     // Refusals.
     enum class Change
     {
@@ -747,36 +727,6 @@ static const char kDefText[] = "/* a comment { */\n"
                                "    options -prefix X_\n"
                                "model m { mesh models/m.md5mesh }\n"
                                "entityDef swallowed { \"model\" \"y\" }\n";
-
-// A manifest of three entries, written as idPreloadManifest writes it.
-static bool PreloadManifests()
-{
-    PreloadManifest manifest;
-    manifest.name = "maps/test.preload";
-    manifest.entries.push_back({ PreloadType::Image, "textures/a", { 1, 2, 3, 0 } });
-    manifest.entries.push_back({ PreloadType::Collision, "models/b.lwo", {} });
-    manifest.entries.push_back({ PreloadType::Particle, "c", {} });
-    const std::vector<std::uint8_t> file = WritePreloadManifest(manifest);
-    PreloadManifest read;
-    std::string error;
-
-    // Big-endian count, then the name's little-endian length and characters.
-    bool passed = Check(file.size() == 4 + 4 + 17 + 3 * (4 + 4 + 16) + 10 + 12 + 1 && file[3] == 3 && file[4] == 17 && file[7] == 0 &&
-                            file[8] == 'm' && file[25 + 3] == 0 && file[25 + 4 + 4 + 10 + 3] == 1,
-                        "a manifest's bytes follow idFile's order");
-    passed = Check(ParsePreloadManifest(file, read, error) && read.name == manifest.name && read.entries.size() == 3 &&
-                       read.entries[0].image == std::array<std::int32_t, 4>{ 1, 2, 3, 0 } && read.entries[1].type == PreloadType::Collision &&
-                       read.entries[1].name == "models/b.lwo" && read.entries[2].name == "c" && WritePreloadManifest(read) == file,
-                   "a manifest round trips") && passed;
-    std::vector<std::uint8_t> longer = file;
-    longer.push_back(0);
-    std::vector<std::uint8_t> badType = file;
-    badType[25 + 3] = 9;
-    passed = Check(!ParsePreloadManifest(std::span<const std::uint8_t>(file).first(file.size() - 1), read, error) &&
-                       !ParsePreloadManifest(longer, read, error) && !ParsePreloadManifest(badType, read, error),
-                   "a truncated or longer manifest, or an unknown type, is refused") && passed;
-    return passed;
-}
 
 // A triangle face of the collision fixture: vertices 3k..3k+2, edges 3k+1..3k+3 (some run backwards),
 // flat at height z over x in [x0, x1].
@@ -1096,7 +1046,6 @@ int main()
     passed = AasSpecialAndRefusals() && passed;
     passed = SectionPlanning() && passed;
     passed = EntityDefReading() && passed;
-    passed = PreloadManifests() && passed;
     passed = CollisionFiles() && passed;
     passed = AasSections() && passed;
 

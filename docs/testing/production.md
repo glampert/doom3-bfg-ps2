@@ -44,7 +44,9 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   mapleftN`. Each `[D3BFG] MAP loaded` line must name section 0, `in_game=1` and `player=1`, each
   `[D3BFG] MAP left` line `game_nomap=1`, and the second and third cycles must hold exactly the same
   ledgers loaded and left (`summary.json`'s `map_change`; 2026-12-02, debug: 8.2 s a load, 23,078,432
-  bytes requested loaded and 6,471,316 left, against 3,963,085 at `startup-game`). After a map the
+  bytes requested loaded and 6,471,316 left, against 3,963,085 at `startup-game`; 2026-12-03, with
+  weapons' view models and collision models on first use and the debug heap's lighter poisoning: 6.6
+  to 6.8 s, 21,745,255 and 6,290,904). After a map the
   status lines keep its game frame count, the console id's map change closed and the menu's sound
   world. Startup takes 4.4 s from the
   filesystem's start to `startup-game` since the declarations read their text on demand (7.9 s
@@ -101,7 +103,9 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
 - 2026-12-03, debug: the console sessions as before; the menu sessions load in 11.5 to 13.0 s, at
   24.62 MB requested (peak 24.87, arena 25.55 MB committed), 15.85 MB with the menu back; their
   loading captures match the picture as the console's (memory-budget reference, "The menu's New
-  Game").
+  Game"). Later that day, with the dictionary, weapons' view models and collision models on first
+  use and the debug heap's lighter poisoning: the console's load 7.7 to 7.8 s at 22.43 MB, the menu's
+  7.6 s at 22.45 MB (arena 23.36 MB committed): the menu's spawn is no longer slower.
 - By hand: `make run-game-menu` (after `make ui-cook`; `BUILD=release`, `CONSOLE_STANDARD=pal`)
   stages the same menu package under `build/<config>/game-menu/` and launches it
   (`stage_retail_ui.py --retail-data DIR --map game/mars_city1`). Staging empties its `console.txt`,
