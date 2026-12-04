@@ -1826,7 +1826,7 @@ A second pass over the loaded image (the first: "Executable size", 2026-10-30, a
 At `HEAD` (7e4b4c9) production's first `PT_LOAD` segment was 4,124,281 release / 5,006,329 debug bytes
 (`.text` 3.18 / 3.84 MB, `.bss` 657 / 779 KB, `.rodata` 247 / 340 KB), plus the 190,784 bytes of
 boot drivers the heap takes back. The linker's `--gc-sections` already dropped nearly everything
-unreferenced: a reference graph of the release ELF (calls, address constructions and data words, with
+unreferenced: a reference graph of the release ELF (`src/tools/scripts/elf_callgraph.py`: calls, address constructions and data words, with
 its dominator tree, so each function's size counts what only it keeps alive) found 3,167,556 of
 3,175,520 function bytes reachable. What remained was code referenced but never run on the PS2's data,
 and the optimization level.

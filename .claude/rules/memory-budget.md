@@ -29,6 +29,8 @@ have not been re-measured.
   Use these to judge any budget change.
 - Release builds keep no requested sizes or per-tag ledgers: their `requested` is the backing.
   Compare requested bytes and tags in debug; backing and counts in either.
+- To find code to trim, `src/tools/scripts/elf_callgraph.py` lists what each function of a linked ELF
+  alone keeps alive (`--gc-sections` already drops the unreferenced).
 - Count allocations, not only requested bytes. Under dlmalloc, per-allocation overhead was
   3.32 MB (25 % of backing) at retail startup. The port's heap (2026-11-17,
   [HEAP_ALLOCATOR.md](../../docs/plans/HEAP_ALLOCATOR.md)) has no small-allocation header: 94 %

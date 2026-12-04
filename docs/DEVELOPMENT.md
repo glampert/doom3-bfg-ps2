@@ -385,6 +385,10 @@ enable define. Make selects the core stage or SDK-only skip provider through sou
 lists; `CORE_BOOT` remains a Make selector, not a compiler define.
 
 Reports distinguish fixed ELF load-segment residency from runtime allocation.
+`src/tools/scripts/elf_callgraph.py ELF top|show REGEX|callers REGEX` finds what a linked ELF keeps
+alive: the reference graph of its calls, address constructions and data words, and for each function
+the bytes that would leave the link with it (its dominated set). A virtual method shows a vtable as
+its only referrer whether or not anything calls it: check the source before removing one.
 Flag/compiler/source-list stamps invalidate affected objects automatically. Debug
 uses `-O2` with asserts; release uses `-O2` without debug-only checks. Explicit cold
 backend code (`SIZE_OPT_CXX_SRC`) uses `-Os` in both. id's code is all `-Os` in debug
