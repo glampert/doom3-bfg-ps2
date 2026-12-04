@@ -155,11 +155,13 @@ public:
 								// Returns NULL if gui by that name does not exist.
 	virtual idUserInterface *	FindDemoGui( const char *qpath ) = 0;
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing uses a list GUI; the PS2 does not build them.
 								// Allocates a new GUI list handler
 	virtual	idListGUI *			AllocListGUI() const = 0;
 
 								// De-allocates a list gui
 	virtual void				FreeListGUI( idListGUI *listgui ) = 0;
+#endif
 };
 
 extern idUserInterfaceManager *	uiManager;

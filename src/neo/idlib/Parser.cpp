@@ -669,6 +669,29 @@ define_t *idParser::CopyFirstDefine() {
 	return NULL;
 }
 
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: ctime's fields from localtime_r: ctime's asctime links newlib's integer sprintf
+// (about 6 KB) for these two builtins alone.
+static const char *const preProcessorMonths[ 12 ] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+
+static idStr PreProcessorDate() {
+	time_t t = time( NULL );
+	struct tm local;
+	localtime_r( &t, &local );
+	char str[ 32 ];
+	idStr::snPrintf( str, sizeof( str ), "\"%s%3d %d\"", preProcessorMonths[ local.tm_mon ], local.tm_mday, 1900 + local.tm_year );
+	return idStr( str );
+}
+
+static idStr PreProcessorTime() {
+	time_t t = time( NULL );
+	struct tm local;
+	localtime_r( &t, &local );
+	char str[ 16 ];
+	idStr::snPrintf( str, sizeof( str ), "\"%.2d:%.2d:%.2d\"", local.tm_hour, local.tm_min, local.tm_sec );
+	return idStr( str );
+}
+#else
 static idStr PreProcessorDate() {
 	time_t t = time(NULL);
 	char *curtime = ctime(&t);
@@ -702,6 +725,7 @@ static idStr PreProcessorTime() {
 	str.Append( "\"" );
 	return str;
 }
+#endif
 
 CONSOLE_COMMAND( TestPreprocessorMacros, "check analyze warning", 0 ) {
 	idLib::Printf( "%s : %s\n", __DATE__, PreProcessorDate().c_str() );

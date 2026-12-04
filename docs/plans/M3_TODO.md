@@ -800,6 +800,20 @@ The menu's New Game (2026-12-03):
   About 0.8 MB remain to find for M3.4. Debug loads first got slower (12.1 s against 9.3), from the
   debug heap's poisoning, not the loads: limited to what each release frees, a load takes 7.05 s
   (memory-budget reference, same title).
+- [x] **A smaller loaded image** (2026-12-04, 1.04 MB debug, 0.26 MB release): debug builds compile
+  all of id's code at `-Os` (0.79 MB), and code no retail data reaches left both (0.26 MB: the old
+  GUI's widget and arcade windows, text loaders and binary-cache writers, unused event signatures,
+  editor calls, newlib's `scanf` and integer `printf`). The heap gains the same: with the menu's map
+  loaded its gap is 4.91 MB (3.87), which covers the 0.8 MB M3.4 still needed in debug (memory-budget
+  reference, "Executable size: code no data reaches, debug at -Os"). Debug loads take 0.8 s more in
+  PCSX2. Release `-Os` waits for a console A/B (IMPLEMENTATION_PLAN.md, "Release id code at -Os").
+- [ ] **Ragdolls settle by layout** (found 2026-12-04): two identical loads of section 0 can end their
+  20 frames with different ragdoll contacts (`PHYSICS_AF` and `MATH` ledgers: 1 to 4 contact
+  constraints) depending on the build's code layout and the cycle, though each runs the same 120 game
+  frames with the fixed seed; idlib's static temp matrices are not the cause. The retail gate tolerates
+  those two tags now (production.md). Find the input that varies (uninitialized stack data in the
+  physics, collision or animation path is the likeliest; `-Wmaybe-uninitialized` finds nothing there)
+  and restore the exact check.
 
 What the first loads through Common found (2026-12-02), each fixed:
 

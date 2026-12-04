@@ -128,6 +128,7 @@ idRenderModel *idRenderWorldLocal::ReadBinaryModel( idFile *fileIn ) {
 
 extern idCVar r_binaryLoadRenderModels;
 
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production reads cooked worlds; the text .proc is the test images' (authored maps).
 /*
 ================
 idRenderWorldLocal::ParseModel
@@ -277,6 +278,7 @@ idRenderModel *idRenderWorldLocal::ParseModel( idLexer *src, const char *mapName
 
 	return model;
 }
+#endif
 
 /*
 ================
@@ -293,6 +295,7 @@ idRenderModel *idRenderWorldLocal::ReadBinaryShadowModel( idFile *fileIn ) {
 	}
 	return NULL;
 }
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production reads cooked worlds; the text .proc is the test images' (authored maps).
 /*
 ================
 idRenderWorldLocal::ParseShadowModel
@@ -369,6 +372,7 @@ idRenderModel *idRenderWorldLocal::ParseShadowModel( idLexer *src, idFile *fileO
 
 	return model;
 }
+#endif
 
 /*
 ================
@@ -827,6 +831,15 @@ bool idRenderWorldLocal::InitFromMap( const char *name ) {
 		}
 	}
 
+#if defined( ID_PS2 ) && !PS2_D3BFG_TESTS
+	// [PS2_D3BFG]: Production parses no text .proc (the retail data has none; the authored maps
+	// are the test images'), and writes no .bproc.
+	if ( !loaded ) {
+		common->Printf( "idRenderWorldLocal::InitFromMap: %s not found\n", filename.c_str() );
+		ClearWorld();
+		return false;
+	}
+#else
 	if ( !loaded ) {
 
 		src = new (TAG_RENDER) idLexer( filename, LEXFL_NOSTRINGCONCAT | LEXFL_NODOLLARPRECOMPILE );
@@ -924,6 +937,7 @@ bool idRenderWorldLocal::InitFromMap( const char *name ) {
 		}
 
 	}
+#endif
 
 
 

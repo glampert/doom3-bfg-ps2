@@ -85,12 +85,14 @@ have not been re-measured.
   program storage), declaration objects
   1.78 MB, strings 1.23 MB, container file tables 1.08 MB, smoke particles 0.68 MB;
   event callback maps 126 KB (0.64 MB before they became 16-bit pool indexes).
-- Production `PT_LOAD` (2026-10-31): 4,779,884 debug / 4,063,468 release bytes, from the
-  `--gc-sections` runnable link, `-O2` without alignment padding, `-Os` engine cold sources,
-  heap script storage, smaller console/command/scratch buffers, no multiplayer code, and no
-  developer commands, debug drawing, developer prints or developer cvars in release
-  (11.45 / 11.91 MB before). `.text` is 3.81 / 3.19 MB and `.bss` 0.60 / 0.58 MB; stripped
-  ELFs 4.18 / 3.48 MB. The retail program has 95,386 statements and 3,070 functions; its
+- Production `PT_LOAD` (2026-12-04, the first segment; the boot data's 190,784 bytes after it
+  are the heap's once the drivers run): 3,961,401 debug / 3,859,897 release bytes (5,006,329 /
+  4,124,281 the day before), from the `--gc-sections` runnable link, `-O2` without alignment
+  padding, all of id's code at `-Os` in debug and its cold sources in release, heap script
+  storage, smaller console/command/scratch buffers, no multiplayer code, no developer commands,
+  debug drawing, developer prints or developer cvars in release, and none of the code no retail
+  data reaches (reference, "Executable size: code no data reaches, debug at -Os"). `.text` is
+  2.82 / 2.93 MB and `.bss` 0.77 / 0.65 MB; stripped ELFs 3.38 / 3.40 MB. The retail program has 95,386 statements and 3,070 functions; its
   cooked image is 1,531,584 bytes (1.22 MB resident). `report.json` keeps the gate link's `PT_LOAD` too; compare the runnable
   figure. Buffers still waiting on measurements (entity, event, input-device and GUI
   register capacities) are listed in the reference's "Smaller static buffers" section.
@@ -217,4 +219,5 @@ heading:
 | Cooked script program | 2026-11-18: what the compiler left resident against what the image keeps; same-day compile-at-boot and cooked ledgers, debug and release |
 | Declaration text on demand | 2026-11-24: retail ledgers before and after, debug and release; the read cost |
 | Retail map game data | 2026-11-27: mars_city1's container, cooked entities, collision and AAS step by step (M3.1); the text `.map` parse it replaced; 2026-11-28: the `.bcm` streamed and the AAS cooked (peak 14.33 → 9.69 MB above NOMAP), the free time traced to `idStrPool::FreeString`; the M3.2 spawn survey (65.7 MB); 2026-11-29: md5 animation frames on first use (49.8 MB), binary models without silhouette data (48.2 MB), compact container tables (46.7 MB), window GUIs paged by distance (42.8 MB), hash, list and pool sizing (41.0 MB), the collision survey (9.43 MB in 608 models), collision trees collapsed (39.9 MB), collision per-trace state apart from the models (39.0 MB); 2026-11-30: static models folded into the world (37.7 MB), the map file freed after the spawn (37.3 MB), world packets streamed by area (33.5 MB); 2026-12-02: section 0 through Common's map change with the player (22.85 MB, 6.24 MB after leaving); 2026-12-03: from the menu's New Game (24.62 MB; drawn from the player start 26.54 MB, the debug arena's edge); the English dictionary on demand (23.70 MB, 0.91 MB less); weapon view models and collision models on first use (headless 23.08 → 21.75 MB) |
+| Executable size: code no data reaches, debug at -Os | 2026-12-04: the reference-graph survey of the linked ELF, what left (unused GUI windows, editor calls, event signatures, text loaders and cache writers, newlib's scanf and integer printf), debug's id code at `-Os`, step by step; the levers left (release `-Os`, BSS capacities, static initializers) |
 | Quake II reference | allocator and accounting notes |

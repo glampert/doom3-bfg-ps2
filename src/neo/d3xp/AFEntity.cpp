@@ -2789,6 +2789,7 @@ void idAFEntity_ClawFourFingers::Event_StopFingers() {
 */
 
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The AF editor's calls are not built.
 /*
 ================
 idGameEdit::AF_SpawnEntity
@@ -3146,6 +3147,7 @@ idRenderModel *idGameEdit::AF_CreateMesh( const idDict &args, idVec3 &meshOrigin
 	// instantiate a mesh using the joint information from the render entity
 	return md5->InstantiateDynamicModel( &ent, NULL, NULL );
 }
+#endif
 
 
 /*

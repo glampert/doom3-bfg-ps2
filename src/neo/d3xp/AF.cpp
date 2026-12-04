@@ -30,6 +30,9 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 #include "Game_local.h"
+#if defined( ID_PS2 )
+#include "ps2/scan_floats.h"	// [PS2_D3BFG]: Vector values without newlib scanf.
+#endif
 
 
 /*
@@ -1142,7 +1145,11 @@ void idAF::LoadState( const idDict &args ) {
 		name.Strip( "body " );
 		body = physicsObj.GetBody( name );
 		if ( body ) {
+#if defined( ID_PS2 )
+			ps2::ScanFloats( kv->GetValue(), ' ', &origin.x, &origin.y, &origin.z, &angles.pitch, &angles.yaw, &angles.roll );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 			sscanf( kv->GetValue(), "%f %f %f %f %f %f", &origin.x, &origin.y, &origin.z, &angles.pitch, &angles.yaw, &angles.roll );
+#endif
 			body->SetWorldOrigin( origin );
 			body->SetWorldAxis( angles.ToMat3() );
 		} else {

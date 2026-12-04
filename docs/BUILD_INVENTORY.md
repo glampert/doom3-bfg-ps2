@@ -96,7 +96,10 @@ through resident support's `PalettedImage` and `ui::DrawPagedRect`; the load's p
 header-only `ps2/load_progress.h`, which Common and the game set in every image). The menu's New
 Game (2026-12-03) moves `MenuScreen_Shell_NewGame.cpp` and `MenuScreen_Shell_Difficulty.cpp` from the
 `deferred_runtime` disposition to `campaign_runtime` (both in `CAMPAIGN_CXX_SRC` and the `-Os`
-`ENGINE_SIZE_OPT_CXX_SRC`), their casts through `ps2::DynCast`. Production links 346 direct inputs, retaining all eleven
+`ENGINE_SIZE_OPT_CXX_SRC`), their casts through `ps2::DynCast`. The old GUI's widget and arcade
+windows, its list GUIs and the md3 and liquid models left the campaign on 2026-12-04 (13 units, the
+`unused_by_retail_data` disposition: no retail data reaches them). Production links 346 direct inputs
+(359 before), retaining all eleven
 registration roots with no test inputs or fixture symbols. Native game initialization,
 declarations, key/console and event services, CPU worlds and silent sound bookkeeping
 precede the console loop.
@@ -141,8 +144,9 @@ thread stacks need separate measurements before drawing a total EE memory budget
 
 Debug uses `-O2` and symbols; release uses `-O2` and no debug symbols (`-O3` added about
 0.7 MB of loaded code). Explicit cold backend sources use `-Os` in both ordinary core and
-campaign-adapter object trees, and id's load/init/command-time sources listed in
-`ENGINE_SIZE_OPT_CXX_SRC` use `-Os` in the core, campaign and campaign-test trees. Every
+campaign-adapter object trees. In the core, campaign and campaign-test trees debug builds all
+of id's code at `-Os` (2026-12-04), release only the load/init/command-time sources listed in
+`ENGINE_SIZE_OPT_CXX_SRC` (Make's `ENGINE_COLD_CXX_SRC` holds the configuration's set). Every
 object is compiled with `-ffunction-sections -fdata-sections`.
 Both use C++20 with exceptions, RTTI and thread-safe local
 static initialization disabled. New sources use the full GCC warning set and `-Werror`;

@@ -397,8 +397,10 @@ public:
 	int				ProcNodeCount() const { return numProcNodes; }
 	void			CollapseLoadedModel( int index, int leafItems ) { CollapseTree( models[index], leafItems ); }
 #endif
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Not in production.
 	// write a collision model file for the map entity
 	bool			WriteCollisionModelForMapEntity( const idMapEntity *mapEnt, const char *filename, const bool testTraceModel = true );
+#endif
 
 private:			// CollisionMap_translate.cpp
 	int				TranslateEdgeThroughEdge( idVec3 &cross, idPluecker &l1, idPluecker &l2, float *fraction );

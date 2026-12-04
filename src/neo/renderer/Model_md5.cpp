@@ -96,6 +96,7 @@ idMD5Mesh::~idMD5Mesh() {
 	}
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No text md5 meshes on the PS2 (see LoadModel).
 /*
 ====================
 idMD5Mesh::ParseMesh
@@ -400,6 +401,7 @@ void idMD5Mesh::ParseMesh( idLexer &parser, int numJoints, const idJointMat *joi
 
 	Mem_Free( basePose );
 }
+#endif
 
 /*
 ============
@@ -590,6 +592,7 @@ int idMD5Mesh::NearestJoint( int a, int b, int c ) const {
 
 ***********************************************************************/
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No text md5 meshes on the PS2 (see LoadModel).
 /*
 ====================
 idRenderModelMD5::ParseJoint
@@ -623,6 +626,7 @@ void idRenderModelMD5::ParseJoint( idLexer &parser, idMD5Joint *joint, idJointQu
 	parser.Parse1DMatrix( 3, defaultPose->q.ToFloatPtr() );
 	defaultPose->q.w = defaultPose->q.CalcW();
 }
+#endif
 
 /*
 ====================
@@ -790,6 +794,7 @@ bool idRenderModelMD5::LoadBinaryModel( idFile * file, const ID_TIME_T sourceTim
 	return true;
 }
 
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production writes no binary model caches.
 /*
 ========================
 idRenderModelMD5::WriteBinaryModel
@@ -883,6 +888,7 @@ void idRenderModelMD5::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp ) 
 		file->WriteBig( meshes[i].surfaceNum );
 	}
 }
+#endif
 
 /*
 ====================
@@ -909,6 +915,13 @@ void idRenderModelMD5::LoadModel() {
 		MakeDefaultModel();
 		return;
 	}
+
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The PS2 reads md5 meshes from their binary versions only (the retail data has no
+	// text mesh), so a text one stays a default model.
+	common->Warning( "md5 mesh '%s' has no binary version", name.c_str() );
+	MakeDefaultModel();
+#else
 
 	parser.ExpectTokenString( MD5_VERSION_STRING );
 	version = parser.ParseInt();
@@ -992,6 +1005,7 @@ void idRenderModelMD5::LoadModel() {
 	fileSystem->ReadFile( name, NULL, &timeStamp );
 
 	common->UpdateLevelLoadPacifier();
+#endif
 }
 
 /*

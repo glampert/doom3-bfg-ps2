@@ -1819,3 +1819,77 @@ headless gate's `ps2_mapdata` steps leave a few caches warm before its maps:
   the same load takes 7.39 s at the previous commit and 7.05 s with this change; release builds never
   poisoned. The menu's load takes 7.6 s (`20261203T114111Z_map_menu_996cad48d0de`), its spawn as
   long as the console's: the release of the menu had left the large free block.
+
+## Executable size: code no data reaches, debug at -Os (2026-12-04)
+
+A second pass over the loaded image (the first: "Executable size", 2026-10-30, and the cuts after it).
+At `HEAD` (7e4b4c9) production's first `PT_LOAD` segment was 4,124,281 release / 5,006,329 debug bytes
+(`.text` 3.18 / 3.84 MB, `.bss` 657 / 779 KB, `.rodata` 247 / 340 KB), plus the 190,784 bytes of
+boot drivers the heap takes back. The linker's `--gc-sections` already dropped nearly everything
+unreferenced: a reference graph of the release ELF (calls, address constructions and data words, with
+its dominator tree, so each function's size counts what only it keeps alive) found 3,167,556 of
+3,175,520 function bytes reachable. What remained was code referenced but never run on the PS2's data,
+and the optimization level.
+
+**Removed** (engine reference, "Code no retail data reaches"; release figures at `-O2` from the graph):
+
+| What | Release |
+| --- | ---: |
+| The old GUI's widget and arcade windows and list GUIs (no retail GUI names them) | about 85 KB |
+| Text model, animation, `.proc` and `.cm` loaders, the brush conversion and the binary-cache writers | about 55 KB |
+| `idClass::ProcessEventArgPtr`'s cases for argument signatures no event uses (23 of 510 kept) | 34,700 |
+| `idGameEdit`'s editor calls, curves' second derivatives, md3 and liquid models | about 30 KB |
+| newlib's `scanf`, integer `printf` (through its assert and `asctime`) | about 22 KB |
+
+**Debug builds compile all of id's code at `-Os`** (Make's `ENGINE_COLD_CXX_SRC`); release keeps `-O2`
+on the per-frame id sources and the backend keeps its own split in both. Linked test ELFs with every
+`-O2` object at `-Os` (backend included) measured 629,120 bytes less release `PT_LOAD` and 815,872 less
+debug; turning down inlining at `-O2` instead (`-fno-inline-functions`, then also
+`-fno-inline-small-functions -fno-partial-inlining`) gave only 67 to 104 KB. Release's adoption waits
+for a console frame-time A/B (IMPLEMENTATION_PLAN.md, "Release id code at -Os").
+
+Debug runnable `PT_LOAD` (with the boot data) by step:
+
+| Step | Bytes |
+| --- | ---: |
+| `HEAD` | 5,197,113 |
+| id's code at `-Os` | 4,408,377 |
+| GUI windows and list GUIs | 4,304,633 |
+| event signatures, editor calls | 4,260,345 |
+| curves' second derivatives | 4,257,145 |
+| text loaders, cache writers, brush conversion | 4,188,025 |
+| newlib's assert, `scanf`, `asctime` | 4,164,345 |
+| md3 and liquid models | **4,152,185** |
+
+| First `PT_LOAD` segment | `HEAD` | After | Less |
+| --- | ---: | ---: | ---: |
+| Release | 4,124,281 | 3,859,897 | 264,384 (`.text` 243,200, `.rodata` 14,336, `.bss` 6,592) |
+| Debug | 5,006,329 | 3,961,401 | 1,044,928 (`-Os` 788,736, the removals 256,192) |
+
+Debug's image is now 101,504 bytes larger than release's (882,048 before). Stripped ELFs: 3,401,336
+release, 3,380,984 debug.
+
+- **The heap gains it all.** Retail `startup-game` (debug) holds 3,962,653 / 3,967,892 bytes in 22,926
+  allocations (288 bytes and 2 allocations less: registrations of the removed code), and the heap's gap
+  there grew from 22,942,496 to 23,986,976 bytes (`20261204T033215Z_headless_aeaf13dd261f`). With the
+  menu's map loaded (22.45 MB, unchanged) the gap is 4,909,648 bytes against 3,871,600
+  (`20261204T010807Z_map_menu_82dc1e90cd80`). With the English dictionary and the weapons' and
+  collision models (2026-12-03, 2.16 MB), the player's view now has about 3.2 MB more than the drawn
+  figure of 2026-12-03, which sat at the arena's edge: M3.4's estimated 3 MB, with about 0.2 MB to
+  spare in debug.
+- **Load time.** PCSX2 charges `-Os`'s extra instructions: debug loads of section 0 take 7.5 to 7.7 s
+  headless (6.6 to 6.9) and 8.3 to 8.7 s visible (7.6 to 7.8). Release is unchanged.
+- **Ragdolls settle by layout.** With debug at `-Os`, the retail gate's second and third loads held
+  different ledgers in two tags: `PHYSICS_AF` (one contact constraint) and `MATH` (nine solver
+  matrices), 496 bytes; a test build with the physics at `-O2` gave 4 and 36 fewer. The same 120 game
+  frames ran each cycle, the seed is fixed, and filling idlib's static temp matrices with a pattern
+  changed nothing; `HEAD` and the `-O2` build passed by matching on one outcome. The gate now requires
+  only those tags to differ (production.md); finding what the settling depends on is M3_TODO's.
+
+**Left as levers** (unmeasured unless stated): release `-Os` above; the fixed buffers sized by
+`MAX_GENTITIES` and `MAX_EVENTS` ("Smaller static buffers", later work: the event pool 147,456 bytes,
+`idPush` 114,696, the entity arrays 32,768, the GUI registers 16,896); static initializers (69 KB of
+release code, one constructor call per cvar, event and class); newlib's stream `vfprintf` (the log
+sink's `vprintf`, and libcdvd's `printf` through libcglue's clock read) and the integer `scanf` its time
+zone parsing needs for `stat`'s `mktime`; demo recording and playback (about 6 KB, kept on purpose).
+The fileXio, timer and loader buffers (31, 8 and 48 KB of `.bss`) are the SDK's or needed.

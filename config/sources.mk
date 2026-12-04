@@ -127,7 +127,6 @@ ENGINE_SIZE_OPT_CXX_SRC = \
 	neo/renderer/Material.cpp \
 	neo/renderer/Model.cpp \
 	neo/renderer/ModelManager.cpp \
-	neo/renderer/Model_md3.cpp \
 	neo/renderer/RenderWorld_load.cpp \
 	neo/swf/SWF_Dictionary.cpp \
 	neo/swf/SWF_Image.cpp \
@@ -138,18 +137,7 @@ ENGINE_SIZE_OPT_CXX_SRC = \
 	neo/swf/SWF_Zlib.cpp \
 	neo/sys/sys_localuser.cpp \
 	neo/sys/sys_signin.cpp \
-	neo/ui/BindWindow.cpp \
-	neo/ui/ChoiceWindow.cpp \
-	neo/ui/EditWindow.cpp \
-	neo/ui/FieldWindow.cpp \
-	neo/ui/GameBearShootWindow.cpp \
-	neo/ui/GameBustOutWindow.cpp \
-	neo/ui/GameSSDWindow.cpp \
-	neo/ui/ListGUI.cpp \
-	neo/ui/ListWindow.cpp \
-	neo/ui/RegExp.cpp \
-	neo/ui/RenderWindow.cpp \
-	neo/ui/SliderWindow.cpp
+	neo/ui/RegExp.cpp
 
 CORE_CXX_SRC = \
 	neo/idlib/bv/Bounds.cpp \
@@ -499,8 +487,6 @@ CAMPAIGN_CXX_SRC = \
 	neo/renderer/ModelManager.cpp \
 	neo/renderer/ModelOverlay.cpp \
 	neo/renderer/Model_beam.cpp \
-	neo/renderer/Model_liquid.cpp \
-	neo/renderer/Model_md3.cpp \
 	neo/renderer/Model_md5.cpp \
 	neo/renderer/Model_prt.cpp \
 	neo/renderer/Model_sprite.cpp \
@@ -542,21 +528,10 @@ CAMPAIGN_CXX_SRC = \
 	neo/swf/SWF_Zlib.cpp \
 	neo/sys/sys_localuser.cpp \
 	neo/sys/sys_signin.cpp \
-	neo/ui/BindWindow.cpp \
-	neo/ui/ChoiceWindow.cpp \
 	neo/ui/DeviceContext.cpp \
-	neo/ui/EditWindow.cpp \
-	neo/ui/FieldWindow.cpp \
-	neo/ui/GameBearShootWindow.cpp \
-	neo/ui/GameBustOutWindow.cpp \
-	neo/ui/GameSSDWindow.cpp \
 	neo/ui/GuiScript.cpp \
-	neo/ui/ListGUI.cpp \
-	neo/ui/ListWindow.cpp \
 	neo/ui/RegExp.cpp \
-	neo/ui/RenderWindow.cpp \
 	neo/ui/SimpleWindow.cpp \
-	neo/ui/SliderWindow.cpp \
 	neo/ui/UserInterface.cpp \
 	neo/ui/Window.cpp \
 	neo/ui/Winvar.cpp

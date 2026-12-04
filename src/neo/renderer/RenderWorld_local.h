@@ -209,8 +209,10 @@ public:
 	//-----------------------
 	// RenderWorld_load.cpp
 
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: The text .proc is the test images'.
 	idRenderModel *			ParseModel( idLexer *src, const char *mapName, ID_TIME_T mapTimeStamp, idFile *fileOut );
 	idRenderModel *			ParseShadowModel( idLexer *src, idFile *fileOut );
+#endif
 	void					SetupAreaRefs();
 	void					ParseInterAreaPortals( idLexer *src, idFile *fileOut );
 	void					ParseNodes( idLexer *src, idFile *fileOut );

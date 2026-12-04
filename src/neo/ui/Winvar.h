@@ -31,6 +31,9 @@ If you have questions concerning this license or the applicable additional terms
 
 // [PS2_D3BFG]: Portable checked casts retain null failure and const-qualified pointers.
 #include "ps2/type_query.h"
+#if defined( ID_PS2 )
+#include "ps2/scan_floats.h"	// [PS2_D3BFG]: Vector values without newlib scanf.
+#endif
 
 #include "Rectangle.h"
 
@@ -456,9 +459,17 @@ public:
 	}
 	virtual void Set(const char *val) {
 		if ( strchr ( val, ',' ) ) {
+#if defined( ID_PS2 )
+			ps2::ScanFloats( val, ',', &data.x, &data.y, &data.w, &data.h );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 			sscanf( val, "%f,%f,%f,%f", &data.x, &data.y, &data.w, &data.h );
+#endif
 		} else {
+#if defined( ID_PS2 )
+			ps2::ScanFloats( val, ' ', &data.x, &data.y, &data.w, &data.h );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 			sscanf( val, "%f %f %f %f", &data.x, &data.y, &data.w, &data.h );
+#endif
 		}
 		if (guiDict) {
 			idVec4 v = data.ToVec4();
@@ -529,9 +540,17 @@ public:
 	}
 	virtual void Set(const char *val) {
 		if ( strchr ( val, ',' ) ) {
+#if defined( ID_PS2 )
+			ps2::ScanFloats( val, ',', &data.x, &data.y );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 			sscanf( val, "%f,%f", &data.x, &data.y );
+#endif
 		} else {
+#if defined( ID_PS2 )
+		ps2::ScanFloats( val, ' ', &data.x, &data.y );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 		sscanf( val, "%f %f", &data.x, &data.y);
+#endif
 		}
 		if (guiDict) {
 			guiDict->SetVec2(GetName(), data);
@@ -614,9 +633,17 @@ public:
 	}
 	virtual void Set(const char *val) {
 		if ( strchr ( val, ',' ) ) {
+#if defined( ID_PS2 )
+			ps2::ScanFloats( val, ',', &data.x, &data.y, &data.z, &data.w );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 			sscanf( val, "%f,%f,%f,%f", &data.x, &data.y, &data.z, &data.w );
+#endif
 		} else {
+#if defined( ID_PS2 )
+			ps2::ScanFloats( val, ' ', &data.x, &data.y, &data.z, &data.w );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 			sscanf( val, "%f %f %f %f", &data.x, &data.y, &data.z, &data.w);
+#endif
 		}
 		if ( guiDict ) {
 			guiDict->SetVec4( GetName(), data );
@@ -700,7 +727,11 @@ public:
 	}
 
 	virtual void Set(const char *val) {
+#if defined( ID_PS2 )
+		ps2::ScanFloats( val, ' ', &data.x, &data.y, &data.z );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 		sscanf( val, "%f %f %f", &data.x, &data.y, &data.z);
+#endif
 		if (guiDict) {
 			guiDict->SetVector(GetName(), data);
 		}

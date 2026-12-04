@@ -3794,7 +3794,9 @@ cm_model_t *idCollisionModelManagerLocal::LoadRenderModel( const char *fileName 
 	// shutdown the hash
 	ShutdownHash();
 
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production writes no collision caches.
 	WriteBinaryModel( model, generatedFileName, sourceTimeStamp );
+#endif
 
 	return model;
 }
@@ -4024,6 +4026,11 @@ void idCollisionModelManagerLocal::BuildModels( const idMapFile *mapFile ) {
 			return;
 		}
 
+#if defined( ID_PS2 ) && !PS2_D3BFG_TESTS
+		// [PS2_D3BFG]: Production reads binary collision only; the text .cm, the brush conversion and the caches written from them are the test images' (authored maps).
+		common->Error( "idCollisionModelManagerLocal::BuildModels: %s has no binary collision file", mapFile->GetName() );
+#else
+
 		// load the .proc file bsp for data optimisation
 		LoadProcBSP( mapFile->GetName() );
 
@@ -4047,6 +4054,7 @@ void idCollisionModelManagerLocal::BuildModels( const idMapFile *mapFile ) {
 
 		// write the collision models to a file
 		WriteCollisionModelsToFile( mapFile->GetName(), 0, numModels, mapFile->GetGeometryCRC() );
+#endif
 	} 
 
 	timer.Stop();
@@ -4307,8 +4315,10 @@ cmHandle_t idCollisionModelManagerLocal::LoadModel( const char *modelName ) {
 	if ( LoadCollisionModelFile( modelName, 0 ) ) {
 		handle = FindModel( modelName );
 		if ( handle >= 0  && handle < numModels ) {
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production writes no collision caches.
 			cm_model_t * cm = models[ handle ];
 			WriteBinaryModel( cm, generatedFileName, sourceTimeStamp );
+#endif
 			return handle;
 		} else {
 			common->Warning( "idCollisionModelManagerLocal::LoadModel: collision file for '%s' contains different model", modelName );

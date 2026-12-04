@@ -73,6 +73,17 @@ file keeps only what most engine edits need.
   32 KB and every `idClip` query 16 KB. Check a new deep path with `ps2_memory`'s `STACK` line.
 - **`DeclByIndex( type, i, false )` allocates** every listed decl's object, parsed or not (9,000
   materials, 2.5 MB); walk a type with the PS2's `AllocatedDeclByIndex`.
+- **Code no retail data reaches is not built** (2026-12-04, reference "Code no retail data
+  reaches"): the old GUI's widget windows (edit, choice, slider, bind, list, field, render), list
+  GUIs and arcade windows (a GUI naming one is a fatal error at load), md3 and liquid models
+  (unknown types), `idGameEdit`'s editor calls and curves' second derivatives. Production parses
+  no text model, animation, `.proc` or `.cm`, builds no collision from map brushes and writes no
+  binary caches; the test images keep those for the authored maps (`#if !defined( ID_PS2 ) ||
+  PS2_D3BFG_TESTS`). A text md5 mesh is a default model and a text animation refused, both with
+  a warning. Check new data or code against these before relying on them.
+- **No newlib `scanf`, `asctime` or `ctime`**: they link 10 KB of `scanf` and 6 KB of integer
+  `sprintf` for a few calls. id's vector parsers use `ps2::ScanFloats` (`ps2/scan_floats.h`, the
+  same values as `%f`); newlib's own asserts end in `FatalError` (`log.cpp`'s `__assert_func`).
 
 ## Cooked script program
 
@@ -84,8 +95,11 @@ file keeps only what most engine edits need.
   structures, for the cook, the script probe, the game test images and `SCRIPT_CHECK=1`). All
   objects of one image must agree. Runtime code may use only what both modes declare.
 - After adding, removing or changing an `idEventDef`, regenerate the cook's
-  `src/tools/script_cook/events.txt` (`python3 src/tools/scripts/script_events.py`) and cook
-  again; the loader refuses a program whose events differ from the game's.
+  `src/tools/script_cook/events.txt` and `src/ps2/game/event_callbacks.inc`
+  (`python3 src/tools/scripts/script_events.py`; `--from-table` rewrites the second from the
+  first) and cook again; the loader refuses a program whose events differ from the game's.
+  `idClass::ProcessEventArgPtr` dispatches only the argument signatures in that `.inc` (23 of
+  id's 510, and calls without arguments), and `idEvent::Init` stops on an event outside them.
 - The host compile must stay bit-identical to the EE's (`make test-script-image`). Script-visible
   constants in the lexer/compiler paths must not depend on `-fsingle-precision-constant` or
   pointer width; details in the reference, "Cooked script program". GCC, Clang and MSVC build
@@ -259,4 +273,4 @@ without silhouette data; md5 animation frames on first use; Window GUIs paged by
 sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
 models folded into the world; The map file freed after the spawn; Common's map change in production; The
 menu's New Game on the game's data; The English dictionary on demand; Weapon view models and
-collision models on first use.
+collision models on first use; Code no retail data reaches.

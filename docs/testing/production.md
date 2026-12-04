@@ -43,10 +43,18 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   files): `map game/mars_city1`, 20 game frames, `ps2_memory maploadedN`, `disconnect`, `ps2_memory
   mapleftN`. Each `[D3BFG] MAP loaded` line must name section 0, `in_game=1` and `player=1`, each
   `[D3BFG] MAP left` line `game_nomap=1`, and the second and third cycles must hold exactly the same
-  ledgers loaded and left (`summary.json`'s `map_change`; 2026-12-02, debug: 8.2 s a load, 23,078,432
+  ledgers left. Loaded, debug's every tag must match but the ragdoll solver's (`PHYSICS_AF`, `MATH`),
+  whose differences must account for the whole total's (`summary.json`'s `map_change` and
+  `map_change_settling`); release keeps no tags, so its loaded totals are only logged. How the
+  section's ragdolls settle in 20 frames varies between identical loads with the code's layout: at
+  `-Os` in debug (2026-12-04) the third load holds 1 contact constraint and 9 solver matrices fewer
+  than the second (496 bytes), a layout with the physics at `-O2` 4 and 36 fewer, while `HEAD` and
+  the `-O2` build matched by chance; the same 120 game frames run each cycle and the random seed is
+  fixed (M3_TODO, "Ragdolls settle by layout"). Figures: 2026-12-02, debug: 8.2 s a load, 23,078,432
   bytes requested loaded and 6,471,316 left, against 3,963,085 at `startup-game`; 2026-12-03, with
   weapons' view models and collision models on first use and the debug heap's lighter poisoning: 6.6
-  to 6.8 s, 21,745,255 and 6,290,904). After a map the
+  to 6.8 s, 21,745,255 and 6,290,904; 2026-12-04, debug's id code at `-Os`: 7.5 to 7.7 s, 21,745,591
+  and 6,290,616 (`20261204T033215Z_headless_aeaf13dd261f`). After a map the
   status lines keep its game frame count, the console id's map change closed and the menu's sound
   world. Startup takes 4.4 s from the
   filesystem's start to `startup-game` since the declarations read their text on demand (7.9 s
@@ -106,12 +114,18 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   Game"). Later that day, with the dictionary, weapons' view models and collision models on first
   use and the debug heap's lighter poisoning: the console's load 7.7 to 7.8 s at 22.43 MB, the menu's
   7.6 s at 22.45 MB (arena 23.36 MB committed): the menu's spawn is no longer slower.
+- 2026-12-04, debug with id's code at `-Os`: the same ledgers (the console's 22.43 MB, the menu's
+  22.45 MB), loads of 8.3 to 8.7 s (PCSX2 charges `-Os`'s extra instructions), and 1.04 MB more heap
+  gap with the map loaded (the menu's 4.91 MB against 3.87): the loaded image is that much smaller
+  (memory-budget reference, "Executable size: code no data reaches, debug at -Os").
 - By hand: `make run-game-menu` (after `make ui-cook`; `BUILD=release`, `CONSOLE_STANDARD=pal`)
   stages the same menu package under `build/<config>/game-menu/` and launches it
   (`stage_retail_ui.py --retail-data DIR --map game/mars_city1`). Staging empties its `console.txt`,
   so lines appended in an earlier run do not replay. No player view draws yet (M3.4): with the map
   loaded the screen is the clear and the console, `ps2_world view -3632 -3416 260 -3632 -3116 260`
-  draws the game's world from the player start (in debug at the arena's edge), and `disconnect`
+  draws the game's world from the player start (in debug at the arena's edge on 2026-12-03, about
+  3.2 MB below it since that day's dictionary, weapon and collision changes and 2026-12-04's smaller
+  loaded image; not measured again), and `disconnect`
   reopens the menu.
 
 ## Measuring a map that does not fit (`run_mapspawn.py`)

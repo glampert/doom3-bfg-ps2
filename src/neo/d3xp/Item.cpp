@@ -30,6 +30,9 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 
 #include "Game_local.h"
+#if defined( ID_PS2 )
+#include "ps2/scan_floats.h"	// [PS2_D3BFG]: Vector values without newlib scanf.
+#endif
 
 
 /*
@@ -1885,7 +1888,11 @@ void idMoveableItem::DropItems( idAnimatedEntity  *ent, const char *type, idList
 #if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG	// [PS2_D3BFG]: Developer cvars are debug-only on the PS2.
 			if ( g_dropItemRotation.GetString()[0] ) {
 				angles.Zero();
+#if defined( ID_PS2 )
+				ps2::ScanFloats( g_dropItemRotation.GetString(), ' ', &angles.pitch, &angles.yaw, &angles.roll );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 				sscanf( g_dropItemRotation.GetString(), "%f %f %f", &angles.pitch, &angles.yaw, &angles.roll );
+#endif
 			} else {
 				key = kv->GetKey().c_str() + 4;
 				key += "Rotation";

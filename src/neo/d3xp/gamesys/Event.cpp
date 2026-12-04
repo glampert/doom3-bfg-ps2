@@ -693,6 +693,17 @@ void idEvent::Init() {
 		gameLocal.Error( "%s", eventErrorMsg );
 	}
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: idClass::ProcessEventArgPtr dispatches only the argument signatures in
+	// ps2/game/event_callbacks.inc; an event outside them would never reach its callback.
+	for ( int i = 0; i < idEventDef::NumEventCommands(); i++ ) {
+		const idEventDef *ev = idEventDef::GetEventCommand( i );
+		if ( !idClass::DispatchesFormatspec( ev->GetFormatspecIndex() ) ) {
+			gameLocal.Error( "event '%s' takes arguments '%s', which ps2/game/event_callbacks.inc does not dispatch (regenerate it with script_events.py)", ev->GetName(), ev->GetArgFormat() );
+		}
+	}
+#endif
+
 #ifdef CREATE_EVENT_CODE
 	void CreateEventCallbackHandler();
 	CreateEventCallbackHandler();

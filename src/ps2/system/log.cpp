@@ -11,6 +11,7 @@
 #include <cstring>
 
 #if defined(_EE)
+    #include <cassert>
     #include <kernel.h>
 #endif // _EE
 
@@ -131,3 +132,17 @@ void Log(LogLevel level, const char * format, ...)
 }
 
 } // namespace ps2
+
+// ------------------------------------------------------------------------------------------------
+// The C library's assertion handler
+// ------------------------------------------------------------------------------------------------
+
+#if defined(_EE)
+// newlib's own reports through fiprintf, which links an integer-only printf (about 6 KB) for
+// newlib's internal checks alone; a failed assert() ends like any other fatal error instead.
+extern "C" [[noreturn]] PS2_COLD_FUNC void __assert_func(const char * file, int line, const char * function,
+                                                         const char * expression)
+{
+    ps2::FatalError("assertion failed: %s (%s:%d %s)", expression, file, line, function != nullptr ? function : "");
+}
+#endif // _EE

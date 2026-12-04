@@ -49,7 +49,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 	virtual bool		IsDone( const float time ) const;
 
@@ -154,6 +156,7 @@ ID_INLINE type idCurve<type>::GetCurrentFirstDerivative( const float time ) cons
 	return ( values[0] - values[0] ); //-V501
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve::GetCurrentSecondDerivative
@@ -165,6 +168,7 @@ template< class type >
 ID_INLINE type idCurve<type>::GetCurrentSecondDerivative( const float time ) const {
 	return ( values[0] - values[0] ); //-V501
 }
+#endif
 
 /*
 ====================
@@ -484,7 +488,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	void				Basis( const int order, const float t, float *bvals ) const;
@@ -548,6 +554,7 @@ ID_INLINE type idCurve_Bezier<type>::GetCurrentFirstDerivative( const float time
 	return ( (float) (this->values.Num()-1) / d ) * v;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_Bezier::GetCurrentSecondDerivative
@@ -571,6 +578,7 @@ ID_INLINE type idCurve_Bezier<type>::GetCurrentSecondDerivative( const float tim
 	d = ( this->times[this->times.Num()-1] - this->times[0] );
 	return ( (float) (this->values.Num()-2) * (this->values.Num()-1) / ( d * d ) ) * v;
 }
+#endif
 
 /*
 ====================
@@ -672,7 +680,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	void				Basis( const float t, float *bvals ) const;
@@ -721,6 +731,7 @@ ID_INLINE type idCurve_QuadraticBezier<type>::GetCurrentFirstDerivative( const f
 	return ( bvals[0] * this->values[0] + bvals[1] * this->values[1] + bvals[2] * this->values[2] ) / d;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_QuadraticBezier::GetCurrentSecondDerivative
@@ -736,6 +747,7 @@ ID_INLINE type idCurve_QuadraticBezier<type>::GetCurrentSecondDerivative( const 
 	d = ( this->times[2] - this->times[0] );
 	return ( bvals[0] * this->values[0] + bvals[1] * this->values[1] + bvals[2] * this->values[2] ) / ( d * d );
 }
+#endif
 
 /*
 ====================
@@ -801,7 +813,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	void				Basis( const float t, float *bvals ) const;
@@ -850,6 +864,7 @@ ID_INLINE type idCurve_CubicBezier<type>::GetCurrentFirstDerivative( const float
 	return ( bvals[0] * this->values[0] + bvals[1] * this->values[1] + bvals[2] * this->values[2] + bvals[3] * this->values[3] ) / d;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_CubicBezier::GetCurrentSecondDerivative
@@ -865,6 +880,7 @@ ID_INLINE type idCurve_CubicBezier<type>::GetCurrentSecondDerivative( const floa
 	d = ( this->times[3] - this->times[0] );
 	return ( bvals[0] * this->values[0] + bvals[1] * this->values[1] + bvals[2] * this->values[2] + bvals[3] * this->values[3] ) / ( d * d );
 }
+#endif
 
 /*
 ====================
@@ -1071,7 +1087,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	mutable idList<type>b;
@@ -1125,6 +1143,7 @@ ID_INLINE type idCurve_NaturalCubicSpline<type>::GetCurrentFirstDerivative( cons
 	return ( b[i] + s * ( 2.0f * c[i] + 3.0f * s * d[i] ) );
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_NaturalCubicSpline::GetCurrentSecondDerivative
@@ -1140,6 +1159,7 @@ ID_INLINE type idCurve_NaturalCubicSpline<type>::GetCurrentSecondDerivative( con
 	Setup();
 	return ( 2.0f * c[i] + 6.0f * s * d[i] );
 }
+#endif
 
 /*
 ====================
@@ -1371,7 +1391,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	void				Basis( const int index, const float t, float *bvals ) const;
@@ -1445,6 +1467,7 @@ ID_INLINE type idCurve_CatmullRomSpline<type>::GetCurrentFirstDerivative( const 
 	return v / d;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_CatmullRomSpline::GetCurrentSecondDerivative
@@ -1473,6 +1496,7 @@ ID_INLINE type idCurve_CatmullRomSpline<type>::GetCurrentSecondDerivative( const
 	d = ( this->TimeForIndex( i ) - this->TimeForIndex( i-1 ) );
 	return v / ( d * d );
 }
+#endif
 
 /*
 ====================
@@ -1547,7 +1571,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	idList<float>		tension;
@@ -1669,6 +1695,7 @@ ID_INLINE type idCurve_KochanekBartelsSpline<type>::GetCurrentFirstDerivative( c
 	return v / d;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_KochanekBartelsSpline::GetCurrentSecondDerivative
@@ -1697,6 +1724,7 @@ ID_INLINE type idCurve_KochanekBartelsSpline<type>::GetCurrentSecondDerivative( 
 	d = ( this->TimeForIndex( i ) - this->TimeForIndex( i-1 ) );
 	return v / ( d * d );
 }
+#endif
 
 /*
 ====================
@@ -1805,7 +1833,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	int					order;
@@ -1879,6 +1909,7 @@ ID_INLINE type idCurve_BSpline<type>::GetCurrentFirstDerivative( const float tim
 	return v;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_BSpline::GetCurrentSecondDerivative
@@ -1905,6 +1936,7 @@ ID_INLINE type idCurve_BSpline<type>::GetCurrentSecondDerivative( const float ti
 	}
 	return v;
 }
+#endif
 
 /*
 ====================
@@ -1979,7 +2011,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	void				Basis( const int index, const float t, float *bvals ) const;
@@ -2054,6 +2088,7 @@ ID_INLINE type idCurve_UniformCubicBSpline<type>::GetCurrentFirstDerivative( con
 	return v / d;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_UniformCubicBSpline::GetCurrentSecondDerivative
@@ -2082,6 +2117,7 @@ ID_INLINE type idCurve_UniformCubicBSpline<type>::GetCurrentSecondDerivative( co
 	d = ( this->TimeForIndex( i ) - this->TimeForIndex( i-1 ) );
 	return v / ( d * d );
 }
+#endif
 
 /*
 ====================
@@ -2148,7 +2184,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	void				Basis( const int index, const int order, const float t, float *bvals ) const;
@@ -2223,6 +2261,7 @@ ID_INLINE type idCurve_NonUniformBSpline<type>::GetCurrentFirstDerivative( const
 	return v;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_NonUniformBSpline::GetCurrentSecondDerivative
@@ -2251,6 +2290,7 @@ ID_INLINE type idCurve_NonUniformBSpline<type>::GetCurrentSecondDerivative( cons
 	}
 	return v;
 }
+#endif
 
 /*
 ====================
@@ -2339,7 +2379,9 @@ public:
 
 	virtual type		GetCurrentValue( const float time ) const;
 	virtual type		GetCurrentFirstDerivative( const float time ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 	virtual type		GetCurrentSecondDerivative( const float time ) const;
+#endif
 
 protected:
 	idList<float>		weights;
@@ -2467,6 +2509,7 @@ ID_INLINE type idCurve_NURBS<type>::GetCurrentFirstDerivative( const float time 
 	return ( wb * vd1 - vb * wd1 ) / ( wb * wb );
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Nothing evaluates a curve's second derivative.
 /*
 ====================
 idCurve_NURBS::GetCurrentSecondDerivative
@@ -2511,6 +2554,7 @@ ID_INLINE type idCurve_NURBS<type>::GetCurrentSecondDerivative( const float time
 	}
 	return ( ( wb * wb ) * ( wb * vd2 - vb * wd2 ) - ( wb * vd1 - vb * wd1 ) * 2.0f * wb * wd1 ) / ( wb * wb * wb * wb );
 }
+#endif
 
 /*
 ====================

@@ -147,16 +147,27 @@ class HeadlessAcceptance(unittest.TestCase):
                                                   "scattered_ms": 0})
 
     @staticmethod
-    def map_change_log(section=0, player=1, warm_left=6289448, cycles=3):
+    def map_change_log(section=0, player=1, warm_left=6289448, cycles=3, tags=None, third_tags=None):
         """Three map changes as the target prints them: a cold cycle that leaves a little warmed behind,
-        then two warm ones that hold the same ledgers."""
+        then two warm ones that hold the same ledgers. tags (debug's per-tag ledger loaded, tag to
+        requested bytes and allocations) are printed for every cycle, third_tags replace some for the
+        third, and the totals follow them."""
         text = ""
         for cycle in range(1, cycles + 1):
             left = 6289336 if cycle == 1 else (warm_left if cycle == 3 else 6289448)
+            loaded = dict(tags or {})
+            if cycle == 3:
+                loaded.update(third_tags or {})
+            requested = 22846568 + sum(value[0] for value in loaded.values()) - sum(value[0] for value in (tags or {}).values())
+            count = 78547 + sum(value[1] for value in loaded.values()) - sum(value[1] for value in (tags or {}).values())
             text += (f"[D3BFG] MAP loaded map=game/mars_city1 section={section} in_game=1 entities=1218 spawned=575 "
                      f"player={player} ms=7400\n"
-                     f"[D3BFG] MEMORY maploaded{cycle} requested=22846568 backing=23034180 allocations=78547 "
-                     "peak_requested=22849664 peak_backing=23037412\n"
+                     f"[D3BFG] MEMORY maploaded{cycle} requested={requested} backing={requested + 187612} allocations={count} "
+                     "peak_requested=22849664 peak_backing=23037412\n")
+            for tag, (tag_requested, tag_count) in loaded.items():
+                text += (f"[D3BFG] TAG maploaded{cycle} {tag} requested={tag_requested} backing={tag_requested} "
+                         f"allocations={tag_count} peak_requested={tag_requested}\n")
+            text += (
                      "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
                      f"[D3BFG] MEMORY mapleft{cycle} requested={left - 46460} backing={left} allocations=34992 "
                      "peak_requested=22849664 peak_backing=23037412\n")
@@ -175,6 +186,24 @@ class HeadlessAcceptance(unittest.TestCase):
         played = played.replace("sound_output=0", "sound_output=1")
         self.assertTrue(runner.classify(played, "retail", "run", change_maps=True)[0])
         self.assertFalse(runner.classify(played, "retail", "run")[0])
+        # Loaded, the warm cycles may differ in the ragdoll solver's tags alone, which must explain
+        # the totals; release prints no tags, and its loaded totals are only logged.
+        tags = {"PHYSICS_AF": (400152, 905), "MATH": (239728, 7236), "DECL": (1597144, 14895)}
+        settled = {"PHYSICS_AF": (399912, 904), "MATH": (239472, 7227)}
+        self.assertTrue(runner.classify(log + self.map_change_log(tags=tags), "retail", "run", change_maps=True)[0])
+        self.assertTrue(runner.classify(log + self.map_change_log(tags=tags, third_tags=settled), "retail", "run",
+                                        change_maps=True)[0])
+        self.assertEqual(runner.settling_differences(self.map_change_log(tags=tags, third_tags=settled)),
+                         {"MATH": {"requested": -256, "backing": -256, "allocations": -9},
+                          "PHYSICS_AF": {"requested": -240, "backing": -240, "allocations": -1}})
+        self.assertFalse(runner.classify(log + self.map_change_log(tags=tags, third_tags={"DECL": (1597160, 14895)}),
+                                         "retail", "run", change_maps=True)[0])
+        unexplained = self.map_change_log(tags=tags, third_tags=settled).replace(
+            "MEMORY maploaded3 requested=22846072", "MEMORY maploaded3 requested=22846088")
+        self.assertFalse(runner.classify(log + unexplained, "retail", "run", change_maps=True)[0])
+        release = self.map_change_log().replace("MEMORY maploaded3 requested=22846568", "MEMORY maploaded3 requested=22846072")
+        self.assertTrue(runner.classify(log + release, "retail", "run", change_maps=True)[0])
+        self.assertIsNone(runner.settling_differences(release))
         cycles = runner.map_change(self.map_change_log())
         self.assertEqual(len(cycles), 3)
         self.assertEqual(cycles[0]["left_ledger"], {"requested": 6242876, "backing": 6289336, "allocations": 34992})

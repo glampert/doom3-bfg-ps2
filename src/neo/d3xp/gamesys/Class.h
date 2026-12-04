@@ -249,6 +249,10 @@ public:
 
 	// Static functions
 	static void					Init();
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: ProcessEventArgPtr dispatches only the argument signatures the events use.
+	static bool					DispatchesFormatspec( unsigned int formatspecIndex );
+#endif
 	static void					Shutdown();
 	static idTypeInfo *			GetClass( const char *name );
 	static void					DisplayInfo_f( const idCmdArgs &args );

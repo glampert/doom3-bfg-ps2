@@ -223,8 +223,6 @@
         "neo/renderer/ModelManager.cpp",
         "neo/renderer/ModelOverlay.cpp",
         "neo/renderer/Model_beam.cpp",
-        "neo/renderer/Model_liquid.cpp",
-        "neo/renderer/Model_md3.cpp",
         "neo/renderer/Model_md5.cpp",
         "neo/renderer/Model_prt.cpp",
         "neo/renderer/Model_sprite.cpp",
@@ -266,21 +264,10 @@
         "neo/swf/SWF_Zlib.cpp",
         "neo/sys/sys_localuser.cpp",
         "neo/sys/sys_signin.cpp",
-        "neo/ui/BindWindow.cpp",
-        "neo/ui/ChoiceWindow.cpp",
         "neo/ui/DeviceContext.cpp",
-        "neo/ui/EditWindow.cpp",
-        "neo/ui/FieldWindow.cpp",
-        "neo/ui/GameBearShootWindow.cpp",
-        "neo/ui/GameBustOutWindow.cpp",
-        "neo/ui/GameSSDWindow.cpp",
         "neo/ui/GuiScript.cpp",
-        "neo/ui/ListGUI.cpp",
-        "neo/ui/ListWindow.cpp",
         "neo/ui/RegExp.cpp",
-        "neo/ui/RenderWindow.cpp",
         "neo/ui/SimpleWindow.cpp",
-        "neo/ui/SliderWindow.cpp",
         "neo/ui/UserInterface.cpp",
         "neo/ui/Window.cpp",
         "neo/ui/Winvar.cpp"
@@ -434,6 +421,24 @@
         "neo/sys/win32/win_gamma.cpp",
         "neo/sys/win32/win_stats.cpp",
         "neo/ui/GameWindow.cpp"
+      ]
+    },
+    "unused_by_retail_data": {
+      "reason": "Code no retail data reaches: the old GUI widget windows (edit, choice, slider, bind, list, field, render), list GUIs and arcade game windows, which no retail GUI names (the PS2 refuses those window types by name at GUI load), and the md3 and liquid models, which no retail data names (unknown model types on the PS2).",
+      "sources": [
+        "neo/renderer/Model_liquid.cpp",
+        "neo/renderer/Model_md3.cpp",
+        "neo/ui/BindWindow.cpp",
+        "neo/ui/ChoiceWindow.cpp",
+        "neo/ui/EditWindow.cpp",
+        "neo/ui/FieldWindow.cpp",
+        "neo/ui/GameBearShootWindow.cpp",
+        "neo/ui/GameBustOutWindow.cpp",
+        "neo/ui/GameSSDWindow.cpp",
+        "neo/ui/ListGUI.cpp",
+        "neo/ui/ListWindow.cpp",
+        "neo/ui/RenderWindow.cpp",
+        "neo/ui/SliderWindow.cpp"
       ]
     }
   },

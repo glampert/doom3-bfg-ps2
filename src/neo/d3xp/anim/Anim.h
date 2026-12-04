@@ -253,7 +253,9 @@ public:
 	size_t					Size() const { return sizeof( *this ) + Allocated(); };
 	bool					LoadAnim( const char *filename );
 	bool					LoadBinary( idFile * file, ID_TIME_T sourceTimeStamp );
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 writes no binary animations.
 	void					WriteBinary( idFile * file, ID_TIME_T sourceTimeStamp );
+#endif
 
 	void					IncreaseRefs() const;
 	void					DecreaseRefs() const;

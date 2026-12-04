@@ -143,8 +143,10 @@ public:
 	virtual void			ModelInfo( cmHandle_t model ) = 0;
 	// Lists all loaded models.
 	virtual void			ListModels() = 0;
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Not in production.
 	// Writes a collision model file for the given map entity.
 	virtual bool			WriteCollisionModelForMapEntity( const idMapEntity *mapEnt, const char *filename, const bool testTraceModel = true ) = 0;
+#endif
 };
 
 extern idCollisionModelManager *		collisionModelManager;

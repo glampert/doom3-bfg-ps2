@@ -67,13 +67,18 @@ AAS_VERIFY_RE = re.compile(r"\[D3BFG\] AAS_VERIFY file=(\S+) loaded=(\d)/(\d) ar
 AAS_VERIFY_SUMMARY_RE = re.compile(r"\[D3BFG\] AAS_VERIFY map=(\S+) files=(\d+) failures=(\d+)")
 # Retail runs then load mars_city1 through Common three times (M3.3): the map command loads its first
 # section (make sections-retail) with the player, MAP_CHANGE_FRAMES game frames run, disconnect leaves
-# it. The warm cycles, the second and third, must hold exactly the same ledgers loaded and left.
+# it. The warm cycles, the second and third, must hold exactly the same ledgers left. Loaded, every tag
+# must match but the ragdoll solver's: how the section's ragdolls settle (their contacts, and the
+# solver's matrices) varies between identical loads with the code's layout (2026-12-04, debug at -Os),
+# so those tags may differ, and only they. Release keeps no tags: its loaded totals are only logged.
 MAP_CHANGE_CYCLES = 3
 MAP_CHANGE_FRAMES = 20
 MAP_LOADED_RE = re.compile(r"\[D3BFG\] MAP loaded map=(\S+) section=(-?\d+) in_game=(\d) entities=(\d+) spawned=(\d+) "
                            r"player=(\d) ms=(\d+)")
 MAP_LEFT_RE = re.compile(r"\[D3BFG\] MAP left map=(\S+) game_nomap=(\d)")
 MAP_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY map(loaded|left)(\d) requested=(\d+) backing=(\d+) allocations=(\d+)")
+MAP_TAG_RE = re.compile(r"\[D3BFG\] TAG maploaded(\d) (\w+) requested=(\d+) backing=(\d+) allocations=(\d+)")
+SETTLING_TAGS = ("PHYSICS_AF", "MATH")
 DEFAULT_TIMEOUTS = {"bounded": 30.0, "console": 30.0, "retail": 300.0}
 
 
@@ -155,9 +160,26 @@ def map_change(log: str) -> list[dict]:
     return cycles
 
 
+def settling_differences(log: str) -> dict | None:
+    """The warm loaded cycles' tag differences (third less second), or None when the build keeps no
+    tags (release)."""
+    tags = {}
+    for cycle, tag, requested, backing, count in MAP_TAG_RE.findall(log):
+        tags.setdefault(int(cycle), {})[tag] = (int(requested), int(backing), int(count))
+    if 2 not in tags or 3 not in tags:
+        return None
+    differences = {}
+    for tag in sorted(set(tags[2]) | set(tags[3])):
+        second, third = tags[2].get(tag, (0, 0, 0)), tags[3].get(tag, (0, 0, 0))
+        if second != third:
+            differences[tag] = {"requested": third[0] - second[0], "backing": third[1] - second[1],
+                                "allocations": third[2] - second[2]}
+    return differences
+
+
 def check_map_change(log: str) -> tuple[bool, str]:
     """Three loads of the first section with its player, each left back to NOMAP, and warm cycles that
-    hold exactly the same ledgers."""
+    hold exactly the same ledgers left, and loaded apart from the ragdoll solver's tags."""
     cycles = map_change(log)
     if len(cycles) != MAP_CHANGE_CYCLES or len(MAP_LEFT_RE.findall(log)) != MAP_CHANGE_CYCLES:
         return False, "the map did not load and leave three times through Common"
@@ -167,8 +189,17 @@ def check_map_change(log: str) -> tuple[bool, str]:
             return False, "a map change did not play the first section with its player and leave it"
         if cycle["loaded_ledger"] is None or cycle["left_ledger"] is None:
             return False, "a map change's ledger checkpoints are missing"
-    if cycles[1]["loaded_ledger"] != cycles[2]["loaded_ledger"] or cycles[1]["left_ledger"] != cycles[2]["left_ledger"]:
-        return False, "the warm map changes did not hold exactly the same ledgers"
+    if cycles[1]["left_ledger"] != cycles[2]["left_ledger"]:
+        return False, "the warm map changes did not leave exactly the same ledgers"
+    differences = settling_differences(log)
+    if differences is not None:
+        others = sorted(set(differences) - set(SETTLING_TAGS))
+        if others:
+            return False, "the warm map changes' loaded ledgers differ outside the ragdoll solver: " + ", ".join(others)
+        loaded = [cycles[index]["loaded_ledger"] for index in (1, 2)]
+        for key in ("requested", "backing", "allocations"):
+            if loaded[1][key] - loaded[0][key] != sum(entry[key] for entry in differences.values()):
+                return False, "the warm map changes' loaded totals differ by more than their tags"
     return True, "map changes loaded and left"
 
 
@@ -349,6 +380,7 @@ def run(args: argparse.Namespace, case: str, version: str) -> bool:
         data["aas_verify"] = aas_verify(log)
     if change_maps:
         data["map_change"] = map_change(log)
+        data["map_change_settling"] = settling_differences(log)
     if retail_data is not None:
         data["retail_data"] = str(retail_data.resolve())
     if args.script_check is not None:

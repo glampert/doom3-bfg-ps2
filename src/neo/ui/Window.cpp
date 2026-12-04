@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "DeviceContext.h"
 #include "Window.h"
 #include "UserInterfaceLocal.h"
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The widget and arcade windows are not built; see Parse.
 #include "EditWindow.h"
 #include "ChoiceWindow.h"
 #include "SliderWindow.h"
@@ -45,6 +46,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "GameSSDWindow.h"
 #include "GameBearShootWindow.h"
 #include "GameBustOutWindow.h"
+#endif
 
 #if defined( ID_PS2 )
 // [PS2_D3BFG]: A bit a register.
@@ -2250,7 +2252,16 @@ bool idWindow::Parse( idTokenParser *src, bool rebuild) {
 					drawWindows.Append(dwt);
 				}
 			}
-		} 
+		}
+#if defined( ID_PS2 )
+		// [PS2_D3BFG]: The retail GUIs use none of the widget windows (edit, choice, slider, bind,
+		// list, field, render) or the arcade games, so the PS2 does not build them.
+		else if ( token == "editDef" || token == "choiceDef" || token == "sliderDef" || token == "bindDef" ||
+				token == "listDef" || token == "fieldDef" || token == "renderDef" || token == "gameSSDDef" ||
+				token == "gameBearShootDef" || token == "gameBustOutDef" ) {
+			common->FatalError( "GUI '%s' uses window type '%s', which the PS2 does not build", gui->GetSourceFile(), token.c_str() );
+		}
+#else
 		else if ( token == "editDef" ) {
 			idEditWindow *win = new (TAG_OLD_UI) idEditWindow(gui);
 		  	SaveExpressionParseState();
@@ -2356,7 +2367,7 @@ bool idWindow::Parse( idTokenParser *src, bool rebuild) {
 		else if ( token == "gameBustOutDef" ) {
 			idGameBustOutWindow *win = new (TAG_OLD_UI) idGameBustOutWindow(gui);
 			SaveExpressionParseState();
-			win->Parse(src, rebuild);	
+			win->Parse(src, rebuild);
 			RestoreExpressionParseState();
 			AddChild(win);
 			win->SetParent(this);
@@ -2364,6 +2375,7 @@ bool idWindow::Parse( idTokenParser *src, bool rebuild) {
 			dwt.win = win;
 			drawWindows.Append(dwt);
 		}
+#endif
 // 
 //  added new onEvent
 		else if ( token == "onNamedEvent" ) {

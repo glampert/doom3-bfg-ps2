@@ -4793,6 +4793,7 @@ const idDeclModelDef *ANIM_GetModelDefFromEntityDef( const idDict *args ) {
 	return NULL;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Editor calls; the PS2 builds only those the game makes.
 /*
 =====================
 idGameEdit::ANIM_GetModelFromEntityDef
@@ -4878,6 +4879,7 @@ idRenderModel *idGameEdit::ANIM_GetModelFromName( const char *modelName ) {
 	}
 	return model;
 }
+#endif
 
 /*
 =====================
@@ -4912,6 +4914,7 @@ const idMD5Anim *idGameEdit::ANIM_GetAnimFromEntityDef( const char *classname, c
 	return md5anim;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Editor calls; the PS2 builds only those the game makes.
 /*
 =====================
 idGameEdit::ANIM_GetNumAnimsFromEntityDef
@@ -4957,6 +4960,7 @@ idGameEdit::ANIM_GetAnim
 const idMD5Anim *idGameEdit::ANIM_GetAnim( const char *fileName ) {
 	return animationLib.GetAnim( fileName );
 }
+#endif
 
 /*
 =====================
@@ -4970,6 +4974,7 @@ int	idGameEdit::ANIM_GetLength( const idMD5Anim *anim ) {
 	return anim->Length();
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Editor calls; the PS2 builds only those the game makes.
 /*
 =====================
 idGameEdit::ANIM_GetNumFrames
@@ -4981,6 +4986,7 @@ int idGameEdit::ANIM_GetNumFrames( const idMD5Anim *anim ) {
 	}
 	return anim->NumFrames();
 }
+#endif
 
 /*
 =====================
@@ -5047,6 +5053,7 @@ void idGameEdit::ANIM_CreateAnimFrame( const idRenderModel *model, const idMD5An
 	}
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: Editor calls; the PS2 builds only those the game makes.
 /*
 =====================
 idGameEdit::ANIM_CreateMeshForAnim
@@ -5126,3 +5133,4 @@ idRenderModel *idGameEdit::ANIM_CreateMeshForAnim( idRenderModel *model, const c
 
 	return newmodel;
 }
+#endif

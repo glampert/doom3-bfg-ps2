@@ -973,6 +973,32 @@ bool idClass::ProcessEvent( const idEventDef *ev, idEventArg arg1, idEventArg ar
 	return ProcessEventArgs( ev, 8, &arg1, &arg2, &arg3, &arg4, &arg5, &arg6, &arg7, &arg8 );
 }
 
+#if defined( ID_PS2 )
+/*
+================
+idClass::DispatchesFormatspec
+
+[PS2_D3BFG]: ProcessEventArgPtr dispatches the signatures of ps2/game/event_callbacks.inc (generated
+with the events table) and no others; idEvent::Init checks every event against them.
+================
+*/
+bool idClass::DispatchesFormatspec( unsigned int formatspecIndex ) {
+	static const unsigned int dispatched[] = {
+		1 << D_EVENT_MAXARGS,
+#define PS2_EVENT_CALLBACK( index, name, parameters, arguments ) index,
+#include "ps2/game/event_callbacks.inc"
+#undef PS2_EVENT_CALLBACK
+	};
+
+	for ( unsigned int i = 0; i < sizeof( dispatched ) / sizeof( dispatched[ 0 ] ); i++ ) {
+		if ( dispatched[ i ] == formatspecIndex ) {
+			return true;
+		}
+	}
+	return false;
+}
+#endif
+
 /*
 ================
 idClass::ProcessEventArgPtr
@@ -1027,8 +1053,20 @@ http://developer.apple.com/documentation/DeveloperTools/Conceptual/MachORuntime/
 		( this->*callback )();
 		break;
 
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: Only the signatures the events use (37 KB of code for id's 510 cases); see
+// DispatchesFormatspec.
+#define PS2_EVENT_CALLBACK( index, name, parameters, arguments ) \
+	case index : \
+		typedef void ( idClass::*eventCallback_##name##_t ) parameters; \
+		( this->*( eventCallback_##name##_t )callback ) arguments; \
+		break;
+#include "ps2/game/event_callbacks.inc"
+#undef PS2_EVENT_CALLBACK
+#else
 // generated file - see CREATE_EVENT_CODE
 #include "Callbacks.cpp"
+#endif
 
 	default:
 		gameLocal.Warning( "Invalid formatspec on event '%s'", ev->GetName() );

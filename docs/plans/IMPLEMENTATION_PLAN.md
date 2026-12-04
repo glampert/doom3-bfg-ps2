@@ -377,6 +377,21 @@ counts and 642 without.
     `build/vu-sampler/`), with `-Ibuild/vu...` on the EE compiles following the configuration, so a
     Release ELF links the world program without the counts and its headers agree.
 
+### Release id code at `-Os` (TODO, 2026-12-04)
+
+Debug builds compile all of id's code at `-Os` since 2026-12-04 (0.79 MB less loaded code, which
+keeps debug's memory close to release's); release keeps `-O2` on the id sources outside
+`ENGINE_SIZE_OPT_CXX_SRC`, the per-frame game, physics, animation, AI, GUI and SWF code. A test
+link of release with those objects at `-Os` measured 629 KB less loaded code (2026-12-04, memory
+reference "Executable size: code no data reaches, debug at -Os"; turning down inlining alone gave
+67 to 104 KB).
+
+- **TODO:** once a console can play the game's frames (M3.4), A/B the frame log's `game_us` (and
+  the view and UI columns) of a release built with all of id's code at `-Os` against `-O2`, on the
+  same play path, and adopt `-Os` for release wholesale or for the units whose frame time does not
+  move. PCSX2 cannot decide it: it charges roughly per instruction and models no EE cache, where
+  smaller code should help.
+
 ### PS2 data package (planned, 2026-11-24)
 
 Every asset will be repacked for the PS2, so the final package loads neither

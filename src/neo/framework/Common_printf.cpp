@@ -220,10 +220,15 @@ void idCommonLocal::VPrintf( const char *fmt, va_list args ) {
 				logFile->ForceFlush();
 			}
 
+#if defined( ID_PS2 )
+			// [PS2_D3BFG]: No date: asctime links newlib's integer sprintf (about 6 KB) for this line alone.
+			Printf( "log file '%s' opened\n", fileName );
+#else
 			time_t aclock;
 			time( &aclock );
 			struct tm * newtime = localtime( &aclock );
 			Printf( "log file '%s' opened on %s\n", fileName, asctime( newtime ) );
+#endif
 		}
 		if ( logFile ) {
 			logFile->Write( msg, strlen( msg ) );

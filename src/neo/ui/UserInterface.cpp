@@ -29,7 +29,9 @@ If you have questions concerning this license or the applicable additional terms
 #pragma hdrstop
 #include "../idlib/precompiled.h"
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No list GUIs on the PS2.
 #include "ListGUILocal.h"
+#endif
 #include "DeviceContext.h"
 #include "Window.h"
 #include "UserInterfaceLocal.h"
@@ -271,6 +273,7 @@ idUserInterface *idUserInterfaceManagerLocal::FindDemoGui( const char *qpath ) {
 	return NULL;
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No list GUIs on the PS2.
 idListGUI *	idUserInterfaceManagerLocal::AllocListGUI() const {
 	return new (TAG_OLD_UI) idListGUILocal();
 }
@@ -278,6 +281,7 @@ idListGUI *	idUserInterfaceManagerLocal::AllocListGUI() const {
 void idUserInterfaceManagerLocal::FreeListGUI( idListGUI *listgui ) {
 	delete listgui;
 }
+#endif
 
 /*
 ===============================================================================

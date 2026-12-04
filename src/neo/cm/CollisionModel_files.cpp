@@ -286,6 +286,7 @@ void idCollisionModelManagerLocal::WriteCollisionModelsToFile( const char *filen
 	fileSystem->CloseFile( fp );
 }
 
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Not in production.
 /*
 ================
 idCollisionModelManagerLocal::WriteCollisionModelForMapEntity
@@ -330,6 +331,7 @@ bool idCollisionModelManagerLocal::WriteCollisionModelForMapEntity( const idMapE
 
 	return true;
 }
+#endif
 
 
 /*
@@ -651,6 +653,10 @@ bool idCollisionModelManagerLocal::LoadCollisionModelFile( const char *name, uns
 	}
 #endif
 
+#if defined( ID_PS2 ) && !PS2_D3BFG_TESTS
+	// [PS2_D3BFG]: Production reads binary collision only; the text .cm, the brush conversion and the caches written from them are the test images' (authored maps).
+	return loaded;
+#else
 	if ( !loaded ) {
 
 		fileName.SetFileExtension( CM_FILE_EXT );
@@ -725,4 +731,5 @@ bool idCollisionModelManagerLocal::LoadCollisionModelFile( const char *name, uns
 	}
 
 	return true;
+#endif
 }

@@ -342,7 +342,14 @@ void idDragEntity::BindSelected() {
 	while ( kv ) {
 		key = kv->GetKey();
 		key.Strip( "bindConstraint " );
+#if defined( ID_PS2 )
+		// [PS2_D3BFG]: sscanf( key, "bind%d", &num ) without newlib scanf: "bind", then a number.
+		const char *digits = key.c_str() + 4;
+		char *end = NULL;
+		if ( idStr::Cmpn( key, "bind", 4 ) == 0 && ( num = (int)strtol( digits, &end, 10 ), end != digits ) ) {
+#else
 		if ( sscanf( key, "bind%d", &num ) ) {
+#endif
 			if ( num >= largestNum ) {
 				largestNum = num + 1;
 			}
@@ -678,6 +685,8 @@ void idEditEntities::DisplayEntities() {
 
 idGameEdit			gameEditLocal;
 idGameEdit *		gameEdit = &gameEditLocal;
+
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The editors' selection, entity, player and map calls are not built.
 
 
 /*
@@ -1152,3 +1161,4 @@ void idGameEdit::MapEntityTranslate( const char *name, const idVec3 &v ) const {
 		}
 	}
 }
+#endif

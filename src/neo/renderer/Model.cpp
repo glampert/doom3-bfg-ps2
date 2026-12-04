@@ -499,6 +499,7 @@ bool idRenderModelStatic::LoadBinaryModel( idFile * file, const ID_TIME_T source
 	return true;
 }
 
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production writes no binary model caches.
 /*
 ========================
 idRenderModelStatic::WriteBinaryModel
@@ -641,6 +642,7 @@ void idRenderModelStatic::WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp
 	file->WriteBig( hasInteractingSurfaces );
 	file->WriteBig( hasShadowCastingSurfaces );
 }
+#endif
 
 /*
 ================
@@ -1048,6 +1050,7 @@ void idRenderModelStatic::FinishSurfaces() {
 	}
 }
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 reads only binary models; the source-format parsers do not return (ps2/renderer/model_import.cpp).
 /*
 =================
 idRenderModelStatic::ConvertASEToModelSurfaces
@@ -2213,6 +2216,7 @@ bool idRenderModelStatic::ConvertMAToModelSurfaces (const struct maModel_s *ma )
 
 	return true;
 }
+#endif
 
 /*
 =================
@@ -2227,11 +2231,16 @@ bool idRenderModelStatic::LoadASE( const char *fileName ) {
 		return false;
 	}
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: ASE_Load does not return on the PS2.
+	return false;
+#else
 	ConvertASEToModelSurfaces( ase );
 
 	ASE_Free( ase );
 
 	return true;
+#endif
 }
 
 /*
@@ -2249,11 +2258,16 @@ bool idRenderModelStatic::LoadLWO( const char *fileName ) {
 		return false;
 	}
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: lwGetObject does not return on the PS2.
+	return false;
+#else
 	ConvertLWOToModelSurfaces( lwo );
 
 	lwFreeObject( lwo );
 
 	return true;
+#endif
 }
 
 /*
@@ -2269,11 +2283,16 @@ bool idRenderModelStatic::LoadMA( const char *fileName ) {
 		return false;
 	}
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: MA_Load does not return on the PS2.
+	return false;
+#else
 	ConvertMAToModelSurfaces( ma );
 
 	MA_Free( ma );
 
 	return true;
+#endif
 }
 
 

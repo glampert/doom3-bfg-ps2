@@ -310,12 +310,16 @@ idRenderModel *idRenderModelManagerLocal::GetModel( const char *_modelName, bool
 		model = new (TAG_MODEL) idRenderModelStatic;
 	} else if ( extension.Icmp( MD5_MESH_EXT ) == 0 ) {
 		model = new (TAG_MODEL) idRenderModelMD5;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No retail data names an md3 or liquid model; the PS2 does not build them.
 	} else if ( extension.Icmp( "md3" ) == 0 ) {
 		model = new (TAG_MODEL) idRenderModelMD3;
+#endif
 	} else if ( extension.Icmp( "prt" ) == 0  ) {
 		model = new (TAG_MODEL) idRenderModelPrt;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]
 	} else if ( extension.Icmp( "liquid" ) == 0  ) {
 		model = new (TAG_MODEL) idRenderModelLiquid;
+#endif
 	}
 
 	idStrStatic< MAX_OSPATH > generatedFileName;
@@ -337,9 +341,11 @@ idRenderModel *idRenderModelManagerLocal::GetModel( const char *_modelName, bool
 			if ( !model->LoadBinaryModel( file, sourceTimeStamp ) ) {
 				model->InitFromFile( canonical );
 
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production writes no binary model caches.
 				idFileLocal outputFile( fileSystem->OpenFileWrite( generatedFileName, "fs_basepath" ) );
 				idLib::Printf( "Writing %s\n", generatedFileName.c_str() );
 				model->WriteBinaryModel( outputFile );
+#endif
 			} /* else {
 				idLib::Printf( "loaded binary model %s from file %s\n", model->Name(), generatedFileName.c_str() );
 			} */

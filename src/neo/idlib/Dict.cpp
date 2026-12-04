@@ -27,6 +27,9 @@ If you have questions concerning this license or the applicable additional terms
 */
 
 #include "precompiled.h"
+#if defined( ID_PS2 )
+#include "ps2/scan_floats.h"	// [PS2_D3BFG]: Vector values without newlib scanf.
+#endif
 #pragma hdrstop
 
 idStrPool		idDict::globalKeys;
@@ -454,7 +457,11 @@ bool idDict::GetAngles( const char *key, const char *defaultString, idAngles &ou
 
 	found = GetString( key, defaultString, &s );
 	out.Zero();	
+#if defined( ID_PS2 )
+	ps2::ScanFloats( s, ' ', &out.pitch, &out.yaw, &out.roll );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 	sscanf( s, "%f %f %f", &out.pitch, &out.yaw, &out.roll );
+#endif
 	return found;
 }
 
@@ -473,7 +480,11 @@ bool idDict::GetVector( const char *key, const char *defaultString, idVec3 &out 
 
 	found = GetString( key, defaultString, &s );
 	out.Zero();
+#if defined( ID_PS2 )
+	ps2::ScanFloats( s, ' ', &out.x, &out.y, &out.z );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 	sscanf( s, "%f %f %f", &out.x, &out.y, &out.z );
+#endif
 	return found;
 }
 
@@ -492,7 +503,11 @@ bool idDict::GetVec2( const char *key, const char *defaultString, idVec2 &out ) 
 
 	found = GetString( key, defaultString, &s );
 	out.Zero();
+#if defined( ID_PS2 )
+	ps2::ScanFloats( s, ' ', &out.x, &out.y );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 	sscanf( s, "%f %f", &out.x, &out.y );
+#endif
 	return found;
 }
 
@@ -511,7 +526,11 @@ bool idDict::GetVec4( const char *key, const char *defaultString, idVec4 &out ) 
 
 	found = GetString( key, defaultString, &s );
 	out.Zero();
+#if defined( ID_PS2 )
+	ps2::ScanFloats( s, ' ', &out.x, &out.y, &out.z, &out.w );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 	sscanf( s, "%f %f %f %f", &out.x, &out.y, &out.z, &out.w );
+#endif
 	return found;
 }
 
@@ -530,7 +549,11 @@ bool idDict::GetMatrix( const char *key, const char *defaultString, idMat3 &out 
 
 	found = GetString( key, defaultString, &s );
 	out.Identity();		// sccanf has a bug in it on Mac OS 9.  Sigh.
+#if defined( ID_PS2 )
+	ps2::ScanFloats( s, ' ', &out[0].x, &out[0].y, &out[0].z, &out[1].x, &out[1].y, &out[1].z, &out[2].x, &out[2].y, &out[2].z );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 	sscanf( s, "%f %f %f %f %f %f %f %f %f", &out[0].x, &out[0].y, &out[0].z, &out[1].x, &out[1].y, &out[1].z, &out[2].x, &out[2].y, &out[2].z );
+#endif
 	return found;
 }
 

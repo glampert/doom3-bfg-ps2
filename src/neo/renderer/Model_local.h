@@ -52,7 +52,9 @@ public:
 
 	virtual void				InitFromFile( const char *fileName );
 	virtual bool				LoadBinaryModel( idFile * file, const ID_TIME_T sourceTimeStamp );
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production writes no binary model caches.
 	virtual void				WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp = NULL ) const;
+#endif
 	virtual bool				SupportsBinaryModel() { return true; }
 
 	virtual void				PartialInitFromFile( const char *fileName );
@@ -160,7 +162,9 @@ public:
 								idMD5Mesh();
 								~idMD5Mesh();
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No text md5 meshes on the PS2.
  	void						ParseMesh( idLexer &parser, int numJoints, const idJointMat *joints );
+#endif
 
 	int							NumVerts() const { return numVerts; }
 	int							NumTris() const { return numTris; }
@@ -187,7 +191,9 @@ public:
 	PS2_TYPE_DERIVED( idRenderModelMD5, idRenderModelStatic )
 	virtual void				InitFromFile( const char *fileName );
 	virtual bool				LoadBinaryModel( idFile * file, const ID_TIME_T sourceTimeStamp );
+#if !defined( ID_PS2 ) || PS2_D3BFG_TESTS	// [PS2_D3BFG]: Production writes no binary model caches.
 	virtual void				WriteBinaryModel( idFile * file, ID_TIME_T *_timeStamp = NULL ) const;
+#endif
 	virtual dynamicModel_t		IsDynamicModel() const;
 	virtual idBounds			Bounds( const struct renderEntity_s *ent ) const;
 	virtual void				Print() const;
@@ -213,7 +219,9 @@ private:
 	idList<idMD5Mesh, TAG_MODEL>	meshes;
 
 	void						DrawJoints( const renderEntity_t *ent, const viewDef_t *view ) const;
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No text md5 meshes on the PS2.
 	void						ParseJoint( idLexer &parser, idMD5Joint *joint, idJointQuat *defaultPose );
+#endif
 };
 
 /*

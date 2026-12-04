@@ -247,6 +247,13 @@ bool idMD5Anim::LoadAnim( const char * filename ) {
 		return false;
 	}
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The PS2 reads animations from their binary versions only (the retail data has no
+	// text animation).
+	common->Warning( "animation '%s' has no binary version", filename );
+	return false;
+#else
+
 	name = filename;
 	
 	Free();
@@ -414,6 +421,7 @@ bool idMD5Anim::LoadAnim( const char * filename ) {
 
 	// done
 	return true;
+#endif
 }
 
 /*
@@ -801,6 +809,7 @@ bool idMD5Anim::VerifyFrames( int & differences ) const {
 #endif
 #endif
 
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 writes no binary animations (see LoadAnim).
 /*
 ========================
 idMD5Anim::WriteBinary
@@ -857,6 +866,7 @@ void idMD5Anim::WriteBinary( idFile * file, ID_TIME_T sourceTimeStamp ) {
 	file->WriteVec3( totaldelta );
 	//file->WriteBig( ref_count );
 }
+#endif
 
 /*
 ====================

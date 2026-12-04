@@ -159,8 +159,10 @@ public:
 	virtual void				DeAlloc( idUserInterface *gui );
 	virtual idUserInterface *	FindGui( const char *qpath, bool autoLoad = false, bool needInteractive = false, bool forceUnique = false );
 	virtual idUserInterface *	FindDemoGui( const char *qpath );
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: No list GUIs on the PS2.
 	virtual	idListGUI *			AllocListGUI() const;
 	virtual void				FreeListGUI( idListGUI *listgui );
+#endif
 	idTokenParser &				GetBinaryParser() { return mapParser; }
 #if defined( ID_PS2 )
 	// [PS2_D3BFG]: The PS2's map tools list the loaded GUIs.

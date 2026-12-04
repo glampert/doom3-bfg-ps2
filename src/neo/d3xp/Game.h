@@ -240,17 +240,24 @@ public:
 	virtual void				ParseSpawnArgsToRefSound( const idDict *args, refSound_t *refSound );
 
 	// Animation system calls for non-game based skeletal rendering.
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The editors' calls are not built; the game uses the rest.
 	virtual idRenderModel *		ANIM_GetModelFromEntityDef( const char *classname );
 	virtual const idVec3 		&ANIM_GetModelOffsetFromEntityDef( const char *classname );
 	virtual idRenderModel *		ANIM_GetModelFromEntityDef( const idDict *args );
 	virtual idRenderModel *		ANIM_GetModelFromName( const char *modelName );
+#endif
 	virtual const idMD5Anim *	ANIM_GetAnimFromEntityDef( const char *classname, const char *animname );
+#if !defined( ID_PS2 )	// [PS2_D3BFG]
 	virtual int					ANIM_GetNumAnimsFromEntityDef( const idDict *args );
 	virtual const char *		ANIM_GetAnimNameFromEntityDef( const idDict *args, int animNum );
 	virtual const idMD5Anim *	ANIM_GetAnim( const char *fileName );
+#endif
 	virtual int					ANIM_GetLength( const idMD5Anim *anim );
+#if !defined( ID_PS2 )	// [PS2_D3BFG]
 	virtual int					ANIM_GetNumFrames( const idMD5Anim *anim );
+#endif
 	virtual void				ANIM_CreateAnimFrame( const idRenderModel *model, const idMD5Anim *anim, int numJoints, idJointMat *frame, int time, const idVec3 &offset, bool remove_origin_offset );
+#if !defined( ID_PS2 )	// [PS2_D3BFG]
 	virtual idRenderModel *		ANIM_CreateMeshForAnim( idRenderModel *model, const char *classname, const char *animname, int frame, bool remove_origin_offset );
 
 	// Articulated Figure calls for AF editor and Radiant.
@@ -306,6 +313,7 @@ public:
 	virtual int					MapGetEntitiesMatchingClassWithString( const char *classname, const char *match, const char *list[], const int max ) const;
 	virtual void				MapRemoveEntity( const char *name ) const;
 	virtual void				MapEntityTranslate( const char *name, const idVec3 &v ) const;
+#endif
 
 };
 

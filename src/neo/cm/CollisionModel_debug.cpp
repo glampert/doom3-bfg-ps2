@@ -39,6 +39,9 @@ If you have questions concerning this license or the applicable additional terms
 
 
 #include "CollisionModel_local.h"
+#if defined( ID_PS2 )
+#include "ps2/scan_floats.h"	// [PS2_D3BFG]: Vector values without newlib scanf.
+#endif
 
 
 /*
@@ -324,7 +327,11 @@ void idCollisionModelManagerLocal::DrawModel( cmHandle_t handle, const idVec3 &m
 	}
 
 	if ( cm_drawColor.IsModified() ) {
+#if defined( ID_PS2 )
+		ps2::ScanFloats( cm_drawColor.GetString(), ' ', &cm_color.x, &cm_color.y, &cm_color.z, &cm_color.w );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 		sscanf( cm_drawColor.GetString(), "%f %f %f %f", &cm_color.x, &cm_color.y, &cm_color.z, &cm_color.w );
+#endif
 		cm_drawColor.ClearModified();
 	}
 
@@ -402,12 +409,24 @@ void idCollisionModelManagerLocal::DebugOutput( const idVec3 &origin ) {
 		start = origin;
 		cm_testOrigin.SetString( va( "%1.2f %1.2f %1.2f", start[0], start[1], start[2] ) );
 	} else {
+#if defined( ID_PS2 )
+		ps2::ScanFloats( cm_testOrigin.GetString(), ' ', &start[0], &start[1], &start[2] );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 		sscanf( cm_testOrigin.GetString(), "%f %f %f", &start[0], &start[1], &start[2] );
+#endif
 	}
 
+#if defined( ID_PS2 )
+	ps2::ScanFloats( cm_testBox.GetString(), ' ', &bounds[0][0], &bounds[0][1], &bounds[0][2], &bounds[1][0], &bounds[1][1], &bounds[1][2] );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 	sscanf( cm_testBox.GetString(), "%f %f %f %f %f %f", &bounds[0][0], &bounds[0][1], &bounds[0][2],
 										&bounds[1][0], &bounds[1][1], &bounds[1][2] );
+#endif
+#if defined( ID_PS2 )
+	ps2::ScanFloats( cm_testBoxRotation.GetString(), ' ', &boxAngles[0], &boxAngles[1], &boxAngles[2] );	// [PS2_D3BFG]: No newlib scanf (ps2/scan_floats.h).
+#else
 	sscanf( cm_testBoxRotation.GetString(), "%f %f %f", &boxAngles[0], &boxAngles[1], &boxAngles[2] );
+#endif
 	boxAxis = boxAngles.ToMat3();
 	modelAxis.Identity();
 

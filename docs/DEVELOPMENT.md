@@ -118,8 +118,11 @@ Staging copies the retail image into packages that mount the retail containers a
 headless one into every package on the authored data (headless, console, world and UI); the
 targets that stage depend on the cook. The cook has no game classes: it reads the game's event
 registry from `src/tools/script_cook/events.txt`, which `python3 src/tools/scripts/script_events.py`
-regenerates from a bounded debug run (`ps2_scriptEvents`). Regenerate it after changing an
-`idEventDef`; the PS2 refuses a program whose events differ from its own. `make
+regenerates from a bounded debug run (`ps2_scriptEvents`), together with
+`src/ps2/game/event_callbacks.inc`, the argument signatures `idClass::ProcessEventArgPtr`
+dispatches (`--from-table` rewrites only that file, from the existing table). Regenerate both
+after changing an `idEventDef`; the PS2 refuses a program whose events differ from its own, and
+`idEvent::Init` stops on an event whose signature the `.inc` lacks. `make
 test-script-image` builds the `SCRIPT_CHECK=1` production variant (`build/<config>-scriptcheck`),
 which compiles the retail script at boot as production used to, and requires the image the
 cook's writer makes of that EE compile to equal the host cook's, byte for byte. CI cannot cook
@@ -384,9 +387,13 @@ lists; `CORE_BOOT` remains a Make selector, not a compiler define.
 Reports distinguish fixed ELF load-segment residency from runtime allocation.
 Flag/compiler/source-list stamps invalidate affected objects automatically. Debug
 uses `-O2` with asserts; release uses `-O2` without debug-only checks. Explicit cold
-backend code (`SIZE_OPT_CXX_SRC`) and id's load/init/command-time sources
-(`ENGINE_SIZE_OPT_CXX_SRC`) use `-Os`. The resident links gate on a whole-object link
-and run a `--gc-sections` relink of the same objects; see `link_resident.py`.
+backend code (`SIZE_OPT_CXX_SRC`) uses `-Os` in both. id's code is all `-Os` in debug
+(2026-12-04: about 0.79 MB less loaded code, which keeps debug's memory close to
+release's); release builds only its load/init/command-time sources
+(`ENGINE_SIZE_OPT_CXX_SRC`) at `-Os` until a console measures what `-Os` costs the
+per-frame code. Make's `ENGINE_COLD_CXX_SRC` is the configuration's set. The resident
+links gate on a whole-object link and run a `--gc-sections` relink of the same objects;
+see `link_resident.py`.
 
 All target C++ uses C++20 without exceptions, RTTI or thread-safe local statics. New
 backend/tests pass the full strict GCC warning set with `-Werror`. Legacy style warning
@@ -496,8 +503,9 @@ are synced (`fileXioSync`) only by a debug build's log file.
   -DPS2_D3BFG_GPU_SAMPLER=0"`.
 - Source lists in `config/sources.mk` are explicit and audited. Register new backend
   files in `PS2_CXX_SRC` or the relevant core group; cold sources also go in
-  `SIZE_OPT_CXX_SRC`. Both configurations build at `-O2`; id's load/init/command-time
-  sources listed in `ENGINE_SIZE_OPT_CXX_SRC` build at `-Os` (`-Oz` is identical on the EE). Run `make compiledb` after changing source lists. Flag stamps
+  `SIZE_OPT_CXX_SRC`. Both configurations build at `-O2`; debug builds all of id's code at
+  `-Os`, release only the load/init/command-time sources listed in `ENGINE_SIZE_OPT_CXX_SRC`
+  (`-Oz` is identical on the EE). Run `make compiledb` after changing source lists. Flag stamps
   invalidate affected object groups automatically.
 - `GAME_BACKEND_CXX_SRC` contains required campaign adapters compiled strictly into
   production; `RESIDENT_SUPPORT_CXX_SRC` supplies strict shared providers;
