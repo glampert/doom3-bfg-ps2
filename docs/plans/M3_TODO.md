@@ -891,9 +891,13 @@ streams only world textures and packets:
       frame. `test-map-retail` waits out the cinematics (92 s), holds the player start's unlit view to
       the reference (99.91 %) and checks nine controls with `ps2_pad input` and `ps2_usercmd`. The
       debug keyboard's path is built but not run: no gate types into PCSX2's keyboard.)
-- [ ] Gate: a scripted usercmd path walks the player from the start through the first door; the
-      captures along it match the viewer's at the same poses. (The player gets control 5,500 game
-      frames in, facing the hangar window from (-3632, -3416); `ps2_pad input` scripts the path.)
+- [x] Gate: a scripted usercmd path walks the player from the start through the first door; the
+      captures along it match the viewer's at the same poses. (2026-12-04: `test-map-retail` walks
+      from the start through the office's door, `tim_func_door_180`, the first one inside section 0;
+      `kitchen_door1` is section 1's cut door, S8. Walking into the office starts Sarge's briefing,
+      35 s, which teleports the player to `sargetele`; the route goes through it. Five captures along
+      the walk match the reference at 99.34 % or more (NTSC and PAL). The door draws closed while the game opens it:
+      M3.5's door step.)
 
 ## M3.5: entities in the world
 

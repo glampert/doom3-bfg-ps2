@@ -26,11 +26,15 @@ model with the map's pages (the whole map's cook writes them; the section shares
 
 The cinematics end about 92 s into the map (the window camera's 40 s, then the hangar's), and the
 player's own view starts at the player start: its unlit capture is held to the reference the same way,
-with id's 80-degree field of view. Then the pad drives the player through id's usercmd generator and
-bindings (the retail console layout), each control scripted with ps2_pad input for some frames: the
-command ps2_usercmd logs mid-hold must carry it (moves, angles, buttons, impulse) and the player must
-answer it (moved along the stick, turned and pitched at id's joystick speeds, in the air after a jump,
-lower while crouched).
+with id's 80-degree field of view. Then the pad walks the player from the start through the office's
+door into the corridor north of it (WALK), scripted with ps2_pad input through id's usercmd generator
+and bindings (the retail console layout); walking into the office starts Sarge's briefing, a 35 s
+cinematic that leaves the player at its teleport facing south. Each leg's end must put the player
+where the route expects, and the captures along it, untextured and unlit, must match the reference
+from their logged poses. In the corridor, each control is scripted for some frames: the command
+ps2_usercmd logs mid-hold must carry it (moves, angles, buttons, impulse) and the player must answer
+it (moved along the stick, turned and pitched at id's joystick speeds, in the air after a jump, lower
+while crouched).
 
 A second session per standard starts the same map from the native menu, which the package opens at
 boot on the retail data: it signs in, enters Campaign, New Game and Doom 3's Difficulty, and selects
@@ -42,6 +46,7 @@ refuse to load another into the game's render world.
 """
 
 import argparse
+import math
 from pathlib import Path
 import re
 
@@ -81,6 +86,25 @@ CONTROLS = (("idle", (0, 0, 0, 0, 0), 5, 0), ("forward", (0, -127, 0, 0, 0), 30,
             ("crouch", (0, 0, 0, 0, PAD_R3), 60, 40), ("attackuse", (0, 0, 0, 0, PAD_R2 | PAD_TRIANGLE), 10, 5),
             ("flashlight", (0, 0, 0, 0, PAD_L2), 10, 5))
 SETTLE_FRAMES = 30
+
+# The walk from the player start (-3632 -3416, facing east) through the office's door
+# (tim_func_door_180, x -3820 to -3730 at y -3120): each leg's pad state (as CONTROLS), how long it
+# holds and how long the player then settles (seconds of game time, frames by the standard's rate),
+# and whether a capture ends it. Full right stick turns 240 degrees a second, so a quarter turn is
+# 22 frames NTSC (88 degrees) and 19 PAL (91.2). Walking west into the office starts Sarge's
+# briefing (sargecam to sargecam7, 841 frames at 24 a second), which ends with the player teleported
+# to sargetele facing south; the strafe then lines the player up with the doorway's middle (-3776),
+# which leaves room for PAL's half turn, 2.4 degrees past south's opposite (38 frames).
+WALK = (("north", (0, 0, -127, 0, 0), 0.375, 0.3, True), ("forward", (0, -127, 0, 0, 0), 1.4, 0.3, True),
+        ("west", (0, 0, -127, 0, 0), 0.375, 0.3, False), ("briefing", (0, -127, 0, 0, 0), 1.0, 38.0, True),
+        ("about", (0, 0, 127, 0, 0), 0.75, 0.3, False), ("doorway", (127, 0, 0, 0, 0), 0.25, 0.3, True),
+        ("through", (0, -127, 0, 0, 0), 2.6, 0.5, True))
+SARGE_TELEPORT = (-3824.0, -3240.0)
+DOORWAY_X = (-3800.0, -3740.0)
+DOOR_Y = -3120.0
+# Past the door and its checkpoint trigger (trigger_once_40 at y -3096), in the corridor.
+CORRIDOR_Y = -2900.0
+HEADING_TOLERANCE = 5.0
 # id's full-deflection joystick speeds (joy_yawSpeed, joy_pitchSpeed: degrees a second) over the turn's
 # and the look's holds, timed by game frames on the PS2: 60 a second NTSC, 50 PAL (com_engineHz).
 YAW_SPEED = 240.0
@@ -102,6 +126,7 @@ USERCMD_RE = re.compile(r"\[D3BFG\] USERCMD commands=(\d+) buttons=0x([0-9a-f]+)
                         r"angles=(-?\d+),(-?\d+),(-?\d+) impulse=(\d+) sequence=(\d+)")
 PLAYER_RE = re.compile(r"\[D3BFG\] PLAYER eye=(\S+),(\S+),(\S+) view=(\S+),(\S+) onground=([01]) crouch=([01]) jump=([01])")
 STEP_RE = re.compile(r"\] step (\w+) *\r?\n")
+LEG_RE = re.compile(r"\] leg (\w+) *\r?\n")
 MAP_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY map(loaded|left) requested=(\d+) backing=(\d+) allocations=(\d+)")
 
 # The front end's 640-wide buffers, which a map load keeps until its loading screen closes.
@@ -158,11 +183,22 @@ def player_view_commands(standard: str) -> list:
             f"ps2_capture {player_capture_name(standard, True)}", "wait 2", "ps2_world textures on"]
 
 
+def walk_capture_name(standard: str, leg: str) -> str:
+    return f"walk_{leg}_{standard}.tga"
+
+
 def control_commands(standard: str) -> list:
-    """After the cinematics: the player start's unlit capture, then each control held and released."""
+    """After the cinematics, untextured and unlit: the player start's capture, the walk through the
+    door with its captures, then each control held and released."""
+    hz = ENGINE_HZ[standard]
     commands = [f"wait {PLAYER_START_FRAMES}", "ps2_world textures off", "ps2_world lightmaps off", "wait 2",
-                f"ps2_capture {player_start_capture_name(standard)}", "wait 2", "ps2_world textures on", "ps2_world lightmaps on",
-                "wait 2", "ps2_usercmd"]
+                f"ps2_capture {player_start_capture_name(standard)}", "wait 2", "ps2_usercmd"]
+    for name, state, seconds, settle, capture in WALK:
+        frames = round(seconds * hz)
+        commands += [f'echo "leg {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}", f"wait {frames + round(settle * hz)}",
+                     "ps2_usercmd"]
+        if capture:
+            commands += [f"ps2_capture {walk_capture_name(standard, name)}", "wait 2"]
     for name, state, frames, mid in CONTROLS:
         commands += [f'echo "step {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}"]
         if mid:
@@ -170,7 +206,7 @@ def control_commands(standard: str) -> list:
         else:
             commands += [f"wait {frames + SETTLE_FRAMES}"]
         commands += ["ps2_usercmd"]
-    return commands
+    return commands + ["ps2_world textures on", "ps2_world lightmaps on"]
 
 
 def player_start_capture_name(standard: str) -> str:
@@ -214,12 +250,16 @@ def check_controls(log: str, standard: str) -> tuple[str | None, dict]:
         held_command, held = span[0]
         after_command, after = span[-1]
         dx, dy, dz = (after["eye"][i] - before["eye"][i] for i in range(3))
+        # Along the view and to its left, from the heading before the step.
+        yaw = math.radians(before["yaw"])
+        along = dx * math.cos(yaw) + dy * math.sin(yaw)
+        left = -dx * math.sin(yaw) + dy * math.cos(yaw)
         held_dz = held["eye"][2] - before["eye"][2]
         checks = {
             "idle": after_command["buttons"] == 0 and after_command["forward"] == 0 and after_command["right"] == 0 and
             after["onground"],
-            "forward": held_command["forward"] == 127 and dx >= 20 and abs(dy) <= 2,
-            "strafe": held_command["right"] == -127 and dy >= 10 and abs(dx) <= 2,
+            "forward": held_command["forward"] == 127 and along >= 20 and abs(left) <= 2,
+            "strafe": held_command["right"] == -127 and left >= 10 and abs(along) <= 2,
             "turn": held_command["angles"][1] != before_command["angles"][1] and
             abs(angle_delta(after["yaw"], before["yaw"]) + turn_degrees) <= ANGLE_TOLERANCE,
             "look": abs(angle_delta(after["pitch"], before["pitch"]) - look_degrees) <= ANGLE_TOLERANCE,
@@ -229,11 +269,49 @@ def check_controls(log: str, standard: str) -> tuple[str | None, dict]:
             "attackuse": held_command["buttons"] & (BUTTON_ATTACK | BUTTON_USE) == BUTTON_ATTACK | BUTTON_USE,
             "flashlight": held_command["impulse"] == 16 and held_command["sequence"] == before_command["sequence"] + 1,
         }
-        results[name] = {"held": held_command, "moved": [round(dx, 2), round(dy, 2), round(dz, 2)],
+        results[name] = {"held": held_command, "moved": [round(along, 2), round(left, 2), round(dz, 2)],
                          "yaw": after["yaw"], "pitch": after["pitch"], "held_dz": round(held_dz, 2)}
         if not checks[name]:
             return f"the {name} control did not reach the game: {results[name]}", results
         before_command, before = after_command, after
+    return None, results
+
+
+def check_walk(log: str, views: dict, standard: str) -> tuple[str | None, dict]:
+    """Each leg of the walk where the route expects the player: the turns' headings, the briefing's
+    teleport (and the player's own view back), the doorway and the corridor past the door."""
+    markers = list(LEG_RE.finditer(log))
+    if [m[1] for m in markers] != [leg[0] for leg in WALK]:
+        return "the walk's legs did not all run", {}
+    first_step = STEP_RE.search(log)
+    ends = [m.start() for m in markers[1:]] + [first_step.start() if first_step else len(log)]
+    results = {}
+    for marker, end, (name, _, _, _, capture) in zip(markers, ends, WALK):
+        span = parse_state(log[marker.end():end])
+        if not span:
+            return f"walk {name}: no command log", results
+        player = span[0][1]
+        x, y, _ = player["eye"]
+        yaw = player["yaw"] % 360.0
+        view = views.get(walk_capture_name(standard, name)) if capture else None
+        results[name] = {"eye": [round(v, 2) for v in player["eye"]], "yaw": round(yaw, 2)}
+        if view is not None:
+            results[name]["area"] = view["area"]
+        heading = {"north": 90.0, "forward": 90.0, "west": 180.0, "briefing": 270.0, "about": 90.0, "doorway": 90.0, "through": 90.0}[name]
+        checks = abs(angle_delta(yaw, heading)) <= HEADING_TOLERANCE and player["onground"]
+        if name == "forward":
+            checks = checks and y >= -3260 and abs(x + 3630) <= 20
+        elif name == "briefing":
+            checks = checks and abs(x - SARGE_TELEPORT[0]) <= 1 and abs(y - SARGE_TELEPORT[1]) <= 1 and view is not None and \
+                abs(view["fov"][1] - PLAYER_FOV_Y) <= 0.01
+        elif name == "doorway":
+            checks = checks and DOORWAY_X[0] <= x <= DOORWAY_X[1] and y < DOOR_Y
+        elif name == "through":
+            checks = checks and DOORWAY_X[0] <= x <= DOORWAY_X[1] and y >= CORRIDOR_Y and view is not None and view["area"] != 2
+        if capture and view is None:
+            return f"walk {name}: no capture", results
+        if not checks:
+            return f"the walk's {name} leg ended off the route: {results[name]}", results
     return None, results
 
 
@@ -267,12 +345,17 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     if not CAPTURE_PERMILLE <= permille <= 1000:
         return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
     views = player_views(log)
-    if set(views) != {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard)}:
-        return False, "the player's view was not captured unlit and lit by its lightmaps, and at the player start", {}
+    expected = {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard)} | \
+        {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
+    if set(views) != expected:
+        return False, "the player's view was not captured unlit, lit by its lightmaps, at the player start and along the walk", {}
     if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
         return False, "a player view capture drew no world area", {}
     if abs(views[player_start_capture_name(standard)]["fov"][1] - PLAYER_FOV_Y) > 0.01:
         return False, "the player start's capture is still a cinematic camera's view", {}
+    failure, walk = check_walk(log, views, standard)
+    if failure is not None:
+        return False, failure, {}
     failure, controls = check_controls(log, standard)
     if failure is not None:
         return False, failure, {}
@@ -297,8 +380,9 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     memory = run_headless.MEMORY_RE.findall(log)
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
         return False, "production shutdown did not recover the startup allocation ledger", {}
-    return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, took the pad's controls " \
-        "and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "controls": controls, "map": changes[0],
+    return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, walked through the " \
+        "office's door with the pad, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "walk": walk, "controls": controls,
+                        "map": changes[0],
                         "ledgers": ledgers}
 
 
@@ -318,8 +402,9 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
     images.mkdir(exist_ok=True)
     views = player_views(log)
     results = {}
-    for lit, name in ((False, player_capture_name(standard)), (True, player_capture_name(standard, True)),
-                      (False, player_start_capture_name(standard))):
+    captures = [(False, player_capture_name(standard)), (True, player_capture_name(standard, True)),
+                (False, player_start_capture_name(standard))] + [(False, walk_capture_name(standard, leg[0])) for leg in WALK if leg[4]]
+    for lit, name in captures:
         view = views[name]
         bits = [int(capture[4]) for capture in run_world.CAPTURE_RE.findall(log) if capture[0] == name]
         if len(bits) != 1:
@@ -521,7 +606,8 @@ def main() -> int:
     parser.add_argument("--session", choices=("console", "menu"), help="default: both, the console's map command and the menu's New Game")
     parser.add_argument("--emulator", type=Path, default=smoke.DEFAULT_EMULATOR)
     parser.add_argument("--config", type=Path, default=smoke.DEFAULT_CONFIG)
-    parser.add_argument("--timeout-scale", type=float, default=1.0, help="multiplies the watchdogs")
+    # The console session waits out the cinematics and the briefing: about 3 minutes past the ready line.
+    parser.add_argument("--timeout-scale", type=float, default=1.5, help="multiplies the watchdogs")
     args = parser.parse_args()
     if not 0 < args.timeout_scale <= 10:
         parser.error("timeout scale must be positive and at most 10")

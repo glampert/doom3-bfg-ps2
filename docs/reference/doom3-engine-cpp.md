@@ -1339,3 +1339,12 @@ M3.4's input step: the player moves with the pad through id's own usercmd genera
   `test-map-retail` waits out mars_city1's cinematics (5,500 game frames; the player gets control at
   (-3632, -3416), facing the hangar window) and checks nine controls (production.md).
 - **Size.** The generator adds 16,080 bytes to debug's loaded image and 18,128 to release's.
+- **The walk** (M3.4's gate). The first door inside section 0 is the office's, `tim_func_door_180`
+  (the cut door `kitchen_door1` waits for S8). The room around the player start is Sarge's office:
+  walking west toward the door fires `trigger_relay_38`, Sarge's briefing (`sargecam` to `sargecam7`,
+  `sargecin_cam1` to `7`, 841 frames at 24 a second), which teleports the player to `sargetele`
+  (-3824, -3240) facing south and, through `sentrytrig`, arms the door's checkpoint
+  (`trigger_once_40`). From there a half turn, a short strafe to the doorway's middle and a walk
+  north take the player through. Turns by full stick are whole game frames (4 degrees NTSC, 4.8 PAL),
+  so a route's headings drift a few degrees; leave doorways their width. The door itself draws
+  closed: the cooked world holds rigid entities at rest until M3.5 moves them.

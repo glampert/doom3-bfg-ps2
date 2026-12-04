@@ -96,10 +96,24 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   game frames into the map (the window camera's 40 s, then the hangar's 51.5 s). After 5,560 more
   frames, `player_start_<standard>.tga` (unlit) must log the player's own field of view (fov_y
   50.534, id's `g_fov` 80; a camera's means the cinematic still runs) and match the reference as
-  above. Then nine controls, each `echo "step NAME"`, `ps2_pad input LX LY RX RY BUTTONS FRAMES`,
+  above.
+- The walk (M3.4's gate, 2026-12-04), untextured and unlit: from the start through the office's door
+  (`tim_func_door_180`, the doorway x -3820 to -3730 at y -3120) into the corridor north of it, seven
+  legs of `echo "leg NAME"`, `ps2_pad input` for a time in seconds of game time (frames at 60 NTSC,
+  50 PAL) and a settle, then `ps2_usercmd` and, for five, a capture: north (a quarter turn left,
+  heading 90 within 5), forward (1.4 s: y -3260 or more, x within 20 of -3630), west (a quarter turn),
+  briefing (1 s west into the office starts Sarge's briefing, 35 s of cameras; after 38 s the player
+  stands at its teleport `sargetele` (-3824, -3240) within 1, facing 270, the capture with the
+  player's own field of view), about (a half turn to 90), doorway (0.25 s strafe right: x -3800 to
+  -3740, still south of the door) and through (2.6 s forward: in the doorway's x range, y -2900 or
+  more, the capture's area not the office's 2). Full right stick turns 4 degrees a game frame NTSC
+  and 4.8 PAL, so the quarter turns land on 88 and 91.2. Each capture must match the reference from
+  its logged pose (99 %). The door draws closed (the cooked world holds it at rest until M3.5); the
+  player passes because the game opens it.
+- Then, in the corridor, nine controls, each `echo "step NAME"`, `ps2_pad input LX LY RX RY BUTTONS FRAMES`,
   `ps2_usercmd` mid-hold (but idle) and 30 frames after the hold: idle (nothing set, on the
-  ground), forward (left stick up 30 frames: `forward=127`, the eye 20 units or more along +x,
-  within 2 across), strafe (left stick left: `right=-127`, 10 or more along +y), turn (right stick
+  ground), forward (left stick up 30 frames: `forward=127`, the eye 20 units or more along the
+  heading, within 2 across), strafe (left stick left: `right=-127`, 10 or more to the left), turn (right stick
   right 30 frames: the yaw angle changes, the view yaws 240 degrees a second over the hold's game
   time, within 1: 120 NTSC, 144 PAL), look (right stick down 20 frames: the pitch 100 a second, 33.3
   NTSC, 40 PAL), jump (cross: `BUTTON_JUMP`, off the ground 8 units up, landed after), crouch (R3 60
@@ -107,7 +121,12 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   and triangle: both buttons) and the flashlight (L2, a trigger axis: impulse 16, its sequence up
   one). `test_map_retail_runner.py` rejects each control's failure.
 - 2026-12-04, debug, with the pad: both standards pass every control; the player start matches at
-  99.91 %. Each console session takes about 2.5 min (the cinematics).
+  99.91 %. With the walk: its captures match at 99.95 / 99.87 (NTSC / PAL), 99.99 / 99.99, 99.71 /
+  99.85 (after the briefing), 99.98 / 99.98 and 99.34 / 99.42 % (the corridor, two areas drawn);
+  the strafe lines up at x -3772 / -3774 and the walk ends at (-3772, -2777) / (-3755, -2779), PAL's
+  87.6-degree heading drifting it east, in area 50. Each
+  console session takes about 4 min (the cinematics and the briefing); the runner's watchdogs default
+  to 1.5 times.
 - 2026-12-04, debug: both standards match both captures at 100.00 %. With the view drawn the map
   holds 24.41 MB at `maploaded` (22.43 before M3.4): `TAG_RENDER`'s streamed packet and texture
   copies for the drawn areas, 1.98 MB in 121 allocations; heap gap 3.22 MB NTSC, 3.18 MB in the menu

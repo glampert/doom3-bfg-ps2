@@ -33,6 +33,20 @@ def state(buttons=0, forward=0, right=0, yaw=0, impulse=0, sequence=0, eye=(-363
             f"crouch={crouch} jump=0\n")
 
 
+def walk(standard: str = "ntsc") -> str:
+    """The walk's legs as the probe of 2026-12-04 logged them."""
+    def leg(name, eye, yaw, capture=True, fov="64.3664,50.5340", area=2):
+        text = f"[  1.0] leg {name} \n" + state(eye=eye, view_yaw=yaw)
+        if capture:
+            text += (f"[D3BFG] PLAYERVIEW capture=walk_{name}_{standard}.tga eye={eye[0]:.4f},{eye[1]:.4f},{eye[2]:.4f} "
+                     f"forward=0,1,0 fov={fov} area={area} areas=1 batches=192\n")
+        return text
+    return (leg("north", (-3632.0, -3416.0, 260.25), 87.84) + leg("forward", (-3623.25, -3185.25, 276.25), 87.84) +
+            leg("west", (-3623.25, -3185.25, 276.25), 175.92, False) + leg("briefing", (-3824.0, -3240.0, 276.25), -90.0) +
+            leg("about", (-3824.0, -3240.0, 276.25), 90.01, False) + leg("doorway", (-3754.82, -3239.99, 276.25), 90.01) +
+            leg("through", (-3754.85, -2776.97, 276.25), 90.01, area=50))
+
+
 def controls() -> str:
     """The control steps as the probe of 2026-12-04 logged them."""
     return (state() +
@@ -64,6 +78,7 @@ def completed(standard="ntsc", permille=516):
             f"{player_view(f'player_{standard}.tga')}"
             f"{player_view(f'player_light_{standard}.tga')}"
             f"{player_view(f'player_start_{standard}.tga', '64.3664,50.5340')}"
+            f"{walk(standard)}"
             f"{controls()}"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=7071714 backing=7119232 allocations=35108\n"
@@ -96,7 +111,19 @@ class MapLog(unittest.TestCase):
             "player view of the other standard": completed().replace("capture=player_light_ntsc", "capture=player_light_pal"),
             "player view outside the world": completed().replace("area=2 areas=1", "area=-1 areas=1"),
             "player view drew nothing": completed().replace("areas=1 batches=192", "areas=0 batches=0"),
-            "start still in the cinematic": completed().replace("fov=64.3664,50.5340", "fov=53.1300,41.1120"),
+            "start still in the cinematic": completed().replace("capture=player_start_ntsc.tga eye=-3598.4500,-3625.3594,247.6411 "
+                                                                "forward=0.778131,-0.437842,-0.450341 fov=64.3664,50.5340",
+                                                                "capture=player_start_ntsc.tga eye=-3598.4500,-3625.3594,247.6411 "
+                                                                "forward=0.778131,-0.437842,-0.450341 fov=53.1300,41.1120"),
+            "walk leg missing": completed().replace("leg about", "leg other"),
+            "turn off the route": completed().replace("view=0.00,87.84", "view=0.00,60.00"),
+            "briefing did not teleport": completed().replace("-3824.00,-3240.00", "-3700.00,-3240.00"),
+            "briefing camera still on": completed().replace("capture=walk_briefing_ntsc.tga eye=-3824.0000,-3240.0000,276.2500 forward=0,1,0 "
+                                                            "fov=64.3664,50.5340", "capture=walk_briefing_ntsc.tga eye=-3824.0000,-3240.0000,"
+                                                            "276.2500 forward=0,1,0 fov=42.1846,32.2687"),
+            "missed the doorway": completed().replace("-3754.82,-3239.99", "-3824.00,-3239.99"),
+            "stopped at the door": completed().replace("-3754.85,-2776.97", "-3754.85,-3140.00"),
+            "still in the office": completed().replace("area=50", "area=2"),
             "control step missing": completed().replace("step crouch", "step other"),
             "stick did not move": completed().replace("forward=127", "forward=0"),
             "player did not move": completed().replace("-3568.25,-3416.00", "-3632.00,-3416.00"),

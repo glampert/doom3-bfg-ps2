@@ -7413,3 +7413,20 @@ commands, as id's frame does. Engine reference "The pad's user commands".
 | `make test-map-retail` (debug) | `20261204T061233Z_map_retail_cf6e3bed6060` (NTSC), `20261204T061816Z_map_retail_3309fdab1552` (PAL), menu sessions `20261204T061447Z_map_menu_07fcf729e4ef`, `20261204T062050Z_map_menu_b2fd4008f06c` |
 | Other debug gates: `test-headless`, `test-headless-retail`, `test-game`, `test-map`, `test-script-image`, `test-world`, `test-world-retail`, `test-ui`, `test-host` | Passed (`20261204T060101Z_headless_eb3bf54abc12`, `20261204T060144Z_headless_ce57368b0081`, `20261204T060254Z_smoke_86dd91e4e24f4d08`, `20261204T060352Z_smoke_6a5917976c3f4f7f`, `20261204T060801Z_headless_ddeead1847ad`, `20261204T060848Z_world_64a361940cec`, `20261204T060946Z_world_retail_5cf63462072c`, `20261204T062444Z_session_11bf653751c7`, `20261204T063434Z_session_ba16894e9e9a` and the rest of each gate's runs); 443 host tests |
 | Release | Builds; gates not run |
+
+## M3.4's walk gate (2026-12-04)
+
+`test-map-retail`'s console session now walks the player with the pad from the start through the first
+door inside section 0, the office's `tim_func_door_180`, into the corridor north of it: a quarter turn,
+1.4 s north, a quarter turn, then west into the office, which starts Sarge's briefing (35 s of
+cameras ending with the player teleported to `sargetele`), a half turn, a strafe to the doorway's middle
+and 2.6 s north. Each leg's end is checked against the route and five unlit captures along it against
+the reference from their logged poses; the control checks follow in the corridor, relative to the
+heading. The door draws closed (the cooked world holds it at rest until M3.5) while the game opens it.
+Engine reference "The pad's user commands", production.md.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` console sessions (debug) | `20261204T125323Z_map_retail_6602f7d3413f` (NTSC: captures 99.34 % or more, the walk ending at (-3772, -2777)), `20261204T125646Z_map_retail_c99a75461d58` (PAL: 99.42 % or more, ending at (-3755, -2779)); about 4 min each |
+| `make test-host` | 443 tests |
+| Other gates | Not rerun: only the runner changed since the matrix of the previous commit |
