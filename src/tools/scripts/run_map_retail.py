@@ -16,6 +16,14 @@ above and below, and the bar filled to the logged fraction. The load must log ev
 redraw at least MIN_PRESENTS times; the section plays with its player for MAP_FRAMES frames, the map
 is left, and shutdown recovers the startup ledger.
 
+With the section loaded the screen draws the player's view (idGameLocal::Draw). The map opens on its
+arrival cinematic, whose first camera (marscity_cinematic_cam_2, anim window) holds one pose for 28 s
+while id's screen fade brings the view in from black over the first two seconds. After the fade, the
+view is captured without textures or lightmaps, then lit by its lightmaps alone. Each must match
+world_reference.py's rasterization of the section's cooked world from the pose and field of view the
+PLAYERVIEW line logs, as the world viewer's captures do: the vertex colours, then the lightmap pass's
+model with the map's pages (the whole map's cook writes them; the section shares its D3TX).
+
 A second session per standard starts the same map from the native menu, which the package opens at
 boot on the retail data: it signs in, enters Campaign, New Game and Doom 3's Difficulty, and selects
 Marine, which starts the map without the intro (the PS2 admits neither its text crawl nor its
@@ -34,13 +42,20 @@ import run_headless
 import run_pcsx2_test as smoke
 import run_world
 import ui_gstx
+import world_reference
+from run_world_retail import MIN_MATCH as PLAYER_MIN_MATCH
 from run_console import BASELINE
 from stage_headless import REPO_ROOT, stage
 from stage_retail_ui import stage_retail
 
 MAP = "game/mars_city1"
 PICTURE = REPO_ROOT / "build/map/mars_city1.loadscreen.gstx"
+# The map's lightmap pages as the world cook read them back out of its D3TX (make world-cook-retail).
+LIGHTMAP_PAGES = REPO_ROOT / "build/world/mars_city1.lightmaps.raw"
 MAP_FRAMES = 20
+# Frames after MAP_FRAMES before the player view's captures: the opening's fade from black has ended
+# (steady from about 180 frames after the load in PCSX2), its camera still on its first pose.
+PLAYER_VIEW_FRAMES = 200
 # Mid-spawn on mars_city1's first section, so the bar is part filled.
 CAPTURE_PERMILLE = 500
 # A redraw at most every 100 ms over a load of several seconds.
@@ -50,6 +65,8 @@ LOADING_CAPTURE_RE = re.compile(r"\[D3BFG\] LOADSCREEN capture=(\S+) permille=(\
 LOADING_RE = re.compile(r"\[D3BFG\] LOADSCREEN map=(\S+) picture=([01]) presents=(\d+) present_ms=(\d+) ms=(\d+) begin=(\d+) "
                         r"world=(\d+) game=(\d+) spawn=(\d+) player=(\d+) settle=(\d+)")
 STAGES = ("begin", "world", "game", "spawn", "player", "settle")
+PLAYER_VIEW_RE = re.compile(r"\[D3BFG\] PLAYERVIEW capture=(\S+) eye=(\S+),(\S+),(\S+) forward=(\S+),(\S+),(\S+) "
+                            r"fov=(\S+),(\S+) area=(-?\d+) areas=(\d+) batches=(\d+)")
 MAP_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY map(loaded|left) requested=(\d+) backing=(\d+) allocations=(\d+)")
 
 # The front end's 640-wide buffers, which a map load keeps until its loading screen closes.
@@ -94,10 +111,32 @@ def capture_name(standard: str) -> str:
     return f"loading_{standard}.tga"
 
 
+def player_capture_name(standard: str, lit: bool = False) -> str:
+    return f"player_{'light_' if lit else ''}{standard}.tga"
+
+
+def player_view_commands(standard: str) -> list:
+    """The player's view untextured and unlit (the vertex colours), then lit by its lightmaps alone;
+    textures and lightmaps on again after."""
+    return [f"wait {PLAYER_VIEW_FRAMES}", "ps2_world textures off", "ps2_world lightmaps off", "wait 2",
+            f"ps2_capture {player_capture_name(standard)}", "wait 2", "ps2_world lightmaps on", "wait 2",
+            f"ps2_capture {player_capture_name(standard, True)}", "wait 2", "ps2_world textures on"]
+
+
+def player_views(log: str) -> dict:
+    """Each PLAYERVIEW line by capture: the eye, the forward axis, the fields of view and what drew."""
+    views = {}
+    for name, *numbers in PLAYER_VIEW_RE.findall(log):
+        values = list(map(float, numbers[:8]))
+        views[name] = {"eye": values[0:3], "forward": values[3:6], "fov": values[6:8], "area": int(numbers[8]),
+                       "areas": int(numbers[9]), "batches": int(numbers[10])}
+    return views
+
+
 def driver(identity: str, standard: str):
     """One map change under the loading screen's capture, then the quit."""
     yield ([f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}", "ps2_memory maploaded",
-            "disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"'],
+            *player_view_commands(standard), "disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"'],
            lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
     yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
@@ -113,6 +152,11 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     permille = int(captures[0][1])
     if not CAPTURE_PERMILLE <= permille <= 1000:
         return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
+    views = player_views(log)
+    if set(views) != {player_capture_name(standard), player_capture_name(standard, True)}:
+        return False, "the player's view was not captured unlit and lit by its lightmaps", {}
+    if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
+        return False, "a player view capture drew no world area", {}
     loads = LOADING_RE.findall(log)
     if len(loads) != 1:
         return False, "the map load did not log its loading screen once", {}
@@ -134,13 +178,42 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     memory = run_headless.MEMORY_RE.findall(log)
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
         return False, "production shutdown did not recover the startup allocation ledger", {}
-    return True, "mars_city1 loaded its first section under the loading screen and left it", \
-        {"capture_permille": permille, "loading": loading, "map": changes[0], "ledgers": ledgers}
+    return True, "mars_city1 loaded its first section under the loading screen, drew the player's view and left it", \
+        {"capture_permille": permille, "loading": loading, "player_views": views, "map": changes[0], "ledgers": ledgers}
 
 
 def pixel(pixels: bytes, width: int, x: int, y: int) -> tuple:
     offset = (y * width + x) * 3
     return tuple(pixels[offset:offset + 3])
+
+
+def verify_player_view(output: Path, standard: str, log: str) -> dict:
+    """The player view's captures against the section's cooked world drawn from the logged pose
+    (world_reference.py, the world viewer's comparison): the unlit one with its vertex colours, the
+    other with the lightmap pass's model. References and differences go under references/."""
+    if not LIGHTMAP_PAGES.is_file():
+        raise ValueError(f"missing {LIGHTMAP_PAGES}; run make world-cook-retail")
+    world = output / "base/maps" / (MAP + ".section0.d3wd")
+    images = output / "references"
+    images.mkdir(exist_ok=True)
+    views = player_views(log)
+    results = {}
+    for lit in (False, True):
+        name = player_capture_name(standard, lit)
+        view = views[name]
+        bits = [int(capture[4]) for capture in run_world.CAPTURE_RE.findall(log) if capture[0] == name]
+        if len(bits) != 1:
+            raise ValueError(f"{name} has no capture line")
+        eye = tuple(view["eye"])
+        target = tuple(e + 100.0 * f for e, f in zip(eye, view["forward"]))
+        share = world_reference.compare_image(output / name, world_reference.load_cooked_triangles(world, lightmaps=lit), (eye, target),
+                                              bits[0], world_reference.CLEAR_RGB, images, name[:-4],
+                                              world_reference.load_lightmap_pages(LIGHTMAP_PAGES) if lit else None, view["fov"][1])
+        if share < PLAYER_MIN_MATCH:
+            raise ValueError(f"{name}: {share:.2f}% of the player's view matches its reference; expected at least {PLAYER_MIN_MATCH}%")
+        results["light" if lit else "unlit"] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2),
+                                                "minimum_percent": PLAYER_MIN_MATCH, **view}
+    return results
 
 
 def verify_capture(path: Path, picture: ui_gstx.Texture, standard: str, permille: int) -> dict:
@@ -296,18 +369,21 @@ def stage_package(args: argparse.Namespace, output: Path, standard: str) -> Path
 
 
 def run(args: argparse.Namespace, standard: str, version: str) -> bool:
-    def verify(name: str):
+    def verify(name: str, player: bool = False):
         def check(output: Path) -> dict:
             log = run_headless.read_log(output)
             permille = int(LOADING_CAPTURE_RE.findall(log)[0][1])
             picture = ui_gstx.read_texture(output / "base/maps" / (MAP + ".loadscreen.gstx"))
-            return verify_capture(output / name, picture, standard, permille)
+            result = verify_capture(output / name, picture, standard, permille)
+            if player:
+                result["player_view"] = verify_player_view(output, standard, log)
+            return result
         return check
 
     if args.session in (None, "console") and not run_world.run_session(
             args, standard, version, "map_retail", lambda output: stage_package(args, output, standard),
             lambda identity: driver(identity, standard), lambda log, identity: classify(log, identity, standard),
-            verify(capture_name(standard)), PICTURE):
+            verify(capture_name(standard), True), PICTURE):
         return False
     return args.session == "console" or run_world.run_session(
         args, standard, version, "map_menu", lambda output: stage_menu_package(args, output, standard),

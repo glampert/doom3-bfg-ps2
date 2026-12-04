@@ -40,6 +40,10 @@ struct Stats
     std::uint32_t areas      = 0;  // world areas the last view drew
     std::uint32_t batches    = 0;  // world batches the last view drew
     std::uint32_t arenaBytes = 0;  // the frame arena's largest use in one frame
+    float         eye[3]     = {}; // the last view's origin
+    float         forward[3] = {}; // and the axis it looks down
+    float         fovX       = 0.0f;
+    float         fovY       = 0.0f;
 };
 
 const Stats & GetStats();

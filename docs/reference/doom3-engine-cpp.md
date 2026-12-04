@@ -1264,3 +1264,37 @@ caller reaches. What left, and how the PS2 answers the data that would have reac
   `__assert_func` instead of `fiprintf`. Still linked: the stream `vfprintf` (the log sink's
   `vprintf`, and libcdvd's `printf` through libcglue's clock read at boot) and the integer `scanf`
   newlib's time zone parsing needs for `mktime`, which the SDK's `stat` reaches.
+
+## The player's view (2026-12-04)
+
+M3.4's first step: the screen draws what the game draws, not the world viewer's camera.
+
+- **The path.** `Present` (`ps2/system/presentation.cpp`), once the loading screen has closed, calls
+  `game->Draw( GetLocalClientNum() )` while a game map is loaded and the viewer has no view and no
+  world of its own: `idGameLocal::Draw` → `idPlayerView::RenderPlayerView` → `SingleView`, whose fx
+  manager's `Process` renders the scene (`RenderScene` → `scene::RenderView`), then id's
+  `ScreenFade` draws over it through the 2D path. A redraw between Common frames draws the last game
+  frame's pose. `ps2_world view` takes the screen until `ps2_world off`. The frame log's pose is the
+  drawn view's (`scene::Stats` keeps the last view's eye, forward axis and fields of view).
+- **What `PlayerView.cpp` leaves out** (tagged): the portal sky view, which rendered the sky
+  entity's view and captured it into `_currentRender` (the world pass draws the cooked sky box),
+  and the fullscreen effects' drawing (helltime, warp, enviro suit, double vision, influence,
+  bloom), each a capture of the frame; their trigger states still advance. The constructor's
+  pre-capture was tagged out with M3.3. With no HUD handler (M3.4's HUD step) `SingleView` returns
+  after the world: screen blobs, the armor pulse, tunnel vision and BFG vision wait for it.
+- **Cinematics are views too.** `CalculateRenderView` takes a camera's origin, axis and field of view
+  while `gameLocal.GetCamera()` is set. mars_city1 starts its arrival cinematic at the spawn
+  (`startcamera1`): `marscity_cinematic_cam_2`, an `idCameraAnim` playing `window_camera.md5camera`
+  (965 frames at 24 fps, 40 s, its first 672 frames one pose) offset by its `origin` less its
+  `old_origin` (8, -192, 0), at a 67.38-degree field of view (53.13 by 41.11 on the 4:3 picture).
+  When it ends it triggers the hangar cinematic and teleports the player (`fredteleport3`). BFG has
+  no cinematic skip. The view fades in from black over about two seconds.
+- **The check.** `test-map-retail`'s console session captures that camera's view after the fade,
+  unlit and lit by its lightmaps alone, and holds both to `world_reference.py`'s rasterization of the
+  section's cooked world from the pose and field of view the `PLAYERVIEW` line logs (`--fov-y`): the
+  game's view math (CalcFov on the 4:3 picture, the camera's offset, `RenderScene`) against the
+  viewer's. Both match at 100 % in NTSC and PAL. Textured, the camera's whole view is the hangar
+  window, black from the viewer at the same eye too (M3_TODO).
+- **Memory.** A drawn view streams its areas' packets and textures into EE copies (1.5 MiB and
+  2 MiB budgets): at the camera's pose 1.98 MB of `TAG_RENDER` in 121 allocations, so the debug map
+  holds 24.41 MB at `test-map-retail`'s `maploaded` (22.43 MB undrawn), 3.2 MB of heap gap left.

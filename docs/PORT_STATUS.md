@@ -7361,3 +7361,31 @@ reaches".
 | `make test-ui` (debug) | NTSC `20261204T012554Z_session_1ae1a8203c28`, PAL `20261204T014814Z_session_613b903bf0d1`, and the retail refusals; an earlier session stopped when the emulator was used by hand |
 | Other debug gates: `test-core`, `test-platform`, `test-renderer`, `test-common`, `test-script`, `test-game`, `test-map`, `test-headless`, `test-world`, `test-world-retail` | Passed (`20261204T004855Z_smoke_9e76b09785fe4e8f` to `20261204T010603Z_world_retail_99379397d849`) |
 | Release gates | Not run |
+
+## The player's view drawn (M3.4, 2026-12-04)
+
+With a map loaded the screen draws what the game draws: `Present` calls `idGameLocal::Draw`
+(`RenderPlayerView`, `SingleView`, the fx manager's `RenderScene`), and id's screen fade draws over it.
+`PlayerView.cpp`'s portal sky view and fullscreen effects are tagged out (each captures the frame); with
+no HUD handler yet `SingleView` stops after the world. `ps2_world view` takes the screen until
+`ps2_world off`. Engine reference "The player's view".
+
+- **What it shows first:** mars_city1 opens on its arrival cinematic. Its first camera
+  (`marscity_cinematic_cam_2`) holds one pose for 28 s at a 67.38-degree field of view, offset by the
+  entity's `origin` less `old_origin` as id's `idCameraAnim` does. BFG has no cinematic skip.
+- **The check:** `test-map-retail`'s console session captures the view after the fade, unlit and lit by
+  its lightmaps alone, and each `PLAYERVIEW` line logs the pose and fields of view drawn.
+  `world_reference.py` (new `--fov-y`) rasterizes section 0's cooked world from that pose: both
+  captures match at 100.00 % in NTSC and PAL. Textured, the camera sees only the hangar window, which
+  draws black from the viewer at the same eye too (M3_TODO "The opening camera's window draws black
+  textured").
+- **Memory** (debug): the drawn view's streamed copies are 1.98 MB of `TAG_RENDER` (121 allocations),
+  so the map holds 24.41 MB at `maploaded` (22.43 undrawn), 3.22 MB of heap gap left; 24.43 MB from the
+  menu.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | Console sessions `20261204T042939Z_map_retail_ccd1ae1d440e` (NTSC), `20261204T043008Z_map_retail_9cd4d81fcd7c` (PAL); menu sessions `20261204T041958Z_map_menu_4dbbb9b94b87`, `20261204T042348Z_map_menu_e6654b99f75f` |
+| `make test-host` | 443 tests passed (the graybox `scene_pixels.json` digest regenerated: `world_reference.py` is one of its inputs, the pixels unchanged) |
+| Other debug gates: `test-world`, `test-world-retail`, `test-headless-retail`, `test-game`, `test-map`, `test-ui` | Passed (`20261204T043338Z_world_104e100a94bc`, `20261204T043437Z_world_retail_ad0c691e28f8`, `20261204T043723Z_headless_a9e7ec2b79ee`, `20261204T044252Z_smoke_3ef50568f3d74283`, `20261204T044321Z_session_0a0bd0a24b25`, `20261204T045311Z_session_92b4435755fc` and the rest of each gate's runs) |
+| Release | Builds; gates not run |

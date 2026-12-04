@@ -76,8 +76,26 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   on the retail containers, the cooked retail program, mars_city1's cooked game data, sections and
   loading picture (`make sections-retail`, which runs the map cook) and the cooked retail UI for the
   console (`make ui-cook` first). HostFs commands run `ps2_capture loading_<standard>.tga 500`, `map
-  game/mars_city1`, 20 game frames, `ps2_memory maploaded`, `disconnect`, `ps2_memory mapleft` and
-  `quit`. The capture's permille makes it the first loading redraw whose bar has reached 500.
+  game/mars_city1`, 20 game frames, `ps2_memory maploaded`, the player view's captures (below),
+  `disconnect`, `ps2_memory mapleft` and `quit`. The capture's permille makes it the first loading
+  redraw whose bar has reached 500.
+- The player's view (M3.4, 2026-12-04): with the map loaded the screen draws `idGameLocal::Draw`. The
+  map opens on its arrival cinematic, whose first camera (`marscity_cinematic_cam_2`, anim `window`)
+  holds one pose for 28 s while id's screen fade brings it in from black over about two seconds
+  (steady 180 frames after the load in PCSX2). After 200 more frames, `ps2_world textures off` and
+  `lightmaps off`, `player_<standard>.tga`, `lightmaps on`, `player_light_<standard>.tga`, then
+  `textures on`. Each capture logs `[D3BFG] PLAYERVIEW capture=... eye= forward= fov=X,Y area= areas=
+  batches=`; both must be there, inside the world, with an area and batches drawn. Each must match
+  `world_reference.py`'s rasterization of the staged `mars_city1.section0.d3wd` from the logged eye,
+  forward axis and vertical field of view (99 % of pixels, the world viewer's threshold;
+  `references/` holds the references and the differences): the unlit one its vertex colours, the
+  other the lightmap pass's model with the whole map's pages (`build/world/mars_city1.lightmaps.raw`;
+  the section shares the map's D3TX). No textured capture: this camera looks through the hangar
+  window, which draws black textured, in the viewer too (M3_TODO).
+- 2026-12-04, debug: both standards match both captures at 100.00 %. With the view drawn the map
+  holds 24.41 MB at `maploaded` (22.43 before M3.4): `TAG_RENDER`'s streamed packet and texture
+  copies for the drawn areas, 1.98 MB in 121 allocations; heap gap 3.22 MB NTSC, 3.18 MB in the menu
+  session (24.43 MB). Loads 8.5 to 8.7 s.
 - The log must show that capture once (`[D3BFG] LOADSCREEN capture=... permille=N picture=1`, N at
   least 500), the load's line (`[D3BFG] LOADSCREEN map=game/mars_city1 picture=1 presents=`) with at
   least 10 redraws and every stage timed (begin, world, game, spawn, player, settle), section 0
@@ -121,12 +139,9 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
 - By hand: `make run-game-menu` (after `make ui-cook`; `BUILD=release`, `CONSOLE_STANDARD=pal`)
   stages the same menu package under `build/<config>/game-menu/` and launches it
   (`stage_retail_ui.py --retail-data DIR --map game/mars_city1`). Staging empties its `console.txt`,
-  so lines appended in an earlier run do not replay. No player view draws yet (M3.4): with the map
-  loaded the screen is the clear and the console, `ps2_world view -3632 -3416 260 -3632 -3116 260`
-  draws the game's world from the player start (in debug at the arena's edge on 2026-12-03, about
-  3.2 MB below it since that day's dictionary, weapon and collision changes and 2026-12-04's smaller
-  loaded image; not measured again), and `disconnect`
-  reopens the menu.
+  so lines appended in an earlier run do not replay. With the map loaded the screen draws the
+  player's view (the arrival cinematic's cameras first); `ps2_world view EYE TARGET` replaces it with
+  the viewer's camera until `ps2_world off`, and `disconnect` reopens the menu.
 
 ## Measuring a map that does not fit (`run_mapspawn.py`)
 

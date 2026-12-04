@@ -184,6 +184,12 @@ file keeps only what most engine edits need.
   load releases the menu and every retail image's pages but the console charset; leaving reopens the
   menu signed in (`ReturnToFrontEnd`). Details in the reference, "Common's map change in production" and
   "The menu's New Game on the game's data".
+- **The screen draws the player's view** (2026-12-04, `Present` in `ps2/system/presentation.cpp`):
+  with a map loaded, `idGameLocal::Draw` (`RenderPlayerView`, `SingleView`, the fx manager's
+  `RenderScene`), a cinematic's camera included, and id's screen fade over it. `PlayerView.cpp`'s
+  portal sky view and fullscreen effects are tagged out (both need `CaptureRenderToImage`); without
+  a HUD handler `SingleView` stops after the world. `ps2_world view` stands in until `ps2_world off`.
+  mars_city1 opens on its arrival cinematic, and BFG has no cinematic skip.
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the
@@ -273,4 +279,4 @@ without silhouette data; md5 animation frames on first use; Window GUIs paged by
 sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
 models folded into the world; The map file freed after the spawn; Common's map change in production; The
 menu's New Game on the game's data; The English dictionary on demand; Weapon view models and
-collision models on first use; Code no retail data reaches.
+collision models on first use; Code no retail data reaches; The player's view.

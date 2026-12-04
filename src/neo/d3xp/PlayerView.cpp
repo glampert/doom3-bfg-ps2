@@ -433,6 +433,9 @@ void idPlayerView::SingleView( const renderView_t *view, idMenuHandler_HUD * hud
 	renderView_t hackedView = *view;
 	hackedView.viewaxis = hackedView.viewaxis * ShakeAxis();
 
+	// [PS2_D3BFG]: No portal sky view: the PS2 captures no render into an image, and the world pass
+	// draws the map's cooked sky box itself.
+#if !defined( ID_PS2 )
 	if ( gameLocal.portalSkyEnt.GetEntity() && gameLocal.IsPortalSkyAcive() && g_enablePortalSky.GetBool() ) {
 		renderView_t portalView = hackedView;
 		portalView.vieworg = gameLocal.portalSkyEnt.GetEntity()->GetPhysics()->GetOrigin();
@@ -441,6 +444,7 @@ void idPlayerView::SingleView( const renderView_t *view, idMenuHandler_HUD * hud
 
 		hackedView.forceUpdate = true;				// FIX: for smoke particles not drawing when portalSky present
 	}
+#endif
 
 	// process the frame
 	fxManager->Process( &hackedView );
@@ -1781,6 +1785,12 @@ void FullscreenFXManager::Process( const renderView_t *view ) {
 		} else {
 			drawIt = pfx->SetTriggerState( false );
 		}
+
+		// [PS2_D3BFG]: The PS2 captures no render into an image; its fullscreen effects come later. The
+		// trigger states above still advance each effect's fade.
+#if defined( ID_PS2 )
+		drawIt = false;
+#endif
 
 		// do the actual drawing
 		if ( drawIt ) {

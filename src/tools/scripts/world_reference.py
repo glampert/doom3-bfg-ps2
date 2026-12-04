@@ -405,19 +405,20 @@ DEPTH_TOLERANCE = DEPTH_LEVELS / (65535.0 * NEAR)
 
 
 def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: int, background: tuple = (0, 0, 0),
-              ties: list | None = None, pages: list | None = None) -> tuple:
+              ties: list | None = None, pages: list | None = None, fov_y: float = FOV_Y_DEGREES) -> tuple:
     """The view's pixels (rows of RGB tuples, 'background' where nothing draws) and, per pixel, the
     index of the triangle that won the depth test (None where nothing draws). With 'ties' (an empty
     list), it also receives per pixel the colours of every surface the 16-bit depth buffer could
     not tell from the nearest (DEPTH_TOLERANCE in 1 / distance), coplanar decals in particular.
     With 'pages' (load_lightmap_pages), a triangle carrying a lightmap (load_cooked_triangles with
-    lightmaps) is multiplied by its page, sampled at its perspective-correct lightmap UV."""
+    lightmaps) is multiplied by its page, sampled at its perspective-correct lightmap UV. 'fov_y' is the
+    vertical field of view in degrees (the viewer's 90; a player's view logs its own)."""
     forward = _normalize(_sub(eye, target))  # the camera looks down -forward
     right = _normalize(_cross(UP, forward))
     up = _cross(forward, right)
     # tan(fov_x / 2) = 4/3 x tan(fov_y / 2). The tables were made with this rounding order: another one
     # moves pixels on triangle seams and can reorder tied picks.
-    tan_y = math.tan(math.radians(FOV_Y_DEGREES / 2))
+    tan_y = math.tan(math.radians(fov_y / 2))
     focal_y = (height / 2) / tan_y
     focal_x = (width / 2) / (tan_y * DISPLAY_ASPECT[0] / DISPLAY_ASPECT[1])
     image = [[background] * width for _ in range(height)]
@@ -612,7 +613,8 @@ def scene_triangles(scene: str, data: Path) -> tuple:
 
 
 def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, background: tuple,
-                  images: Path | None = None, label: str = "view", pages: list | None = None) -> float:
+                  images: Path | None = None, label: str = "view", pages: list | None = None,
+                  fov_y: float = FOV_Y_DEGREES) -> float:
     """The share (percent) of the capture's pixels within the profile's tolerance of the reference
     image from 'camera' (eye, target), or of any colour the 16-bit depth buffer could have kept there
     instead. A half-height capture is a FRAME buffer: its row y is the reference's row 2y."""
@@ -621,7 +623,7 @@ def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, back
     if lines not in renderer_capture.VISIBLE_LINES.values() or width not in renderer_capture.RESOLUTION_WIDTHS:
         raise ValueError(f"{capture} is {width}x{height}, not a world display mode")
     ties = []
-    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages)
+    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages, fov_y)
     step = lines // height
     slack = renderer_capture.tolerance(bits)
     mismatches = 0
@@ -660,6 +662,8 @@ def main() -> int:
     parser.add_argument("--view", help="the camera of the --compare capture, by name")
     parser.add_argument("--camera", type=float, nargs=6, metavar=("EX", "EY", "EZ", "TX", "TY", "TZ"),
                         help="the --compare capture's camera given directly, as ps2_world view takes it")
+    parser.add_argument("--fov-y", type=float, default=FOV_Y_DEGREES,
+                        help="the --compare capture's vertical field of view in degrees (a PLAYERVIEW line's second fov)")
     parser.add_argument("--bits", type=int, choices=renderer_capture.FRAME_BITS, default=32,
                         help="the --compare capture's frame-buffer bits (its capture line's bits=)")
     parser.add_argument("--min-match", type=float, default=99.0, help="the --compare share (percent) below which it fails")
@@ -685,7 +689,7 @@ def main() -> int:
             triangles = load_cooked_triangles(args.world, lightmaps=args.lightmaps)
         if args.lightmaps:
             pages = load_lightmap_pages(args.world.with_name(args.world.stem + ".lightmaps.raw"))
-        share = compare_image(args.compare, triangles, camera, args.bits, background, args.images, label, pages)
+        share = compare_image(args.compare, triangles, camera, args.bits, background, args.images, label, pages, args.fov_y)
         print(f"{args.compare.name} {label} {args.bits}-bit: {share:.2f}% within {renderer_capture.tolerance(args.bits)}")
         return 0 if share >= args.min_match else 1
 

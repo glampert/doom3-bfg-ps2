@@ -58,7 +58,7 @@ static char s_captureName[64] = {};
 static int s_capturePermille = -1;
 
 // The world viewer (ps2_world): one fixed camera over Common's render world, drawn under the
-// console and screens until the game draws its own views.
+// console and screens. With a map loaded it stands in for the player's view until ps2_world off.
 static bool s_worldView = false;
 static renderView_t s_view;
 
@@ -1270,6 +1270,7 @@ void Present(const bool frame)
     // menu that started it is hidden.
     const bool loading = ps2::ui::IsLoadingScreenOpen();
     const int permille = loading ? ps2::LoadPermille() : 0;
+    bool gameView = false;
     ps2::renderer::BeginFrame(loading ? ps2::renderer::gs::Color{ 0, 0, 0, 255 } : ps2::renderer::gs::Color{ 16, 24, 40, 255 });
     ps2::renderer::scene::BeginFrame();
 
@@ -1303,6 +1304,19 @@ void Present(const bool frame)
             {
                 const idVec3 & eye = s_view.vieworg;
                 ps2::system::frame_log::SetView(eye.x, eye.y, eye.z, s_view.viewaxis[0].ToYaw());
+            }
+        }
+        else if (!s_worldLoaded && game != nullptr && game->IsInGame())
+        {
+            // The player's view, as idCommonLocal::Draw draws a spawned map: a redraw between frames
+            // shows the pose of the last game frame.
+            gameView = game->Draw(game->GetLocalClientNum());
+
+            if (gameView && frame)
+            {
+                const ps2::renderer::scene::Stats & stats = ps2::renderer::scene::GetStats();
+                const idVec3 forward(stats.forward[0], stats.forward[1], stats.forward[2]);
+                ps2::system::frame_log::SetView(stats.eye[0], stats.eye[1], stats.eye[2], forward.ToYaw());
             }
         }
 
@@ -1346,6 +1360,18 @@ void Present(const bool frame)
         ps2::Log(ps2::LogLevel::Info, "[D3BFG] CONSOLE capture=%s frame=%d presents=%u redraws=%u bits=%d\n",
                  s_captureName, s_frames, ps2::renderer::FrameCount(), s_redraws,
                  ps2::renderer::gs::FrameFormatBits(ps2::renderer::gs::GetFrameFormat()));
+
+        // The player's view as drawn, for comparing the capture with a reference from the same pose.
+        if (gameView)
+        {
+            const ps2::renderer::scene::Stats & stats = ps2::renderer::scene::GetStats();
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PLAYERVIEW capture=%s eye=%.4f,%.4f,%.4f forward=%.6f,%.6f,%.6f fov=%.4f,%.4f area=%d "
+                     "areas=%u batches=%u\n",
+                     s_captureName, static_cast<double>(stats.eye[0]), static_cast<double>(stats.eye[1]), static_cast<double>(stats.eye[2]),
+                     static_cast<double>(stats.forward[0]), static_cast<double>(stats.forward[1]), static_cast<double>(stats.forward[2]),
+                     static_cast<double>(stats.fovX), static_cast<double>(stats.fovY), stats.area, static_cast<u32>(stats.areas),
+                     static_cast<u32>(stats.batches));
+        }
 
         if (loading)
         {

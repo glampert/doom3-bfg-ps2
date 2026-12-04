@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ================================================================================================
 # File: test_map_retail_runner.py
-# Brief: Reject false visible map loads: a loading screen without its picture, redraws or timed stages, a capture that misplaces the picture, the bands or the bar, and a map that did not play or leave.
+# Brief: Reject false visible map loads: a loading screen without its picture, redraws or timed stages, a capture that misplaces the picture, the bands or the bar, a player view not captured or drawing nothing, and a map that did not play or leave.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -20,6 +20,11 @@ import ui_gstx
 IDENTITY = "run"
 
 
+def player_view(name: str) -> str:
+    return (f"[D3BFG] PLAYERVIEW capture={name} eye=-3598.4500,-3625.3594,247.6411 forward=0.778131,-0.437842,-0.450341 "
+            "fov=53.1300,41.1120 area=2 areas=1 batches=192\n")
+
+
 def completed(standard="ntsc", permille=516):
     return (f'{IDENTITY}_ready\n'
             f"[D3BFG] LOADSCREEN capture=loading_{standard}.tga permille={permille} picture=1\n"
@@ -27,6 +32,8 @@ def completed(standard="ntsc", permille=516):
             "spawn=5390 player=927 settle=1405\n"
             "[D3BFG] MAP loaded map=game/mars_city1 section=0 in_game=1 entities=587 spawned=580 player=1 ms=10288\n"
             "[D3BFG] MEMORY maploaded requested=23678066 backing=23866784 allocations=78691\n"
+            f"{player_view(f'player_{standard}.tga')}"
+            f"{player_view(f'player_light_{standard}.tga')}"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=7071714 backing=7119232 allocations=35108\n"
             "Memory baseline=0/0/0 final=0/0/0 peak=10/20 arena=30\n")
@@ -38,6 +45,7 @@ class MapLog(unittest.TestCase):
         self.assertTrue(passed, reason)
         self.assertEqual(details["capture_permille"], 516)
         self.assertEqual(details["loading"]["stages"]["spawn"], 5390)
+        self.assertEqual(details["player_views"]["player_ntsc.tga"]["fov"], [53.13, 41.112])
 
     def test_rejects(self):
         cases = {
@@ -53,6 +61,10 @@ class MapLog(unittest.TestCase):
             "not left": completed().replace("game_nomap=1", "game_nomap=0"),
             "ledger missing": completed().replace("MEMORY mapleft", "MEMORY elsewhere"),
             "leak": completed().replace("final=0/0/0", "final=0/0/1"),
+            "no player view": completed().replace(player_view("player_ntsc.tga"), ""),
+            "player view of the other standard": completed().replace("capture=player_light_ntsc", "capture=player_light_pal"),
+            "player view outside the world": completed().replace("area=2 areas=1", "area=-1 areas=1"),
+            "player view drew nothing": completed().replace("areas=1 batches=192", "areas=0 batches=0"),
         }
         for name, log in cases.items():
             with self.subTest(case=name):

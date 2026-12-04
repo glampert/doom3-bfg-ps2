@@ -168,6 +168,15 @@ void RenderView(const viewDef_t & view)
     stats.areas = 0;
     stats.batches = 0;
 
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        stats.eye[axis]     = view.renderView.vieworg[axis];
+        stats.forward[axis] = view.renderView.viewaxis[0][axis];
+    }
+
+    stats.fovX = view.renderView.fov_x;
+    stats.fovY = view.renderView.fov_y;
+
     // The areas drawn, planned in the order they draw (their textures go in first), and whether any
     // shows the sky: the sky box goes under the whole pass, and every sky surface's depth before any
     // other batch.

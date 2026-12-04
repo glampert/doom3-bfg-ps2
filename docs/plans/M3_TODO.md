@@ -861,11 +861,26 @@ streams only world textures and packets:
 
 ## M3.4: the player's view and input
 
-- [ ] `Present` calls `game->Draw` while a map is loaded (`idGameLocal::Draw`, `RenderPlayerView`,
+- [x] `Present` calls `game->Draw` while a map is loaded (`idGameLocal::Draw`, `RenderPlayerView`,
       `RenderScene`), in the bracket's place of the viewer's camera. `SingleView`'s capture for a
       portal sky and the fullscreen effects that capture are skipped (`CaptureRenderToImage`).
-- [ ] The player view draws the world as the viewer does from the same pose: a capture at the
+      (2026-12-04: `ps2_world view` still stands in until `ps2_world off`; the frame log takes the
+      drawn view's pose. id's screen fade draws over it through the 2D path. Without a HUD handler
+      `SingleView` stops after the world, so blobs, armor and tunnel effects wait for the HUD.)
+- [x] The player view draws the world as the viewer does from the same pose: a capture at the
       player start against the viewer's start view (`world_reference.py --compare`).
+      (2026-12-04: the console's `map` opens on mars_city1's arrival cinematic, whose first camera,
+      `marscity_cinematic_cam_2`, holds one pose for 28 s at a 67.38-degree field of view; BFG has no
+      cinematic skip. `test-map-retail` captures it after the fade-in, unlit and lit by its lightmaps
+      alone, and holds both to the reference from the logged pose and field of view (`PLAYERVIEW`,
+      `--fov-y`): 100 % in both standards. Drawing the view holds 1.98 MB of streamed copies, so the
+      debug map holds 24.41 MB at `maploaded`, 3.2 MB of heap gap left. The player's own first-person
+      view comes after the hangar cinematic, minutes in; the walk gate below starts there.)
+- [ ] **The opening camera's window draws black textured** (found 2026-12-04): the arrival camera
+      looks through the hangar window at the landing pad, but with textures on the window is black,
+      from the world viewer at the same eye too (its untextured and lightmap-only views match the
+      reference). Find what lies beyond the window in the source map and whether section 0's cook or
+      the translucent pass drops it.
 - [ ] The HUD: what the player's HUD SWF needs from the 2D path, drawn over the view, or left out
       by name until a later step.
 - [ ] `usercmdGen` from the pad (move, look, jump, crouch, attack, use) and the debug keyboard
