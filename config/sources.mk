@@ -421,6 +421,7 @@ CAMPAIGN_CXX_SRC = \
 	neo/framework/KeyInput.cpp \
 	neo/framework/PlayerProfile.cpp \
 	neo/framework/TokenParser.cpp \
+	neo/framework/UsercmdGen.cpp \
 	neo/framework/common_frame.cpp \
 	neo/idlib/Base64.cpp \
 	neo/idlib/BitMsg.cpp \
@@ -550,7 +551,7 @@ SCRIPT_BOOT_CXX_SRC = \
 	tests/smoketests/script_boot.cpp
 
 # Required portable campaign support; compiled strictly without claiming a resident link.
-GAME_BACKEND_CXX_SRC = ps2/audio/voice_timeline.cpp ps2/audio/pcm_wave.cpp ps2/input/usercmd_stub.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp ps2/renderer/logical_renderer.cpp ps2/renderer/render_cvars.cpp ps2/system/common_campaign.cpp ps2/system/lifecycle.cpp ps2/system/offline_session.cpp ps2/audio/sound_backend.cpp ps2/renderer/model_import.cpp ps2/renderer/world_map.cpp ps2/renderer/scene.cpp ps2/game/script_image.cpp ps2/game/gui_residency.cpp ps2/game/folded_statics.cpp
+GAME_BACKEND_CXX_SRC = ps2/audio/voice_timeline.cpp ps2/audio/pcm_wave.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp ps2/renderer/logical_renderer.cpp ps2/renderer/render_cvars.cpp ps2/system/common_campaign.cpp ps2/system/lifecycle.cpp ps2/system/offline_session.cpp ps2/audio/sound_backend.cpp ps2/renderer/model_import.cpp ps2/renderer/world_map.cpp ps2/renderer/scene.cpp ps2/game/script_image.cpp ps2/game/gui_residency.cpp ps2/game/folded_statics.cpp
 
 # Shared providers for production and campaign tests; no test source belongs here.
 RESIDENT_SUPPORT_CXX_SRC = \
@@ -612,6 +613,7 @@ RESIDENT_SUPPORT_CXX_SRC = \
 PS2_CXX_SRC = ps2/ui/movie.cpp ps2/ui/loading_screen.cpp ps2/system/main.cpp ps2/system/iop_boot.cpp ps2/system/common_production.cpp ps2/system/presentation.cpp ps2/system/frame_log.cpp ps2/input/devices.cpp ps2/input/keyboard.cpp ps2/input/pad.cpp ps2/game/map_data.cpp
 GAME_TEST_CXX_SRC = \
 	tests/smoketests/game_tests_main.cpp \
+	tests/smoketests/no_input_devices.cpp \
 	tests/smoketests/headless_fixture.cpp \
 	tests/smoketests/game_boot.cpp \
 	tests/smoketests/map_boot.cpp

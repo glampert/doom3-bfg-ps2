@@ -411,6 +411,12 @@ unresolved. No upstream source dispositions changed or game initialization was c
 
 ## Input/usercmd interface provider
 
+Since 2026-12-04 (M3.4) production and the game test images build id's
+`neo/framework/UsercmdGen.cpp` (campaign runtime, moved from the PS2 replacements): its
+`Sys_Poll*` device calls are `ps2/input/devices.cpp`'s in production (the pad's joystick events,
+the debug keyboard's key changes, no mouse) and `tests/smoketests/no_input_devices.cpp`'s in the
+game test images (nothing). What follows describes the stub, which only the core images build now.
+
 Shared, cold `ps2/input/usercmd_stub.cpp` compiles strictly with the native headers in
 core and campaign object trees. It binds `usercmdGen` to a typed, allocation-free
 implementation and preserves the exported native `userCmdStrings` table: 47 commands

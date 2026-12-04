@@ -48,4 +48,22 @@ struct Stats
 
 const Stats & GetStats();
 
+// Stands in for the pad for 'frames' polls (ps2_pad input): the buttons (libpad's mask) and the
+// sticks' deflections drive the key events and the joystick as a pad would, then it all releases.
+PS2_COLD_FUNC void Script(u16 buttons, s8 leftX, s8 leftY, s8 rightX, s8 rightY, int frames);
+int ScriptFramesLeft();
+
+// id's joystick events (sys_public.h's J_ACTION, J_DPAD and J_AXIS actions) for its usercmd generator:
+// every button changed since the last read, L2 and R2 as the trigger axes, and the four stick axes
+// (-32767 to 32767, y downwards). The usercmd generator's Sys_PollJoystickInputEvents reads it.
+struct JoystickEvent
+{
+    int action;
+    int value;
+};
+
+static constexpr int kMaxJoystickEvents = 24;
+
+int ReadJoystick(JoystickEvent * events, int capacity);
+
 } // namespace ps2::input::pad

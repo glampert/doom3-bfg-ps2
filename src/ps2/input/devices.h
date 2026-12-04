@@ -20,4 +20,8 @@ PS2_COLD_FUNC void LogDeviceStatus();
 // Sys_GenerateEvents: polls both devices into the event queue, once per Common frame.
 void PollDevices();
 
+// id's console bindings for the pad and the PC's movement keys for the debug keyboard, as console
+// commands: boot queues them before d3bfg.cfg.
+const char * DefaultBindings();
+
 } // namespace ps2::input

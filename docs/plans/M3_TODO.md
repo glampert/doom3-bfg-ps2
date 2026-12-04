@@ -883,10 +883,17 @@ streams only world textures and packets:
       the translucent pass drops it.
 - [ ] The HUD: what the player's HUD SWF needs from the 2D path, drawn over the view, or left out
       by name until a later step.
-- [ ] `usercmdGen` from the pad (move, look, jump, crouch, attack, use) and the debug keyboard
+- [x] `usercmdGen` from the pad (move, look, jump, crouch, attack, use) and the debug keyboard
       when `ps2_keyboard` is set, through `input/pad.cpp` and `input/keyboard.cpp`.
+      (2026-12-04: id's `UsercmdGen.cpp` replaces the stub in production and the game images; its
+      `Sys_Poll*` read the pad's joystick events and the keyboard's key changes (`devices.cpp`), and
+      boot binds id's console layout and the PC's movement keys. Commands are timed by the game
+      frame. `test-map-retail` waits out the cinematics (92 s), holds the player start's unlit view to
+      the reference (99.91 %) and checks nine controls with `ps2_pad input` and `ps2_usercmd`. The
+      debug keyboard's path is built but not run: no gate types into PCSX2's keyboard.)
 - [ ] Gate: a scripted usercmd path walks the player from the start through the first door; the
-      captures along it match the viewer's at the same poses.
+      captures along it match the viewer's at the same poses. (The player gets control 5,500 game
+      frames in, facing the hangar window from (-3632, -3416); `ps2_pad input` scripts the path.)
 
 ## M3.5: entities in the world
 

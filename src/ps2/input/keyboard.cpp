@@ -31,6 +31,8 @@ static constexpr u32 kUsageCount = 256;
 
 static bool s_available = false;
 static bool s_held[kUsageCount] = {};
+// What id's usercmd generator last read of each key (ReadKeys): it receives each change once.
+static bool s_reported[kUsageCount] = {};
 static bool s_keySeen = false;
 static bool s_shift = false;
 static int s_lastKeyMsec = 0;
@@ -305,6 +307,26 @@ void ReleaseKeys()
 const Stats & GetStats()
 {
     return s_stats;
+}
+
+int ReadKeys(KeyChange * changes, int capacity)
+{
+    int count = 0;
+
+    for (u32 usage = 0; usage < kUsageCount && count < capacity; ++usage)
+    {
+        if (s_held[usage] == s_reported[usage] || s_table.key[usage] == 0)
+        {
+            continue;
+        }
+
+        s_reported[usage] = s_held[usage];
+        changes[count].key = s_table.key[usage];
+        changes[count].down = s_held[usage];
+        ++count;
+    }
+
+    return count;
 }
 
 } // namespace ps2::input::keyboard

@@ -20,9 +20,38 @@ import ui_gstx
 IDENTITY = "run"
 
 
-def player_view(name: str) -> str:
+def player_view(name: str, fov: str = "53.1300,41.1120") -> str:
     return (f"[D3BFG] PLAYERVIEW capture={name} eye=-3598.4500,-3625.3594,247.6411 forward=0.778131,-0.437842,-0.450341 "
-            "fov=53.1300,41.1120 area=2 areas=1 batches=192\n")
+            f"fov={fov} area=2 areas=1 batches=192\n")
+
+
+def state(buttons=0, forward=0, right=0, yaw=0, impulse=0, sequence=0, eye=(-3632.0, -3416.0, 260.25), pitch=0.0, view_yaw=0.0,
+          onground=1, crouch=0) -> str:
+    return (f"[D3BFG] USERCMD commands=6000 buttons=0x{buttons:02x} forward={forward} right={right} angles=0,{yaw},0 "
+            f"impulse={impulse} sequence={sequence}\n"
+            f"[D3BFG] PLAYER eye={eye[0]:.2f},{eye[1]:.2f},{eye[2]:.2f} view={pitch:.2f},{view_yaw:.2f} onground={onground} "
+            f"crouch={crouch} jump=0\n")
+
+
+def controls() -> str:
+    """The control steps as the probe of 2026-12-04 logged them."""
+    return (state() +
+            "[  1.0] step idle \n" + state() +
+            "[  1.0] step forward \n" + state(forward=127, eye=(-3602.0, -3416.0, 260.25)) + state(eye=(-3568.25, -3416.0, 260.25)) +
+            "[  1.0] step strafe \n" + state(right=-127, eye=(-3568.25, -3392.25, 269.27), onground=0) +
+            state(eye=(-3568.25, -3392.25, 268.16)) +
+            "[  1.0] step turn \n" + state(yaw=-10179, eye=(-3568.25, -3392.25, 268.16), view_yaw=-55.91) +
+            state(yaw=-21845, eye=(-3568.25, -3392.25, 268.16), view_yaw=-120.0) +
+            "[  1.0] step look \n" + state(yaw=-21845, eye=(-3568.25, -3392.25, 268.16), pitch=15.0, view_yaw=-120.0) +
+            state(yaw=-21845, eye=(-3568.25, -3392.25, 268.16), pitch=33.3, view_yaw=-120.0) +
+            "[  1.0] step jump \n" + state(buttons=0x20, eye=(-3568.25, -3392.25, 287.2), pitch=33.3, view_yaw=-120.0, onground=0) +
+            state(eye=(-3568.25, -3403.88, 262.34), pitch=33.3, view_yaw=-120.0) +
+            "[  1.0] step crouch \n" + state(buttons=0x40, eye=(-3568.25, -3430.61, 224.41), pitch=33.3, view_yaw=-120.0, crouch=1) +
+            state(eye=(-3568.25, -3430.61, 259.62), pitch=33.3, view_yaw=-120.0) +
+            "[  1.0] step attackuse \n" + state(buttons=0x11, eye=(-3568.25, -3430.61, 259.93), pitch=33.3, view_yaw=-120.0) +
+            state(eye=(-3568.25, -3430.61, 260.25), pitch=33.3, view_yaw=-120.0) +
+            "[  1.0] step flashlight \n" + state(impulse=16, sequence=1, eye=(-3568.25, -3430.61, 260.25), pitch=33.3, view_yaw=-120.0) +
+            state(impulse=16, sequence=1, eye=(-3568.25, -3430.61, 260.25), pitch=33.3, view_yaw=-120.0))
 
 
 def completed(standard="ntsc", permille=516):
@@ -34,6 +63,8 @@ def completed(standard="ntsc", permille=516):
             "[D3BFG] MEMORY maploaded requested=23678066 backing=23866784 allocations=78691\n"
             f"{player_view(f'player_{standard}.tga')}"
             f"{player_view(f'player_light_{standard}.tga')}"
+            f"{player_view(f'player_start_{standard}.tga', '64.3664,50.5340')}"
+            f"{controls()}"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=7071714 backing=7119232 allocations=35108\n"
             "Memory baseline=0/0/0 final=0/0/0 peak=10/20 arena=30\n")
@@ -65,6 +96,15 @@ class MapLog(unittest.TestCase):
             "player view of the other standard": completed().replace("capture=player_light_ntsc", "capture=player_light_pal"),
             "player view outside the world": completed().replace("area=2 areas=1", "area=-1 areas=1"),
             "player view drew nothing": completed().replace("areas=1 batches=192", "areas=0 batches=0"),
+            "start still in the cinematic": completed().replace("fov=64.3664,50.5340", "fov=53.1300,41.1120"),
+            "control step missing": completed().replace("step crouch", "step other"),
+            "stick did not move": completed().replace("forward=127", "forward=0"),
+            "player did not move": completed().replace("-3568.25,-3416.00", "-3632.00,-3416.00"),
+            "turned at another speed": completed().replace("view=0.00,-120.00", "view=0.00,-90.00"),
+            "jump not pressed": completed().replace("buttons=0x20", "buttons=0x00"),
+            "crouch kept": completed().replace("259.62 view=33.30,-120.00 onground=1 crouch=0", "224.41 view=33.30,-120.00 onground=1 crouch=1"),
+            "use missing": completed().replace("buttons=0x11", "buttons=0x01"),
+            "no impulse": completed().replace("impulse=16 sequence=1", "impulse=0 sequence=0"),
         }
         for name, log in cases.items():
             with self.subTest(case=name):

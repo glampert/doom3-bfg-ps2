@@ -92,6 +92,22 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   other the lightmap pass's model with the whole map's pages (`build/world/mars_city1.lightmaps.raw`;
   the section shares the map's D3TX). No textured capture: this camera looks through the hangar
   window, which draws black textured, in the viewer too (M3_TODO).
+- The player start and the pad (M3.4, 2026-12-04): the cinematics hand the player control 5,500
+  game frames into the map (the window camera's 40 s, then the hangar's 51.5 s). After 5,560 more
+  frames, `player_start_<standard>.tga` (unlit) must log the player's own field of view (fov_y
+  50.534, id's `g_fov` 80; a camera's means the cinematic still runs) and match the reference as
+  above. Then nine controls, each `echo "step NAME"`, `ps2_pad input LX LY RX RY BUTTONS FRAMES`,
+  `ps2_usercmd` mid-hold (but idle) and 30 frames after the hold: idle (nothing set, on the
+  ground), forward (left stick up 30 frames: `forward=127`, the eye 20 units or more along +x,
+  within 2 across), strafe (left stick left: `right=-127`, 10 or more along +y), turn (right stick
+  right 30 frames: the yaw angle changes, the view yaws 240 degrees a second over the hold's game
+  time, within 1: 120 NTSC, 144 PAL), look (right stick down 20 frames: the pitch 100 a second, 33.3
+  NTSC, 40 PAL), jump (cross: `BUTTON_JUMP`, off the ground 8 units up, landed after), crouch (R3 60
+  frames: `BUTTON_CROUCH`, crouched 20 units lower, standing 20 higher after), attack and use (R2
+  and triangle: both buttons) and the flashlight (L2, a trigger axis: impulse 16, its sequence up
+  one). `test_map_retail_runner.py` rejects each control's failure.
+- 2026-12-04, debug, with the pad: both standards pass every control; the player start matches at
+  99.91 %. Each console session takes about 2.5 min (the cinematics).
 - 2026-12-04, debug: both standards match both captures at 100.00 %. With the view drawn the map
   holds 24.41 MB at `maploaded` (22.43 before M3.4): `TAG_RENDER`'s streamed packet and texture
   copies for the drawn areas, 1.98 MB in 121 allocations; heap gap 3.22 MB NTSC, 3.18 MB in the menu

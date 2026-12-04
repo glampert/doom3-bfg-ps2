@@ -1298,3 +1298,44 @@ M3.4's first step: the screen draws what the game draws, not the world viewer's 
 - **Memory.** A drawn view streams its areas' packets and textures into EE copies (1.5 MiB and
   2 MiB budgets): at the camera's pose 1.98 MB of `TAG_RENDER` in 121 allocations, so the debug map
   holds 24.41 MB at `test-map-retail`'s `maploaded` (22.43 MB undrawn), 3.2 MB of heap gap left.
+
+## The pad's user commands (2026-12-04)
+
+M3.4's input step: the player moves with the pad through id's own usercmd generator.
+
+- **id's generator, built.** `neo/framework/UsercmdGen.cpp` replaces `ps2/input/usercmd_stub.cpp` in
+  production and the game test images (the core images keep the stub and its `input/` checks). It
+  polls three device calls a frame, as on the PC: `Sys_PollMouseInputEvents` (none on the PS2),
+  `Sys_PollKeyboardInputEvents` and `Sys_PollJoystickInputEvents`. Production's are in
+  `ps2/input/devices.cpp`; the game test images' (`tests/smoketests/no_input_devices.cpp`) report
+  nothing. The menus and the console still take the pad's and keyboard's queued key events; the
+  generator reads the devices apart from them, as id's PC layer does.
+- **The pad's joystick events** (`pad::ReadJoystick`): every button changed since the generator's
+  last read, as id's `J_ACTION1` to `J_ACTION10` (cross, circle, square, triangle, L1, R1, L3, R3,
+  start, select: the `K_JOY` keys the pad already posted) and `J_DPAD_*`; L2 and R2 as the trigger
+  axes (0 or 32767: id's generator turns an axis past `joy_triggerThreshold` into `K_JOY_TRIGGER1`
+  and 2); and the four stick axes every read (deflection × 32767 / 127, y downwards as on the pad
+  and id's PC layer). id's `JoystickMove2` moves from the left stick and turns from the right one
+  with its dead zone and curve; the stick keys the pad posts for the menus are not involved.
+- **The keyboard's key changes** (`keyboard::ReadKeys`): each engine key whose held state changed
+  since the last read; a tap shorter than the keyboard's polling interval is missed.
+- **Bindings.** The PS2 runs no desktop `default.cfg`, and the offline profile runs no
+  `ExecConfig`: boot queues id's console layout (`joy_360_0.cfg` and `joy_righty.cfg` from the
+  retail data, the PS3's, whose JOY numbering the pad uses) and the PC's movement and weapon keys as
+  `bind` commands (`ps2::input::DefaultBindings`), before `d3bfg.cfg`, which may rebind them.
+- **Timing** (tagged in `BuildCurrentUsercmd`). id timed a command's turning by
+  `Sys_Milliseconds()` between polls. Production builds one command per game frame and advances the
+  game one frame per Common frame whatever it took, so a command's turning is the game frame's
+  milliseconds (`FRAME_TO_MSEC`: 16.7 NTSC, 20 PAL, where `com_engineHz` is 50). Turning follows the
+  simulation, and a scripted pad gives the same angles every run: 30 frames of full right stick turn
+  exactly 120 degrees NTSC and 144 PAL (`joy_yawSpeed` 240).
+- **Inhibition** (`RunGameFrame`): `InhibitUsercmd( INHIBIT_SESSION, console->Active() ||
+  game->InhibitControls() )`, as id's frame. Production opens the console at boot; the map change
+  closes it.
+- **Cvars.** `in_useJoystick` defaults to 1 on the PS2 (the menus run as the PS3, platform 1, so its
+  prompts do not change); `in_joystickRumble` is read-only 0.
+- **Checking it.** `ps2_pad input LX LY RX RY BUTTONS FRAMES` stands in for the pad (the same key
+  events and joystick events), and `ps2_usercmd` logs the last command and the player it drove.
+  `test-map-retail` waits out mars_city1's cinematics (5,500 game frames; the player gets control at
+  (-3632, -3416), facing the hangar window) and checks nine controls (production.md).
+- **Size.** The generator adds 16,080 bytes to debug's loaded image and 18,128 to release's.

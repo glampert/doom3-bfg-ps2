@@ -1,7 +1,7 @@
 // ================================================================================================
 // File: pad.cpp
-// Brief: libpad connection state machine over both controller ports and the button and stick to
-// engine key translation.
+// Brief: libpad connection state machine over both controller ports, the button and stick to
+// engine key translation, and the joystick events id's usercmd generator reads.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -41,6 +41,24 @@ static bool s_keyEvents = true;
 // Every key this pad has pressed since the last poll: buttons and the stick directions.
 static bool s_pressed[K_JOY_DPAD_RIGHT + 1 - K_JOY1] = {};
 
+// A scripted state (ps2_pad input) stands in for the pad for its frames, through the same keys and
+// joystick events; the first poll after it releases everything it held.
+struct Script
+{
+    u16 buttons = 0;
+    s8 leftX = 0;
+    s8 leftY = 0;
+    s8 rightX = 0;
+    s8 rightY = 0;
+};
+
+static Script s_script;
+static int s_scriptFrames = 0;
+static bool s_scriptEnded = false;
+
+// The buttons id's usercmd generator last read (ReadJoystick): it receives each change once.
+static u16 s_reportedButtons = 0;
+
 // libpad's transfer areas, one per open port, which padman writes the port's state into on every
 // poll: 256 bytes each, 64-byte aligned.
 alignas(64) static char s_padAreas[kPortCount][256];
@@ -51,7 +69,9 @@ struct ButtonKey
     int key;
 };
 
-// The PS3 layout the menus report: cross accepts (K_JOY1) and circle backs (K_JOY2).
+// The PS3 layout the menus report: cross accepts (K_JOY1) and circle backs (K_JOY2). The first ten
+// are id's joystick actions J_ACTION1 to J_ACTION10 in the same order, L2 and R2 its trigger axes,
+// then the D-pad.
 static constexpr ButtonKey kButtonKeys[] = {
     { PAD_CROSS, K_JOY1 },       { PAD_CIRCLE, K_JOY2 },        { PAD_SQUARE, K_JOY3 },
     { PAD_TRIANGLE, K_JOY4 },    { PAD_L1, K_JOY5 },            { PAD_R1, K_JOY6 },
@@ -85,6 +105,38 @@ void SetKey(int key, bool down)
     pressed = down;
     Sys_QueEvent(SE_KEY, key, down ? 1 : 0, 0, nullptr, 0);
     ++s_stats.events;
+}
+
+// The pad's state as the engine sees it: the stats, a key event for each change and the stick
+// directions past half their range.
+void ApplyState(u16 buttons, bool analog, int leftX, int leftY, int rightX, int rightY)
+{
+    s_stats.buttons = buttons;
+    s_stats.analog = analog;
+    s_stats.leftX = static_cast<s8>(leftX);
+    s_stats.leftY = static_cast<s8>(leftY);
+    s_stats.rightX = static_cast<s8>(rightX);
+    s_stats.rightY = static_cast<s8>(rightY);
+
+    for (const ButtonKey & entry : kButtonKeys)
+    {
+        SetKey(entry.key, (buttons & entry.button) != 0);
+    }
+
+    SetKey(K_JOY_STICK1_UP,    leftY  < -kStickThreshold);
+    SetKey(K_JOY_STICK1_DOWN,  leftY  >  kStickThreshold);
+    SetKey(K_JOY_STICK1_LEFT,  leftX  < -kStickThreshold);
+    SetKey(K_JOY_STICK1_RIGHT, leftX  >  kStickThreshold);
+    SetKey(K_JOY_STICK2_UP,    rightY < -kStickThreshold);
+    SetKey(K_JOY_STICK2_DOWN,  rightY >  kStickThreshold);
+    SetKey(K_JOY_STICK2_LEFT,  rightX < -kStickThreshold);
+    SetKey(K_JOY_STICK2_RIGHT, rightX >  kStickThreshold);
+}
+
+// A stick's deflection as id's joystick axis value: -32767 to 32767, y downwards as on the pad.
+int AxisValue(int deflection)
+{
+    return Max(-32767, Min(32767, deflection * 32767 / 127));
 }
 
 void CenterSticks()
@@ -173,7 +225,11 @@ PS2_COLD_FUNC void Shutdown()
     CenterSticks();
 }
 
-void Poll()
+namespace
+{
+
+// The connection state machine and, once a pad is ready, its read.
+void PollHardware()
 {
     if (s_status == Status::Unavailable)
     {
@@ -267,32 +323,10 @@ void Poll()
 
                 const u16 buttons = static_cast<u16>(data.btns ^ 0xFFFFU);
                 const int type = data.mode >> 4;
-                s_stats.buttons = buttons;
-                s_stats.analog = type == PAD_TYPE_ANALOG || type == PAD_TYPE_DUALSHOCK;
+                const bool analog = type == PAD_TYPE_ANALOG || type == PAD_TYPE_DUALSHOCK;
 
-                for (const ButtonKey & entry : kButtonKeys)
-                {
-                    SetKey(entry.key, (buttons & entry.button) != 0);
-                }
-
-                const int leftX  = s_stats.analog ? data.ljoy_h - kStickCenter : 0;
-                const int leftY  = s_stats.analog ? data.ljoy_v - kStickCenter : 0;
-                const int rightX = s_stats.analog ? data.rjoy_h - kStickCenter : 0;
-                const int rightY = s_stats.analog ? data.rjoy_v - kStickCenter : 0;
-
-                s_stats.leftX = static_cast<s8>(leftX);
-                s_stats.leftY = static_cast<s8>(leftY);
-                s_stats.rightX = static_cast<s8>(rightX);
-                s_stats.rightY = static_cast<s8>(rightY);
-
-                SetKey(K_JOY_STICK1_UP,    leftY  < -kStickThreshold);
-                SetKey(K_JOY_STICK1_DOWN,  leftY  >  kStickThreshold);
-                SetKey(K_JOY_STICK1_LEFT,  leftX  < -kStickThreshold);
-                SetKey(K_JOY_STICK1_RIGHT, leftX  >  kStickThreshold);
-                SetKey(K_JOY_STICK2_UP,    rightY < -kStickThreshold);
-                SetKey(K_JOY_STICK2_DOWN,  rightY >  kStickThreshold);
-                SetKey(K_JOY_STICK2_LEFT,  rightX < -kStickThreshold);
-                SetKey(K_JOY_STICK2_RIGHT, rightX >  kStickThreshold);
+                ApplyState(buttons, analog, analog ? data.ljoy_h - kStickCenter : 0, analog ? data.ljoy_v - kStickCenter : 0,
+                           analog ? data.rjoy_h - kStickCenter : 0, analog ? data.rjoy_v - kStickCenter : 0);
             }
 
             break;
@@ -300,7 +334,28 @@ void Poll()
         case Status::Unavailable:
             break;
     }
+}
 
+} // namespace
+
+void Poll()
+{
+    if (s_scriptFrames > 0)
+    {
+        ApplyState(s_script.buttons, true, s_script.leftX, s_script.leftY, s_script.rightX, s_script.rightY);
+        --s_scriptFrames;
+        s_scriptEnded = s_scriptFrames == 0;
+        s_stats.ready = true;
+        return;
+    }
+
+    if (s_scriptEnded)
+    {
+        ApplyState(0, false, 0, 0, 0, 0);
+        s_scriptEnded = false;
+    }
+
+    PollHardware();
     s_stats.ready = s_status == Status::Ready;
 }
 
@@ -322,6 +377,78 @@ void SetKeyEvents(bool enabled)
 const Stats & GetStats()
 {
     return s_stats;
+}
+
+PS2_COLD_FUNC void Script(u16 buttons, s8 leftX, s8 leftY, s8 rightX, s8 rightY, int frames)
+{
+    PS2_AssertMsg(frames > 0, "a scripted pad state needs at least one frame");
+
+    s_script.buttons = buttons;
+    s_script.leftX = leftX;
+    s_script.leftY = leftY;
+    s_script.rightX = rightX;
+    s_script.rightY = rightY;
+    s_scriptFrames = frames;
+    s_scriptEnded = false;
+}
+
+int ScriptFramesLeft()
+{
+    return s_scriptFrames;
+}
+
+int ReadJoystick(JoystickEvent * events, int capacity)
+{
+    // With key events off something else reads the pad (the free-flight camera): the game sees it
+    // released.
+    const bool live = s_keyEvents && s_stats.ready;
+    const u16 buttons = live ? s_stats.buttons : 0;
+    int count = 0;
+
+    const auto add = [&](int action, int value)
+    {
+        PS2_AssertMsg(count < capacity, "joystick event buffer too small");
+        events[count].action = action;
+        events[count].value = value;
+        ++count;
+    };
+
+    const u16 changed = static_cast<u16>(buttons ^ s_reportedButtons);
+
+    for (int index = 0; index < static_cast<int>(ArrayLength(kButtonKeys)); ++index)
+    {
+        const ButtonKey & entry = kButtonKeys[index];
+
+        if ((changed & entry.button) == 0)
+        {
+            continue;
+        }
+
+        const bool down = (buttons & entry.button) != 0;
+
+        if (entry.key == K_JOY_TRIGGER1 || entry.key == K_JOY_TRIGGER2)
+        {
+            // Digital on the PS2: fully pressed or released.
+            add(entry.key == K_JOY_TRIGGER1 ? J_AXIS_LEFT_TRIG : J_AXIS_RIGHT_TRIG, down ? 32767 : 0);
+        }
+        else if (entry.key >= K_JOY_DPAD_UP)
+        {
+            add(J_DPAD_UP + (entry.key - K_JOY_DPAD_UP), down ? 1 : 0);
+        }
+        else
+        {
+            add(J_ACTION1 + (entry.key - K_JOY1), down ? 1 : 0);
+        }
+    }
+
+    s_reportedButtons = buttons;
+
+    // The sticks every read: id's generator keeps the last value of each axis.
+    add(J_AXIS_LEFT_X, live ? AxisValue(s_stats.leftX) : 0);
+    add(J_AXIS_LEFT_Y, live ? AxisValue(s_stats.leftY) : 0);
+    add(J_AXIS_RIGHT_X, live ? AxisValue(s_stats.rightX) : 0);
+    add(J_AXIS_RIGHT_Y, live ? AxisValue(s_stats.rightY) : 0);
+    return count;
 }
 
 } // namespace ps2::input::pad

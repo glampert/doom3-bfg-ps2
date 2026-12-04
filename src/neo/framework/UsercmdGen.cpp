@@ -46,8 +46,14 @@ idCVar joy_deltaPerMSLook( "joy_deltaPerMSLook", "0.003", CVAR_FLOAT | CVAR_ARCH
 idCVar in_mouseSpeed( "in_mouseSpeed", "1",	CVAR_ARCHIVE | CVAR_FLOAT, "speed at which the mouse moves", 0.25f, 4.0f );
 idCVar in_alwaysRun( "in_alwaysRun", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "always run (reverse _speed button) - only in MP" );
 
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: The pad is the console's input, and its motors stay off (Sys_SetRumble does nothing).
+idCVar in_useJoystick( "in_useJoystick", "1", CVAR_ARCHIVE | CVAR_BOOL, "enables/disables the gamepad" );
+idCVar in_joystickRumble( "in_joystickRumble", "0", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL | CVAR_ROM, "controller rumble is unavailable" );
+#else
 idCVar in_useJoystick( "in_useJoystick", "0", CVAR_ARCHIVE | CVAR_BOOL, "enables/disables the gamepad for PC use" );
 idCVar in_joystickRumble( "in_joystickRumble", "1", CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_BOOL, "enable joystick rumble" );
+#endif
 idCVar in_invertLook( "in_invertLook", "0", CVAR_ARCHIVE | CVAR_BOOL, "inverts the look controls so the forward looks up (flight controls) - the proper way to play games!" );
 idCVar in_mouseInvertLook( "in_mouseInvertLook", "0", CVAR_ARCHIVE | CVAR_BOOL, "inverts the look controls so the forward looks up (flight controls) - the proper way to play games!" );
 
@@ -1316,10 +1322,18 @@ idUsercmdGenLocal::BuildCurrentUsercmd
 */
 void idUsercmdGenLocal::BuildCurrentUsercmd( int deviceNum ) {
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: Production builds one command per game frame: its turning is timed by the game
+	// frame, not the wall clock, so it follows the simulation and scripted input repeats exactly.
+	static int64 ps2CommandFrames = 0;
+	pollTime = lastPollTime + FRAME_TO_MSEC( ps2CommandFrames + 1 ) - FRAME_TO_MSEC( ps2CommandFrames );
+	++ps2CommandFrames;
+#else
 	pollTime = Sys_Milliseconds();
 	if ( pollTime - lastPollTime > 100 ) {
 		lastPollTime = pollTime - 100;
 	}
+#endif
 
 	// initialize current usercmd
 	InitCurrent();

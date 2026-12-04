@@ -43,6 +43,33 @@ static char s_consoleLine[kConsoleLineCapacity] = {};
 static size_t s_consoleLineLength = 0;
 static bool s_discardConsoleLine = false;
 
+// The last command the usercmd generator built for the game, and how many it built.
+static usercmd_t s_lastCommand;
+static u32 s_commands = 0;
+
+// ps2_usercmd: the last game frame's command and the player it drove, for checking the pad's and
+// keyboard's bindings: the eye, the view angles and whether the player stands, crouches or jumps.
+PS2_COLD_FUNC void LogUsercmd(const idCmdArgs &)
+{
+    ps2::Log(ps2::LogLevel::Info,
+             "[D3BFG] USERCMD commands=%u buttons=0x%02x forward=%d right=%d angles=%d,%d,%d impulse=%d sequence=%d\n", s_commands,
+             static_cast<unsigned>(s_lastCommand.buttons), static_cast<int>(s_lastCommand.forwardmove),
+             static_cast<int>(s_lastCommand.rightmove), static_cast<int>(s_lastCommand.angles[0]), static_cast<int>(s_lastCommand.angles[1]),
+             static_cast<int>(s_lastCommand.angles[2]), static_cast<int>(s_lastCommand.impulse), static_cast<int>(s_lastCommand.impulseSequence));
+
+    idPlayer * const player = gameLocal.GetLocalPlayer();
+
+    if (player == nullptr)
+    {
+        return;
+    }
+
+    const idVec3 eye = player->GetEyePosition();
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] PLAYER eye=%.2f,%.2f,%.2f view=%.2f,%.2f onground=%d crouch=%d jump=%d\n", static_cast<double>(eye.x),
+             static_cast<double>(eye.y), static_cast<double>(eye.z), static_cast<double>(player->viewAngles.pitch),
+             static_cast<double>(player->viewAngles.yaw), player->AI_ONGROUND ? 1 : 0, player->AI_CROUCH ? 1 : 0, player->AI_JUMP ? 1 : 0);
+}
+
 PS2_COLD_FUNC void Status(const idCmdArgs &)
 {
     const auto stats = ps2::system::heap::GetTotalStats();
@@ -270,6 +297,7 @@ PS2_COLD_FUNC void idCommonLocal::InitProduction()
     userCmdMgr.SetDefaults();
     cmdSystem->AddCommand("ps2_status", Status, CMD_FL_SYSTEM, CMD_DESC("print production startup state and completed frame counts"));
     cmdSystem->AddCommand("ps2_memory", Memory, CMD_FL_SYSTEM, CMD_DESC("print the allocation ledgers under a label"));
+    cmdSystem->AddCommand("ps2_usercmd", LogUsercmd, CMD_FL_SYSTEM, CMD_DESC("print the last game frame's user command"));
     ps2::game::InitMapData();
 #if PS2_D3BFG_ASSERTS
     cmdSystem->AddCommand("ps2_crash", Crash, CMD_FL_SYSTEM, CMD_DESC("raise a fatal error, an assertion, a CPU trap or a null store to check the crash report"));
@@ -343,12 +371,16 @@ void idCommonLocal::FrameProduction()
 
 void idCommonLocal::RunGameFrame()
 {
-    // One game frame a Common frame, with the usercmd generator's command (empty until the pad
-    // drives it). A NOMAP game returns without advancing simulation.
+    // One game frame a Common frame, with the usercmd generator's command from the pad (and the
+    // debug keyboard). As id's frame does, the console and the game's own screens (InhibitControls)
+    // hold it. A NOMAP game returns without advancing simulation.
     if (mapSpawned)
     {
+        usercmdGen->InhibitUsercmd(INHIBIT_SESSION, console->Active() || game->InhibitControls());
         usercmdGen->BuildCurrentUsercmd(0);
         usercmd_t command = usercmdGen->GetCurrentUsercmd();
+        s_lastCommand = command;
+        ++s_commands;
         command.serverGameMilliseconds = game->GetServerGameTimeMs();
         command.clientGameMilliseconds = FRAME_TO_MSEC(++gameFrame);
         userCmdMgr.MakeReadPtrCurrentForPlayer(game->GetLocalClientNum());

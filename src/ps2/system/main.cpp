@@ -6,6 +6,7 @@
 
 #include "ps2/debug/crash_report.h"
 #include "ps2/debug/log_mirror.h"
+#include "ps2/input/devices.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/iop_boot.h"
 #include "ps2/system/log.h"
@@ -62,7 +63,9 @@ int main(int argc, char ** argv)
              ps2::system::runtime::HasPresentation() ? "visible" : "headless");
     ps2::debug::EndBootScreen();
 
-    // A separate optional port config avoids executing desktop default.cfg device bindings.
+    // id's console bindings first; a separate optional port config avoids executing desktop
+    // default.cfg device bindings and may rebind them.
+    cmdSystem->BufferCommandText(CMD_EXEC_APPEND, ps2::input::DefaultBindings());
     cmdSystem->BufferCommandText(CMD_EXEC_APPEND, "exec d3bfg.cfg\n");
 
     while (!ps2::system::runtime::IsQuitRequested())

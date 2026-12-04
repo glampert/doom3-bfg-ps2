@@ -24,6 +24,14 @@ world_reference.py's rasterization of the section's cooked world from the pose a
 PLAYERVIEW line logs, as the world viewer's captures do: the vertex colours, then the lightmap pass's
 model with the map's pages (the whole map's cook writes them; the section shares its D3TX).
 
+The cinematics end about 92 s into the map (the window camera's 40 s, then the hangar's), and the
+player's own view starts at the player start: its unlit capture is held to the reference the same way,
+with id's 80-degree field of view. Then the pad drives the player through id's usercmd generator and
+bindings (the retail console layout), each control scripted with ps2_pad input for some frames: the
+command ps2_usercmd logs mid-hold must carry it (moves, angles, buttons, impulse) and the player must
+answer it (moved along the stick, turned and pitched at id's joystick speeds, in the air after a jump,
+lower while crouched).
+
 A second session per standard starts the same map from the native menu, which the package opens at
 boot on the retail data: it signs in, enters Campaign, New Game and Doom 3's Difficulty, and selects
 Marine, which starts the map without the intro (the PS2 admits neither its text crawl nor its
@@ -56,6 +64,29 @@ MAP_FRAMES = 20
 # Frames after MAP_FRAMES before the player view's captures: the opening's fade from black has ended
 # (steady from about 180 frames after the load in PCSX2), its camera still on its first pose.
 PLAYER_VIEW_FRAMES = 200
+# Frames after the opening view's captures until the cinematics have handed the player control
+# (5,500 game frames from the spawn; 5,800 with margin).
+PLAYER_START_FRAMES = 5560
+# The player's own vertical field of view: id's g_fov 80 on the 4:3 picture.
+PLAYER_FOV_Y = 50.534
+
+# libpad's button masks (libpad.h).
+PAD_L2, PAD_R2, PAD_R3, PAD_TRIANGLE, PAD_CROSS = 0x0100, 0x0200, 0x0004, 0x1000, 0x4000
+# usercmd_t's buttons (UsercmdGen.h).
+BUTTON_ATTACK, BUTTON_USE, BUTTON_JUMP, BUTTON_CROUCH = 0x01, 0x10, 0x20, 0x40
+# Each control: the scripted pad state (left x, y, right x, y, buttons), the frames it holds and the
+# frame of the hold the command is logged at (0: only after), then 30 frames to settle.
+CONTROLS = (("idle", (0, 0, 0, 0, 0), 5, 0), ("forward", (0, -127, 0, 0, 0), 30, 15), ("strafe", (-127, 0, 0, 0, 0), 30, 15),
+            ("turn", (0, 0, 127, 0, 0), 30, 15), ("look", (0, 0, 0, 127, 0), 20, 10), ("jump", (0, 0, 0, 0, PAD_CROSS), 10, 5),
+            ("crouch", (0, 0, 0, 0, PAD_R3), 60, 40), ("attackuse", (0, 0, 0, 0, PAD_R2 | PAD_TRIANGLE), 10, 5),
+            ("flashlight", (0, 0, 0, 0, PAD_L2), 10, 5))
+SETTLE_FRAMES = 30
+# id's full-deflection joystick speeds (joy_yawSpeed, joy_pitchSpeed: degrees a second) over the turn's
+# and the look's holds, timed by game frames on the PS2: 60 a second NTSC, 50 PAL (com_engineHz).
+YAW_SPEED = 240.0
+PITCH_SPEED = 100.0
+ENGINE_HZ = {"ntsc": 60.0, "pal": 50.0}
+ANGLE_TOLERANCE = 1.0
 # Mid-spawn on mars_city1's first section, so the bar is part filled.
 CAPTURE_PERMILLE = 500
 # A redraw at most every 100 ms over a load of several seconds.
@@ -67,6 +98,10 @@ LOADING_RE = re.compile(r"\[D3BFG\] LOADSCREEN map=(\S+) picture=([01]) presents
 STAGES = ("begin", "world", "game", "spawn", "player", "settle")
 PLAYER_VIEW_RE = re.compile(r"\[D3BFG\] PLAYERVIEW capture=(\S+) eye=(\S+),(\S+),(\S+) forward=(\S+),(\S+),(\S+) "
                             r"fov=(\S+),(\S+) area=(-?\d+) areas=(\d+) batches=(\d+)")
+USERCMD_RE = re.compile(r"\[D3BFG\] USERCMD commands=(\d+) buttons=0x([0-9a-f]+) forward=(-?\d+) right=(-?\d+) "
+                        r"angles=(-?\d+),(-?\d+),(-?\d+) impulse=(\d+) sequence=(\d+)")
+PLAYER_RE = re.compile(r"\[D3BFG\] PLAYER eye=(\S+),(\S+),(\S+) view=(\S+),(\S+) onground=([01]) crouch=([01]) jump=([01])")
+STEP_RE = re.compile(r"\] step (\w+) *\r?\n")
 MAP_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY map(loaded|left) requested=(\d+) backing=(\d+) allocations=(\d+)")
 
 # The front end's 640-wide buffers, which a map load keeps until its loading screen closes.
@@ -123,6 +158,85 @@ def player_view_commands(standard: str) -> list:
             f"ps2_capture {player_capture_name(standard, True)}", "wait 2", "ps2_world textures on"]
 
 
+def control_commands(standard: str) -> list:
+    """After the cinematics: the player start's unlit capture, then each control held and released."""
+    commands = [f"wait {PLAYER_START_FRAMES}", "ps2_world textures off", "ps2_world lightmaps off", "wait 2",
+                f"ps2_capture {player_start_capture_name(standard)}", "wait 2", "ps2_world textures on", "ps2_world lightmaps on",
+                "wait 2", "ps2_usercmd"]
+    for name, state, frames, mid in CONTROLS:
+        commands += [f'echo "step {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}"]
+        if mid:
+            commands += [f"wait {mid}", "ps2_usercmd", f"wait {frames - mid + SETTLE_FRAMES}"]
+        else:
+            commands += [f"wait {frames + SETTLE_FRAMES}"]
+        commands += ["ps2_usercmd"]
+    return commands
+
+
+def player_start_capture_name(standard: str) -> str:
+    return f"player_start_{standard}.tga"
+
+
+def parse_state(text: str) -> list:
+    """Each ps2_usercmd's command and player, in order."""
+    commands = [{"buttons": int(m[1], 16), "forward": int(m[2]), "right": int(m[3]), "angles": tuple(map(int, m[4:7])),
+                 "impulse": int(m[7]), "sequence": int(m[8])} for m in USERCMD_RE.findall(text)]
+    players = [{"eye": tuple(map(float, m[0:3])), "pitch": float(m[3]), "yaw": float(m[4]), "onground": m[5] == "1",
+                "crouch": m[6] == "1"} for m in PLAYER_RE.findall(text)]
+    if len(commands) != len(players):
+        raise ValueError("a USERCMD line has no PLAYER line")
+    return list(zip(commands, players))
+
+
+def angle_delta(after: float, before: float) -> float:
+    return (after - before + 180.0) % 360.0 - 180.0
+
+
+def check_controls(log: str, standard: str) -> tuple[str | None, dict]:
+    """Each control's command mid-hold and the player's answer, against the state before it: a
+    failure's reason (None when every control passed) and what each step measured."""
+    holds = {name: frames for name, _, frames, _ in CONTROLS}
+    turn_degrees = YAW_SPEED * holds["turn"] / ENGINE_HZ[standard]
+    look_degrees = PITCH_SPEED * holds["look"] / ENGINE_HZ[standard]
+    markers = list(STEP_RE.finditer(log))
+    if [m[1] for m in markers] != [control[0] for control in CONTROLS]:
+        return "the control steps did not all run", {}
+    states = parse_state(log[:markers[0].start()])
+    if not states:
+        return "no command was logged before the controls", {}
+    before_command, before = states[-1]
+    results = {}
+    for index, (name, _, _, mid) in enumerate(CONTROLS):
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(log)
+        span = parse_state(log[markers[index].end():end])
+        if len(span) != (2 if mid else 1):
+            return f"{name}: expected {2 if mid else 1} command logs, found {len(span)}", results
+        held_command, held = span[0]
+        after_command, after = span[-1]
+        dx, dy, dz = (after["eye"][i] - before["eye"][i] for i in range(3))
+        held_dz = held["eye"][2] - before["eye"][2]
+        checks = {
+            "idle": after_command["buttons"] == 0 and after_command["forward"] == 0 and after_command["right"] == 0 and
+            after["onground"],
+            "forward": held_command["forward"] == 127 and dx >= 20 and abs(dy) <= 2,
+            "strafe": held_command["right"] == -127 and dy >= 10 and abs(dx) <= 2,
+            "turn": held_command["angles"][1] != before_command["angles"][1] and
+            abs(angle_delta(after["yaw"], before["yaw"]) + turn_degrees) <= ANGLE_TOLERANCE,
+            "look": abs(angle_delta(after["pitch"], before["pitch"]) - look_degrees) <= ANGLE_TOLERANCE,
+            "jump": held_command["buttons"] & BUTTON_JUMP != 0 and not held["onground"] and held_dz >= 8 and after["onground"],
+            "crouch": held_command["buttons"] & BUTTON_CROUCH != 0 and held["crouch"] and held_dz <= -20 and not after["crouch"] and
+            after["eye"][2] - held["eye"][2] >= 20,
+            "attackuse": held_command["buttons"] & (BUTTON_ATTACK | BUTTON_USE) == BUTTON_ATTACK | BUTTON_USE,
+            "flashlight": held_command["impulse"] == 16 and held_command["sequence"] == before_command["sequence"] + 1,
+        }
+        results[name] = {"held": held_command, "moved": [round(dx, 2), round(dy, 2), round(dz, 2)],
+                         "yaw": after["yaw"], "pitch": after["pitch"], "held_dz": round(held_dz, 2)}
+        if not checks[name]:
+            return f"the {name} control did not reach the game: {results[name]}", results
+        before_command, before = after_command, after
+    return None, results
+
+
 def player_views(log: str) -> dict:
     """Each PLAYERVIEW line by capture: the eye, the forward axis, the fields of view and what drew."""
     views = {}
@@ -136,7 +250,7 @@ def player_views(log: str) -> dict:
 def driver(identity: str, standard: str):
     """One map change under the loading screen's capture, then the quit."""
     yield ([f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}", "ps2_memory maploaded",
-            *player_view_commands(standard), "disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"'],
+            *player_view_commands(standard), *control_commands(standard), "disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"'],
            lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
     yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
@@ -153,10 +267,15 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     if not CAPTURE_PERMILLE <= permille <= 1000:
         return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
     views = player_views(log)
-    if set(views) != {player_capture_name(standard), player_capture_name(standard, True)}:
-        return False, "the player's view was not captured unlit and lit by its lightmaps", {}
+    if set(views) != {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard)}:
+        return False, "the player's view was not captured unlit and lit by its lightmaps, and at the player start", {}
     if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
         return False, "a player view capture drew no world area", {}
+    if abs(views[player_start_capture_name(standard)]["fov"][1] - PLAYER_FOV_Y) > 0.01:
+        return False, "the player start's capture is still a cinematic camera's view", {}
+    failure, controls = check_controls(log, standard)
+    if failure is not None:
+        return False, failure, {}
     loads = LOADING_RE.findall(log)
     if len(loads) != 1:
         return False, "the map load did not log its loading screen once", {}
@@ -178,8 +297,9 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     memory = run_headless.MEMORY_RE.findall(log)
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
         return False, "production shutdown did not recover the startup allocation ledger", {}
-    return True, "mars_city1 loaded its first section under the loading screen, drew the player's view and left it", \
-        {"capture_permille": permille, "loading": loading, "player_views": views, "map": changes[0], "ledgers": ledgers}
+    return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, took the pad's controls " \
+        "and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "controls": controls, "map": changes[0],
+                        "ledgers": ledgers}
 
 
 def pixel(pixels: bytes, width: int, x: int, y: int) -> tuple:
@@ -198,8 +318,8 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
     images.mkdir(exist_ok=True)
     views = player_views(log)
     results = {}
-    for lit in (False, True):
-        name = player_capture_name(standard, lit)
+    for lit, name in ((False, player_capture_name(standard)), (True, player_capture_name(standard, True)),
+                      (False, player_start_capture_name(standard))):
         view = views[name]
         bits = [int(capture[4]) for capture in run_world.CAPTURE_RE.findall(log) if capture[0] == name]
         if len(bits) != 1:
@@ -211,7 +331,7 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
                                               world_reference.load_lightmap_pages(LIGHTMAP_PAGES) if lit else None, view["fov"][1])
         if share < PLAYER_MIN_MATCH:
             raise ValueError(f"{name}: {share:.2f}% of the player's view matches its reference; expected at least {PLAYER_MIN_MATCH}%")
-        results["light" if lit else "unlit"] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2),
+        results[name[:-4]] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2),
                                                 "minimum_percent": PLAYER_MIN_MATCH, **view}
     return results
 

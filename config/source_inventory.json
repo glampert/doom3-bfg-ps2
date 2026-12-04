@@ -157,6 +157,7 @@
         "neo/framework/KeyInput.cpp",
         "neo/framework/PlayerProfile.cpp",
         "neo/framework/TokenParser.cpp",
+        "neo/framework/UsercmdGen.cpp",
         "neo/framework/common_frame.cpp",
         "neo/idlib/Base64.cpp",
         "neo/idlib/BitMsg.cpp",
@@ -338,7 +339,6 @@
       "sources": [
         "neo/framework/Common_menu.cpp",
         "neo/framework/Common_network.cpp",
-        "neo/framework/UsercmdGen.cpp",
         "neo/idlib/math/Simd_SSE.cpp",
         "neo/idlib/sys/win32/win_thread.cpp",
         "neo/renderer/AutoRender.cpp",

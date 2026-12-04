@@ -190,6 +190,11 @@ file keeps only what most engine edits need.
   portal sky view and fullscreen effects are tagged out (both need `CaptureRenderToImage`); without
   a HUD handler `SingleView` stops after the world. `ps2_world view` stands in until `ps2_world off`.
   mars_city1 opens on its arrival cinematic, and BFG has no cinematic skip.
+- **The pad drives id's usercmd generator** (2026-12-04, `UsercmdGen.cpp` built; `Sys_Poll*` in
+  `ps2/input/devices.cpp`): the pad reports id's joystick events (buttons as `J_ACTION`, L2/R2 as
+  trigger axes, sticks as axes, y downwards) and boot binds id's console layout. A command's turning
+  is timed by the game frame, not the wall clock. The console and `game->InhibitControls()` hold
+  commands. The core images keep `usercmd_stub.cpp`; the game test images poll no device.
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the
@@ -279,4 +284,4 @@ without silhouette data; md5 animation frames on first use; Window GUIs paged by
 sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
 models folded into the world; The map file freed after the spawn; Common's map change in production; The
 menu's New Game on the game's data; The English dictionary on demand; Weapon view models and
-collision models on first use; Code no retail data reaches; The player's view.
+collision models on first use; Code no retail data reaches; The player's view; The pad's user commands.

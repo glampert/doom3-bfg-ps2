@@ -7389,3 +7389,27 @@ no HUD handler yet `SingleView` stops after the world. `ps2_world view` takes th
 | `make test-host` | 443 tests passed (the graybox `scene_pixels.json` digest regenerated: `world_reference.py` is one of its inputs, the pixels unchanged) |
 | Other debug gates: `test-world`, `test-world-retail`, `test-headless-retail`, `test-game`, `test-map`, `test-ui` | Passed (`20261204T043338Z_world_104e100a94bc`, `20261204T043437Z_world_retail_ad0c691e28f8`, `20261204T043723Z_headless_a9e7ec2b79ee`, `20261204T044252Z_smoke_3ef50568f3d74283`, `20261204T044321Z_session_0a0bd0a24b25`, `20261204T045311Z_session_92b4435755fc` and the rest of each gate's runs) |
 | Release | Builds; gates not run |
+
+## The pad drives the player (M3.4, 2026-12-04)
+
+id's usercmd generator (`neo/framework/UsercmdGen.cpp`) replaces the stub in production and the game
+test images. Its device polls read the pad's joystick events (buttons, L2/R2 as trigger axes, the
+sticks as axes) and the debug keyboard's key changes (`ps2/input/devices.cpp`), and boot binds id's
+console layout (the retail `joy_360_0.cfg` and `joy_righty.cfg`) and the PC's movement keys before
+`d3bfg.cfg`. A command's turning is timed by the game frame; the console and the game's screens hold
+commands, as id's frame does. Engine reference "The pad's user commands".
+
+- **The gate:** `test-map-retail`'s console session waits out mars_city1's cinematics (5,500 game
+  frames), holds the player start's unlit view to the reference (99.91 % NTSC and PAL), then scripts
+  nine controls with `ps2_pad input` and checks each with `ps2_usercmd`: forward and strafe move the
+  player, the right stick turns 120 degrees NTSC and 144 PAL in 30 frames and pitches 33.3 / 40 in 20
+  (id's joystick speeds over the game frames), cross jumps, R3 crouches 36 units, R2 and triangle set
+  attack and use, L2 sends the flashlight's impulse. The debug keyboard's path is built, not gated.
+- **Cost:** 16,080 bytes of debug's loaded image and 18,128 of release's; 3,904 bytes and 27
+  allocations of bindings at retail startup (debug).
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261204T061233Z_map_retail_cf6e3bed6060` (NTSC), `20261204T061816Z_map_retail_3309fdab1552` (PAL), menu sessions `20261204T061447Z_map_menu_07fcf729e4ef`, `20261204T062050Z_map_menu_b2fd4008f06c` |
+| Other debug gates: `test-headless`, `test-headless-retail`, `test-game`, `test-map`, `test-script-image`, `test-world`, `test-world-retail`, `test-ui`, `test-host` | Passed (`20261204T060101Z_headless_eb3bf54abc12`, `20261204T060144Z_headless_ce57368b0081`, `20261204T060254Z_smoke_86dd91e4e24f4d08`, `20261204T060352Z_smoke_6a5917976c3f4f7f`, `20261204T060801Z_headless_ddeead1847ad`, `20261204T060848Z_world_64a361940cec`, `20261204T060946Z_world_retail_5cf63462072c`, `20261204T062444Z_session_11bf653751c7`, `20261204T063434Z_session_ba16894e9e9a` and the rest of each gate's runs); 443 host tests |
+| Release | Builds; gates not run |

@@ -311,7 +311,23 @@ starts flying from the player start.
 others) stages the native menu on the retail data under `build/<config>/game-menu/`: Campaign, New
 Game, Doom 3 and a difficulty (the pad's cross) load mars_city1's first section under its loading
 screen, and `disconnect` appended to the package's `console.txt` (emptied by staging) reopens the
-menu. Nothing draws the player's view yet; `ps2_world view` draws the game's world.
+menu. With the map loaded the screen draws the player's view (the arrival cinematic's cameras for
+its first 92 s), and `ps2_world view` replaces it until `ps2_world off`.
+
+The pad (and the debug keyboard) drive the player through id's usercmd generator
+(`neo/framework/UsercmdGen.cpp`, M3.4): each game frame it reads the pad's joystick events and the
+keyboard's key changes (`Sys_PollJoystickInputEvents`, `Sys_PollKeyboardInputEvents` in
+`src/ps2/input/devices.cpp`) and maps keys through the binds. Boot queues id's console layout
+(the retail `joy_360_0.cfg` and `joy_righty.cfg`, the PS3's: left stick moves, right stick looks,
+cross jumps, R3 crouches, L3 runs, R2 attacks, triangle uses, L2 the flashlight, square reloads,
+L1/R1 and the D-pad change weapons, select the PDA) and the PC's movement keys before `d3bfg.cfg`,
+which may rebind them. The console and the game's own screens hold the commands, as id's frame
+does. A command's turning is timed by the game frame (16.7 ms NTSC, 20 ms PAL), not the wall clock.
+`ps2_pad input LX LY RX RY BUTTONS FRAMES` (visible mode, every build) stands in for the pad for
+FRAMES polls: the sticks (-128 to 127) and a libpad button mask reach the menus' key events and the
+generator as a pad would, then everything releases; `ps2_pad status` logs the pad's state.
+`ps2_usercmd` logs the last game frame's command (`[D3BFG] USERCMD buttons= forward= right= angles=
+impulse= sequence=`) and the player it drove (`[D3BFG] PLAYER eye= view= onground= crouch= jump=`).
 
 `ps2_framelog start [FRAMES] [FILE] | stop | status` (visible mode, builds with
 `PS2_D3BFG_FRAME_LOG`) records one row per Common frame in EE memory (TAG_DEBUG, about 190 bytes a

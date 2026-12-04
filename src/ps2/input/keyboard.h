@@ -38,4 +38,16 @@ struct Stats
 
 const Stats & GetStats();
 
+// Each engine key whose state changed since the last read, for id's usercmd generator
+// (Sys_PollKeyboardInputEvents); a key pressed and released between two reads is not seen.
+struct KeyChange
+{
+    int key;
+    bool down;
+};
+
+static constexpr int kMaxKeyChanges = 32;
+
+int ReadKeys(KeyChange * changes, int capacity);
+
 } // namespace ps2::input::keyboard
