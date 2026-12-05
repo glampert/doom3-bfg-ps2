@@ -58,6 +58,11 @@ public:
     // before the first program, while no program runs.
     void SetFrameConstants(const vu::FrameConstants & constants);
 
+    // Replaces the frame constants' view-projection with 'mvp' (row vectors) between batches: the
+    // pending batch starts, FLUSHE waits for it to end, and the matrix unpacks over the old one. The
+    // windows and the double buffer carry on. Costs the overlap of one batch's upload with its program.
+    void SetViewProjection(const math::Mat4 & mvp);
+
     // Starts any pending batch on the current program, then binds 'program': its MPG chain, and the
     // clipper library's for a program that calls it, are CALLed only when not in micro memory
     // (vu::Bind). Later batches start at its entry.

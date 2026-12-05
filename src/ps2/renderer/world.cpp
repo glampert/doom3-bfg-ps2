@@ -48,11 +48,96 @@ static u32 s_passCount = 0;
 // PlanArea has begun the next pass's plan.
 static bool s_planning = false;
 
+// Where the coming pass's moved entities' batches start in Level::passOrder: they fill it from its
+// end down, the areas' from its start up.
+static u32 s_entityOrder = 0;
+
+// The pass's view-projection, and the entity draw whose transform the frame constants hold (none:
+// the view-projection itself).
+alignas(16) static math::Mat4 s_viewProjection = {};
+static constexpr u32 kViewMatrix = ~0U;
+static u32 s_matrixDraw = kViewMatrix;
+
 // Whether a pass plans (PlanBatch) and steps over (AdvanceBatch) this batch: all but a textured
 // pass's sky batches, which write depth alone.
 static bool Planned(const Level & level, const BatchRecord & batch)
 {
     return !(s_texturesEnabled && IsSky(level.textures, batch.material));
+}
+
+// Whether a batch belongs to a drawn record that the game's entities draw (no area draws it then).
+static bool EntityBatch(const Level & level, u32 batch)
+{
+    return level.entities != nullptr && (level.entities->batches[batch >> 5U] & (1U << (batch & 31U))) != 0;
+}
+
+// The batches of a drawn record: its surfaces', contiguous in its area.
+static void RecordBatches(const Sections & sections, const EntityRecord & record, u32 & first, u32 & end)
+{
+    const SurfaceRecord & last = sections.surfaces[record.firstSurface + record.surfaceCount - 1U];
+    first = sections.surfaces[record.firstSurface].firstBatch;
+    end = last.firstBatch + last.batchCount;
+}
+
+// Plans an area's packets once a pass: a drawn area's, and a moved entity's area's.
+static void PlanPackets(const Level & level, u32 area)
+{
+    if (level.entities != nullptr)
+    {
+        u32 & word = level.entities->plannedAreas[area >> 5U];
+        const u32 bit = 1U << (area & 31U);
+
+        if ((word & bit) != 0)
+        {
+            return;
+        }
+
+        word |= bit;
+    }
+
+    PlanAreaPackets(level.packets, area);
+}
+
+// Starts the coming pass's plan at its first PlanArea or PlanEntity.
+static void BeginPlanning(const Level & level)
+{
+    if (s_planning)
+    {
+        return;
+    }
+
+    BeginPlan(level.textures);
+    BeginPlanPackets(level.packets);
+    s_planning = true;
+    s_passCount = 0;
+    s_entityOrder = level.sections.batchCount;
+
+    if (level.entities != nullptr)
+    {
+        level.entities->drawCount = 0;
+        std::fill_n(level.entities->plannedAreas, (level.sections.areaCount + 31U) / 32U, 0U);
+    }
+}
+
+// Has the frame constants hold draw 'draw''s transform x the view-projection (kViewMatrix: the
+// view-projection alone) before the next batch.
+static void UseMatrix(dma::DisplayList & list, const GameEntities * entities, u32 draw)
+{
+    if (s_matrixDraw == draw)
+    {
+        return;
+    }
+
+    s_matrixDraw = draw;
+
+    if (draw == kViewMatrix)
+    {
+        list.SetViewProjection(s_viewProjection);
+        return;
+    }
+
+    alignas(16) const math::Mat4 mvp = entities->draws[draw].transform * s_viewProjection;
+    list.SetViewProjection(mvp);
 }
 
 // Counts a batch the display list sent: 'lit' walks its stream again for the lightmap pass, 'pass'
@@ -280,6 +365,7 @@ PS2_COLD_FUNC void Unload(Level & level)
     FreeTextures(level.textures);
     FreePackets(level.packets);
     system::heap::Free(level.passOrder);
+    system::heap::Free(level.entities);
 
     if (level.storage != nullptr)
     {
@@ -374,6 +460,17 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         }
 
         s_passCount = kept;
+
+        // A moved entity's batches all lie in its area: it draws whole or not at all.
+        for (u32 draw = 0; level.entities != nullptr && draw < level.entities->drawCount; ++draw)
+        {
+            EntityDraw & entry = level.entities->draws[draw];
+
+            if (entry.count != 0 && BatchPacket(level.packets, sections.batches[level.passOrder[entry.firstOrder]]) == nullptr)
+            {
+                entry.count = 0;
+            }
+        }
     }
 
     s_lastPacketStats = GetPacketStats(level.packets);
@@ -390,10 +487,26 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
                   return keyA != keyB ? keyA < keyB : a < b;
               });
 
+    // The plan follows EndPass: the areas' batches, then each moved entity's, and the same for each
+    // phase of material passes.
+    const GameEntities * const entities = level.entities;
+    const u32 drawCount = entities != nullptr ? entities->drawCount : 0U;
+
     for (u32 index = 0; index < s_passCount; ++index)
     {
         const BatchRecord & batch = sections.batches[level.passOrder[index]];
         PlanBatch(level.textures, batch.material, batch.lightmapPage, s_texturesEnabled, s_lightmapsEnabled);
+    }
+
+    for (u32 draw = 0; draw < drawCount; ++draw)
+    {
+        const EntityDraw & entry = entities->draws[draw];
+
+        for (u32 index = entry.firstOrder; index < entry.firstOrder + entry.count; ++index)
+        {
+            const BatchRecord & batch = sections.batches[level.passOrder[index]];
+            PlanBatch(level.textures, batch.material, batch.lightmapPage, s_texturesEnabled, s_lightmapsEnabled);
+        }
     }
 
     for (u32 phase = 0; phase < static_cast<u32>(PassPhase::Count) && s_texturesEnabled; ++phase)
@@ -401,6 +514,16 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         for (u32 index = 0; index < s_passCount; ++index)
         {
             PlanMaterialPasses(level.textures, sections.batches[level.passOrder[index]].material, static_cast<PassPhase>(phase));
+        }
+
+        for (u32 draw = 0; draw < drawCount; ++draw)
+        {
+            const EntityDraw & entry = entities->draws[draw];
+
+            for (u32 index = entry.firstOrder; index < entry.firstOrder + entry.count; ++index)
+            {
+                PlanMaterialPasses(level.textures, sections.batches[level.passOrder[index]].material, static_cast<PassPhase>(phase));
+            }
         }
     }
 
@@ -415,6 +538,8 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
                   viewArea);
 
     list.SetFrameConstants(MakeFrameConstants(viewProjection, context));
+    CopyQwords<sizeof(math::Mat4) / 16>(&s_viewProjection, &viewProjection);
+    s_matrixDraw = kViewMatrix;
 
 #if PS2_D3BFG_GPU_SAMPLER
     if (!s_fillEnabled)
@@ -437,16 +562,9 @@ bool PlanArea(const Level & level, u32 area)
 {
     PS2_AssertMsg(level.storage != nullptr && area < level.sections.areaCount, "planning an area of no loaded world");
 
-    if (!s_planning)
-    {
-        BeginPlan(level.textures);
-        BeginPlanPackets(level.packets);
-        s_planning = true;
-        s_passCount = 0;
-    }
-
+    BeginPlanning(level);
     PlanAreaTextures(level.textures, area);
-    PlanAreaPackets(level.packets, area);
+    PlanPackets(level, area);
     const AreaRecord & record = level.sections.areas[area];
     bool sky = false;
 
@@ -461,11 +579,93 @@ bool PlanArea(const Level & level, u32 area)
             continue;
         }
 
-        PS2_AssertMsg(s_passCount < level.sections.batchCount, "an area planned twice in one pass");
+        // The game's entities draw their records' batches (PlanEntity).
+        if (EntityBatch(level, index))
+        {
+            continue;
+        }
+
+        PS2_AssertMsg(s_passCount < s_entityOrder, "an area planned twice in one pass");
         level.passOrder[s_passCount++] = index;
     }
 
     return sky;
+}
+
+void PlanEntity(const Level & level, u32 record, const math::Mat4 * transform)
+{
+    PS2_AssertMsg(level.entities != nullptr && record < level.sections.entityCount &&
+                      (level.sections.entities[record].flags & kEntityDrawn) != 0,
+                  "planning an entity that is no drawn record of the game's");
+
+    BeginPlanning(level);
+    GameEntities & entities = *level.entities;
+
+    for (u32 draw = 0; draw < entities.drawCount; ++draw)
+    {
+        if (entities.draws[draw].record == record)
+        {
+            return;
+        }
+    }
+
+    PS2_AssertMsg(entities.drawCount < entities.drawnCount, "more entity draws than drawn records");
+    const Sections & sections = level.sections;
+    const EntityRecord & entity = sections.entities[record];
+    PlanPackets(level, entity.area);
+
+    u32 first = 0;
+    u32 end = 0;
+    RecordBatches(sections, entity, first, end);
+    u32 count = 0;
+
+    for (u32 index = first; index < end; ++index)
+    {
+        count += Planned(level, sections.batches[index]) ? 1U : 0U;
+    }
+
+    // At rest it draws with the areas' batches, in their texture order and without a matrix of its
+    // own; moved, its batches fill the order from the end down.
+    EntityDraw & draw = entities.draws[entities.drawCount++];
+    draw.record = record;
+    draw.moved = transform != nullptr;
+    draw.count = 0;
+    draw.firstOrder = 0;
+
+    if (transform == nullptr)
+    {
+        for (u32 index = first; index < end; ++index)
+        {
+            if (Planned(level, sections.batches[index]))
+            {
+                PS2_AssertMsg(s_passCount < s_entityOrder, "an entity's batches planned twice in one pass");
+                level.passOrder[s_passCount++] = index;
+            }
+        }
+
+        return;
+    }
+
+    PS2_AssertMsg(s_passCount + count <= s_entityOrder, "an entity's batches planned twice in one pass");
+    CopyQwords<sizeof(math::Mat4) / 16>(&draw.transform, transform);
+    s_entityOrder -= count;
+    draw.firstOrder = s_entityOrder;
+    draw.count = count;
+    u32 order = s_entityOrder;
+
+    for (u32 index = first; index < end; ++index)
+    {
+        if (Planned(level, sections.batches[index]))
+        {
+            level.passOrder[order++] = index;
+        }
+    }
+}
+
+const EntityDraw * LastPassEntities(const Level & level, u32 & count)
+{
+    count = level.entities != nullptr ? level.entities->drawCount : 0U;
+    return level.entities != nullptr ? level.entities->draws : nullptr;
 }
 
 void DrawAreaSky(const Level & level, u32 area)
@@ -506,21 +706,32 @@ void EndPass()
     // Every planned batch after its texture state (uploading textures as they become needed), in the
     // plan's order. A batch whose page state is the unlit one draws no lightmap pass.
     const void * const unlit = PageState(nullptr, list, kNoLightmap);
+    const GameEntities * const entities = level.entities;
+    const u32 drawCount = entities != nullptr ? entities->drawCount : 0U;
 
-    for (u32 index = 0; index < s_passCount; ++index)
+    // The areas' batches (kViewMatrix), then each moved entity's with its transform.
+    for (u32 draw = kViewMatrix, next = 0; next <= drawCount; draw = next++)
     {
-        const BatchRecord & batch = sections.batches[level.passOrder[index]];
-        AdvanceBatch(s_passTextures);
-        const void * state = BatchState(s_passTextures, list, batch.material);
+        const bool area = draw == kViewMatrix;
+        const u32 first = area ? 0U : entities->draws[draw].firstOrder;
+        const u32 end = area ? s_passCount : first + entities->draws[draw].count;
 
-        if (state == nullptr)
+        for (u32 index = first; index < end; ++index)
         {
-            continue;
-        }
+            const BatchRecord & batch = sections.batches[level.passOrder[index]];
+            AdvanceBatch(s_passTextures);
+            const void * state = BatchState(s_passTextures, list, batch.material);
 
-        const void * page = PageState(s_passTextures, list, batch.lightmapPage);
-        list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, page, kPageStateBlockQwords);
-        CountBatch(batch, page != unlit, false);
+            if (state == nullptr)
+            {
+                continue;
+            }
+
+            UseMatrix(list, entities, draw);
+            const void * page = PageState(s_passTextures, list, batch.lightmapPage);
+            list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, page, kPageStateBlockQwords);
+            CountBatch(batch, page != unlit, false);
+        }
     }
 
     // Then the material passes, once every diffuse texture drew: each batch again with the pass's
@@ -535,35 +746,43 @@ void EndPass()
         const PassPhase current = static_cast<PassPhase>(phase);
         bool blending = current == PassPhase::Glow;
 
-        for (u32 index = 0; index < s_passCount; ++index)
+        for (u32 draw = kViewMatrix, next = 0; next <= drawCount; draw = next++)
         {
-            const BatchRecord & batch = sections.batches[level.passOrder[index]];
-            const u32 passes = PassCount(s_passTextures, batch.material);
+            const bool area = draw == kViewMatrix;
+            const u32 first = area ? 0U : entities->draws[draw].firstOrder;
+            const u32 end = area ? s_passCount : first + entities->draws[draw].count;
 
-            for (u32 pass = 0; pass < passes; ++pass)
+            for (u32 index = first; index < end; ++index)
             {
-                if (PassPhaseOf(s_passTextures, batch.material, pass) != current)
+                const BatchRecord & batch = sections.batches[level.passOrder[index]];
+                const u32 passes = PassCount(s_passTextures, batch.material);
+
+                for (u32 pass = 0; pass < passes; ++pass)
                 {
-                    continue;
+                    if (PassPhaseOf(s_passTextures, batch.material, pass) != current)
+                    {
+                        continue;
+                    }
+
+                    const void * state = nullptr;
+                    const void * color = nullptr;
+                    AdvanceBatch(s_passTextures);
+
+                    if (!PassBlocks(s_passTextures, list, batch.material, pass, state, color))
+                    {
+                        continue;
+                    }
+
+                    if (!blending)
+                    {
+                        gs::SetPassBlend(list, context, PhaseBlend(current), false);
+                        blending = true;
+                    }
+
+                    UseMatrix(list, entities, draw);
+                    list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords);
+                    CountBatch(batch, false, true);
                 }
-
-                const void * state = nullptr;
-                const void * color = nullptr;
-                AdvanceBatch(s_passTextures);
-
-                if (!PassBlocks(s_passTextures, list, batch.material, pass, state, color))
-                {
-                    continue;
-                }
-
-                if (!blending)
-                {
-                    gs::SetPassBlend(list, context, PhaseBlend(current), false);
-                    blending = true;
-                }
-
-                list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords);
-                CountBatch(batch, false, true);
             }
         }
     }

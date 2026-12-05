@@ -24,6 +24,9 @@
 #include <renderer/Model_local.h>
 #include <renderer/RenderWorld_local.h>
 
+#include <algorithm>
+#include <cstring>
+
 namespace
 {
 
@@ -252,4 +255,139 @@ PS2_COLD_FUNC ps2::renderer::world::MergedEntityList ps2::renderer::world::Merge
     }
 
     return list;
+}
+
+namespace
+{
+
+// The game's rigid entities for 'level', at the game's first bind: one TAG_RENDER block holding the
+// draws, the entity-number table, the drawn records by name and the batch and area bits.
+PS2_COLD_FUNC ps2::renderer::world::GameEntities * CreateGameEntities(const Level & level)
+{
+    using namespace ps2::renderer::world;
+    const Sections & sections = level.sections;
+    u32 drawn = 0;
+
+    for (u32 index = 0; index < sections.entityCount; ++index)
+    {
+        drawn += (sections.entities[index].flags & kEntityDrawn) != 0 ? 1U : 0U;
+    }
+
+    const u32 batchWords = (sections.batchCount + 31U) / 32U;
+    const u32 areaWords = (sections.areaCount + 31U) / 32U;
+    const u32 drawsOffset = (static_cast<u32>(sizeof(GameEntities)) + 15U) & ~15U;
+    const u32 recordsOffset = drawsOffset + drawn * static_cast<u32>(sizeof(EntityDraw));
+    const u32 byNameOffset = recordsOffset + kMaxGameEntities * 2U;
+    const u32 batchesOffset = (byNameOffset + drawn * 2U + 3U) & ~3U;
+    const u32 areasOffset = batchesOffset + batchWords * 4U;
+    const u32 bytes = areasOffset + areaWords * 4U;
+
+    auto * const block = static_cast<u8 *>(ps2::system::heap::Alloc(bytes, TAG_RENDER, 16U));
+    std::memset(block, 0, bytes);
+    auto * const entities = new (block) GameEntities;
+    entities->draws = static_cast<EntityDraw *>(static_cast<void *>(block + drawsOffset));
+    entities->records = static_cast<u16 *>(static_cast<void *>(block + recordsOffset));
+    entities->byName = static_cast<u16 *>(static_cast<void *>(block + byNameOffset));
+    entities->batches = static_cast<u32 *>(static_cast<void *>(block + batchesOffset));
+    entities->plannedAreas = static_cast<u32 *>(static_cast<void *>(block + areasOffset));
+    entities->drawnCount = drawn;
+
+    for (u32 index = 0, at = 0; index < sections.entityCount; ++index)
+    {
+        const EntityRecord & record = sections.entities[index];
+
+        if ((record.flags & kEntityDrawn) == 0)
+        {
+            continue;
+        }
+
+        entities->byName[at++] = static_cast<u16>(index);
+
+        // Validate held a drawn record's surfaces inside its area, so their batches are too.
+        const SurfaceRecord & last = sections.surfaces[record.firstSurface + record.surfaceCount - 1U];
+
+        for (u32 batch = sections.surfaces[record.firstSurface].firstBatch; batch < last.firstBatch + last.batchCount; ++batch)
+        {
+            entities->batches[batch >> 5U] |= 1U << (batch & 31U);
+        }
+    }
+
+    const char * const names = sections.entityNames;
+    std::sort(entities->byName, entities->byName + drawn, [&](u16 a, u16 b)
+              {
+                  return std::strcmp(names + sections.entities[a].nameOffset, names + sections.entities[b].nameOffset) < 0;
+              });
+
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] world entities: drawn=%u bytes=%u\n", drawn, bytes);
+    return entities;
+}
+
+} // namespace
+
+PS2_COLD_FUNC void ps2::renderer::world::BindEntity(idRenderWorld * renderWorld, int entityNumber, const char * name)
+{
+    Level * const level = renderWorld != nullptr ? static_cast<idRenderWorldLocal *>(renderWorld)->cookedLevel : nullptr;
+
+    if (level == nullptr || entityNumber < 0 || entityNumber >= static_cast<int>(kMaxGameEntities))
+    {
+        return;
+    }
+
+    if (level->entities == nullptr)
+    {
+        level->entities = CreateGameEntities(*level);
+    }
+
+    // A binary search of the drawn records' names.
+    GameEntities & entities = *level->entities;
+    const Sections & sections = level->sections;
+    u32 low = 0;
+    u32 high = name != nullptr && name[0] != '\0' ? entities.drawnCount : 0U;
+    u16 slot = 0;
+
+    while (low < high)
+    {
+        const u32 middle = (low + high) / 2U;
+        const u16 record = entities.byName[middle];
+        const int order = std::strcmp(sections.entityNames + sections.entities[record].nameOffset, name);
+
+        if (order == 0)
+        {
+            slot = static_cast<u16>(record + 1U);
+            break;
+        }
+
+        if (order < 0)
+        {
+            low = middle + 1U;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+
+    entities.records[entityNumber] = slot;
+}
+
+int ps2::renderer::world::BoundRecord(const Level & level, const renderEntity_s & entity)
+{
+    const GameEntities * const entities = level.entities;
+
+    if (entities == nullptr || entity.hModel == nullptr || entity.entityNum < 0 || entity.entityNum >= static_cast<int>(kMaxGameEntities))
+    {
+        return -1;
+    }
+
+    const u32 slot = entities->records[entity.entityNum];
+
+    if (slot == 0)
+    {
+        return -1;
+    }
+
+    // An entity that changed its model (or a second render entity of the same game entity) draws
+    // something else.
+    const EntityRecord & record = level.sections.entities[slot - 1U];
+    return idStr::Icmp(entity.hModel->Name(), level.sections.entityNames + record.modelOffset) == 0 ? static_cast<int>(slot - 1U) : -1;
 }

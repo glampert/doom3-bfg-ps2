@@ -1346,8 +1346,8 @@ M3.4's input step: the player moves with the pad through id's own usercmd genera
   (-3824, -3240) facing south and, through `sentrytrig`, arms the door's checkpoint
   (`trigger_once_40`). From there a half turn, a short strafe to the doorway's middle and a walk
   north take the player through. Turns by full stick are whole game frames (4 degrees NTSC, 4.8 PAL),
-  so a route's headings drift a few degrees; leave doorways their width. The door itself draws
-  closed: the cooked world holds rigid entities at rest until M3.5 moves them.
+  so a route's headings drift a few degrees; leave doorways their width. Since M3.5 the door draws
+  where the game holds it (below, "Rigid entities drawn by the game").
 
 ## The player's HUD (2026-12-05)
 
@@ -1403,3 +1403,41 @@ view, through the same admission as the shell.
   allocations; the heap's gap is 1.76 MB (3.21). After leaving, 352 KB more stays than before: the
   fonts, image pages and the dictionary's index stay warm, as after the menu. Production's loaded
   image grows by 10,752 bytes (debug).
+
+## Rigid entities drawn by the game (2026-12-05)
+
+M3.5's first two steps. The world cook places each rigid entity the merge leaves (doors, movers,
+lights and items with models, `func_static`s kept for a bind, a target or the script) whole in the
+area holding its origin, in surfaces of its own, and its D3WD record marks it drawn with its rest
+pose and surface range (`kEntityDrawn`). The game now draws those records where it holds them.
+- **Binding** (`world::BindEntity`, `world_map.cpp`, tagged in `idGameLocal::RegisterEntity` and
+  `UnregisterEntity`). Each registered entity looks its name up among the drawn records (sorted by
+  name, a binary search); the cooked world keeps a table of 4,096 entity numbers
+  (`MAX_GENTITIES`, a `static_assert`) holding each one's record. The first bind makes the game own
+  them: no area draws a drawn record's batches from then on, so a record whose entity never spawned,
+  was removed or hides draws nothing. Without a game (the world viewer's own map, `test-world-retail`)
+  they still draw at rest with their areas.
+- **Drawing** (`scene.cpp`, `world.cpp`). A view entity in view (a non-empty scissor) whose game
+  entity is bound draws its record when its model is the record's (`BoundRecord`: a second render
+  entity of the same game entity, or a changed model, does not). Within 0.01 units and 1e-4 of its
+  rest pose it draws with the areas' batches, in their texture order. Away from it, its batches draw
+  after the areas', with the transform from the rest pose (rest axis transposed times the axis now,
+  and the origin's offset) times the view-projection; so do its material passes, after each phase's
+  area passes. `DisplayList::SetViewProjection` starts the pending batch, waits for it (`FLUSHE`) and
+  unpacks the four matrix rows over the frame constants'; the windows and the double buffer carry on.
+  Only a moved entity costs a switch, and the pass switches back once. The entity's area's packets
+  are planned even when the area itself does not draw (an entity seen through another area).
+- **What stays at rest.** The baked vertex lighting moves with the surface. The area models' CPU
+  mirror (traces and decals on the render world) keeps the record at rest.
+- **Portals and sound.** idDoor's `FindPortal` and `SetPortalState` already run on the cooked portals
+  (`InitFromCookedMap` builds id's `doublePortals`); the sound world walks them as before. The gate's
+  sound walk from the player start to the corridor is `s_doorDistanceAdd` longer while the office's
+  door is closed than once it opens.
+- **Logging.** Each player-view capture logs `[D3BFG] RIGID capture= drawn= records=` (the last
+  pass's records) and a `RIGIDPOSE` line for each moved one (its 4x3 transform). The map gate's
+  references (`world_reference.load_cooked_triangles(rigid=...)`) leave out the records the view did
+  not draw and move the moved ones.
+- **Memory.** One `TAG_RENDER` block at the first bind: 11,040 bytes for section 0's 28 drawn records
+  (the entity-number table is 8 KB of it).
+- **Not yet.** Entities the cook does not place (moveables and items whose model comes from their
+  entityDef) draw nothing; M3.5's third step draws them from their spawned model.

@@ -94,12 +94,27 @@ SETTLE_FRAMES = 30
 # 22 frames NTSC (88 degrees) and 19 PAL (91.2). Walking west into the office starts Sarge's
 # briefing (sargecam to sargecam7, 841 frames at 24 a second), which ends with the player teleported
 # to sargetele facing south; the strafe then lines the player up with the doorway's middle (-3776),
-# which leaves room for PAL's half turn, 2.4 degrees past south's opposite (38 frames).
+# which leaves room for PAL's half turn, 2.4 degrees past south's opposite (38 frames). The approach
+# steps into the door's trigger (60 units off its faces; it opens by touch, sliding into its wall
+# pocket in 0.5 s, out of a near view once open), and it and the opening look at the door as it
+# slides; the rest of the walk goes through.
 WALK = (("north", (0, 0, -127, 0, 0), 0.375, 0.3, True), ("forward", (0, -127, 0, 0, 0), 1.4, 0.3, True),
         ("west", (0, 0, -127, 0, 0), 0.375, 0.3, False), ("briefing", (0, -127, 0, 0, 0), 1.0, 38.0, True),
         ("about", (0, 0, 127, 0, 0), 0.75, 0.3, False), ("doorway", (127, 0, 0, 0, 0), 0.25, 0.3, True),
-        ("through", (0, -127, 0, 0, 0), 2.6, 0.5, True))
+        ("approach", (0, -127, 0, 0, 0), 0.25, 0.25, True), ("opening", (0, 0, 0, 0, 0), 0.05, 0.2, True),
+        ("through", (0, -127, 0, 0, 0), 2.3, 0.5, True))
 SARGE_TELEPORT = (-3824.0, -3240.0)
+# The sound world's walk from the player start to a sound in the corridor (test-world-retail's), asked
+# with the office's door closed before the walk and open once the player stands at it: the
+# game's door (idDoor's FindPortal and SetPortalState on the cooked portals) must lengthen it by
+# s_doorDistanceAdd while closed.
+SOUND_LISTENER = (-3632, -3416, 260)
+SOUND_SOURCE = (-3772, -3000, 260)
+SOUND_MAX = 4096.0
+SOUND_TOLERANCE = 1.0
+SOUND_AFTER_LEG = "opening"
+# The captures that look at the door sliding open: at least one draws it moved.
+DOOR_LEGS = ("approach", "opening")
 DOORWAY_X = (-3800.0, -3740.0)
 DOOR_Y = -3120.0
 # Past the door and its checkpoint trigger (trigger_once_40 at y -3096), in the corridor.
@@ -125,6 +140,12 @@ PLAYER_VIEW_RE = re.compile(r"\[D3BFG\] PLAYERVIEW capture=(\S+) eye=(\S+),(\S+)
 USERCMD_RE = re.compile(r"\[D3BFG\] USERCMD commands=(\d+) buttons=0x([0-9a-f]+) forward=(-?\d+) right=(-?\d+) "
                         r"angles=(-?\d+),(-?\d+),(-?\d+) impulse=(\d+) sequence=(\d+)")
 PLAYER_RE = re.compile(r"\[D3BFG\] PLAYER eye=(\S+),(\S+),(\S+) view=(\S+),(\S+) onground=([01]) crouch=([01]) jump=([01])")
+RIGID_RE = re.compile(r"\[D3BFG\] RIGID capture=(\S+) drawn=(\d+) records=(\S+)")
+RIGID_POSE_RE = re.compile(r"\[D3BFG\] RIGIDPOSE capture=(\S+) record=(\d+) name=(\S+) rows=(\S+)")
+SOUND_RE = re.compile(r"\[D3BFG\] WORLD sound listener_area=(-?\d+) source_area=(-?\d+) direct=([\d.]+) spatialized=([\d.]+) "
+                      r"origin=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+) door_add=([\d.]+)")
+# The office's door, which the walk opens: drawn moved by its game entity as it slides open.
+DOOR_ENTITY = "tim_func_door_180"
 STEP_RE = re.compile(r"\] step (\w+) *\r?\n")
 LEG_RE = re.compile(r"\] leg (\w+) *\r?\n")
 HUD_RE = re.compile(r"\[D3BFG\] HUD capture=(\S+) movie=([01]) active=([01]) opened=(\d+) draws=(\d+) steps=(\d+) callbacks=(\d+)")
@@ -227,12 +248,16 @@ def control_commands(standard: str) -> list:
     commands = [f"wait {PLAYER_START_FRAMES}", f"ps2_capture {hud_capture_name(standard, True)}", "wait 2",
                 "ps2_world textures off", "ps2_world lightmaps off", "wait 2", f"ps2_capture {hud_capture_name(standard)}", "wait 2",
                 "g_showHud 0", "wait 2", f"ps2_capture {player_start_capture_name(standard)}", "wait 2", "ps2_usercmd"]
+    sound = "ps2_world sound " + " ".join(str(value) for value in SOUND_LISTENER + SOUND_SOURCE) + f" {SOUND_MAX:g}"
+    commands += [sound]
     for name, state, seconds, settle, capture in WALK:
         frames = round(seconds * hz)
         commands += [f'echo "leg {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}", f"wait {frames + round(settle * hz)}",
                      "ps2_usercmd"]
         if capture:
             commands += [f"ps2_capture {walk_capture_name(standard, name)}", "wait 2"]
+        if name == SOUND_AFTER_LEG:
+            commands += [sound]
     for name, state, frames, mid in CONTROLS:
         commands += [f'echo "step {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}"]
         if mid:
@@ -337,14 +362,15 @@ def check_walk(log: str, views: dict, standard: str) -> tuple[str | None, dict]:
         results[name] = {"eye": [round(v, 2) for v in player["eye"]], "yaw": round(yaw, 2)}
         if view is not None:
             results[name]["area"] = view["area"]
-        heading = {"north": 90.0, "forward": 90.0, "west": 180.0, "briefing": 270.0, "about": 90.0, "doorway": 90.0, "through": 90.0}[name]
+        heading = {"north": 90.0, "forward": 90.0, "west": 180.0, "briefing": 270.0, "about": 90.0, "doorway": 90.0, "approach": 90.0, "opening": 90.0,
+                   "through": 90.0}[name]
         checks = abs(angle_delta(yaw, heading)) <= HEADING_TOLERANCE and player["onground"]
         if name == "forward":
             checks = checks and y >= -3260 and abs(x + 3630) <= 20
         elif name == "briefing":
             checks = checks and abs(x - SARGE_TELEPORT[0]) <= 1 and abs(y - SARGE_TELEPORT[1]) <= 1 and view is not None and \
                 abs(view["fov"][1] - PLAYER_FOV_Y) <= 0.01
-        elif name == "doorway":
+        elif name in ("doorway", "approach", "opening"):
             checks = checks and DOORWAY_X[0] <= x <= DOORWAY_X[1] and y < DOOR_Y
         elif name == "through":
             checks = checks and DOORWAY_X[0] <= x <= DOORWAY_X[1] and y >= CORRIDOR_Y and view is not None and view["area"] != 2
@@ -353,6 +379,34 @@ def check_walk(log: str, views: dict, standard: str) -> tuple[str | None, dict]:
         if not checks:
             return f"the walk's {name} leg ended off the route: {results[name]}", results
     return None, results
+
+
+def check_door(log: str, standard: str) -> tuple[str | None, dict]:
+    """The office's door as the game moves it: closed and drawn at rest before the walk, drawn moved
+    (open) by its game entity in the doorway's capture, and the sound walk to the corridor longer by
+    s_doorDistanceAdd while it was closed than once it opened."""
+    try:
+        rigid = rigid_views(log)
+    except ValueError as error:
+        return str(error), {}
+    moved = [leg for leg in DOOR_LEGS if DOOR_ENTITY in rigid.get(walk_capture_name(standard, leg), {}).get("names", {}).values()]
+    if not moved:
+        return f"no capture of the door's opening drew {DOOR_ENTITY} moved", {}
+    doorway = rigid[walk_capture_name(standard, moved[0])]
+    start = rigid.get(player_start_capture_name(standard))
+    if start is None or start["poses"]:
+        return "the player start's capture drew a rigid entity away from its rest pose", {}
+    sounds = SOUND_RE.findall(log)
+    if len(sounds) != 2:
+        return "the sound walks before and during the door's opening are missing", {}
+    closed, opened = ({"areas": (int(s[0]), int(s[1])), "spatialized": float(s[3]), "door_add": float(s[7])} for s in sounds)
+    if closed["areas"] != opened["areas"] or closed["areas"][0] == closed["areas"][1] or \
+            abs(closed["spatialized"] - opened["spatialized"] - closed["door_add"]) > SOUND_TOLERANCE:
+        return f"the door did not gate the sound walk: closed {closed}, open {opened}", {}
+    pose = next(doorway["poses"][record] for record, name in doorway["names"].items() if name == DOOR_ENTITY)
+    return None, {"capture": moved[0], "rigid": len(doorway["records"]), "moved": sorted(doorway["names"].values()),
+                  "door_offset": [round(value, 2) for value in pose[1]], "sound_closed": closed["spatialized"],
+                  "sound_open": opened["spatialized"], "door_add": closed["door_add"]}
 
 
 def check_hud(log: str, views: dict, standard: str) -> tuple[str | None, dict]:
@@ -443,6 +497,24 @@ def player_views(log: str) -> dict:
     return views
 
 
+def rigid_views(log: str) -> dict:
+    """Each capture's rigid entities (RIGID, RIGIDPOSE): the drawn records, and each moved one's
+    transform from its rest pose as (rows, offset) with its name."""
+    views = {}
+    for name, count, records in RIGID_RE.findall(log):
+        drawn = set() if records == "-" else set(map(int, records.split(",")))
+        if len(drawn) != int(count):
+            raise ValueError(f"{name}: RIGID names {len(drawn)} records for drawn={count}")
+        views[name] = {"records": drawn, "poses": {}, "names": {}}
+    for name, record, entity, rows in RIGID_POSE_RE.findall(log):
+        values = list(map(float, rows.split(",")))
+        if name not in views or int(record) not in views[name]["records"] or len(values) != 12:
+            raise ValueError(f"{name}: RIGIDPOSE for record {record} outside its RIGID line")
+        views[name]["poses"][int(record)] = ((values[0:3], values[3:6], values[6:9]), values[9:12])
+        views[name]["names"][int(record)] = entity
+    return views
+
+
 def driver(identity: str, standard: str):
     """One map change under the loading screen's capture, then the quit."""
     yield ([f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}", "ps2_memory maploaded",
@@ -479,6 +551,9 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     failure, walk = check_walk(log, views, standard)
     if failure is not None:
         return False, failure, {}
+    failure, door = check_door(log, standard)
+    if failure is not None:
+        return False, failure, {}
     failure, controls = check_controls(log, standard)
     if failure is not None:
         return False, failure, {}
@@ -504,7 +579,7 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
         return False, "production shutdown did not recover the startup allocation ledger", {}
     return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, walked through the " \
-        "office's door with the pad, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "hud": hud, "walk": walk, "controls": controls,
+        "office's door with the pad as the game opened it, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "hud": hud, "walk": walk, "door": door, "controls": controls,
                         "map": changes[0],
                         "ledgers": ledgers}
 
@@ -524,6 +599,7 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
     images = output / "references"
     images.mkdir(exist_ok=True)
     views = player_views(log)
+    rigid = rigid_views(log)
     results = {}
     captures = [(False, player_capture_name(standard)), (True, player_capture_name(standard, True)),
                 (False, player_start_capture_name(standard))] + [(False, walk_capture_name(standard, leg[0])) for leg in WALK if leg[4]]
@@ -534,13 +610,16 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
             raise ValueError(f"{name} has no capture line")
         eye = tuple(view["eye"])
         target = tuple(e + 100.0 * f for e, f in zip(eye, view["forward"]))
-        share = world_reference.compare_image(output / name, world_reference.load_cooked_triangles(world, lightmaps=lit), (eye, target),
+        triangles = world_reference.load_cooked_triangles(world, lightmaps=lit, rigid=rigid.get(name))
+        share = world_reference.compare_image(output / name, triangles, (eye, target),
                                               bits[0], world_reference.CLEAR_RGB, images, name[:-4],
                                               world_reference.load_lightmap_pages(LIGHTMAP_PAGES) if lit else None, view["fov"][1])
         if share < PLAYER_MIN_MATCH:
             raise ValueError(f"{name}: {share:.2f}% of the player's view matches its reference; expected at least {PLAYER_MIN_MATCH}%")
+        moved = sorted(rigid[name]["names"].values()) if name in rigid else []
         results[name[:-4]] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2),
-                                                "minimum_percent": PLAYER_MIN_MATCH, **view}
+                                                "minimum_percent": PLAYER_MIN_MATCH, "rigid": len(rigid.get(name, {}).get("records", ())),
+                                                "moved": moved, **view}
     return results
 
 

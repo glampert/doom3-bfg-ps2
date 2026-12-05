@@ -313,18 +313,47 @@ def load_retail_triangles(data: Path, job: dict, only: set | None = None) -> lis
     return triangles
 
 
-def load_cooked_triangles(world: Path, only: set | None = None, lightmaps: bool = False) -> list:
+def rigid_batches(cooked: d3wd.World, rigid: dict | None) -> dict:
+    """Each drawn entity record's batches under a game that owns them ('rigid': the RIGID and
+    RIGIDPOSE lines of a capture, {"records": set, "poses": {record: (rows, offset)}}): None for a
+    record the view did not draw, its transform for a moved one, () for one at rest."""
+    batches = {}
+    if rigid is None:
+        return batches
+    for index, entity in enumerate(cooked.entities):
+        if entity.flags & d3wd.ENTITY_DRAWN:
+            pose = None if index not in rigid["records"] else rigid["poses"].get(index, ())
+            for batch in cooked.entity_batches(entity):
+                batches[batch] = pose
+    return batches
+
+
+def transform_point(point: tuple, pose: tuple) -> tuple:
+    """A rest-pose point where a moved entity holds it now: point x rows + offset (row vectors)."""
+    rows, offset = pose
+    return tuple(point[0] * rows[0][axis] + point[1] * rows[1][axis] + point[2] * rows[2][axis] + offset[axis] for axis in range(3))
+
+
+def load_cooked_triangles(world: Path, only: set | None = None, lightmaps: bool = False, rigid: dict | None = None) -> list:
     """The cooked D3WD's triangles as its packets draw them, with their vertex colour bytes (the
     baked light's chroma for a lit map); with 'only', just those areas' triangles. With 'lightmaps',
     a batch with a lightmap page adds (page, the corners' lightmap UVs) to its triangles, which
-    rasterize multiplies in as the lightmap pass does."""
+    rasterize multiplies in as the lightmap pass does. With 'rigid' (rigid_batches), the game's
+    rigid entities draw as the capture's view drew them: moved, at rest or not at all."""
     cooked = d3wd.load(world)
+    owned = rigid_batches(cooked, rigid)
     triangles = []
     for area, record in enumerate(cooked.areas):
         if only is not None and area not in only:
             continue
-        for batch in cooked.batches[record.first_batch:record.first_batch + record.batch_count]:
+        for index in range(record.first_batch, record.first_batch + record.batch_count):
+            batch = cooked.batches[index]
+            pose = owned.get(index, ())
+            if pose is None:
+                continue
             vertices = cooked.vertices(batch)
+            if pose:
+                vertices = [vertex._replace(position=transform_point(vertex.position, pose)) for vertex in vertices]
             material = cooked.materials[batch.material]
             lit = lightmaps and batch.lightmap_page != d3wd.NO_LIGHTMAP
             for corners in cooked.triangles(batch):

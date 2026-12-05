@@ -39,6 +39,8 @@ struct Stats
     std::uint32_t entities   = 0;  // view entities the portal flow listed for the last view
     std::uint32_t areas      = 0;  // world areas the last view drew
     std::uint32_t batches    = 0;  // world batches the last view drew
+    std::uint32_t rigid      = 0;  // the game's rigid entities the last view drew (world.h's BindEntity)
+    std::uint32_t moved      = 0;  // ...and those of them away from their rest pose
     std::uint32_t arenaBytes = 0;  // the frame arena's largest use in one frame
     float         eye[3]     = {}; // the last view's origin
     float         forward[3] = {}; // and the axis it looks down
@@ -62,5 +64,10 @@ struct DecalStats
 };
 
 PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world);
+
+// Logs the rigid entities the last pass over 'world''s cooked world drew, for a capture's reference:
+// a RIGID line with their records, and a RIGIDPOSE line for each one moved with its transform from
+// its rest pose (rows of a 4x3 matrix, row vectors). Nothing for a world the game does not own.
+PS2_COLD_FUNC void LogRigidEntities(const idRenderWorld & world, const char * capture);
 
 } // namespace ps2::renderer::scene

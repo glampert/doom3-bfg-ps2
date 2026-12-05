@@ -17,6 +17,7 @@
 #include "ps2/renderer/world_packets.h"
 
 class idRenderWorld;
+struct renderEntity_s;
 
 namespace ps2::renderer::world
 {
@@ -25,6 +26,23 @@ namespace ps2::renderer::world
 // packets for a streamed world (Open), or the whole file (Load, Adopt), written back from the data
 // cache since the DMA reads its packets. The EE only reads records.
 struct Textures;
+struct EntityDraw;
+
+// The game's rigid entities (BindEntity), from its first bind on: which drawn record (kEntityDrawn)
+// each game entity number draws, the batches every drawn record holds (which no area draws then),
+// and the coming pass's entity draws.
+static constexpr u32 kMaxGameEntities = 4096; // the game's MAX_GENTITIES
+
+struct GameEntities
+{
+    EntityDraw * draws = nullptr; // the coming (or last) pass's, at most drawnCount
+    u16 * records = nullptr;      // per game entity number: its drawn record's index + 1, or 0
+    u16 * byName = nullptr;       // the drawn records' indices, sorted by name
+    u32 * batches = nullptr;      // a bit per batch: a drawn record's
+    u32 * plannedAreas = nullptr; // a bit per area: its packets planned this pass
+    u32 drawnCount = 0;
+    u32 drawCount = 0;
+};
 
 struct Level
 {
@@ -38,6 +56,8 @@ struct Level
     // The batches a pass draws, in its order (PlanArea fills it, BeginPass sorts it): one entry a
     // batch of the level.
     u32 * passOrder = nullptr;
+    // Null until the game binds an entity: every drawn record then draws at its area's rest pose.
+    GameEntities * entities = nullptr;
 };
 
 // Reads and validates 'path' whole (every build); false, with nothing held, if it cannot be used.
@@ -81,6 +101,26 @@ vu::FrameConstants MakeFrameConstants(const math::Mat4 & viewProjection, gs::Dra
 // 'viewArea' (the area the eye is in, -1 for none) names the area whose portal neighbours' textures
 // are read ahead (world_textures.h).
 bool PlanArea(const Level & level, u32 area); // whether the textured pass draws sky surfaces in it
+
+// A rigid entity's draw in a pass: its record's batches with 'transform' (row vectors: a point of the
+// record's rest pose to where the entity holds it now) before the view-projection. One at rest draws
+// with the areas' batches.
+struct alignas(16) EntityDraw
+{
+    math::Mat4 transform;
+    u32 record;
+    u32 firstOrder; // its batches in Level::passOrder
+    u32 count;
+    bool moved;
+};
+
+// Plans the game entity's drawn record 'record' (BoundRecord) into the coming pass, like PlanArea
+// and before BeginPass, with 'transform' (null at rest): its batches draw after the areas', with
+// the view-projection 'transform' x the pass's, each of their material passes too. Once a pass.
+void PlanEntity(const Level & level, u32 record, const math::Mat4 * transform);
+
+// The entity draws of the last pass of 'level' (its moved ones and those at rest): 'count' of them.
+const EntityDraw * LastPassEntities(const Level & level, u32 & count);
 void BeginPass(const Level & level, const math::Mat4 & viewProjection, float time, bool sky = false, int viewArea = -1);
 void DrawAreaSky(const Level & level, u32 area);
 void EndPass();
@@ -136,5 +176,15 @@ struct MergedEntityList
 };
 
 PS2_COLD_FUNC MergedEntityList MergedEntities(const idRenderWorld & renderWorld);
+
+// The game's entity 'entityNumber' registered as 'name' (null: removed). From the first bind on, the
+// cooked world's drawn records draw only through the game entities named like them, each with its
+// entity's pose; the rest (removed, hidden, never spawned) draw nothing. 'renderWorld' may be null
+// or hold no cooked world.
+PS2_COLD_FUNC void BindEntity(idRenderWorld * renderWorld, int entityNumber, const char * name);
+
+// The drawn record a game render entity draws, or -1: its entity is bound to one and draws the
+// record's model.
+int BoundRecord(const Level & level, const renderEntity_s & entity);
 
 } // namespace ps2::renderer::world

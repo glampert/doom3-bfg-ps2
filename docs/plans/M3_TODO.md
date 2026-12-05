@@ -930,18 +930,27 @@ streams only world textures and packets:
       `kitchen_door1` is section 1's cut door, S8. Walking into the office starts Sarge's briefing,
       35 s, which teleports the player to `sargetele`; the route goes through it. Five captures along
       the walk match the reference at 99.34 % or more (NTSC and PAL). The door draws closed while the game opens it:
-      M3.5's door step.)
+      M3.5's door step, since 2026-12-05.)
 
 ## M3.5: entities in the world
 
-- [ ] The D3WD entity records drive the game's render entities: a merged entity's model draws
+- [x] The D3WD entity records drive the game's render entities: a merged entity's model draws
       nothing (its triangles are area geometry), and a rigid one (doors, movers, items at rest)
       draws its own surface range with its entity's transform, the rest pose undone, instead of as
-      area geometry.
-- [ ] A door the game opens and closes moves on screen and sets its portal: `idMover_Binary`'s
+      area geometry. (2026-12-05: `idGameLocal::RegisterEntity` binds each entity by name to its
+      drawn record (`world::BindEntity`); from the first bind no area draws those records, and a view
+      entity in view draws its record at rest with the areas' batches or, moved, after them with its
+      transform times the view-projection (`DisplayList::SetViewProjection`: FLUSHE, then the matrix
+      rows). Records whose entity never spawned, was removed or hides draw nothing. Each capture logs
+      `RIGID`/`RIGIDPOSE`, and the map gate's references draw the rigid entities as the view did.
+      11,040 bytes for section 0's 28 drawn records.)
+- [x] A door the game opens and closes moves on screen and sets its portal: `idMover_Binary`'s
       `FindPortal` and `SetPortalState` (`Mover.cpp:276`, `366`) against the cooked portals, and the
       sound world's walk through it (R2's "a door portal toggle still gates sound", now from the
-      game).
+      game). (2026-12-05: `test-map-retail`'s walk captures the office's door sliding open, drawn
+      moved and matching the reference, and the sound walk from the start to the corridor is
+      `s_doorDistanceAdd` longer before the walk (588.93 units, door closed) than at the door (438.93,
+      open). id's portal code needed no change: the cooked world builds its `doublePortals`.)
 - [ ] Entities the cook does not place yet (moveables and items whose model comes from their
       entityDef) draw through the same rigid path, from their spawned model.
 

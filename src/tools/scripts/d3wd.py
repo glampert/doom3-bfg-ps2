@@ -15,12 +15,17 @@ MAGIC = 0x44573344
 HEADER_BYTES = 32
 SECTION_COUNT = 12
 # Section order (world.h's D3wdSection).
-STRINGS, MATERIALS, AREAS, BATCHES, ENTITIES, PACKETS = 0, 1, 2, 7, 10, 11
+STRINGS, MATERIALS, AREAS, SURFACES, BATCHES, ENTITIES, PACKETS = 0, 1, 2, 3, 7, 10, 11
+ENTITY_DRAWN = 2
 FLAG_INDEXED_STRIPS = 1 << 4
 NO_LIGHTMAP = 0xFFFF
 VERTEX_QWORDS = 4
 
 Area = namedtuple("Area", "first_batch batch_count")
+Surface = namedtuple("Surface", "area first_batch batch_count")
+# A merged or drawn entity: a drawn one's rest pose (a model point p lands at origin + p[i] * axis[i])
+# and its surfaces in its area.
+Entity = namedtuple("Entity", "name model flags origin axis area first_surface surface_count")
 Batch = namedtuple("Batch", "flags vertex_count packet_offset packet_qwords index_count material lightmap_page")
 # A decoded vertex: world position, texture UV, lightmap UV (0..1 of its page), RGBA bytes.
 Vertex = namedtuple("Vertex", "position uv lightmap color")
@@ -39,6 +44,18 @@ class World:
             offset, length = struct.unpack_from("<II", data, directory[MATERIALS][0] + 8 * index)
             self.materials.append(strings[offset:offset + length].decode("latin1"))
         self.areas = [Area(*struct.unpack_from("<II", data, directory[AREAS][0] + 64 * index + 48)) for index in range(directory[AREAS][2])]
+        self.surfaces = [Surface(*struct.unpack_from("<III", data, directory[SURFACES][0] + 64 * index + 28))
+                         for index in range(directory[SURFACES][2])]
+        self.entities = []
+        names = data[directory[ENTITIES][0]:directory[ENTITIES][0] + directory[ENTITIES][1]]
+
+        def name(offset: int) -> str:
+            return names[offset:names.index(b"\0", offset)].decode("latin1")
+
+        for index in range(directory[ENTITIES][2]):
+            values = struct.unpack_from("<4I12f4I", names, 80 * index)
+            self.entities.append(Entity(name(values[0]), name(values[1]), values[2], values[4:7],
+                                        (values[7:10], values[10:13], values[13:16]), *values[16:19]))
         self.batches = []
         for index in range(directory[BATCHES][2]):
             at = directory[BATCHES][0] + 64 * index
@@ -105,6 +122,11 @@ class World:
                 run += 1
             window = [window[1], vertex]
         return triangles
+
+    def entity_batches(self, entity: Entity) -> range:
+        """A drawn entity's batches: its surfaces', contiguous in its area."""
+        last = self.surfaces[entity.first_surface + entity.surface_count - 1]
+        return range(self.surfaces[entity.first_surface].first_batch, last.first_batch + last.batch_count)
 
     def area_batches(self, areas) -> int:
         return sum(self.areas[area].batch_count for area in areas)

@@ -7495,3 +7495,40 @@ script keeps the weapon lowered, so its ammo counts stay empty, as on the PC.
 | `make test-host` | 445 tests |
 | Other gates | Not rerun: the headless, core and game images load no retail catalog |
 | Release | Builds; gates not run |
+
+## Doors and movers drawn by the game (M3.5, 2026-12-05)
+
+The cooked world's rigid entities (doors, movers, lights and items with models) now draw where the
+game holds them ([the office's door opening](images/game-door-1-mars_city1-opening-ntsc.png),
+[further open](images/game-door-2-mars_city1-opened-ntsc.png), NTSC, untextured and unlit).
+
+- **Binding:** `idGameLocal::RegisterEntity` names each entity to the cooked world
+  (`world::BindEntity`), which finds its drawn record by name. From the first bind no area draws those
+  records: one whose entity never spawned, was removed or hides draws nothing.
+- **Drawing:** a bound entity in view draws its record. Within 0.01 units and 1e-4 of its rest pose it
+  joins the areas' batches. Moved, it draws after them with its transform from the rest pose times the
+  view-projection; `DisplayList::SetViewProjection` starts the pending batch, waits for it (`FLUSHE`)
+  and unpacks the four matrix rows. Its material passes follow each phase's area passes.
+- **Portals and sound:** idDoor's `FindPortal` and `SetPortalState` needed no change; the cooked world
+  builds id's `doublePortals`. The sound world's walk from the player start to the corridor is 588.93
+  units with the office's door closed and 438.93 once it opens: `s_doorDistanceAdd` (150) apart.
+- **The gate:** the walk gained two legs, a 0.25 s step into the door's trigger and a capture 0.2 s
+  later. Once open the door lies in its wall pocket, outside so near a view, so the gate catches it
+  sliding: 32.8 units open at the approach's capture NTSC (25.0 PAL), 83.7 at the opening's NTSC.
+  Every capture logs `RIGID` and `RIGIDPOSE`, and the references draw the rigid entities as the view
+  did. The walk's captures match at 99.38 % or more NTSC, 99.49 % or more PAL (the door's own 99.95 /
+  99.72 NTSC, 99.97 / 99.83 PAL).
+- **Memory:** 11,040 bytes at the first bind for section 0's 28 drawn records (8 KB of it the table of
+  4,096 entity numbers); `maploaded` 11,044 bytes more requested (debug), about 1.69 MB of heap gap.
+  The loaded image grows 8,128 bytes debug, 7,360 release.
+- **Not yet:** moveables and items whose model comes from their entityDef draw nothing (M3.5's third
+  step). The area models' CPU mirror keeps the records at rest, so render-world traces and decals see
+  a door closed.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261205T044816Z_map_retail_bd1323da2639` (NTSC), `20261205T045618Z_map_retail_ed2d84755210` (PAL), menu sessions `20261205T045251Z_map_menu_5247ef11f659` (NTSC), `20261205T050047Z_map_menu_b07bd88717fe` (PAL) |
+| `make test-world-retail` (debug) | `20261205T050549Z_world_retail_96cf417a8b4f` (NTSC), `20261205T050650Z_world_retail_ddc3a3394ec0` (PAL), with a timing-only probe in `fs::Open` (not committed): two runs without it tripped the known `_request_end` TLB flake at the same boot read (`20261205T050434Z_world_retail_34cd20b234cb`, `20261205T050459Z_world_retail_906e0e6aeab6`) |
+| `make test-world`, `make test-renderer` (debug) | `20261205T050815Z_world_6492d18bce7f`, `20261205T050826Z_world_93d869e1e4f5`; 19 renderer cases |
+| `make test-host` | 449 tests (the reference's rigid entities pinned) |
+| Release | Builds; gates not run |

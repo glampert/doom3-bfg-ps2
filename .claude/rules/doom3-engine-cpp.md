@@ -202,6 +202,11 @@ file keeps only what most engine edits need.
   materials that are not UI images are left out by name (`SetMaterial`), as are `SingleView`'s
   world-material overlays. New HUD work that calls the screen outside a game frame or the view needs
   a scope of its own.
+- **Rigid entities draw through their game entity** (2026-12-05, reference "Rigid entities drawn by the
+  game"): `idGameLocal::RegisterEntity` binds each entity by name to the cooked world's drawn record
+  (`world::BindEntity`), and from the first bind no area draws those records: an unspawned, removed or
+  hidden one draws nothing, a moved one draws with its transform from the rest pose. A record draws
+  only while its render entity's model is the record's.
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the
@@ -292,4 +297,4 @@ sized to their pairs; Collision trees collapsed; Collision per-trace state apart
 models folded into the world; The map file freed after the spawn; Common's map change in production; The
 menu's New Game on the game's data; The English dictionary on demand; Weapon view models and
 collision models on first use; Code no retail data reaches; The player's view; The pad's user commands;
-The player's HUD.
+The player's HUD; Rigid entities drawn by the game.

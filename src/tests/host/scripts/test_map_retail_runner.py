@@ -24,9 +24,23 @@ def hud(name: str, draws: int = 202) -> str:
     return f"[D3BFG] HUD capture={name} movie=1 active=1 opened=1 draws={draws} steps=400 callbacks=3\n"
 
 
+def rigid(name: str, moved: bool = False) -> str:
+    """The rigid entities a capture drew: the office's door (record 170), moved (opened) or at rest."""
+    text = f"[D3BFG] RIGID capture={name} drawn=2 records=168,170\n"
+    if moved:
+        text += (f"[D3BFG] RIGIDPOSE capture={name} record=170 name=tim_func_door_180 "
+                 "rows=1.000000,0.000000,0.000000,0.000000,1.000000,0.000000,0.000000,0.000000,1.000000,0.0000,0.0000,112.0000\n")
+    return text
+
+
+def sound(spatialized: str) -> str:
+    return (f"[D3BFG] WORLD sound listener_area=2 source_area=50 direct=443.84 spatialized={spatialized} origin=-3772.00,-3120.00,260.00 "
+            "door_add=150.00\n")
+
+
 def player_view(name: str, fov: str = "53.1300,41.1120", draws: int = 202) -> str:
     return (f"[D3BFG] PLAYERVIEW capture={name} eye=-3598.4500,-3625.3594,247.6411 forward=0.778131,-0.437842,-0.450341 "
-            f"fov={fov} area=2 areas=1 batches=192\n" + hud(name, draws))
+            f"fov={fov} area=2 areas=1 batches=192\n" + rigid(name) + hud(name, draws))
 
 
 def state(buttons=0, forward=0, right=0, yaw=0, impulse=0, sequence=0, eye=(-3632.0, -3416.0, 260.25), pitch=0.0, view_yaw=0.0,
@@ -43,11 +57,15 @@ def walk(standard: str = "ntsc") -> str:
         text = f"[  1.0] leg {name} \n" + state(eye=eye, view_yaw=yaw)
         if capture:
             text += (f"[D3BFG] PLAYERVIEW capture=walk_{name}_{standard}.tga eye={eye[0]:.4f},{eye[1]:.4f},{eye[2]:.4f} "
-                     f"forward=0,1,0 fov={fov} area={area} areas=1 batches=192\n" + hud(f"walk_{name}_{standard}.tga"))
+                     f"forward=0,1,0 fov={fov} area={area} areas=1 batches=192\n" + rigid(f"walk_{name}_{standard}.tga", name == "approach") +
+                     hud(f"walk_{name}_{standard}.tga"))
+        if name == "opening":
+            text += sound("443.84")
         return text
-    return (leg("north", (-3632.0, -3416.0, 260.25), 87.84) + leg("forward", (-3623.25, -3185.25, 276.25), 87.84) +
+    return (sound("593.84") + leg("north", (-3632.0, -3416.0, 260.25), 87.84) + leg("forward", (-3623.25, -3185.25, 276.25), 87.84) +
             leg("west", (-3623.25, -3185.25, 276.25), 175.92, False) + leg("briefing", (-3824.0, -3240.0, 276.25), -90.0) +
             leg("about", (-3824.0, -3240.0, 276.25), 90.01, False) + leg("doorway", (-3754.82, -3239.99, 276.25), 90.01) +
+            leg("approach", (-3754.83, -3196.41, 276.25), 90.01) + leg("opening", (-3754.83, -3190.12, 276.25), 90.01) +
             leg("through", (-3754.85, -2776.97, 276.25), 90.01, area=50))
 
 
@@ -149,6 +167,14 @@ class MapLog(unittest.TestCase):
             "missed the doorway": completed().replace("-3754.82,-3239.99", "-3824.00,-3239.99"),
             "stopped at the door": completed().replace("-3754.85,-2776.97", "-3754.85,-3140.00"),
             "still in the office": completed().replace("area=50", "area=2"),
+            "door not moved": completed().replace("RIGIDPOSE capture=walk_approach_ntsc.tga", "RIGIDPOSE capture=walk_through_ntsc.tga"),
+            "approach missing": completed().replace("leg approach", "leg other"),
+            "other entity moved": completed().replace("name=tim_func_door_180", "name=tim_func_door_179"),
+            "pose outside its view": completed().replace("RIGIDPOSE capture=walk_approach_ntsc.tga record=170",
+                                                         "RIGIDPOSE capture=walk_approach_ntsc.tga record=171"),
+            "start not at rest": completed().replace(rigid("player_start_ntsc.tga"), rigid("player_start_ntsc.tga", True)),
+            "sound walk missing": completed().replace(sound("593.84"), ""),
+            "door did not gate sound": completed().replace(sound("593.84"), sound("443.84")),
             "control step missing": completed().replace("step crouch", "step other"),
             "stick did not move": completed().replace("forward=127", "forward=0"),
             "player did not move": completed().replace("-3568.25,-3416.00", "-3632.00,-3416.00"),

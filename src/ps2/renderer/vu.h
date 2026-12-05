@@ -116,6 +116,8 @@ static_assert(sizeof(FrameConstants::mvp) == sizeof(math::Mat4), "the transform 
 static constexpr u32 kFrameConstantsAddr = lm::kFrameAddress;
 static constexpr u32 kFrameConstantsQwords = sizeof(FrameConstants) / 16U;
 static constexpr u32 kWindowStateQword = offsetof(FrameConstants, window) / 16U;
+static constexpr u32 kMvpQword = offsetof(FrameConstants, mvp) / 16U;
+static constexpr u32 kMvpQwords = sizeof(FrameConstants::mvp) / 16U;
 static constexpr u32 kNullTagQword = offsetof(FrameConstants, nullTag) / 16U;
 static constexpr u32 kDrawingTagsQword = offsetof(FrameConstants, stripTag) / 16U;
 static constexpr u32 kListStatsQword = offsetof(FrameConstants, stats) / 16U;

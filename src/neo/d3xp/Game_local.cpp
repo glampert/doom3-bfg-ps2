@@ -37,7 +37,10 @@ If you have questions concerning this license or the applicable additional terms
 #include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
 #include "ps2/load_progress.h"
+#include "ps2/renderer/world.h"
 #include "ps2/system/video_mode.h"
+
+static_assert( MAX_GENTITIES == ps2::renderer::world::kMaxGameEntities, "the cooked world binds every game entity number" );
 #endif
 
 // [PS2_D3BFG]: Allow explicitly selected playerless fixtures to tick without presentation.
@@ -3404,6 +3407,12 @@ void idGameLocal::RegisterEntity( idEntity *ent, int forceSpawnId, const idDict 
 	idDict copiedArgs = spawnArgsToCopy;
 	ent->spawnArgs.TransferKeyValues( copiedArgs );
 
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: A rigid entity the cooked world holds (a door, a mover) draws through its game
+	// entity, found by name, with the entity's pose.
+	ps2::renderer::world::BindEntity( gameRenderWorld, spawn_entnum, ent->spawnArgs.GetString( "name" ) );
+#endif
+
 	if ( spawn_entnum >= num_entities ) {
 		num_entities++;
 	}
@@ -3427,6 +3436,9 @@ void idGameLocal::UnregisterEntity( idEntity *ent ) {
 	}
 
 	if ( ( ent->entityNumber != ENTITYNUM_NONE ) && ( entities[ ent->entityNumber ] == ent ) ) {
+#if defined( ID_PS2 )
+		ps2::renderer::world::BindEntity( gameRenderWorld, ent->entityNumber, NULL );	// [PS2_D3BFG]: Its rigid entity draws no more.
+#endif
 		ent->spawnNode.Remove();
 		entities[ ent->entityNumber ] = NULL;
 		spawnIds[ ent->entityNumber ] = -1;

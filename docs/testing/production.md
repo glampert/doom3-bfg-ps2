@@ -108,18 +108,28 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   0.55-1 x 0.80-1), with 2,000 or more in the status panel and 20 at the crosshair. The walk and the
   controls run with the HUD hidden; `g_showHud 1` after.
 - The walk (M3.4's gate, 2026-12-04), untextured and unlit: from the start through the office's door
-  (`tim_func_door_180`, the doorway x -3820 to -3730 at y -3120) into the corridor north of it, seven
+  (`tim_func_door_180`, the doorway x -3820 to -3730 at y -3120) into the corridor north of it, nine
   legs of `echo "leg NAME"`, `ps2_pad input` for a time in seconds of game time (frames at 60 NTSC,
-  50 PAL) and a settle, then `ps2_usercmd` and, for five, a capture: north (a quarter turn left,
+  50 PAL) and a settle, then `ps2_usercmd` and, for seven, a capture: north (a quarter turn left,
   heading 90 within 5), forward (1.4 s: y -3260 or more, x within 20 of -3630), west (a quarter turn),
   briefing (1 s west into the office starts Sarge's briefing, 35 s of cameras; after 38 s the player
   stands at its teleport `sargetele` (-3824, -3240) within 1, facing 270, the capture with the
   player's own field of view), about (a half turn to 90), doorway (0.25 s strafe right: x -3800 to
-  -3740, still south of the door) and through (2.6 s forward: in the doorway's x range, y -2900 or
-  more, the capture's area not the office's 2). Full right stick turns 4 degrees a game frame NTSC
-  and 4.8 PAL, so the quarter turns land on 88 and 91.2. Each capture must match the reference from
-  its logged pose (99 %). The door draws closed (the cooked world holds it at rest until M3.5); the
-  player passes because the game opens it.
+  -3740, still south of the door), approach (0.25 s forward and 0.25 s to settle, into the door's
+  trigger, 60 units off its faces), opening (0.2 s later; both in the doorway's x range, still south of
+  the door, looking at the door as it slides open: once open it lies in its wall pocket, outside so
+  near a view) and through (2.3 s forward: in the doorway's x range, y -2900 or more, the capture's
+  area not the office's 2). Full right stick turns
+  4 degrees a game frame NTSC and 4.8 PAL, so the quarter turns land on 88 and 91.2. Each capture
+  must match the reference from its logged pose (99 %), the reference drawing the game's rigid
+  entities as the capture's `RIGID` and `RIGIDPOSE` lines say (left out when the view did not draw
+  them, moved by their transform).
+- The door (M3.5, 2026-12-05): the player start's capture draws no rigid entity away from its rest
+  pose, and the approach's or the opening's draws `tim_func_door_180` moved (opened by the game).
+  `ps2_world sound` from the start (-3632, -3416, 260) to the corridor (-3772, -3000, 260), asked
+  before the walk and after the opening's capture, finds the same two areas, and the walk with the door closed is
+  `s_doorDistanceAdd` (within 1) longer than with it open: idDoor's portal on the cooked world gates
+  the sound world.
 - Then, in the corridor, nine controls, each `echo "step NAME"`, `ps2_pad input LX LY RX RY BUTTONS FRAMES`,
   `ps2_usercmd` mid-hold (but idle) and 30 frames after the hold: idle (nothing set, on the
   ground), forward (left stick up 30 frames: `forward=127`, the eye 20 units or more along the

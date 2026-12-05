@@ -117,6 +117,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   `BITBLTBUF` with `DBW 1`, REF under `DIRECT`, `TEXFLUSH`) and `RelocateTex0`/`RelocateMiptbp`
   move the cooked block addresses. Never reorder or copy its texels on the EE. Fixed-LOD draws:
   `TEX1.LCM` 1 with `K` = level << 4. `renderer::DrawingContext()` asserts an open frame.
+- **Rigid entities (2026-12-05):** once the game binds its entities, a moved door's or mover's batches
+  draw after the areas' with its own matrix (`DisplayList::SetViewProjection`: the pending batch
+  starts, `FLUSHE`, the mvp rows unpack over the frame constants'); every other batch keeps the view's.
+  Never unpack into the frame constants while a world program may run.
 - **Streamed world packets (2026-11-30):** a map's D3WD (v7, packets its last section) keeps everything
   before the packets resident (`world::Open`); each area's packets stream into a copy of their own
   (`world_packets.cpp`), checked against the area's checksum and batch headers as they land. A pass waits

@@ -13,6 +13,7 @@
 #include "ps2/renderer/gs.h"
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/world.h"
+#include "ps2/system/log.h"
 #include "ps2/ui/draw.h"
 
 #include <idlib/precompiled.h>
@@ -97,6 +98,44 @@ int DrawnArea(const idRenderWorldLocal & renderWorld, const world::Level * level
     return level != nullptr && !entity.scissorRect.IsEmpty() ? EntityArea(renderWorld, entity) : -1;
 }
 
+// The drawn record a view entity in view draws: a game entity bound to one of a cooked world the game
+// owns, or -1.
+int DrawnRecord(const world::Level * level, const viewEntity_t & entity)
+{
+    return level != nullptr && level->entities != nullptr && !entity.scissorRect.IsEmpty() ? world::BoundRecord(*level, entity.entityDef->parms)
+                                                                                           : -1;
+}
+
+// How far from its rest pose an entity still draws as cooked: the game builds the same pose from the
+// map's keys, its rotations through the EE's polynomials.
+static constexpr float kRestOriginEpsilon = 0.01f;
+static constexpr float kRestAxisEpsilon = 1.0e-4f;
+
+// Plans a rigid entity: at its record's rest pose with the areas' batches, otherwise with the
+// transform that takes its rest pose to where 'parms' holds it (row vectors: a world point w at rest
+// lands at w x restAxis^T x axis + origin - restOrigin x restAxis^T x axis).
+void PlanRigidEntity(const world::Level & level, u32 record, const renderEntity_t & parms)
+{
+    const world::EntityRecord & rest = level.sections.entities[record];
+    const idVec3 restOrigin(rest.origin[0], rest.origin[1], rest.origin[2]);
+    const idMat3 restAxis(idVec3(rest.axis[0][0], rest.axis[0][1], rest.axis[0][2]), idVec3(rest.axis[1][0], rest.axis[1][1], rest.axis[1][2]),
+                          idVec3(rest.axis[2][0], rest.axis[2][1], rest.axis[2][2]));
+
+    if (parms.origin.Compare(restOrigin, kRestOriginEpsilon) && parms.axis.Compare(restAxis, kRestAxisEpsilon))
+    {
+        world::PlanEntity(level, record, nullptr);
+        return;
+    }
+
+    const idMat3 delta = restAxis.Transpose() * parms.axis;
+    const idVec3 offset = parms.origin - restOrigin * delta;
+    alignas(16) const math::Mat4 transform = {{ { delta[0].x, delta[0].y, delta[0].z, 0.0f },
+                                                { delta[1].x, delta[1].y, delta[1].z, 0.0f },
+                                                { delta[2].x, delta[2].y, delta[2].z, 0.0f },
+                                                { offset.x, offset.y, offset.z, 1.0f } }};
+    world::PlanEntity(level, record, &transform);
+}
+
 // Builds the decals projected onto a visible entity since it was last seen (R_AddSingleModel's
 // step): ProjectDecalOntoWorld only queues them, and a queued decal times out unseen.
 void CreateDecals(const viewEntity_t & entity)
@@ -167,6 +206,8 @@ void RenderView(const viewDef_t & view)
     stats.entities = 0;
     stats.areas = 0;
     stats.batches = 0;
+    stats.rigid = 0;
+    stats.moved = 0;
 
     for (int axis = 0; axis < 3; ++axis)
     {
@@ -191,6 +232,28 @@ void RenderView(const viewDef_t & view)
         {
             drawing = true;
             sky = world::PlanArea(*level, static_cast<u32>(area)) || sky;
+            continue;
+        }
+
+        // A rigid entity the game moves draws its cooked record (its area no longer does).
+        const int record = DrawnRecord(level, *entity);
+
+        if (record >= 0)
+        {
+            drawing = true;
+            PlanRigidEntity(*level, static_cast<u32>(record), entity->entityDef->parms);
+        }
+    }
+
+    if (drawing && level->entities != nullptr)
+    {
+        u32 count = 0;
+        const world::EntityDraw * const draws = world::LastPassEntities(*level, count);
+        stats.rigid = count;
+
+        for (u32 draw = 0; draw < count; ++draw)
+        {
+            stats.moved += draws[draw].moved ? 1U : 0U;
         }
     }
 
@@ -245,6 +308,43 @@ void RenderView(const viewDef_t & view)
 const Stats & GetStats()
 {
     return s_stats;
+}
+
+PS2_COLD_FUNC void LogRigidEntities(const idRenderWorld & world, const char * capture)
+{
+    const world::Level * const level = static_cast<const idRenderWorldLocal &>(world).cookedLevel;
+
+    if (level == nullptr || level->entities == nullptr)
+    {
+        return;
+    }
+
+    u32 count = 0;
+    const world::EntityDraw * const draws = world::LastPassEntities(*level, count);
+    idStr records;
+
+    for (u32 draw = 0; draw < count; ++draw)
+    {
+        records += va(draw == 0 ? "%u" : ",%u", draws[draw].record);
+    }
+
+    Log(LogLevel::Info, "[D3BFG] RIGID capture=%s drawn=%u records=%s\n", capture, count, count != 0 ? records.c_str() : "-");
+
+    for (u32 draw = 0; draw < count; ++draw)
+    {
+        if (!draws[draw].moved)
+        {
+            continue;
+        }
+
+        const math::Mat4 & m = draws[draw].transform;
+        const char * const name = level->sections.entityNames + level->sections.entities[draws[draw].record].nameOffset;
+        Log(LogLevel::Info, "[D3BFG] RIGIDPOSE capture=%s record=%u name=%s rows=%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.4f,%.4f,%.4f\n",
+            capture, draws[draw].record, name, static_cast<double>(m.m[0][0]), static_cast<double>(m.m[0][1]), static_cast<double>(m.m[0][2]),
+            static_cast<double>(m.m[1][0]), static_cast<double>(m.m[1][1]), static_cast<double>(m.m[1][2]), static_cast<double>(m.m[2][0]),
+            static_cast<double>(m.m[2][1]), static_cast<double>(m.m[2][2]), static_cast<double>(m.m[3][0]), static_cast<double>(m.m[3][1]),
+            static_cast<double>(m.m[3][2]));
+    }
 }
 
 PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world)
