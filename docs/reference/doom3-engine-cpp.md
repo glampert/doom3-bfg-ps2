@@ -1385,11 +1385,19 @@ view, through the same admission as the shell.
 - **Left out by name.** `SingleView`'s screen blobs, armor pulse, tunnel vision and BFG vision draw
   world materials, which have no pixels on the PS2: tagged out. A sprite's material override that is
   not a UI image is left out in `idSWFSpriteInstance::SetMaterial` (logged once per name, `SWF material
-  left out`) and the sprite keeps its own art: the weapons' HUD icons until they are cooked, and the
-  objectives' screenshots, which the retail data does not have (`maps/game/mars_city1/textures/
+  left out`) and the sprite keeps its own art: the objectives' screenshots, which the retail data
+  does not have (`maps/game/mars_city1/textures/
   objective2` is a default material; id's debug build would assert on it as the PS2's did).
-- **Text.** BankGothic draws at sizes no glyph set has yet (logged `UI glyph size ... prerendered=no`)
-  from its converted atlas.
+- **Art** (2026-12-05). The weapons' `hudIcon` images of the base game are catalog images, so the
+  pickup and weapon-change animations draw them (the chainsaw's, soul cube's and grabber's are not in
+  its data and stay left out). Every text size the HUD draws in mars_city1 has a glyph set: BankGothic
+  at 0.25 (strokes 0 and 2) and 0.2292 (stroke 2: id asks for 1.5), Arial Narrow at 0.2083, each at
+  NTSC's and PAL's heights. A size without one logs `UI glyph size ... prerendered=no` and draws from
+  the font's atlas.
+- **Memory of the movie** (2026-12-05, debug): 437 KB once loaded (158 KB of it the 4,381 sprite
+  commands, a 36-byte bitstream each), 540 KB more once activated (sprite instances 144 bytes and a
+  108-byte script object each, text instances 564). The multiplayer sprites account for 151 KB of it,
+  measured by a temporary build that never placed them and freed the 67 entries only they reach.
 - **Memory** (debug, mars_city1's section 0 at `maploaded`): 1.40 MB more requested (976 KB `SWF`, the
   movie's dictionary and instances; 205 KB `RENDER`, the image pages; 140 KB `STRING`), 3,001
   allocations; the heap's gap is 1.76 MB (3.21). After leaving, 352 KB more stays than before: the

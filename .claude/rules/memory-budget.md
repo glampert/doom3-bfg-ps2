@@ -88,7 +88,7 @@ have not been re-measured.
   1.78 MB, strings 1.23 MB, container file tables 1.08 MB, smoke particles 0.68 MB;
   event callback maps 126 KB (0.64 MB before they became 16-bit pool indexes).
 - Production `PT_LOAD` (2026-12-04, the first segment; the boot data's 190,784 bytes after it
-  are the heap's once the drivers run): 3,988,233 debug / 3,887,241 release bytes with the player's
+  are the heap's once the drivers run): 3,988,297 debug / 3,887,305 release bytes with the player's
   HUD (2026-12-05; 3,977,481 / 3,878,025 with id's usercmd generator, 3,961,401 / 3,859,897 without,
   5,006,329 / 4,124,281 the day before), from the `--gc-sections` runnable link, `-O2` without alignment
   padding, all of id's code at `-Os` in debug and its cold sources in release, heap script
@@ -162,7 +162,7 @@ have not been re-measured.
   packets, plus the packet copies of the areas near the view.
 - Glyph sets and charset: Sarasori's pre-rendered set is 18 sizes on two PSMT4 pages,
   cooked for 640 wide (176 KiB VRAM; 136 KiB at 512's sizes); the console charset is one 256x256 PSMT4 page (32 KiB). The UICT4
-  catalog is 74,499 bytes and every visible package pays it. Eight prompt icons add about
+  catalog is 92,509 bytes (2026-12-05, with the HUD's weapon icons and BankGothic's glyph set) and every visible package pays it. Eight prompt icons add about
   98 KB of pixels, kept warm after a drawn movie releases.
 - Hot PS2 structure: sound voice pool is 48 slots in one 7,296-byte AUDIO allocation
   (logical, not SPU2); the 256 KiB per-sample cap is a fixture limit, not a sound budget.

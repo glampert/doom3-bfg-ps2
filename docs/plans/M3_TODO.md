@@ -893,13 +893,29 @@ streams only world textures and packets:
       screenshots, which the retail data lacks). `test-map-retail` captures the player start with the
       HUD and without it (`g_showHud`): what changed lies in the status panel and the crosshair. It
       holds 1.40 MB at `maploaded` (debug, 976 KB of it the movie's dictionary): 1.76 MB of heap gap.)
-- [ ] **The HUD's remaining art**: cook its text sizes as glyph sets (BankGothic at 0.25 x 0.2333
+- [x] **The HUD's remaining art**: cook its text sizes as glyph sets (BankGothic at 0.25 x 0.2333
       with and without a 2-texel stroke, and 0.2292 x 0.2139 with 1.5, draw from the atlas now) and
       the weapons' `hudIcon` images (`guis/assets/hud/icons/*w`) as catalog images, so the weapon
-      pills draw their icons.
-- [ ] **The HUD's memory**: its dictionary takes 976 KB for a 235 KB file; the multiplayer sprites
+      pills draw their icons. (2026-12-05: the ten base-game icons are catalog images (128 x 64, 8 KiB
+      of VRAM each) and BankGothic has a glyph set: 0.25 with strokes 0 and 2, 0.2292 with 2 (the ammo
+      counts; id's 1.5 draws as 2), each at NTSC's and PAL's heights, with Arial Narrow's 0.2083 for the
+      pickup's ammo name. The catalog holds up to 48 images (32). `test-map-retail` gives the pistol
+      at the end of its console session: the pickup's icon, the ammo's name and the weapon panel draw
+      in their regions only, no text size falls back to the font's atlas and no HUD material is left
+      out. mars_city1's script keeps the weapon lowered, so the ammo counts stay empty, as on the PC.
+      The chainsaw's, soul cube's, grabber's and Resurrection of Evil's icons are not in the base
+      game's data.)
+- [x] **The HUD's memory**: its dictionary takes 976 KB for a 235 KB file; the multiplayer sprites
       (`mp_info`, `hitInfo`, `mpWeapons`, `mpChat`, `connectionMsg`) and the respawn message are never
-      shown on the PS2. Measure what a cooked HUD without them saves.
+      shown on the PS2. Measure what a cooked HUD without them saves. (2026-12-05, debug, measured with
+      a temporary build that freed the 67 dictionary entries only those sprites reach and never placed
+      them: 151 KB of the 977 KB (33 KB of dictionary, 119 KB of instances). The movie holds 437 KB
+      once loaded, 158 KB of it id's 4,381 sprite commands at 36 bytes each (a bitstream object per
+      command), and its activation adds 540 KB of sprite and text instances (144 and 564 bytes each,
+      plus a 108-byte script object per sprite).)
+- [ ] **A smaller HUD** (choose): cook `hud.bswf` without the multiplayer sprites (151 KB), and/or
+      keep id's sprite commands as offsets into the command buffer instead of a bitstream each (every
+      movie: about 120 KB of the HUD's 158 KB, and the shell's while the menu is open).
 - [x] `usercmdGen` from the pad (move, look, jump, crouch, attack, use) and the debug keyboard
       when `ps2_keyboard` is set, through `input/pad.cpp` and `input/keyboard.cpp`.
       (2026-12-04: id's `UsercmdGen.cpp` replaces the stub in production and the game images; its

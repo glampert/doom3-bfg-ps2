@@ -130,6 +130,13 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   frames: `BUTTON_CROUCH`, crouched 20 units lower, standing 20 higher after), attack and use (R2
   and triangle: both buttons) and the flashlight (L2, a trigger axis: impulse 16, its sequence up
   one). `test_map_retail_runner.py` rejects each control's failure.
+- Last, the HUD's art (2026-12-05): `g_showHud 1`, one second, `hud_end_<standard>.tga`, then `give
+  weapon_pistol` and 0.4 s later `hud_weapon_<standard>.tga` (and textured, for inspection), from the
+  same pose. The pickup draws the pistol's HUD icon and the ammo's name for about a second; every
+  changed pixel lies in the crosshair (it turns into the pistol's), the icon (0.40-0.60 x 0.50-0.74,
+  500 or more), the pickup text (0-0.2 x 0.62-0.74, 100 or more) or the weapon panel (1,500 or more).
+  The session logs no `UI glyph size ... prerendered=no` (every text size has a glyph set) and no
+  `SWF material left out` under `guis/`. mars_city1 keeps the weapon lowered: no ammo count draws.
 - 2026-12-05, debug, with the HUD: both standards pass; the HUD changed 3,268 / 3,719 status-panel
   and 205 / 246 crosshair pixels (NTSC / PAL) and nothing else, and the player-view captures match as
   on 2026-12-04. The menu sessions open the HUD after the menu's images were released.

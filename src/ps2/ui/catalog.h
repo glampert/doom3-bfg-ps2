@@ -14,7 +14,7 @@ namespace ps2::ui
 {
 
 static constexpr std::size_t kMaxCatalogBytes = 128U * 1024U;
-static constexpr std::uint32_t kMaxImages = 32;
+static constexpr std::uint32_t kMaxImages = 48;
 static constexpr std::uint32_t kMaxFonts = 8;
 static constexpr std::uint32_t kMaxAliases = 128;
 static constexpr std::uint32_t kMaxMaterials = 64;

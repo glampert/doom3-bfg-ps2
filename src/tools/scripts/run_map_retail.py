@@ -160,6 +160,18 @@ HUD_REGIONS = {"status": (0.0, 0.88, 0.47, 1.0), "crosshair": (0.46, 0.44, 0.54,
 HUD_REQUIRED = {"status": 2000, "crosshair": 20}
 HUD_DIFFERENCE = 8
 HUD_CALLBACKS = 3
+# The pistol given at the end: its pickup draws the weapon's HUD icon at the centre and the ammo's
+# name at the left, and the weapon panel opens; nothing else changes. Every text size the session
+# drew comes from a cooked glyph set, and no HUD material is left out.
+WEAPON_GIVEN = "weapon_pistol"
+HUD_SETTLE_SECONDS = 1.0
+WEAPON_SECONDS = 0.4
+# The crosshair turns into the weapon's.
+HUD_WEAPON_REGIONS = {"crosshair": HUD_REGIONS["crosshair"], "icon": (0.40, 0.50, 0.60, 0.74), "pickup": (0.0, 0.62, 0.2, 0.74),
+                      "weapon": (0.55, 0.80, 1.0, 1.0)}
+HUD_WEAPON_REQUIRED = {"icon": 500, "pickup": 100, "weapon": 1500}
+GLYPH_FALLBACK_RE = re.compile(r"\[D3BFG\] UI glyph size font=(\S+) scale=(\S+) stroke=(\S+) prerendered=no")
+MATERIAL_LEFT_OUT_RE = re.compile(r"\[D3BFG\] SWF material left out name=(\S+)")
 
 
 def layout(picture_width: int, picture_height: int) -> dict:
@@ -198,6 +210,10 @@ def hud_capture_name(standard: str, textured: bool = False) -> str:
     return f"hud_{'textured_' if textured else ''}{standard}.tga"
 
 
+def hud_weapon_capture_name(standard: str, given: bool, textured: bool = False) -> str:
+    return f"hud_{'weapon' if given else 'end'}_{'textured_' if textured else ''}{standard}.tga"
+
+
 def walk_capture_name(standard: str, leg: str) -> str:
     return f"walk_{leg}_{standard}.tga"
 
@@ -205,7 +221,8 @@ def walk_capture_name(standard: str, leg: str) -> str:
 def control_commands(standard: str) -> list:
     """After the cinematics: the player start with its HUD, textured (for inspection), then untextured
     and unlit with the HUD and without it; with the HUD hidden (g_showHud), the walk through the door
-    with its captures, then each control held and released."""
+    with its captures, then each control held and released; last, the HUD shown again before and
+    after the pistol's pickup."""
     hz = ENGINE_HZ[standard]
     commands = [f"wait {PLAYER_START_FRAMES}", f"ps2_capture {hud_capture_name(standard, True)}", "wait 2",
                 "ps2_world textures off", "ps2_world lightmaps off", "wait 2", f"ps2_capture {hud_capture_name(standard)}", "wait 2",
@@ -223,7 +240,13 @@ def control_commands(standard: str) -> list:
         else:
             commands += [f"wait {frames + SETTLE_FRAMES}"]
         commands += ["ps2_usercmd"]
-    return commands + ["g_showHud 1", "ps2_world textures on", "ps2_world lightmaps on"]
+    # The HUD shown again, then the pistol given: its pickup shows the weapon's icon and the ammo's name
+    # for about a second (mars_city1 keeps the weapon lowered, so no ammo count draws).
+    commands += ["g_showHud 1", f"wait {round(HUD_SETTLE_SECONDS * hz)}", f"ps2_capture {hud_weapon_capture_name(standard, False)}", "wait 2",
+                 f"give {WEAPON_GIVEN}", f"wait {round(WEAPON_SECONDS * hz)}", f"ps2_capture {hud_weapon_capture_name(standard, True)}", "wait 2",
+                 "ps2_world textures on", "ps2_world lightmaps on", "wait 2", f"ps2_capture {hud_weapon_capture_name(standard, True, True)}",
+                 "wait 2"]
+    return commands
 
 
 def player_start_capture_name(standard: str) -> str:
@@ -352,22 +375,33 @@ def check_hud(log: str, views: dict, standard: str) -> tuple[str | None, dict]:
     hidden = states[player_start_capture_name(standard)]["draws"]
     if any(states[walk_capture_name(standard, leg[0])]["draws"] != hidden for leg in WALK if leg[4]):
         return "the HUD drew while g_showHud hid it", {}
+    before, given = views[hud_weapon_capture_name(standard, False)], views[hud_weapon_capture_name(standard, True)]
+    if any(abs(a - b) > 0.01 for a, b in zip(before["eye"] + before["forward"], given["eye"] + given["forward"])):
+        return "the player moved between the captures before and after the pistol", {}
+    if states[hud_weapon_capture_name(standard, True)]["draws"] <= states[hud_weapon_capture_name(standard, False)]["draws"]:
+        return "the HUD did not draw again once shown", {}
+    fallbacks = GLYPH_FALLBACK_RE.findall(log)
+    if fallbacks:
+        return f"{len(fallbacks)} text sizes drew without a glyph set, first {' '.join(fallbacks[0])}", {}
+    left_out = [name for name in MATERIAL_LEFT_OUT_RE.findall(log) if name.startswith("guis/")]
+    if left_out:
+        return f"the HUD left out its material {left_out[0]}", {}
     return None, states
 
 
-def hud_regions(width: int, height: int) -> dict:
+def hud_regions(width: int, height: int, fractions: dict = HUD_REGIONS) -> dict:
     return {name: (round(x0 * width), round(y0 * height), round(x1 * width), round(y1 * height))
-            for name, (x0, y0, x1, y1) in HUD_REGIONS.items()}
+            for name, (x0, y0, x1, y1) in fractions.items()}
 
 
-def verify_hud(output: Path, standard: str) -> dict:
-    """The player start with the HUD against the same view without it: every changed pixel in a HUD
-    region, the status panel and the crosshair drawn."""
-    width, height, shown = renderer_capture.read_tga(output / hud_capture_name(standard))
-    size, _, hidden = renderer_capture.read_tga(output / player_start_capture_name(standard))
+def changed_regions(output: Path, standard: str, shown_name: str, hidden_name: str, fractions: dict, required: dict) -> dict:
+    """Two captures from one pose: every pixel that changed lies in one of the regions, and each
+    required region changed at least its minimum."""
+    width, height, shown = renderer_capture.read_tga(output / shown_name)
+    size, _, hidden = renderer_capture.read_tga(output / hidden_name)
     if (width, height) != SCREEN[standard] or size != width or len(hidden) != len(shown):
-        raise ValueError(f"the HUD captures are not both {SCREEN[standard]}")
-    regions = hud_regions(width, height)
+        raise ValueError(f"{shown_name} and {hidden_name} are not both {SCREEN[standard]}")
+    regions = hud_regions(width, height, fractions)
     counts = {name: 0 for name in regions}
     outside = []
     for y in range(height):
@@ -381,11 +415,22 @@ def verify_hud(output: Path, standard: str) -> dict:
             else:
                 counts[region] += 1
     if outside:
-        raise ValueError(f"the HUD changed {len(outside)} pixels outside its regions, first at {outside[0]}")
-    for name, minimum in HUD_REQUIRED.items():
+        raise ValueError(f"{shown_name} changed {len(outside)} pixels outside its regions, first at {outside[0]}")
+    for name, minimum in required.items():
         if counts[name] < minimum:
-            raise ValueError(f"the HUD's {name} region changed {counts[name]} pixels; expected at least {minimum}")
+            raise ValueError(f"{shown_name}'s {name} region changed {counts[name]} pixels; expected at least {minimum}")
     return {"changed": counts, "regions": regions}
+
+
+def verify_hud(output: Path, standard: str) -> dict:
+    """The player start with the HUD against the same view without it: every changed pixel in a HUD
+    region, the status panel and the crosshair drawn. Then the pistol's pickup against the HUD before
+    it: the weapon's icon, the ammo's name and the weapon panel."""
+    result = changed_regions(output, standard, hud_capture_name(standard), player_start_capture_name(standard), HUD_REGIONS,
+                             HUD_REQUIRED)
+    result["weapon"] = changed_regions(output, standard, hud_weapon_capture_name(standard, True),
+                                       hud_weapon_capture_name(standard, False), HUD_WEAPON_REGIONS, HUD_WEAPON_REQUIRED)
+    return result
 
 
 def player_views(log: str) -> dict:
@@ -419,10 +464,11 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
         return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
     views = player_views(log)
     expected = {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard),
-                hud_capture_name(standard), hud_capture_name(standard, True)} | {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
+                hud_capture_name(standard), hud_capture_name(standard, True), hud_weapon_capture_name(standard, False),
+                hud_weapon_capture_name(standard, True), hud_weapon_capture_name(standard, True, True)} | {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
     if set(views) != expected:
         return False, "the player's view was not captured unlit, lit by its lightmaps, at the player start with and without " \
-            "its HUD and along the walk", {}
+            "its HUD, along the walk and with the pistol's pickup", {}
     if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
         return False, "a player view capture drew no world area", {}
     if abs(views[player_start_capture_name(standard)]["fov"][1] - PLAYER_FOV_Y) > 0.01:

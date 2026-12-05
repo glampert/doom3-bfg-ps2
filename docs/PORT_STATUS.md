@@ -7460,3 +7460,38 @@ reference "The player's HUD".
 | `make test-map-retail` (debug) | `20261204T234401Z_map_retail_aa2fbb217376` (NTSC), `20261204T234946Z_map_retail_863e9a7a74c1` (PAL), menu sessions `20261204T235847Z_map_menu_53b192de3e41` (NTSC), `20261204T235512Z_map_menu_88d54c410eea` (PAL) |
 | Other debug gates: `test-renderer`, `test-common`, `test-game`, `test-map`, `test-headless`, `test-headless-retail`, `test-script-image`, `test-world`, `test-world-retail`, `test-ui`, `test-host` | Passed (`20261205T000633Z_smoke_60a707eedf894c54`, `20261205T000736Z_smoke_ec2c1b5895254bc6`, `20261205T000925Z_smoke_3fdf80d03a8f426b`, `20261205T001003Z_smoke_5663f6d57fe0420b`, `20261205T001011Z_headless_6907532e4e5f`, `20261205T001034Z_headless_35d67bd94d82`, `20261205T001215Z_headless_9f005d169a63`, `20261205T001240Z_world_f5d878b9cd5c`, `20261205T001317Z_world_retail_f7081e8a589e`, `20261205T001537Z_session_582b288f56b4` and `20261205T002740Z_session_0d5637c5a8d9` (PAL's first session hit the known `_request_end` TLB flake and passed on the rerun), and the rest of each gate's runs); 445 host tests |
 | Release | Builds; gates not run |
+
+## The HUD's art and memory (M3.4 follow-ups, 2026-12-05)
+
+The HUD's weapon icons and every text size it draws in mars_city1 are cooked
+([NTSC](images/game-hud-2-mars_city1-pickup-ntsc.png), [PAL](images/game-hud-2-mars_city1-pickup-pal.png):
+the pistol's pickup, its icon at the centre and the ammo's name at the left). The base game's ten
+`hudIcon` images are catalog images (128 x 64, PSMT4, 8 KiB of VRAM each), and BankGothic has a glyph
+set: 0.25 with strokes 0 and 2, 0.2292 with stroke 2 (the ammo counts: id asks for 1.5, which draws
+as 2), each at NTSC's and PAL's heights, beside Arial Narrow's new 0.2083 (the pickup's ammo name).
+The catalog holds up to 48 images (32: it now has 35) and is 92,509 bytes (76,359). mars_city1's
+script keeps the weapon lowered, so its ammo counts stay empty, as on the PC.
+
+- **The gate:** at the end of `test-map-retail`'s console session the HUD shows again, then `give
+  weapon_pistol`: from the same pose, every changed pixel lies in the crosshair (it turns into the
+  pistol's), the icon (1,390 / 1,599 pixels NTSC / PAL), the pickup text (227 / 306) or the weapon
+  panel (2,732 / 2,898); no text size falls back to its font's atlas and no HUD material is left
+  out. The status panel's count changed to 3,161 / 3,649 (3,268 / 3,719): its text now draws from
+  BankGothic's glyph set.
+- **Memory:** at `maploaded` (debug) 62 KB more requested (the catalog, the icons' and glyph set's
+  pages), about 1.70 MB of heap gap left (1.76). The loaded image grows 64 bytes in each build.
+- **The HUD's 977 KB** (`SWF`, debug, measured with a temporary probe): 437 KB once the movie loads
+  (158 KB of it id's 4,381 sprite commands, a 36-byte bitstream object each), 540 KB more as it
+  activates (sprite instances of 144 bytes with a 108-byte script object each, text instances of 564).
+  A temporary build that never placed the multiplayer sprites (`mp_info`, `hitInfo`, `mpWeapons`,
+  `mpChat`, `connectionMsg`, the respawn message) and freed the 67 dictionary entries only they reach
+  held 826 KB: they cost 151 KB (33 KB of dictionary, 119 KB of instances), and the gate passed
+  without them. M3_TODO "A smaller HUD" lists the two levers.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261205T023309Z_map_retail_4703f1ca7b1c` (NTSC), `20261205T024106Z_map_retail_3d1064c5d8fa` (PAL), menu sessions `20261205T023736Z_map_menu_99c0cf472b08` (NTSC), `20261205T024542Z_map_menu_273814e9a789` (PAL) |
+| `make test-ui`, `make test-world-retail` (debug) | `20261205T024941Z_session_94a4ff98f91b` (NTSC), `20261205T025931Z_session_c7d3dea687a3` (PAL) and the catalog and movie rejections; `20261205T031101Z_world_retail_cbc476f11178`, `20261205T031204Z_world_retail_45fad1fac6d7` |
+| `make test-host` | 445 tests |
+| Other gates | Not rerun: the headless, core and game images load no retail catalog |
+| Release | Builds; gates not run |

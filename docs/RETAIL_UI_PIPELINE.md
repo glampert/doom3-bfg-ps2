@@ -124,10 +124,10 @@ exact array/string/descriptor offsets and an English-only flag. Records bind ima
 to the complete header and tables of their GSTX texture, fonts to immutable modern
 `.dat` snapshots, three legacy width/height pairs and an optional
 [glyph table](#pre-rendered-glyphs), aliases to canonical families, and material names
-to images. The current index is **74,499 bytes** with 2,266 glyph entries; the image, page and descriptor counts that follow must be re-read from a fresh `make ui-cook` manifest (the 55,009-byte figures are from 2026-10-23): fifteen images (21,696 descriptor
-bytes, 19 pages; each glyph set's descriptor is 128 bytes), five fonts, two glyph
-tables (29,152 bytes, 1,442 entries), nineteen aliases and twelve implicit material
-bindings. Catalog bounds are 128 KiB, 32 images, eight fonts, 128 aliases, 64
+to images. The current index (2026-12-05, with the HUD's weapon icons and BankGothic's glyph set)
+is **92,509 bytes**: 35 images (25,840 descriptor bytes, 41 pages; each glyph set's descriptor is
+128 bytes), five fonts, three glyph tables (58,288 bytes, 2,884 entries), twenty aliases and 31
+implicit material bindings. Catalog bounds are 128 KiB, 48 images, eight fonts, 128 aliases, 64
 materials, 64 KiB of descriptors and 256 total pages; a glyph table holds at most 32
 sizes and 4,096 entries, over an image of at most 16 band placements. Native validation rejects
 overlapping/inconsistent ranges, traversal or token-injection paths, duplicate

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ================================================================================================
 # File: test_map_retail_runner.py
-# Brief: Reject false visible map loads: a loading screen without its picture, redraws or timed stages, a capture that misplaces the picture, the bands or the bar, a player view not captured or drawing nothing, a HUD that did not open, draw or hide, and a map that did not play or leave.
+# Brief: Reject false visible map loads: a loading screen without its picture, redraws or timed stages, a capture that misplaces the picture, the bands or the bar, a player view not captured or drawing nothing, a HUD that did not open, draw or hide or drew the pistol's pickup outside its art, and a map that did not play or leave.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -87,6 +87,10 @@ def completed(standard="ntsc", permille=516):
             f"{player_view(f'player_start_{standard}.tga', '64.3664,50.5340')}"
             f"{walk(standard)}"
             f"{controls()}"
+            f"{player_view(f'hud_end_{standard}.tga', '64.3664,50.5340', 220)}"
+            "[D3BFG] SWF material left out name=maps/game/mars_city1/textures/objective2\n"
+            f"{player_view(f'hud_weapon_{standard}.tga', '64.3664,50.5340', 250)}"
+            f"{player_view(f'hud_weapon_textured_{standard}.tga', '64.3664,50.5340', 260)}"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=7071714 backing=7119232 allocations=35108\n"
             "Memory baseline=0/0/0 final=0/0/0 peak=10/20 arena=30\n")
@@ -124,6 +128,14 @@ class MapLog(unittest.TestCase):
             "HUD not drawn": completed().replace(hud("hud_ntsc.tga", 198), hud("hud_ntsc.tga", 0)),
             "HUD callbacks unpinned": completed().replace("draws=198 steps=400 callbacks=3", "draws=198 steps=400 callbacks=2"),
             "HUD drew while hidden": completed().replace(hud("walk_doorway_ntsc.tga"), hud("walk_doorway_ntsc.tga", 230)),
+            "pistol capture missing": completed().replace(player_view("hud_weapon_ntsc.tga", "64.3664,50.5340", 250), ""),
+            "HUD not drawn again": completed().replace(hud("hud_weapon_ntsc.tga", 250), hud("hud_weapon_ntsc.tga", 220)),
+            "moved for the pistol": completed().replace(player_view("hud_weapon_ntsc.tga", "64.3664,50.5340", 250),
+                                                        player_view("hud_weapon_ntsc.tga", "64.3664,50.5340", 250).replace("-3598.4500", "-3590.0000")),
+            "text without a glyph set": completed().replace("[D3BFG] MAP left", "[D3BFG] UI glyph size font=bankgothic_md_bt "
+                                                            "scale=0.22917,0.21389 stroke=2.000 prerendered=no\n[D3BFG] MAP left"),
+            "HUD icon left out": completed().replace("[D3BFG] MAP left", "[D3BFG] SWF material left out "
+                                                     "name=guis/assets/hud/icons/pistolw.tga\n[D3BFG] MAP left"),
             "start still in the cinematic": completed().replace("capture=player_start_ntsc.tga eye=-3598.4500,-3625.3594,247.6411 "
                                                                 "forward=0.778131,-0.437842,-0.450341 fov=64.3664,50.5340",
                                                                 "capture=player_start_ntsc.tga eye=-3598.4500,-3625.3594,247.6411 "
@@ -230,10 +242,12 @@ def capture(standard: str, permille: int, picture=PICTURE_COLOR[:3], track=runne
     return header + b"".join(rows)
 
 
-def hud_capture(standard: str, shown: bool, spot=None) -> bytes:
-    """A flat view; with the HUD, its status panel and crosshair drawn white, and a stray pixel at spot."""
+def hud_capture(standard: str, shown: bool, spot=None, weapon: bool = False) -> bytes:
+    """A flat view; with the HUD, its status panel and crosshair drawn white, and a stray pixel at spot;
+    with the pistol's pickup, its icon, the ammo's name and the weapon panel too."""
     width, height = runner.SCREEN[standard]
     regions = runner.hud_regions(width, height)
+    weapon_regions = runner.hud_regions(width, height, runner.HUD_WEAPON_REGIONS)
     pixels = bytearray(bytes((40, 50, 60)) * (width * height))
 
     def paint(x0, y0, x1, y1):
@@ -247,6 +261,9 @@ def hud_capture(standard: str, shown: bool, spot=None) -> bytes:
         paint(x0 + 8, y0 + 8, x0 + 16, y0 + 16)
         if spot is not None:
             paint(spot[0], spot[1], spot[0] + 1, spot[1] + 1)
+        if weapon:
+            for x0, y0, x1, y1 in weapon_regions.values():
+                paint(x0 + 2, y0 + 2, x1 - 2, y1 - 2)
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, width, height, 24, 0x20)
     return header + bytes(pixels)
 
@@ -259,9 +276,12 @@ class HudCapture(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
-    def verify(self, standard: str, shown: bytes) -> dict:
+    def verify(self, standard: str, shown: bytes, given: bytes | None = None) -> dict:
         (self.output / runner.hud_capture_name(standard)).write_bytes(shown)
         (self.output / runner.player_start_capture_name(standard)).write_bytes(hud_capture(standard, False))
+        (self.output / runner.hud_weapon_capture_name(standard, False)).write_bytes(hud_capture(standard, True))
+        (self.output / runner.hud_weapon_capture_name(standard, True)).write_bytes(
+            given if given is not None else hud_capture(standard, True, weapon=True))
         return runner.verify_hud(self.output, standard)
 
     def test_hud_in_its_regions_passes(self):
@@ -270,6 +290,8 @@ class HudCapture(unittest.TestCase):
                 result = self.verify(standard, hud_capture(standard, True))
                 self.assertGreater(result["changed"]["status"], runner.HUD_REQUIRED["status"])
                 self.assertEqual(result["changed"]["crosshair"], 64)
+                for name, minimum in runner.HUD_WEAPON_REQUIRED.items():
+                    self.assertGreater(result["weapon"]["changed"][name], minimum)
 
     def test_defects_fail(self):
         for name, shown in {"no HUD": hud_capture("ntsc", False), "stray pixel": hud_capture("ntsc", True, (320, 20)),
@@ -277,6 +299,10 @@ class HudCapture(unittest.TestCase):
             with self.subTest(case=name):
                 with self.assertRaises(ValueError):
                     self.verify("ntsc", shown)
+        for name, given in {"no pickup": hud_capture("ntsc", True), "stray pixel": hud_capture("ntsc", True, (320, 20), weapon=True)}.items():
+            with self.subTest(case=f"pistol: {name}"):
+                with self.assertRaises(ValueError):
+                    self.verify("ntsc", hud_capture("ntsc", True), given)
 
 
 class LoadingCapture(unittest.TestCase):
