@@ -459,6 +459,9 @@ void idPlayerView::SingleView( const renderView_t *view, idMenuHandler_HUD * hud
 #else
 	if ( !pm_thirdPerson.GetBool() ) {
 #endif
+		// [PS2_D3BFG]: The screen blobs, armor pulse, tunnel vision and BFG vision draw world
+		// materials, which the 2D path has no pixels for: only the HUD movie draws over the view.
+#if !defined( ID_PS2 )
 		if ( !player->spectating ) {
 			for ( int i = 0 ; i < MAX_SCREEN_BLOBS ; i++ ) {
 				screenBlob_t	*blob = &screenBlobs[i];
@@ -478,12 +481,14 @@ void idPlayerView::SingleView( const renderView_t *view, idMenuHandler_HUD * hud
 				}
 			}
 		}
+#endif
 		player->DrawHUD( hudManager );
 
 		if ( player->spectating ) {
 			return;
 		}
 
+#if !defined( ID_PS2 )
 		// armor impulse feedback
 		float armorPulse = ( gameLocal.fast.time - player->lastArmorPulse ) / 250.0f;
 
@@ -521,6 +526,7 @@ void idPlayerView::SingleView( const renderView_t *view, idMenuHandler_HUD * hud
 			renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f );
 			renderSystem->DrawStretchPic( 0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, 0.0f, 1.0f, 1.0f, bfgMaterial );
 		}
+#endif
 		
 	}
 

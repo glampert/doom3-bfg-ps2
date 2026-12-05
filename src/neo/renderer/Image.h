@@ -89,6 +89,7 @@ tex::Handle ConsoleImageTexture(const idImage * image);
 void ValidateUiImage(const idImage * image);
 ui::PagedImage * UiPageImage(const idImage * image);
 void RestoreRetailImages();
+void RestoreRetailImage(const char * name);
 #if PS2_D3BFG_TESTS
 bool InstallConsoleCharset(const void * rgba, size_t bytes);
 #endif
@@ -195,6 +196,7 @@ private:
 	friend void ps2::renderer::ValidateUiImage(const idImage * image);
 	friend ps2::ui::PagedImage * ps2::renderer::UiPageImage(const idImage * image);
 	friend void ps2::renderer::RestoreRetailImages();
+	friend void ps2::renderer::RestoreRetailImage(const char * name);
 #if PS2_D3BFG_TESTS
 	// [PS2_D3BFG]: The core test image installs its generated console charset without a retail catalog.
 	friend bool ps2::renderer::InstallConsoleCharset(const void * rgba, size_t bytes);

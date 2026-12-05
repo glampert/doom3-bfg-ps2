@@ -138,8 +138,9 @@ reference's "Cooked script program" has the format and the host/EE traps.
 Every visible package, `make stage-console` included, stages the cooked retail
 catalog and assets from `UI_COOK_OUTPUT` (default `build/ui-retail`) into its `base/`:
 the presentation opens the catalog at startup and draws the console with the original
-`textures/bigchars` charset. Run `make ui-cook` before staging or testing a visible
-package; headless packages need no cook.
+`textures/bigchars` charset. A visible package on the retail data (a game package) also stages
+the movies, their profile and the cooked English dictionary under `base/retail/`, for the player's
+HUD. Run `make ui-cook` before staging or testing a visible package; headless packages need no cook.
 
 Retail UI commands and staging are described in the
 [retail pipeline guide](RETAIL_UI_PIPELINE.md#scoped-retail-timeline-execution).

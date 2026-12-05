@@ -45,6 +45,11 @@ If you have questions concerning this license or the applicable additional terms
 #include "tests/smoketests/headless_fixture.h"
 #endif
 
+// [PS2_D3BFG]: The HUD's frames and scripts run in their own execution scope.
+#if defined( ID_PS2 )
+#include "ps2/ui/hud.h"
+#endif
+
 #ifdef GAME_DLL
 
 idSys *						sys = NULL;
@@ -2384,6 +2389,12 @@ void idGameLocal::RunFrame( idUserCmdMgr & cmdMgr, gameReturn_t & ret ) {
 	idPlayer	*player;
 	const renderView_t *view;
 
+	// [PS2_D3BFG]: The player's thinking drives the HUD's screen, whose frames and scripts run in
+	// the HUD's execution scope.
+#if defined( ID_PS2 )
+	const ps2::ui::HudScope hudScope;
+#endif
+
 #if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG	// [PS2_D3BFG]: Developer cvars are debug-only on the PS2.
 	if ( g_recordTrace.GetBool() ) {
 		bool result = BeginTraceRecording( "e:\\gametrace.pix2" );
@@ -2902,6 +2913,11 @@ bool idGameLocal::Draw( int clientNum ) {
 	if( clientNum == -1 ) {
 		return false;
 	}
+
+	// [PS2_D3BFG]: The player's view updates and draws the HUD in the HUD's execution scope.
+#if defined( ID_PS2 )
+	const ps2::ui::HudScope hudScope;
+#endif
 
 	if ( common->IsMultiplayer() && session->GetState() == idSession::INGAME ) {
 		return mpGame.Draw( clientNum );

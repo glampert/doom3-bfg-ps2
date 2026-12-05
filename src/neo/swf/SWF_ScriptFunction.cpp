@@ -340,6 +340,12 @@ namespace {
 			expected = 1;
 			ps2::ui::swf::Require( parms.Num() == 1 && parms[0].IsNumeric(), "menu display callback signature" );
 		}
+		else if ( name == "toggleNewNotification" )
+		{
+			// The HUD's PDA and video download notices: one argument, read as a boolean.
+			expected = 1;
+			ps2::ui::swf::Require( parms.Num() == 1 && !parms[0].IsObject() && !parms[0].IsFunction(), "HUD notification callback signature" );
+		}
 		else if ( name == "getLocalString" )
 		{
 			expected = 1;
@@ -636,6 +642,13 @@ idSWFScriptVar idSWFScriptFunction_Script::Run( idSWFScriptObject * thisObject, 
 			case Action_GoToLabel: {
 				const char * targetName = (const char *)bitstream.ReadData( recordLength );
 				if ( verify( currentTarget != NULL ) ) {
+					// [PS2_D3BFG]: Direct frame opcodes share native method lifetime guards, and a label
+					// the preflight cannot resolve must name one of the target's frames.
+#if defined( ID_PS2 ) && PS2_D3BFG_ASSERTS
+					ps2::ui::swf::CheckSeek( currentTarget, "ancestor timeline seek unavailable" );
+					ps2::ui::swf::Trace( "frame", targetName );
+					ps2::ui::swf::Require( currentTarget->FrameExists( targetName ), "timeline frame missing" );
+#endif
 					currentTarget->RunTo( currentTarget->FindFrame( targetName ) );
 #if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG	// [PS2_D3BFG]: Developer cvars are debug-only on the PS2.
 				} else if ( swf_debug.GetInteger() > 0 ) {

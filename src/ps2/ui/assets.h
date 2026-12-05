@@ -24,9 +24,10 @@ const CatalogView & GetCatalog();
 bool FindFont(const char * requested, FontRecord & output);
 idFile * OpenFont(const FontRecord & font);
 
-// The fixed profile's movies are the shell (0) and the dialog (1); each preparation admits one
-// construction, and both can be resident at once. Execute opts into additional preflight. Render
-// additionally requires a movie free of draw features the 2D backend cannot express.
+// The fixed profile's movies are the shell (0), the dialog (1) and the player's HUD (2); each
+// preparation admits one construction, and all can be resident at once. Execute opts into additional
+// preflight. Render additionally requires a movie free of draw features the 2D backend cannot express.
+static constexpr unsigned kHudMovie = 2;
 void PrepareMovie(unsigned index, bool execute = false, bool render = false);
 
 // The profile index of a native idSWF name ("swf/shell.swf"), or -1.

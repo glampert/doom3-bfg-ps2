@@ -151,7 +151,11 @@ void Actions()
     RejectActions(Action(0x9f, { 2 }));
     RejectActions(Action(0x8b, { 'x' }));
     RejectActions(Action(0x8b, { 0 })); // SetTarget is not part of the selected movies.
-    RejectActions(Action(0x8c, { 'f', 0 }));
+    AcceptActions(Action(0x8c, { 'f', 0 })); // The HUD's timelines seek by label.
+    RejectActions(Action(0x8c, { 0 }));
+    RejectActions(Action(0x8c, { 'f' }));
+    RejectActions(Action(0x8c, { 'f', 0, 0 }));
+    RejectActions(Action(0x8c, { 'f', 1, 0 }));
     RejectActions(Action(0x9f, { 0 }));
     RejectActions(Action(0x99, { 1, 0 }));
     RejectActions(Action(0x99, { 0xfc, 0xff })); // Jump into its own length operand.

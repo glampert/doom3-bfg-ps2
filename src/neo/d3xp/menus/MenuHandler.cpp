@@ -188,6 +188,10 @@ void idMenuHandler::Cleanup() {
 		}
 	}
 
+	// [PS2_D3BFG]: The backend lets go of the movie's admitted callbacks before it is deleted.
+#if defined( ID_PS2 )
+	ps2::ui::ReleaseMenuMovie( gui );
+#endif
 	delete gui;
 	gui = NULL;
 }
@@ -291,8 +295,13 @@ void idMenuHandler::Update() {
 
 	PumpWidgetActionRepeater();
 
-	// [PS2_D3BFG]: The presentation advances the timeline and draws in its own frame phases.
-#if !defined( ID_PS2 )
+	// [PS2_D3BFG]: The presentation advances the shell's timeline and draws it in its own frame
+	// phases; the HUD advances on the game's clock and draws here, inside the player's view.
+#if defined( ID_PS2 )
+	if ( gui != NULL && gui->IsActive() ) {
+		ps2::ui::DrawMenuMovie( *gui );
+	}
+#else
 	if ( gui != NULL && gui->IsActive() ) {
 		gui->Render( renderSystem, Sys_Milliseconds() );
 	}

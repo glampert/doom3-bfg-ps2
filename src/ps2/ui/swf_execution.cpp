@@ -272,6 +272,10 @@ public:
                 case 0x87:
                     body.Require(body.Read() < registers);
                     break;
+                case 0x8c: // GoToLabel: a terminated, nonempty label; the runtime checks its target has it.
+                    body.Require(body.Left() > 1);
+                    body.String();
+                    break;
                 case 0x88:
                     // A unique entry pool makes all branch paths inherit the same constant table.
                     body.Require(start == 0);

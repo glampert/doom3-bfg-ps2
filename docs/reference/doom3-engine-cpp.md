@@ -1348,3 +1348,50 @@ M3.4's input step: the player moves with the pad through id's own usercmd genera
   north take the player through. Turns by full stick are whole game frames (4 degrees NTSC, 4.8 PAL),
   so a route's headings drift a few degrees; leave doorways their width. The door itself draws
   closed: the cooked world holds rigid entities at rest until M3.5 moves them.
+
+## The player's HUD (2026-12-05)
+
+M3.4's HUD step: id's `idMenuHandler_HUD` opens the retail `hud.bswf` and draws it over the player's
+view, through the same admission as the shell.
+
+- **The cook.** `config/ui_retail.json` roots the HUD beside the shell and the dialog (its atlas,
+  `generated/swf/hud.tga`, and its three fonts come with it; the screen's 31 single-player paths are
+  path contracts). The movie profile `retail/movies.uim` is version 2: an eight-word header, then
+  four words for each of three movies, the HUD index 2 (`ps2::ui::kHudMovie`). Every visible game
+  package stages the movies (`stage_retail_ui.stage_movies`), since its player has a HUD; headless
+  packages have no catalog and the player none (`ps2::ui::HudAvailable`, tagged in `idPlayer`).
+- **The preflight.** The HUD's 272 actions seek by label (`GoToLabel`, which neither earlier movie
+  used): admitted with a terminated, nonempty label, and in assertion builds the interpreter checks
+  the seek as it does `gotoAndPlay` (an ancestor's seek refused, the label one of the target's
+  frames). Its blend modes are normal and add, and its 8 masks stay within the 2D path's.
+- **Opening and callbacks** (`ps2/ui/hud.cpp`, reached through `menu.cpp`'s seams).
+  `idMenuHandler::Initialize("hud")` opens the movie; `ActivateMenu` pins `updateMenuDisplay` and
+  `activateMenus` and starts the timeline; the HUD screen installs `toggleNewNotification` on the
+  handler's first update, and the first draw pins it. `idMenuHandler::Cleanup` lets go of them
+  before the movie is deleted (`ReleaseMenuMovie`, tagged).
+- **Execution scope.** id's game code drives the HUD through its screen's methods from the player's
+  thinking and from `DrawHUD`; `idGameLocal::RunFrame` and `Draw` open the HUD's scope
+  (`ps2::ui::HudScope`, tagged), so its frames and scripts run under the same budgets and identity
+  checks as the menus'. The player spawns outside both, and the activation opens its own.
+- **Time and drawing.** The timeline starts and advances on `gameLocal.time`: a redraw between game
+  frames advances nothing, and the HUD stands still while the game does. `idMenuHandler::Update`'s
+  drawing half (tagged) advances and draws it inside the player's view, after the world; `g_showHud
+  0` hides it, as on the PC.
+- **Images.** A visible map load releases every retail image the front end loaded. The HUD's
+  materials and fonts keep their images, so the HUD loads its own again as it opens
+  (`renderer::RestoreRetailImage`): its atlas, the prompt art under `guis/assets/hud/`, and its fonts'
+  atlases and glyph sets. A material parsed again reloads its image itself and clears its released
+  mark.
+- **Left out by name.** `SingleView`'s screen blobs, armor pulse, tunnel vision and BFG vision draw
+  world materials, which have no pixels on the PS2: tagged out. A sprite's material override that is
+  not a UI image is left out in `idSWFSpriteInstance::SetMaterial` (logged once per name, `SWF material
+  left out`) and the sprite keeps its own art: the weapons' HUD icons until they are cooked, and the
+  objectives' screenshots, which the retail data does not have (`maps/game/mars_city1/textures/
+  objective2` is a default material; id's debug build would assert on it as the PS2's did).
+- **Text.** BankGothic draws at sizes no glyph set has yet (logged `UI glyph size ... prerendered=no`)
+  from its converted atlas.
+- **Memory** (debug, mars_city1's section 0 at `maploaded`): 1.40 MB more requested (976 KB `SWF`, the
+  movie's dictionary and instances; 205 KB `RENDER`, the image pages; 140 KB `STRING`), 3,001
+  allocations; the heap's gap is 1.76 MB (3.21). After leaving, 352 KB more stays than before: the
+  fonts, image pages and the dictionary's index stay warm, as after the menu. Production's loaded
+  image grows by 10,752 bytes (debug).

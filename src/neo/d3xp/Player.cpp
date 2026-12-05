@@ -38,6 +38,11 @@ If you have questions concerning this license or the applicable additional terms
 #include "tests/smoketests/headless_fixture.h"
 #endif
 
+// [PS2_D3BFG]: The HUD exists only in packages that stage its movie.
+#if defined( ID_PS2 )
+#include "ps2/ui/hud.h"
+#endif
+
 idCVar flashlight_batteryDrainTimeMS( "flashlight_batteryDrainTimeMS", "30000", CVAR_INTEGER, "amount of time (in MS) it takes for full battery to drain (-1 == no battery drain)" );
 idCVar flashlight_batteryChargeTimeMS( "flashlight_batteryChargeTimeMS", "3000", CVAR_INTEGER, "amount of time (in MS) it takes to fully recharge battery" );
 idCVar flashlight_minActivatePercent( "flashlight_minActivatePercent", ".25", CVAR_FLOAT, "( 0.0 - 1.0 ) minimum amount of battery (%) needed to turn on flashlight" );
@@ -1313,12 +1318,12 @@ idPlayer::idPlayer():
 	weapon					= NULL;
 	primaryObjective		= NULL;
 
-	// [PS2_D3BFG]: A selected simulation fixture owns no HUD/PDA presentation handlers, nor does
-	// production until the PS2 admits their movies (the HUD with M3.4).
+	// [PS2_D3BFG]: A selected simulation fixture owns no HUD/PDA presentation handlers, and a
+	// package without the retail movies (headless) no HUD.
 #if defined( ID_PS2 ) && PS2_D3BFG_TESTS
-	hudManager = ps2::tests::fixture::IsEnabled() ? NULL : new idMenuHandler_HUD();
+	hudManager = !ps2::tests::fixture::IsEnabled() && ps2::ui::HudAvailable() ? new idMenuHandler_HUD() : NULL;
 #elif defined( ID_PS2 )
-	hudManager = NULL;
+	hudManager = ps2::ui::HudAvailable() ? new idMenuHandler_HUD() : NULL;
 #else
 	hudManager				= new idMenuHandler_HUD();
 #endif

@@ -342,6 +342,40 @@ PS2_COLD_FUNC void RestoreRetailImages()
     }
 }
 
+bool IsUiMaterial(const idMaterial * material)
+{
+    return material != nullptr && material->GetNumStages() > 0 && SupportedImage(material->GetStage(0)->texture.image);
+}
+
+PS2_COLD_FUNC void RestoreRetailImage(const char * name)
+{
+    if (renderer::FrameStarted() || !ui::IsCatalogInitialized() || name == nullptr) [[unlikely]]
+    {
+        FatalError("retail image restored during a frame or without the catalog");
+    }
+
+    for (u32 index = 0; index < s_retailImageCount; ++index)
+    {
+        idImage * const image = s_retailImages[index];
+
+        if (!s_releasedImages[index] || strcmp(image->GetName(), name) != 0)
+        {
+            continue;
+        }
+
+        ui::ImageRecord record;
+
+        if (!ui::GetCatalog().FindImage(name, record)) [[unlikely]]
+        {
+            FatalError("released retail image missing from the catalog: %s", name);
+        }
+
+        image->LoadRetailPageImage(record);
+        s_releasedImages[index] = false;
+        return;
+    }
+}
+
 PS2_COLD_FUNC void EnableScreenBlending(const idImage * image)
 {
     ValidateUiImage(image);
@@ -622,6 +656,15 @@ PS2_COLD_FUNC idImage * idImageManager::ImageFromFile(const char * name, texture
         if (!image->IsLoaded())
         {
             image->LoadRetailPageImage(retail);
+
+            // A material parsed again loads a released image itself; the front end's restore skips it.
+            for (u32 index = 0; index < s_retailImageCount; ++index)
+            {
+                if (s_retailImages[index] == image)
+                {
+                    s_releasedImages[index] = false;
+                }
+            }
         }
 
         image->AddReference();

@@ -150,7 +150,8 @@ omitted bindings, and cannot silently become supported target shaders.
 `--cook` describes every texture as a job for the C++ converter
 (`src/tools/asset_reexport`, built on the shared `src/tools/assets` library) and runs it
 in a private directory. `config/ui_retail.json` holds the conversion policy; its
-`conversion_only` list adds the HUD, PDA, pause and loading movies, converted for review
+`conversion_only` list adds the PDA, pause and loading movies (and the HUD until 2026-12-05, when
+it became the third root), converted for review
 and budgets but never admitted at runtime. Each texture is split into **placements**,
 the logical texels one draw may own:
 
@@ -213,7 +214,7 @@ As of the 2026-10-21 cook, the local cook converts 16 textures from 9,095,516 by
 | Each cover (3) | 472 × 564 | 39,328–41,824 | 82,944 | 256 × 320 T8 | 1 | 1 / 0 | 1.56–3.11 / 28–50 |
 | Each font (5) | 512 × 640 or 640 × 768 | 11,952–16,544 | 16,448 | 128 × 256 T4 | 1 | 0 / 102–103 | 4.89–5.79 / 11–12 |
 | Each cursor (2) | 24 × 24 | 1,376 | 9,216 | 128 × 64 T8 | 1 | 1 / 0 | 0.41 / 1 |
-| HUD (inspection only) | 512 × 420 | 17,904 | 52,096 | 128 × 192 T8, 384 × 128 T4 | 16 | 15 / 25 | 3.36 / 40 |
+| HUD (admitted 2026-12-05) | 512 × 420 | 17,904 | 52,096 | 128 × 192 T8, 384 × 128 T4 | 16 | 15 / 25 | 3.36 / 40 |
 | Pause (inspection only) | 1152 × 1172 | 134,880 | 386,496 | 512 × 512 T8, 512 × 192 T8, 256 × 128 T4 | 16 | 48 / 12 | 3.11 / 37 |
 | PDA (inspection only) | 640 × 656 | 46,992 | 135,424 | 256 × 384 T8, 256 × 256 T4 | 8 | 25 / 4 | 3.00 / 44 |
 | Loading (inspection only) | 128 × 20 | 336 | 8,256 | 128 × 128 T4 | 1 | 0 / 1 | 0 / 0 |
@@ -402,11 +403,13 @@ are rewritten and no retail mask, additive transform or special blend is silentl
 ignored. Execution and full drawing are later, separate admissions; see
 [full original dialog drawing](#full-original-dialog-drawing).
 
-Staging creates a fixed **64-byte UIMV v1** descriptor at `base/retail/movies.uim`.
-All sixteen words are little endian: magic `UIMV`, version 1, length 64, English flag
-1, movie count 2, the cooked dictionary's byte count/FNV1a32/entry count, then four words
-each for shell and dialog (byte count, FNV1a32, dictionary count, preview edit-text index).
-Resource paths are fixed `retail/{shell,dialog}.bswf` and `retail/english.uilg`; the
+Staging creates a fixed **80-byte UIMV v2** descriptor at `base/retail/movies.uim`
+(64-byte v1 until 2026-12-05, before the HUD). All twenty words are little endian: magic
+`UIMV`, version 2, length 80, English flag 1, movie count 3, the cooked dictionary's byte
+count/FNV1a32/entry count, then four words each for the shell, the dialog and the HUD (byte
+count, FNV1a32, dictionary count, preview edit-text index). Every visible game package stages
+it with the movies, for the player's HUD.
+Resource paths are fixed `retail/{shell,dialog,hud}.bswf` and `retail/english.uilg`; the
 profile contains no dynamic paths. Host staging rechecks source SHA-256 and the full
 structural inventory. Target storage preflight still runs after length/checksum
 validation; checksums do not replace parser checks or authenticate resource files.

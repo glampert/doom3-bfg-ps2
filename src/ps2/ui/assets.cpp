@@ -22,18 +22,23 @@ namespace ps2::ui
 namespace
 {
 
+static constexpr const char * kMovies[] = { "generated/swf/shell.bswf", "generated/swf/dialog.bswf", "generated/swf/hud.bswf" };
+static constexpr const char * kMovieFiles[] = { "retail/shell.bswf", "retail/dialog.bswf", "retail/hud.bswf" };
+// The names native idSWF gives the movies.
+static constexpr const char * kMovieNames[] = { "swf/shell.swf", "swf/dialog.swf", "swf/hud.swf" };
+static constexpr unsigned kMovieCount = static_cast<unsigned>(ArrayLength(kMovies));
+
+// The profile (stage_retail_ui.movie_resources): an eight-word header, then four words a movie.
+static constexpr unsigned kProfileWords = 8 + 4 * kMovieCount;
+static constexpr unsigned kProfileBytes = 4 * kProfileWords;
+
 static void * s_bytes = nullptr;
 static CatalogView s_catalog;
-static std::uint32_t s_profile[16] = {};
+static std::uint32_t s_profile[kProfileWords] = {};
 static bool s_language = false;
 
-static constexpr const char * kMovies[] = { "generated/swf/shell.bswf", "generated/swf/dialog.bswf" };
-static constexpr const char * kMovieFiles[] = { "retail/shell.bswf", "retail/dialog.bswf" };
-// The names native idSWF gives the two movies.
-static constexpr const char * kMovieNames[] = { "swf/shell.swf", "swf/dialog.swf" };
-
-// Each movie's admission from its last preparation, so the shell and the dialog can be resident at
-// once. A preparation admits one construction.
+// Each movie's admission from its last preparation, so the movies can be resident at once. A
+// preparation admits one construction.
 struct MovieAdmission
 {
     bool prepared = false;
@@ -45,7 +50,7 @@ struct MovieAdmission
     swf::Summary summary;
 };
 
-static MovieAdmission s_movies[2];
+static MovieAdmission s_movies[kMovieCount];
 
 PS2_COLD_FUNC void * Snapshot(const char * path, std::uint32_t length, std::uint32_t checksum)
 {
@@ -238,7 +243,7 @@ PS2_COLD_FUNC idFile * OpenFont(const FontRecord & font)
 
 PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
 {
-    if (!IsCatalogInitialized() || renderer::FrameStarted() || index >= 2 || (render && !execute)) [[unlikely]]
+    if (!IsCatalogInitialized() || renderer::FrameStarted() || index >= kMovieCount || (render && !execute)) [[unlikely]]
     {
         FatalError("invalid retail movie preparation ownership");
     }
@@ -252,8 +257,9 @@ PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
     if (s_profile[0] == 0)
     {
         idFile * const profile = fileSystem->OpenFileRead("retail/movies.uim");
-        unsigned char raw[64] = {};
-        const bool read = profile != nullptr && profile->Length() == 64 && profile->Read(raw, 64) == 64;
+        unsigned char raw[kProfileBytes] = {};
+        const bool read = profile != nullptr && profile->Length() == static_cast<int>(kProfileBytes) &&
+                          profile->Read(raw, static_cast<int>(kProfileBytes)) == static_cast<int>(kProfileBytes);
         delete profile;
 
         if (!read) [[unlikely]]
@@ -261,7 +267,7 @@ PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
             FatalError("retail movie profile missing or truncated");
         }
 
-        for (unsigned word = 0; word < 16; ++word)
+        for (unsigned word = 0; word < kProfileWords; ++word)
         {
             for (unsigned byte = 0; byte < 4; ++byte)
             {
@@ -269,14 +275,14 @@ PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
             }
         }
 
-        if (s_profile[0] != 0x564d4955U || s_profile[1] != 1 || s_profile[2] != 64 ||
-            s_profile[3] != 1 || s_profile[4] != 2 || s_profile[5] == 0 || s_profile[5] > 1024 * 1024 ||
+        if (s_profile[0] != 0x564d4955U || s_profile[1] != 2 || s_profile[2] != kProfileBytes ||
+            s_profile[3] != 1 || s_profile[4] != kMovieCount || s_profile[5] == 0 || s_profile[5] > 1024 * 1024 ||
             s_profile[7] == 0 || s_profile[7] > 16384) [[unlikely]]
         {
             FatalError("retail movie profile invalid");
         }
 
-        for (unsigned movie = 0; movie < 2; ++movie)
+        for (unsigned movie = 0; movie < kMovieCount; ++movie)
         {
             const unsigned offset = 8 + movie * 4;
 
@@ -307,7 +313,7 @@ PS2_COLD_FUNC idFile * OpenMovie(const char * logicalPath)
 {
     unsigned index = 0;
 
-    for (; index < 2; ++index)
+    for (; index < kMovieCount; ++index)
     {
         if (logicalPath != nullptr && strcmp(logicalPath, kMovies[index]) == 0)
         {
@@ -315,7 +321,7 @@ PS2_COLD_FUNC idFile * OpenMovie(const char * logicalPath)
         }
     }
 
-    if (index == 2 || !s_language || !s_movies[index].prepared || renderer::FrameStarted()) [[unlikely]]
+    if (index == kMovieCount || !s_language || !s_movies[index].prepared || renderer::FrameStarted()) [[unlikely]]
     {
         FatalError("retail movie outside the prepared inactive profile");
     }

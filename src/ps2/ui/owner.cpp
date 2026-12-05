@@ -7,6 +7,7 @@
 #include "ps2/ui/owner.h"
 #include "ps2/system/log.h"
 #include "ps2/ui/assets.h"
+#include "ps2/ui/hud.h"
 #include "ps2/ui/menu.h"
 #include "ps2/ui/swf_runtime.h"
 #include <idlib/precompiled.h>
@@ -633,7 +634,7 @@ bool IsOwnerCallback(const char * name, const idSWFScriptFunction * function, co
     return (s_owner != nullptr && s_owner->OwnsCallback(name, function, movie)) ||
            (s_dialog != nullptr && s_dialog->OwnsCallback(name, function, movie)) ||
            (s_menu != nullptr && s_menu->OwnsCallback(name, function, movie)) ||
-           (s_choices != nullptr && s_choices->OwnsCallback(name, function, movie));
+           (s_choices != nullptr && s_choices->OwnsCallback(name, function, movie)) || IsHudCallback(name, function, movie);
 }
 #endif // PS2_D3BFG_ASSERTS
 

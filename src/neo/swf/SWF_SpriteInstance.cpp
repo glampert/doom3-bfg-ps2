@@ -29,6 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../idlib/precompiled.h"
 // [PS2_D3BFG]: Hierarchy and work limits apply only inside admitted retail execution, in assertion builds.
 #if defined( ID_PS2 )
+#include "ps2/renderer/image_backend.h"
 #include "ps2/ui/swf_runtime.h"
 #endif
 
@@ -654,6 +655,25 @@ idSWFSpriteInstance::SetMaterial
 ========================
 */
 void idSWFSpriteInstance::SetMaterial( const idMaterial * material, int width, int height ) {
+	// [PS2_D3BFG]: The 2D path draws only the UI's own images: a world material (a weapon's HUD icon,
+	// an objective's screenshot, which the retail data does not have) is left out, by name, once, and
+	// the sprite keeps its own art.
+#if defined( ID_PS2 )
+	if ( material != NULL && !ps2::renderer::IsUiMaterial( material ) ) {
+		static int leftOut[32];
+		static int leftOutCount = 0;
+		const int hash = idStr::Hash( material->GetName() );
+		bool logged = false;
+		for ( int index = 0; index < leftOutCount && !logged; ++index ) {
+			logged = leftOut[index] == hash;
+		}
+		if ( !logged && leftOutCount < 32 ) {
+			leftOut[leftOutCount++] = hash;
+			idLib::Printf( "[D3BFG] SWF material left out name=%s\n", material->GetName() );
+		}
+		material = NULL;
+	}
+#endif
 	materialOverride = material;
 
 	if ( materialOverride != NULL ) {

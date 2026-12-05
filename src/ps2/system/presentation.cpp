@@ -22,6 +22,7 @@
 #include "ps2/system/runtime.h"
 #include "ps2/ui/draw.h"
 #include "ps2/ui/font_backend.h"
+#include "ps2/ui/hud.h"
 #include "ps2/ui/assets.h"
 #include "ps2/ui/loading_screen.h"
 #include "ps2/ui/movie.h"
@@ -1371,6 +1372,7 @@ void Present(const bool frame)
                      static_cast<double>(stats.forward[0]), static_cast<double>(stats.forward[1]), static_cast<double>(stats.forward[2]),
                      static_cast<double>(stats.fovX), static_cast<double>(stats.fovY), stats.area, static_cast<u32>(stats.areas),
                      static_cast<u32>(stats.batches));
+            ps2::ui::HudStatus(s_captureName);
         }
 
         if (loading)

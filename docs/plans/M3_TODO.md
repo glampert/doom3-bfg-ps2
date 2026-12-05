@@ -881,8 +881,25 @@ streams only world textures and packets:
       from the world viewer at the same eye too (its untextured and lightmap-only views match the
       reference). Find what lies beyond the window in the source map and whether section 0's cook or
       the translucent pass drops it.
-- [ ] The HUD: what the player's HUD SWF needs from the 2D path, drawn over the view, or left out
-      by name until a later step.
+- [x] The HUD: what the player's HUD SWF needs from the 2D path, drawn over the view, or left out
+      by name until a later step. (2026-12-05: `hud.bswf` is the UI cook's third movie (the profile,
+      `movies.uim`, is version 2 with three), staged in every visible game package; the player gets a
+      HUD handler where it is (`ps2::ui::HudAvailable`). Its movie runs in its own execution scope
+      through `idGameLocal::RunFrame` and `Draw`, advances on the game's clock and draws inside the
+      player's view (`ps2/ui/hud.cpp`); its actions needed `GoToLabel`, now admitted. A map load's
+      released images come back for the HUD alone: its atlas, prompt art and fonts. Left out by name:
+      the screen blobs, armor pulse, tunnel and BFG vision (world materials) and any sprite material
+      that is not a UI image (`SWF material left out`: the weapons' HUD icons, the objectives'
+      screenshots, which the retail data lacks). `test-map-retail` captures the player start with the
+      HUD and without it (`g_showHud`): what changed lies in the status panel and the crosshair. It
+      holds 1.40 MB at `maploaded` (debug, 976 KB of it the movie's dictionary): 1.76 MB of heap gap.)
+- [ ] **The HUD's remaining art**: cook its text sizes as glyph sets (BankGothic at 0.25 x 0.2333
+      with and without a 2-texel stroke, and 0.2292 x 0.2139 with 1.5, draw from the atlas now) and
+      the weapons' `hudIcon` images (`guis/assets/hud/icons/*w`) as catalog images, so the weapon
+      pills draw their icons.
+- [ ] **The HUD's memory**: its dictionary takes 976 KB for a 235 KB file; the multiplayer sprites
+      (`mp_info`, `hitInfo`, `mpWeapons`, `mpChat`, `connectionMsg`) and the respawn message are never
+      shown on the PS2. Measure what a cooked HUD without them saves.
 - [x] `usercmdGen` from the pad (move, look, jump, crouch, attack, use) and the debug keyboard
       when `ps2_keyboard` is set, through `input/pad.cpp` and `input/keyboard.cpp`.
       (2026-12-04: id's `UsercmdGen.cpp` replaces the stub in production and the game images; its

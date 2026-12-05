@@ -165,8 +165,11 @@ def stage(build: str, output: Path, presentation: str = "headless", retail_data:
         shutil.copy2(GAME_BASE_ROOT / name, output / "base" / name)
     if presentation != "headless":
         # Bound at call time: the retail staging module imports this one.
-        from stage_retail_ui import stage_catalog
-        stage_catalog(Path(catalog), output)
+        from stage_retail_ui import stage_catalog, stage_movies
+        manifest, _, _ = stage_catalog(Path(catalog), output)
+        # A visible game package gives the player a HUD, whose movie the profile admits.
+        if retail_data is not None:
+            stage_movies(Path(catalog), manifest, output)
         stage_keyboard_modules(output)
     else:
         shutil.rmtree(output / "irx", ignore_errors=True)

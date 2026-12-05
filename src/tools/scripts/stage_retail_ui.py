@@ -81,8 +81,12 @@ def inspect_package(source: Path) -> tuple[dict, list[tuple[Path, dict]], Path]:
     return manifest, list(assets.values()), catalog
 
 
+# The profile's movies in their native indexes (src/ps2/ui/assets.cpp): the shell, the dialog and the HUD.
+MOVIES = ("shell", "dialog", "hud")
+
+
 def movie_resources(source: Path, manifest: dict) -> tuple[bytes, list[tuple[Path, str]], bytes]:
-    """Bind the two original movies and the complete English dictionary, cooked (ui_language.py), to a
+    """Bind the original movies and the complete English dictionary, cooked (ui_language.py), to a
     fixed inactive profile; returns the profile, the movies to copy and the cooked dictionary."""
     resources = []
     language_name = "strings/english.lang"
@@ -95,8 +99,11 @@ def movie_resources(source: Path, manifest: dict) -> tuple[bytes, list[tuple[Pat
     cooked_language = cook_language(raw_language)
     if len(cooked_language) > 1024 * 1024:
         raise ValueError("retail movie English dictionary exceeds the native profile once cooked")
-    words = [0x564D4955, 1, 64, 1, 2, len(cooked_language), fnv1a32(cooked_language), inspected_language["entry_count"]]
-    for name in ("shell", "dialog"):
+    # Header: magic, version, bytes, languages (English alone), movies, then the dictionary's length,
+    # checksum and entries; each movie then gives its length, checksum, dictionary size and text prototype.
+    words = [0x564D4955, 2, 32 + 16 * len(MOVIES), 1, len(MOVIES), len(cooked_language), fnv1a32(cooked_language),
+             inspected_language["entry_count"]]
+    for name in MOVIES:
         logical = "generated/swf/" + name + ".bswf"
         asset, _ = _asset(source, manifest["cooked"]["assets"][logical], ".bswf")
         raw = asset.read_bytes()
@@ -110,7 +117,7 @@ def movie_resources(source: Path, manifest: dict) -> tuple[bytes, list[tuple[Pat
             raise ValueError("retail movie requires a native text prototype")
         words.extend((len(raw), fnv1a32(raw), len(entries), preview))
         resources.append((asset, name + ".bswf"))
-    return struct.pack("<16I", *words), resources, cooked_language
+    return struct.pack("<" + str(len(words)) + "I", *words), resources, cooked_language
 
 
 def stage_catalog(source: Path, output: Path) -> tuple[dict, list[tuple[Path, dict]], Path]:
@@ -143,6 +150,33 @@ def stage_catalog(source: Path, output: Path) -> tuple[dict, list[tuple[Path, di
     return manifest, assets, catalog
 
 
+def stage_movies(source: Path, manifest: dict, output: Path) -> tuple[list[tuple[Path, str]], bytes]:
+    """Copy the movie profile, the movies and the cooked English dictionary into a package's
+    base/retail; returns the movies copied and the dictionary. A visible game package stages them for
+    the player's HUD, a movie package for its screens."""
+    profile, movie_assets, language = movie_resources(_under_build(source), manifest)
+    destination = output / "base/retail"
+    destination.mkdir(parents=True, exist_ok=True)
+    for path, name in movie_assets:
+        target = destination / name
+        if target.is_symlink():
+            raise ValueError("retail movie output must not contain symlinks")
+        shutil.copy2(path, target)
+    language_path = destination / LANGUAGE_FILE
+    if language_path.is_symlink():
+        raise ValueError("retail movie output must not contain symlinks")
+    language_path.write_bytes(language)
+    # Packages staged before the dictionary was cooked held its text.
+    stale = destination / "english.lang"
+    if stale.is_file() and not stale.is_symlink():
+        stale.unlink()
+    profile_path = destination / "movies.uim"
+    if profile_path.is_symlink():
+        raise ValueError("retail movie profile output must not be a symlink")
+    profile_path.write_bytes(profile)
+    return movie_assets, language
+
+
 def stage_retail(build: str, output: Path, standard: str, source: Path, movies: bool = False, menu: bool = False,
                  retail_data: Path | None = None, maps: tuple[str, ...] = ()) -> Path:
     """A visible package of the cooked retail UI: its fonts, with movies its shell and dialog, and with
@@ -156,29 +190,15 @@ def stage_retail(build: str, output: Path, standard: str, source: Path, movies: 
     if source == output or source.is_relative_to(output) or output.is_relative_to(source):
         raise ValueError("retail UI proof staging must not overlap the source cook")
     manifest, assets, _ = inspect_package(source)
-    movie_profile, movie_assets, movie_language = movie_resources(source, manifest) if movies else (None, [], b"")
+    # Checked before anything is staged.
+    if movies:
+        movie_resources(source, manifest)
     config_existed = (output / "base/d3bfg.cfg").exists()
-    # The visible package staging copies the catalog and assets through stage_catalog.
+    # The visible package staging copies the catalog and assets through stage_catalog, and for a game
+    # package the movies too.
     output = stage(build, output, standard, retail_data=retail_data, catalog=source, menu=menu, maps=maps)
     destination = output / "base/retail/assets"
-    if movies:
-        for path, name in movie_assets:
-            target = destination.parent / name
-            if target.is_symlink():
-                raise ValueError("retail movie output must not contain symlinks")
-            shutil.copy2(path, target)
-        language_path = destination.parent / LANGUAGE_FILE
-        if language_path.is_symlink():
-            raise ValueError("retail movie output must not contain symlinks")
-        language_path.write_bytes(movie_language)
-        # Packages staged before the dictionary was cooked held its text.
-        stale = destination.parent / "english.lang"
-        if stale.is_file() and not stale.is_symlink():
-            stale.unlink()
-        profile_path = destination.parent / "movies.uim"
-        if profile_path.is_symlink():
-            raise ValueError("retail movie profile output must not be a symlink")
-        profile_path.write_bytes(movie_profile)
+    movie_assets, movie_language = stage_movies(source, manifest, output) if movies else ([], b"")
     config = output / "base/d3bfg.cfg"
     # A menu package boots into the menu with its fonts loaded; the others start on the font screen.
     if not config_existed and not menu:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # ================================================================================================
 # File: test_map_retail_runner.py
-# Brief: Reject false visible map loads: a loading screen without its picture, redraws or timed stages, a capture that misplaces the picture, the bands or the bar, a player view not captured or drawing nothing, and a map that did not play or leave.
+# Brief: Reject false visible map loads: a loading screen without its picture, redraws or timed stages, a capture that misplaces the picture, the bands or the bar, a player view not captured or drawing nothing, a HUD that did not open, draw or hide, and a map that did not play or leave.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -20,9 +20,13 @@ import ui_gstx
 IDENTITY = "run"
 
 
-def player_view(name: str, fov: str = "53.1300,41.1120") -> str:
+def hud(name: str, draws: int = 202) -> str:
+    return f"[D3BFG] HUD capture={name} movie=1 active=1 opened=1 draws={draws} steps=400 callbacks=3\n"
+
+
+def player_view(name: str, fov: str = "53.1300,41.1120", draws: int = 202) -> str:
     return (f"[D3BFG] PLAYERVIEW capture={name} eye=-3598.4500,-3625.3594,247.6411 forward=0.778131,-0.437842,-0.450341 "
-            f"fov={fov} area=2 areas=1 batches=192\n")
+            f"fov={fov} area=2 areas=1 batches=192\n" + hud(name, draws))
 
 
 def state(buttons=0, forward=0, right=0, yaw=0, impulse=0, sequence=0, eye=(-3632.0, -3416.0, 260.25), pitch=0.0, view_yaw=0.0,
@@ -39,7 +43,7 @@ def walk(standard: str = "ntsc") -> str:
         text = f"[  1.0] leg {name} \n" + state(eye=eye, view_yaw=yaw)
         if capture:
             text += (f"[D3BFG] PLAYERVIEW capture=walk_{name}_{standard}.tga eye={eye[0]:.4f},{eye[1]:.4f},{eye[2]:.4f} "
-                     f"forward=0,1,0 fov={fov} area={area} areas=1 batches=192\n")
+                     f"forward=0,1,0 fov={fov} area={area} areas=1 batches=192\n" + hud(f"walk_{name}_{standard}.tga"))
         return text
     return (leg("north", (-3632.0, -3416.0, 260.25), 87.84) + leg("forward", (-3623.25, -3185.25, 276.25), 87.84) +
             leg("west", (-3623.25, -3185.25, 276.25), 175.92, False) + leg("briefing", (-3824.0, -3240.0, 276.25), -90.0) +
@@ -75,8 +79,11 @@ def completed(standard="ntsc", permille=516):
             "spawn=5390 player=927 settle=1405\n"
             "[D3BFG] MAP loaded map=game/mars_city1 section=0 in_game=1 entities=587 spawned=580 player=1 ms=10288\n"
             "[D3BFG] MEMORY maploaded requested=23678066 backing=23866784 allocations=78691\n"
-            f"{player_view(f'player_{standard}.tga')}"
-            f"{player_view(f'player_light_{standard}.tga')}"
+            "[D3BFG] HUD opened count=1 heap=1/2/3\n"
+            f"{player_view(f'player_{standard}.tga', draws=0)}"
+            f"{player_view(f'player_light_{standard}.tga', draws=0)}"
+            f"{player_view(f'hud_textured_{standard}.tga', '64.3664,50.5340', 196)}"
+            f"{player_view(f'hud_{standard}.tga', '64.3664,50.5340', 198)}"
             f"{player_view(f'player_start_{standard}.tga', '64.3664,50.5340')}"
             f"{walk(standard)}"
             f"{controls()}"
@@ -107,10 +114,16 @@ class MapLog(unittest.TestCase):
             "not left": completed().replace("game_nomap=1", "game_nomap=0"),
             "ledger missing": completed().replace("MEMORY mapleft", "MEMORY elsewhere"),
             "leak": completed().replace("final=0/0/0", "final=0/0/1"),
-            "no player view": completed().replace(player_view("player_ntsc.tga"), ""),
+            "no player view": completed().replace(player_view("player_ntsc.tga", draws=0), ""),
             "player view of the other standard": completed().replace("capture=player_light_ntsc", "capture=player_light_pal"),
             "player view outside the world": completed().replace("area=2 areas=1", "area=-1 areas=1"),
             "player view drew nothing": completed().replace("areas=1 batches=192", "areas=0 batches=0"),
+            "HUD not opened": completed().replace("HUD opened count=1", "HUD other count=1"),
+            "HUD opened twice": completed().replace("[D3BFG] HUD opened count=1 heap=1/2/3\n", "[D3BFG] HUD opened count=1 heap=1/2/3\n" * 2),
+            "HUD state missing": completed().replace(hud("hud_ntsc.tga", 198), ""),
+            "HUD not drawn": completed().replace(hud("hud_ntsc.tga", 198), hud("hud_ntsc.tga", 0)),
+            "HUD callbacks unpinned": completed().replace("draws=198 steps=400 callbacks=3", "draws=198 steps=400 callbacks=2"),
+            "HUD drew while hidden": completed().replace(hud("walk_doorway_ntsc.tga"), hud("walk_doorway_ntsc.tga", 230)),
             "start still in the cinematic": completed().replace("capture=player_start_ntsc.tga eye=-3598.4500,-3625.3594,247.6411 "
                                                                 "forward=0.778131,-0.437842,-0.450341 fov=64.3664,50.5340",
                                                                 "capture=player_start_ntsc.tga eye=-3598.4500,-3625.3594,247.6411 "
@@ -215,6 +228,55 @@ def capture(standard: str, permille: int, picture=PICTURE_COLOR[:3], track=runne
         rows.append(bytes(row))
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, width, height, 24, 0x20)
     return header + b"".join(rows)
+
+
+def hud_capture(standard: str, shown: bool, spot=None) -> bytes:
+    """A flat view; with the HUD, its status panel and crosshair drawn white, and a stray pixel at spot."""
+    width, height = runner.SCREEN[standard]
+    regions = runner.hud_regions(width, height)
+    pixels = bytearray(bytes((40, 50, 60)) * (width * height))
+
+    def paint(x0, y0, x1, y1):
+        for y in range(y0, y1):
+            pixels[(y * width + x0) * 3:(y * width + x1) * 3] = b"\xff" * ((x1 - x0) * 3)
+
+    if shown:
+        x0, y0, x1, y1 = regions["status"]
+        paint(x0 + 4, y0 + 4, x1 - 4, y1 - 4)
+        x0, y0, x1, y1 = regions["crosshair"]
+        paint(x0 + 8, y0 + 8, x0 + 16, y0 + 16)
+        if spot is not None:
+            paint(spot[0], spot[1], spot[0] + 1, spot[1] + 1)
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, width, height, 24, 0x20)
+    return header + bytes(pixels)
+
+
+class HudCapture(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.output = Path(self.directory.name)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def verify(self, standard: str, shown: bytes) -> dict:
+        (self.output / runner.hud_capture_name(standard)).write_bytes(shown)
+        (self.output / runner.player_start_capture_name(standard)).write_bytes(hud_capture(standard, False))
+        return runner.verify_hud(self.output, standard)
+
+    def test_hud_in_its_regions_passes(self):
+        for standard in ("ntsc", "pal"):
+            with self.subTest(standard=standard):
+                result = self.verify(standard, hud_capture(standard, True))
+                self.assertGreater(result["changed"]["status"], runner.HUD_REQUIRED["status"])
+                self.assertEqual(result["changed"]["crosshair"], 64)
+
+    def test_defects_fail(self):
+        for name, shown in {"no HUD": hud_capture("ntsc", False), "stray pixel": hud_capture("ntsc", True, (320, 20)),
+                            "other size": hud_capture("pal", True)}.items():
+            with self.subTest(case=name):
+                with self.assertRaises(ValueError):
+                    self.verify("ntsc", shown)
 
 
 class LoadingCapture(unittest.TestCase):

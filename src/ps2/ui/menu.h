@@ -1,6 +1,7 @@
 // ================================================================================================
 // File: menu.h
-// Brief: Open, update and close the native shell menu, whose handler owns the admitted shell movie.
+// Brief: Open, update and close the native shell menu, whose handler owns the admitted shell movie,
+// and route the game's menu handlers' movies (the shell's and the HUD's) to their backends.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -49,10 +50,17 @@ void SetMovieClock(int time);
 void ClearMovieClock();
 int MovieClock();
 
-// Called by the native menu handlers: open only the admitted shell, and start or stop its checked
-// execution, drawing and key events once the handler's callbacks exist.
+// Called by the native menu handlers: open only the admitted shell or the player's HUD (hud.h), and
+// start or stop its checked execution, drawing and key events once the handler's callbacks exist.
 PS2_COLD_FUNC idSWF * CreateMenuMovie(const char * name);
 void ActivateMenuMovie(idMenuHandler & handler, bool show);
+
+// idMenuHandler::Cleanup, before it deletes its movie (null when it has none yet).
+PS2_COLD_FUNC void ReleaseMenuMovie(const idSWF * movie);
+
+// idMenuHandler::Update's drawing half: the HUD draws inside the player's view; the shell's timeline
+// and drawing are the presentation's own frame phases, so it draws nothing here.
+void DrawMenuMovie(idSWF & movie);
 
 // Called by Common's dialog manager while the menu initializes it: the admitted dialog movie, with
 // execution, drawing and events admitted but inactive. Release it before deleting it; pin the

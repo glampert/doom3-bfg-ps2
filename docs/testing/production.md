@@ -97,6 +97,16 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   frames, `player_start_<standard>.tga` (unlit) must log the player's own field of view (fov_y
   50.534, id's `g_fov` 80; a camera's means the cinematic still runs) and match the reference as
   above.
+- The HUD (M3.4, 2026-12-05): at the player start, `hud_textured_<standard>.tga` (for inspection),
+  then untextured and unlit `hud_<standard>.tga` with the HUD and, after `g_showHud 0`,
+  `player_start_<standard>.tga` without it, from the same pose. Each player-view capture logs `[D3BFG]
+  HUD capture=... movie= active= opened= draws= steps= callbacks=`: the HUD opened once with the map
+  (`HUD opened`), was active, drawn and advanced at the player start with three callbacks pinned, and
+  drew no more while hidden (the walk's captures keep the hidden one's draws). Every pixel that
+  differs between the two captures (by more than 8) lies in the HUD's regions (fractions of the
+  screen: the status panel 0-0.47 x 0.88-1, the crosshair 0.46-0.54 x 0.44-0.56, the weapon panel
+  0.55-1 x 0.80-1), with 2,000 or more in the status panel and 20 at the crosshair. The walk and the
+  controls run with the HUD hidden; `g_showHud 1` after.
 - The walk (M3.4's gate, 2026-12-04), untextured and unlit: from the start through the office's door
   (`tim_func_door_180`, the doorway x -3820 to -3730 at y -3120) into the corridor north of it, seven
   legs of `echo "leg NAME"`, `ps2_pad input` for a time in seconds of game time (frames at 60 NTSC,
@@ -120,6 +130,9 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   frames: `BUTTON_CROUCH`, crouched 20 units lower, standing 20 higher after), attack and use (R2
   and triangle: both buttons) and the flashlight (L2, a trigger axis: impulse 16, its sequence up
   one). `test_map_retail_runner.py` rejects each control's failure.
+- 2026-12-05, debug, with the HUD: both standards pass; the HUD changed 3,268 / 3,719 status-panel
+  and 205 / 246 crosshair pixels (NTSC / PAL) and nothing else, and the player-view captures match as
+  on 2026-12-04. The menu sessions open the HUD after the menu's images were released.
 - 2026-12-04, debug, with the pad: both standards pass every control; the player start matches at
   99.91 %. With the walk: its captures match at 99.95 / 99.87 (NTSC / PAL), 99.99 / 99.99, 99.71 /
   99.85 (after the briefing), 99.98 / 99.98 and 99.34 / 99.42 % (the corridor, two areas drawn);

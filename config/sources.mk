@@ -557,6 +557,7 @@ GAME_BACKEND_CXX_SRC = ps2/audio/voice_timeline.cpp ps2/audio/pcm_wave.cpp ps2/g
 RESIDENT_SUPPORT_CXX_SRC = \
 	ps2/ui/owner.cpp \
 	ps2/ui/menu.cpp \
+	ps2/ui/hud.cpp \
 	ps2/ui/swf_format.cpp \
 	ps2/ui/swf_execution.cpp \
 	ps2/ui/swf_runtime.cpp \

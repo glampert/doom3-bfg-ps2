@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
-  "scope": "Native offline PressStart, Root and Quit dialog candidates; no runtime activation.",
+  "scope": "Native offline PressStart, Root and Quit dialog candidates and the player's HUD; no runtime activation.",
   "roots": [
     "generated/swf/shell.bswf",
-    "generated/swf/dialog.bswf"
+    "generated/swf/dialog.bswf",
+    "generated/swf/hud.bswf"
   ],
   "source_language": "strings/english.lang",
   "language_ids": [
@@ -32,6 +33,7 @@
     "textures/bigchars",
     "generated/swf/shell.tga",
     "generated/swf/dialog.tga",
+    "generated/swf/hud.tga",
     "ui/assets/guicursor_arrow",
     "ui/assets/guicursor_hand",
     "guis/assets/mainmenu/doom_cover.tga",
@@ -61,11 +63,46 @@
       "smallFrameMP",
       "logoInfo",
       "background"
+    ],
+    "hud": [
+      "_bottomLeft/playerInfo/info",
+      "_bottomLeft/stamina",
+      "_bottomLeft/location/txtVal",
+      "_left/tip",
+      "_center/security",
+      "_center/security/info/txtVal",
+      "_center/pdaDownload",
+      "_center/pdaDownload/info/txtName",
+      "_center/pdaDownload/info/txtHeading",
+      "_bottomLeft/newPDA",
+      "_center/videoDownload",
+      "_center/videoDownload/info/txtHeading",
+      "_bottomLeft/newVideo",
+      "_bottomLeft/audioLog",
+      "_bottomLeft/communication",
+      "_bottomLeft/oxygen",
+      "_bottomLeft/flashlight",
+      "_right/objective",
+      "_right/objectiveComplete",
+      "_bottomRight/ammoInfo",
+      "_bottomRight/bsInfo",
+      "_bottomRight/soulcube",
+      "_bottomRight/weaponState",
+      "_bottomRight/weaponIcon",
+      "_bottomRight/weaponName",
+      "_center/newWeapon",
+      "_bottomLeft/pickupInfo",
+      "_left/newItem",
+      "_center/crosshairTalk",
+      "_center/crosshairCombat",
+      "_center/crosshairGrabber"
     ]
   },
   "source_contracts": [
     "src/neo/d3xp/menus/MenuHandler.cpp",
     "src/neo/d3xp/menus/MenuHandler_Shell.cpp",
+    "src/neo/d3xp/menus/MenuHandler_HUD.cpp",
+    "src/neo/d3xp/menus/MenuScreen_HUD.cpp",
     "src/neo/d3xp/menus/MenuScreen_Shell_PressStart.cpp",
     "src/neo/d3xp/menus/MenuScreen_Shell_Root.cpp",
     "src/neo/framework/Common_dialog.cpp"
@@ -98,7 +135,6 @@
       }
     },
     "conversion_only": [
-      "generated/swf/hud.bswf",
       "generated/swf/pda.bswf",
       "generated/swf/pause.bswf",
       "generated/swf/loading/default.bswf"

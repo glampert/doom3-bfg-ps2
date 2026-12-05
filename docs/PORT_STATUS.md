@@ -7430,3 +7430,33 @@ Engine reference "The pad's user commands", production.md.
 | `make test-map-retail` console sessions (debug) | `20261204T125323Z_map_retail_6602f7d3413f` (NTSC: captures 99.34 % or more, the walk ending at (-3772, -2777)), `20261204T125646Z_map_retail_c99a75461d58` (PAL: 99.42 % or more, ending at (-3755, -2779)); about 4 min each |
 | `make test-host` | 443 tests |
 | Other gates | Not rerun: only the runner changed since the matrix of the previous commit |
+
+## The player's HUD (M3.4, 2026-12-05)
+
+id's `idMenuHandler_HUD` draws the retail `hud.bswf` over the player's view
+([NTSC](images/game-hud-1-mars_city1-ntsc.png), [PAL](images/game-hud-1-mars_city1-pal.png): the
+player start, armor, health, the location and the crosshair). The UI cook roots it as the third movie
+(the movie profile is version 2), every visible game package stages the movies, and its actions'
+`GoToLabel` is admitted. Its frames and scripts run in their own execution scope from
+`idGameLocal::RunFrame` and `Draw`, on the game's clock, and it draws in `idMenuHandler::Update`; a map
+load's released images come back for the HUD alone. Left out by name: the view's world-material
+overlays (screen blobs, armor pulse, tunnel and BFG vision) and sprite materials that are not UI
+images (the weapons' HUD icons; the objectives' screenshots, which the retail data lacks). Engine
+reference "The player's HUD".
+
+- **The gate:** `test-map-retail`'s console session captures the player start with the HUD and
+  without it (`g_showHud 0`) from the same pose: the changed pixels lie in the HUD's regions (status
+  panel 3,268 / 3,719 pixels NTSC / PAL, crosshair 205 / 246, nothing elsewhere); the HUD opened once,
+  pinned its three callbacks, advanced with the game (3,536 timeline steps by the player start) and
+  drew no more while hidden. The walk then runs with the HUD hidden; its captures match the reference
+  as before (99.34 % or more).
+- **Cost:** debug's loaded image 10,752 bytes more, release's 9,216; at `maploaded` (debug) 1.40 MB more
+  requested (976 KB `SWF`, 205 KB `RENDER`, 140 KB `STRING`) and 3,001 allocations, leaving 1.76 MB of
+  heap gap (3.21). 352 KB more stays after leaving the map (the fonts, image pages and dictionary index,
+  warm as after the menu); shutdown returns to the startup ledger.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261204T234401Z_map_retail_aa2fbb217376` (NTSC), `20261204T234946Z_map_retail_863e9a7a74c1` (PAL), menu sessions `20261204T235847Z_map_menu_53b192de3e41` (NTSC), `20261204T235512Z_map_menu_88d54c410eea` (PAL) |
+| Other debug gates: `test-renderer`, `test-common`, `test-game`, `test-map`, `test-headless`, `test-headless-retail`, `test-script-image`, `test-world`, `test-world-retail`, `test-ui`, `test-host` | Passed (`20261205T000633Z_smoke_60a707eedf894c54`, `20261205T000736Z_smoke_ec2c1b5895254bc6`, `20261205T000925Z_smoke_3fdf80d03a8f426b`, `20261205T001003Z_smoke_5663f6d57fe0420b`, `20261205T001011Z_headless_6907532e4e5f`, `20261205T001034Z_headless_35d67bd94d82`, `20261205T001215Z_headless_9f005d169a63`, `20261205T001240Z_world_f5d878b9cd5c`, `20261205T001317Z_world_retail_f7081e8a589e`, `20261205T001537Z_session_582b288f56b4` and `20261205T002740Z_session_0d5637c5a8d9` (PAL's first session hit the known `_request_end` TLB flake and passed on the rerun), and the rest of each gate's runs); 445 host tests |
+| Release | Builds; gates not run |

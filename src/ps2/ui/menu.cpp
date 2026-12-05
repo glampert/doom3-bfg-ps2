@@ -1,6 +1,7 @@
 // ================================================================================================
 // File: menu.cpp
-// Brief: Open, update and close the native shell menu, whose handler owns the admitted shell movie.
+// Brief: Open, update and close the native shell menu, whose handler owns the admitted shell movie,
+// and route the game's menu handlers' movies (the shell's and the HUD's) to their backends.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -9,6 +10,7 @@
 #include "ps2/renderer/render_system.h"
 #include "ps2/system/log.h"
 #include "ps2/ui/assets.h"
+#include "ps2/ui/hud.h"
 #include "ps2/ui/owner.h"
 #include "ps2/ui/swf_runtime.h"
 #include <idlib/precompiled.h>
@@ -223,6 +225,12 @@ PS2_COLD_FUNC void MenuInputStatus()
 
 PS2_COLD_FUNC idSWF * CreateMenuMovie(const char * name)
 {
+    // The player's HUD handler (idPlayer::Spawn) opens its own movie.
+    if (name != nullptr && idStr::Cmp(name, "hud") == 0)
+    {
+        return CreateHudMovie();
+    }
+
     if (!s_opening || s_movie != nullptr || name == nullptr || idStr::Cmp(name, "shell") != 0) [[unlikely]]
     {
         FatalError("native menu movie outside the admitted shell profile: %s", name != nullptr ? name : "(null)");
@@ -283,6 +291,12 @@ void ActivateMenuMovie(idMenuHandler & handler, bool show)
 {
     idSWF * const movie = handler.GetGUI();
 
+    if (IsHudMovie(movie))
+    {
+        ActivateHudMovie(handler, show);
+        return;
+    }
+
     if (s_movie == nullptr || movie != s_movie || !swf::Active() || renderer::FrameStarted()) [[unlikely]]
     {
         FatalError("native menu activation outside the admitted shell");
@@ -309,6 +323,23 @@ void ActivateMenuMovie(idMenuHandler & handler, bool show)
     movie->EnableResourceEvents();
 
     EnableMovieScreenBlending(0, "generated/swf/shell.tga");
+}
+
+PS2_COLD_FUNC void ReleaseMenuMovie(const idSWF * movie)
+{
+    // The shell's owner lets go in CloseMenu, before the handler goes.
+    if (IsHudMovie(movie))
+    {
+        ReleaseHudMovie(movie);
+    }
+}
+
+void DrawMenuMovie(idSWF & movie)
+{
+    if (IsHudMovie(&movie))
+    {
+        DrawHud(movie);
+    }
 }
 
 } // namespace ps2::ui

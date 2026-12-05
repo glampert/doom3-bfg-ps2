@@ -88,8 +88,9 @@ have not been re-measured.
   1.78 MB, strings 1.23 MB, container file tables 1.08 MB, smoke particles 0.68 MB;
   event callback maps 126 KB (0.64 MB before they became 16-bit pool indexes).
 - Production `PT_LOAD` (2026-12-04, the first segment; the boot data's 190,784 bytes after it
-  are the heap's once the drivers run): 3,977,481 debug / 3,878,025 release bytes with id's usercmd
-  generator (M3.4; 3,961,401 / 3,859,897 without, 5,006,329 / 4,124,281 the day before), from the `--gc-sections` runnable link, `-O2` without alignment
+  are the heap's once the drivers run): 3,988,233 debug / 3,887,241 release bytes with the player's
+  HUD (2026-12-05; 3,977,481 / 3,878,025 with id's usercmd generator, 3,961,401 / 3,859,897 without,
+  5,006,329 / 4,124,281 the day before), from the `--gc-sections` runnable link, `-O2` without alignment
   padding, all of id's code at `-Os` in debug and its cold sources in release, heap script
   storage, smaller console/command/scratch buffers, no multiplayer code, no developer commands,
   debug drawing, developer prints or developer cvars in release, and none of the code no retail

@@ -127,6 +127,8 @@ USERCMD_RE = re.compile(r"\[D3BFG\] USERCMD commands=(\d+) buttons=0x([0-9a-f]+)
 PLAYER_RE = re.compile(r"\[D3BFG\] PLAYER eye=(\S+),(\S+),(\S+) view=(\S+),(\S+) onground=([01]) crouch=([01]) jump=([01])")
 STEP_RE = re.compile(r"\] step (\w+) *\r?\n")
 LEG_RE = re.compile(r"\] leg (\w+) *\r?\n")
+HUD_RE = re.compile(r"\[D3BFG\] HUD capture=(\S+) movie=([01]) active=([01]) opened=(\d+) draws=(\d+) steps=(\d+) callbacks=(\d+)")
+HUD_OPENED_RE = re.compile(r"\[D3BFG\] HUD opened count=(\d+)")
 MAP_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY map(loaded|left) requested=(\d+) backing=(\d+) allocations=(\d+)")
 
 # The front end's 640-wide buffers, which a map load keeps until its loading screen closes.
@@ -149,6 +151,15 @@ FLAT_TOLERANCE = 8
 PICTURE_TOLERANCE = 8
 PICTURE_MIN_MATCH = 0.995
 PICTURE_MAX_MEAN = 2.0
+
+
+# The HUD over the player start's view (hud.bswf's layout in fractions of the screen): what the HUD
+# drew must lie in these regions, and the status panel (armor, health, location) and the crosshair
+# must have drawn. The handler pins three callbacks: two at activation, one as its screen shows.
+HUD_REGIONS = {"status": (0.0, 0.88, 0.47, 1.0), "crosshair": (0.46, 0.44, 0.54, 0.56), "weapon": (0.55, 0.80, 1.0, 1.0)}
+HUD_REQUIRED = {"status": 2000, "crosshair": 20}
+HUD_DIFFERENCE = 8
+HUD_CALLBACKS = 3
 
 
 def layout(picture_width: int, picture_height: int) -> dict:
@@ -183,16 +194,22 @@ def player_view_commands(standard: str) -> list:
             f"ps2_capture {player_capture_name(standard, True)}", "wait 2", "ps2_world textures on"]
 
 
+def hud_capture_name(standard: str, textured: bool = False) -> str:
+    return f"hud_{'textured_' if textured else ''}{standard}.tga"
+
+
 def walk_capture_name(standard: str, leg: str) -> str:
     return f"walk_{leg}_{standard}.tga"
 
 
 def control_commands(standard: str) -> list:
-    """After the cinematics, untextured and unlit: the player start's capture, the walk through the
-    door with its captures, then each control held and released."""
+    """After the cinematics: the player start with its HUD, textured (for inspection), then untextured
+    and unlit with the HUD and without it; with the HUD hidden (g_showHud), the walk through the door
+    with its captures, then each control held and released."""
     hz = ENGINE_HZ[standard]
-    commands = [f"wait {PLAYER_START_FRAMES}", "ps2_world textures off", "ps2_world lightmaps off", "wait 2",
-                f"ps2_capture {player_start_capture_name(standard)}", "wait 2", "ps2_usercmd"]
+    commands = [f"wait {PLAYER_START_FRAMES}", f"ps2_capture {hud_capture_name(standard, True)}", "wait 2",
+                "ps2_world textures off", "ps2_world lightmaps off", "wait 2", f"ps2_capture {hud_capture_name(standard)}", "wait 2",
+                "g_showHud 0", "wait 2", f"ps2_capture {player_start_capture_name(standard)}", "wait 2", "ps2_usercmd"]
     for name, state, seconds, settle, capture in WALK:
         frames = round(seconds * hz)
         commands += [f'echo "leg {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}", f"wait {frames + round(settle * hz)}",
@@ -206,7 +223,7 @@ def control_commands(standard: str) -> list:
         else:
             commands += [f"wait {frames + SETTLE_FRAMES}"]
         commands += ["ps2_usercmd"]
-    return commands + ["ps2_world textures on", "ps2_world lightmaps on"]
+    return commands + ["g_showHud 1", "ps2_world textures on", "ps2_world lightmaps on"]
 
 
 def player_start_capture_name(standard: str) -> str:
@@ -315,6 +332,62 @@ def check_walk(log: str, views: dict, standard: str) -> tuple[str | None, dict]:
     return None, results
 
 
+def check_hud(log: str, views: dict, standard: str) -> tuple[str | None, dict]:
+    """The HUD opened once with the map, drew at the player start with its callbacks pinned, and drew
+    no more once hidden (its draws hold through the walk's captures)."""
+    opened = HUD_OPENED_RE.findall(log)
+    if len(opened) != 1:
+        return "the player's HUD did not open once with the map", {}
+    states = {name: {"movie": movie == "1", "active": active == "1", "opened": int(count), "draws": int(draws), "steps": int(steps),
+                     "callbacks": int(callbacks)} for name, movie, active, count, draws, steps, callbacks in HUD_RE.findall(log)}
+    if set(states) != set(views):
+        return "a player view capture logged no HUD state", {}
+    hud = states[hud_capture_name(standard)]
+    if not hud["movie"] or not hud["active"] or hud["opened"] != 1 or hud["draws"] == 0 or hud["steps"] == 0 or \
+            hud["callbacks"] != HUD_CALLBACKS:
+        return "the HUD was not open, drawn and advanced with its callbacks at the player start", {}
+    start, other = views[hud_capture_name(standard)], views[player_start_capture_name(standard)]
+    if any(abs(a - b) > 0.01 for a, b in zip(start["eye"] + start["forward"], other["eye"] + other["forward"])):
+        return "the player moved between the captures with and without the HUD", {}
+    hidden = states[player_start_capture_name(standard)]["draws"]
+    if any(states[walk_capture_name(standard, leg[0])]["draws"] != hidden for leg in WALK if leg[4]):
+        return "the HUD drew while g_showHud hid it", {}
+    return None, states
+
+
+def hud_regions(width: int, height: int) -> dict:
+    return {name: (round(x0 * width), round(y0 * height), round(x1 * width), round(y1 * height))
+            for name, (x0, y0, x1, y1) in HUD_REGIONS.items()}
+
+
+def verify_hud(output: Path, standard: str) -> dict:
+    """The player start with the HUD against the same view without it: every changed pixel in a HUD
+    region, the status panel and the crosshair drawn."""
+    width, height, shown = renderer_capture.read_tga(output / hud_capture_name(standard))
+    size, _, hidden = renderer_capture.read_tga(output / player_start_capture_name(standard))
+    if (width, height) != SCREEN[standard] or size != width or len(hidden) != len(shown):
+        raise ValueError(f"the HUD captures are not both {SCREEN[standard]}")
+    regions = hud_regions(width, height)
+    counts = {name: 0 for name in regions}
+    outside = []
+    for y in range(height):
+        for x in range(width):
+            offset = (y * width + x) * 3
+            if max(abs(a - b) for a, b in zip(shown[offset:offset + 3], hidden[offset:offset + 3])) <= HUD_DIFFERENCE:
+                continue
+            region = next((name for name, (x0, y0, x1, y1) in regions.items() if x0 <= x < x1 and y0 <= y < y1), None)
+            if region is None:
+                outside.append((x, y))
+            else:
+                counts[region] += 1
+    if outside:
+        raise ValueError(f"the HUD changed {len(outside)} pixels outside its regions, first at {outside[0]}")
+    for name, minimum in HUD_REQUIRED.items():
+        if counts[name] < minimum:
+            raise ValueError(f"the HUD's {name} region changed {counts[name]} pixels; expected at least {minimum}")
+    return {"changed": counts, "regions": regions}
+
+
 def player_views(log: str) -> dict:
     """Each PLAYERVIEW line by capture: the eye, the forward axis, the fields of view and what drew."""
     views = {}
@@ -345,14 +418,18 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     if not CAPTURE_PERMILLE <= permille <= 1000:
         return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
     views = player_views(log)
-    expected = {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard)} | \
-        {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
+    expected = {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard),
+                hud_capture_name(standard), hud_capture_name(standard, True)} | {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
     if set(views) != expected:
-        return False, "the player's view was not captured unlit, lit by its lightmaps, at the player start and along the walk", {}
+        return False, "the player's view was not captured unlit, lit by its lightmaps, at the player start with and without " \
+            "its HUD and along the walk", {}
     if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
         return False, "a player view capture drew no world area", {}
     if abs(views[player_start_capture_name(standard)]["fov"][1] - PLAYER_FOV_Y) > 0.01:
         return False, "the player start's capture is still a cinematic camera's view", {}
+    failure, hud = check_hud(log, views, standard)
+    if failure is not None:
+        return False, failure, {}
     failure, walk = check_walk(log, views, standard)
     if failure is not None:
         return False, failure, {}
@@ -381,7 +458,7 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
         return False, "production shutdown did not recover the startup allocation ledger", {}
     return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, walked through the " \
-        "office's door with the pad, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "walk": walk, "controls": controls,
+        "office's door with the pad, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "hud": hud, "walk": walk, "controls": controls,
                         "map": changes[0],
                         "ledgers": ledgers}
 
@@ -582,6 +659,7 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
             result = verify_capture(output / name, picture, standard, permille)
             if player:
                 result["player_view"] = verify_player_view(output, standard, log)
+                result["hud"] = verify_hud(output, standard)
             return result
         return check
 

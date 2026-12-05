@@ -11,6 +11,7 @@
 #include <cstddef>
 
 class idImage;
+class idMaterial;
 
 namespace ps2::ui
 {
@@ -45,6 +46,10 @@ PS2_COLD_FUNC bool InstallConsoleCharset(const void * rgba, size_t bytes);
 void ValidateUiImage(const idImage * image);
 ui::PagedImage * UiPageImage(const idImage * image);
 
+// Whether the 2D path can draw a material: its first stage's image is the white image, the console
+// charset or a retail catalog image (a world material's image is a name without pixels).
+bool IsUiMaterial(const idMaterial * material);
+
 // Screen blending carries one color channel per pass in alpha: gives a loaded retail image the
 // channel CLUTs it needs. Outside a frame; white images need none.
 PS2_COLD_FUNC void EnableScreenBlending(const idImage * image);
@@ -55,5 +60,9 @@ PS2_COLD_FUNC void EnableScreenBlending(const idImage * image);
 // Outside a frame.
 PS2_COLD_FUNC void ReleaseRetailImages();
 PS2_COLD_FUNC void RestoreRetailImages();
+
+// Loads one released retail image's pages again, by catalog name (the HUD's, during a map); an
+// image that was never created or is loaded stays as it is. Outside a frame.
+PS2_COLD_FUNC void RestoreRetailImage(const char * name);
 
 } // namespace ps2::renderer

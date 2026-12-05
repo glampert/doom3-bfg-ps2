@@ -44,7 +44,7 @@ class MovieResourcesTests(unittest.TestCase):
         self.movie = (ROOT / "src/tests/data/ui/base/generated/swf/ps2_demo.bswf").read_bytes()
         self.language = b'{ "#str_swf_campaign" "Campaign" "#str_swf_settings" "Settings" "#str_swf_quit" "Quit" }'
         self.manifest = {"cooked": {"assets": {}}, "swfs": {}, "language": inspect_language(self.language)}
-        for name in ("shell", "dialog"):
+        for name in staging.MOVIES:
             logical = "generated/swf/" + name + ".bswf"
             self.add_asset(logical, self.movie)
             self.manifest["swfs"][logical] = inspect_swf(self.movie)
@@ -713,13 +713,14 @@ class MovieResourcesTests(unittest.TestCase):
 
     def test_profile_records_exact_sources_and_dictionary_text_prototype(self):
         raw, assets, language = staging.movie_resources(self.source, self.manifest)
-        words = struct.unpack("<16I", raw)
-        self.assertEqual(words[:5], (0x564D4955, 1, 64, 1, 2))
+        words = struct.unpack("<20I", raw)
+        self.assertEqual(words[:5], (0x564D4955, 2, 80, 1, 3))
         self.assertEqual(language, cook_language(self.language))
         self.assertEqual(words[5:8], (len(language), fnv1a32(language), 3))
         self.assertEqual(words[8:12], (len(self.movie), fnv1a32(self.movie), 29, 10))
         self.assertEqual(words[8:12], words[12:16])
-        self.assertEqual([name for _, name in assets], ["shell.bswf", "dialog.bswf"])
+        self.assertEqual(words[8:12], words[16:20])
+        self.assertEqual([name for _, name in assets], ["shell.bswf", "dialog.bswf", "hud.bswf"])
         self.assertEqual(staging.movie_resources(self.source, self.manifest)[0], raw)
 
     def test_english_mutation_changes_a_value_and_keeps_the_cooked_structure(self):
@@ -834,7 +835,7 @@ class MovieResourcesTests(unittest.TestCase):
         self.assertGreater(len(mutated), len(minimal))
         inventory = inspect_swf(mutated)
         self.assertEqual(inventory["dictionary_counts"], self.manifest["swfs"][logical]["dictionary_counts"])
-        words = struct.unpack("<16I", (directory / "movies.uim").read_bytes())
+        words = struct.unpack("<20I", (directory / "movies.uim").read_bytes())
         self.assertEqual(words[8:10], (len(mutated), fnv1a32(mutated)))
         commands = runner.root_commands(mutated)
         _, offset, size = next(row for row in commands if row[0] == 12)

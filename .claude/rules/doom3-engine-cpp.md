@@ -195,6 +195,13 @@ file keeps only what most engine edits need.
   trigger axes, sticks as axes, y downwards) and boot binds id's console layout. A command's turning
   is timed by the game frame, not the wall clock. The console and `game->InhibitControls()` hold
   commands. The core images keep `usercmd_stub.cpp`; the game test images poll no device.
+- **The player's HUD draws over the view** (2026-12-05, `ps2/ui/hud.cpp`, reference "The player's
+  HUD"): `hud.bswf` is the UI profile's third movie, staged in every visible game package; headless
+  players have no HUD. `idGameLocal::RunFrame` and `Draw` run its frames and scripts in its execution
+  scope (`HudScope`); it advances on `gameLocal.time` and draws in `idMenuHandler::Update`. Sprite
+  materials that are not UI images are left out by name (`SetMaterial`), as are `SingleView`'s
+  world-material overlays. New HUD work that calls the screen outside a game frame or the view needs
+  a scope of its own.
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the
@@ -284,4 +291,5 @@ without silhouette data; md5 animation frames on first use; Window GUIs paged by
 sized to their pairs; Collision trees collapsed; Collision per-trace state apart from the models; Static
 models folded into the world; The map file freed after the spawn; Common's map change in production; The
 menu's New Game on the game's data; The English dictionary on demand; Weapon view models and
-collision models on first use; Code no retail data reaches; The player's view; The pad's user commands.
+collision models on first use; Code no retail data reaches; The player's view; The pad's user commands;
+The player's HUD.
