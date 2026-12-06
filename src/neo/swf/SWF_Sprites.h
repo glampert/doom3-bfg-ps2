@@ -65,11 +65,26 @@ private:
 	};
 	idList< swfFrameLabel_t, TAG_SWF > frameLabels;
 
+// [PS2_D3BFG]: A command is its tag and its offset into commandBuffer (4 bytes, not a 36-byte
+// bitstream each: 4,381 commands in the HUD alone); its length runs to the next command's offset.
+#if defined( ID_PS2 )
+	struct swfSpriteCommand_t {
+		uint32			tag : 8;
+		uint32			offset : 24;
+	};
+	idList< swfSpriteCommand_t, TAG_SWF > commands;
+	uint32			commandBytes;	// the commands' part of commandBuffer, below 2^24 (the preflight)
+
+	uint32			CommandLength( int c ) const {
+		return ( c + 1 < commands.Num() ? (uint32)commands[ c + 1 ].offset : commandBytes ) - commands[ c ].offset;
+	}
+#else
 	struct swfSpriteCommand_t {
 		swfTag_t		tag;
 		idSWFBitStream	stream;
 	};
 	idList< swfSpriteCommand_t, TAG_SWF > commands;
+#endif
 
 	//// [ES-BrianBugh 1/16/10] - There can be multiple DoInitAction tags, and all need to be executed.
 	idList<idSWFBitStream, TAG_SWF> doInitActions;

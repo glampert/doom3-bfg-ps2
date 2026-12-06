@@ -145,6 +145,17 @@ generates their known constant blend/map/linear/clamp/vertexColor stages; origin
 retail shader text is not loaded. Explicit unsupported definitions are reported as
 omitted bindings, and cannot silently become supported target shaders.
 
+## Instances left out of a movie
+
+`config/ui_retail.json`'s `strip_instances` maps a root movie to instance paths (slash-separated
+names from the root) that the PS2 never shows: the HUD's six multiplayer sprites (2026-12-06).
+`ui_swf.strip_instances` removes every command on each instance's depth in its parent sprite (the
+depth must hold that one character for the whole timeline, or the cook stops) and turns the
+dictionary entries that only those instances reached into null entries. The cook strips a movie as
+it reads it, before the inventory: the manifest's `swfs`, the atlas placements, the cooked asset and
+the movie profile all describe the stripped movie, and `swf_strips` records what went. Code that
+looks a stripped name up gets nothing, which id's HUD code checks for.
+
 ## Converted textures (GSTX)
 
 `--cook` describes every texture as a job for the C++ converter

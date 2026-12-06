@@ -523,6 +523,16 @@ production link free of test inputs. Section numbers in parentheses point into t
       every second vsync. 3,072,000 bytes of fixed VRAM at 32 bits (about 1.1 MB left for
       textures), about 1.84 MB at 16 bits; judge it against the same texture working set as
       the 640 experiment.
+- [ ] Idea (recorded 2026-12-06): lend the depth buffer's VRAM to 2D textures while no 3D draws.
+      The front end's 32/16 profile and every UI draw after the world pass leave the `PSMZ16S`
+      buffer idle (573,440 bytes at 640x448 NTSC, 655,360 at 640x512 PAL): the menus could hold
+      that much more texture, or the in-game HUD the bytes between the world pass and the present.
+      Before relying on it: the SWF depth masks write and test that buffer (gs-renderer.md, "Masks"),
+      so masks need R8's rework (the A bit with `DATE`, or a mask drawn into the borrowed range only
+      after its textures are done); the arena must give the range back (fence, `YieldVram`) before
+      the next frame's world pass clears depth; and a texture there must never be bound across that
+      clear. Measure what the menus' evictions (11 in PAL's UI session) and the HUD's working set
+      would gain first.
 - [ ] Devirtualise the hot renderer interfaces: the PS2 links exactly one renderer backend, so
       id's `virtual` on per-frame `idRenderSystem`/`idRenderWorld` methods (2D draws such as
       `DrawStretchPic`/`SetColor`/`AllocTris`, entity and light updates, `RenderScene`) only

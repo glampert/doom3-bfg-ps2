@@ -7570,3 +7570,27 @@ NTSC, untextured and unlit).
 | `make test-world-retail` (debug) | `20261206T004029Z_world_retail_68c05dc585c9` (NTSC), `20261206T004132Z_world_retail_41c5e65784d4` (PAL) |
 | `make test-host` | 449 tests, with the class-model placement and the mirror-free drawn surfaces pinned |
 | Release | Builds; gates not run |
+
+## A smaller HUD (M3.4 follow-up, 2026-12-06)
+
+Both levers the HUD's memory survey found are in.
+
+- **The multiplayer sprites cooked out:** the UI cook leaves `mp_info`, `hitInfo`, `mpWeapons`, both
+  `mpChat` sprites, `connectionMsg` and `respawnMessage` out of `hud.bswf` (`strip_instances` in
+  `config/ui_retail.json`): their 418 commands go and the 67 dictionary entries only they reached
+  become null entries. The HUD's atlas loses their art: 35,520 bytes decoded (52,096). id's HUD code
+  already copes with their absence.
+- **Sprite commands as offsets:** every movie keeps a command as its tag and a 24-bit offset into its
+  sprite's command buffer, 4 bytes instead of a 36-byte bitstream (tagged in `SWF_Sprites.h`); the
+  movie preflight bounds each buffer below 16 MiB.
+- **Memory** (debug, `maploaded`): `SWF` 680,605 bytes requested in 2,238 allocations (977,060 in
+  2,805), 25,819,824 in all (332 KB less); the heap's gap is 1.76 MB (1.42).
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261206T021635Z_map_retail_d1bc85186a5f` (NTSC), `20261206T022436Z_map_retail_ddd1d4720e1c` (PAL), menu sessions `20261206T022108Z_map_menu_e1db5a27e661` (NTSC), `20261206T022904Z_map_menu_6abe7bc75ee9` (PAL) |
+| `make test-ui` (debug) | `20261206T023250Z_session_26add328d8a1` (NTSC), `20261206T024248Z_session_c58ba71eadfb` (PAL), and every expected-fatal catalog and movie case |
+| `make test-host` | 451 tests, with the instance stripping pinned |
+| Release | Builds; gates not run |
+
+The loaded image is unchanged in debug (3,996,553 bytes) and grows 640 bytes in release (3,895,689).

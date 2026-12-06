@@ -36,6 +36,10 @@ idSWFSprite::idSWFSprite
 idSWFSprite::idSWFSprite( idSWF * _swf ) :
 frameCount( 0 ),
 swf( _swf ),
+// [PS2_D3BFG]: Commands are offsets into commandBuffer.
+#if defined( ID_PS2 )
+commandBytes( 0 ),
+#endif
 commandBuffer( NULL )
 {
 }
@@ -155,9 +159,14 @@ void idSWFSprite::Load( idSWFBitStream & bitstream, bool parseDictionary ) {
 		case Tag_PlaceObject2:
 		case Tag_PlaceObject3:
 		case Tag_RemoveObject2: {
+// [PS2_D3BFG]: Commands are offsets into a cooked commandBuffer; the PS2 never parses a source SWF.
+#if defined( ID_PS2 )
+				idLib::FatalError( "SWF source sprites are not loaded on the PS2" );
+#else
 				swfSpriteCommand_t & command = commands.Alloc();
 				command.tag = tag;
 				command.stream.Load( tagStream.ReadData( recordLength ), recordLength, true );
+#endif
 			}
 			break;
 
@@ -197,12 +206,27 @@ void idSWFSprite::Read( idFile * f ) {
 	for ( int i = 0; i < commands.Num(); i++ ) {
 		uint32 streamLength = 0;
 
+// [PS2_D3BFG]: A command keeps its tag and offset; the movie preflight bounds the buffer below
+// 2^24 bytes (the offset's 24 bits) and admits only the four command tags.
+#if defined( ID_PS2 )
+		int32 tag = 0;
+		f->ReadBig( tag );
+		f->ReadBig( streamLength );
+
+		commands[i].tag = (uint32)tag;
+		commands[i].offset = (uint32)( currentBuffer - commandBuffer );
+#else
 		f->ReadBig( commands[i].tag );
 		f->ReadBig( streamLength );
 
 		commands[i].stream.Load( currentBuffer, streamLength, false );
+#endif
 		currentBuffer += streamLength;
 	}
+// [PS2_D3BFG]: The last command runs to the end of the commands' bytes.
+#if defined( ID_PS2 )
+	commandBytes = (uint32)( currentBuffer - commandBuffer );
+#endif
 
 	uint32 doInitActionLength = 0;
 	f->ReadBig( num );
@@ -230,24 +254,40 @@ void idSWFSprite::Write( idFile * f ) {
 		f->WriteString( frameLabels[i].frameLabel );
 	}
 	uint32 totalLength = 0;
+// [PS2_D3BFG]: Commands are offsets into commandBuffer.
+#if defined( ID_PS2 )
+	totalLength += commandBytes;
+#else
 	for ( int i = 0; i < commands.Num(); i++ ) {
 		totalLength += commands[i].stream.Length();
 	}
+#endif
 	for (int i = 0; i < doInitActions.Num(); i++ ) {
 		totalLength += doInitActions[i].Length();
 	}
 	f->WriteBig( totalLength );
+// [PS2_D3BFG]: Commands are offsets into commandBuffer.
+#if defined( ID_PS2 )
+	f->Write( commandBuffer, commandBytes );
+#else
 	for ( int i = 0; i < commands.Num(); i++ ) {
 		f->Write( commands[i].stream.Ptr(), commands[i].stream.Length() );
 	}
+#endif
 	for ( int i = 0; i < doInitActions.Num(); i++ ){
 		f->Write( doInitActions[i].Ptr(), doInitActions[i].Length() );
 	}
 
 	f->WriteBig( commands.Num() ); 
 	for ( int i = 0; i < commands.Num(); i++ ) {
+// [PS2_D3BFG]: Commands are offsets into commandBuffer.
+#if defined( ID_PS2 )
+		f->WriteBig( (int32)commands[i].tag );
+		f->WriteBig( CommandLength( i ) );
+#else
 		f->WriteBig( commands[i].tag );
 		f->WriteBig( commands[i].stream.Length() );
+#endif
 	}
 
 	f->WriteBig( doInitActions.Num() );

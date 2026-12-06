@@ -1398,6 +1398,24 @@ view, through the same admission as the shell.
   commands, a 36-byte bitstream each), 540 KB more once activated (sprite instances 144 bytes and a
   108-byte script object each, text instances 564). The multiplayer sprites account for 151 KB of it,
   measured by a temporary build that never placed them and freed the 67 entries only they reach.
+- **A smaller HUD** (2026-12-06). Both levers measured above are in:
+  - *The cook leaves the multiplayer instances out.* `config/ui_retail.json`'s `strip_instances`
+    names `_top/mp_info`, `_bottom/hitInfo`, `_bottom/mpWeapons`, `_left/mpChat` (two sprites by that
+    name), `_center/connectionMsg` and `_center/respawnMessage` (the respawn message is multiplayer on
+    the PS2, tagged in `idPlayer`). `ui_swf.strip_instances` drops every command on each one's depth in
+    its parent (placements, moves, removal; the depth must hold that character alone) and turns the
+    dictionary entries only they reached into null entries: 67 entries, 418 commands, 13,916 bytes of
+    the 235,195-byte file. It runs before the inventory reads the movie, so the manifest, the staged
+    movie and the atlas placements all see the stripped HUD: the atlas loses their art (52,096 to 35,520
+    bytes decoded). id's `idMenuScreen_HUD` looks each one up and checks for null already.
+  - *Sprite commands are offsets* (`SWF_Sprites.h`/`.cpp`, `SWF_SpriteInstance.cpp`, tagged): a
+    command is its tag (8 bits) and its offset into `commandBuffer` (24 bits), its length running to
+    the next command's offset (`CommandLength`); `RunTo` builds the bitstream on the stack. The
+    movie preflight requires each sprite's buffer below 2^24 bytes. Parsing a source SWF's sprites is
+    a fatal error on the PS2 (never reached: the PS2 loads only cooked BSWFs). This applies to every
+    movie, the shell and the dialog included.
+  - At `maploaded` (debug, section 0): `SWF` 680,605 bytes requested in 2,238 allocations (977,060 in
+    2,805), 25,819,824 in all (332 KB less with the smaller atlas pages), the heap's gap 1.76 MB (1.42).
 - **Memory** (debug, mars_city1's section 0 at `maploaded`): 1.40 MB more requested (976 KB `SWF`, the
   movie's dictionary and instances; 205 KB `RENDER`, the image pages; 140 KB `STRING`), 3,001
   allocations; the heap's gap is 1.76 MB (3.21). After leaving, 352 KB more stays than before: the

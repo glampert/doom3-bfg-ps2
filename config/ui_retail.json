@@ -108,6 +108,16 @@
       "_center/crosshairGrabber"
     ]
   },
+  "strip_instances": {
+    "generated/swf/hud.bswf": [
+      "_top/mp_info",
+      "_bottom/hitInfo",
+      "_bottom/mpWeapons",
+      "_left/mpChat",
+      "_center/connectionMsg",
+      "_center/respawnMessage"
+    ]
+  },
   "source_contracts": [
     "src/neo/d3xp/menus/MenuHandler.cpp",
     "src/neo/d3xp/menus/MenuHandler_Shell.cpp",

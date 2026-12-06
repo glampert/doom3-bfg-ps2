@@ -505,8 +505,18 @@ void idSWFSpriteInstance::RunTo( int targetFrame ) {
 #if defined( ID_PS2 )
 		ps2::ui::swf::ChargeCommand();
 #endif
+// [PS2_D3BFG]: A command is a tag and an offset into the sprite's commandBuffer; its stream is
+// made here, over the buffer.
+#if defined( ID_PS2 )
+		const idSWFSprite::swfSpriteCommand_t & command = sprite->commands[ c ];
+		const swfTag_t commandTag = (swfTag_t)command.tag;
+		idSWFBitStream commandStream( sprite->commandBuffer + command.offset, sprite->CommandLength( (int)c ), false );
+#else
 		idSWFSprite::swfSpriteCommand_t & command = sprite->commands[ c ];
-		if ( command.tag == Tag_DoAction && c < firstActionCommand ) {
+		const swfTag_t commandTag = command.tag;
+		idSWFBitStream & commandStream = command.stream;
+#endif
+		if ( commandTag == Tag_DoAction && c < firstActionCommand ) {
 			// Skip DoAction up to the firstActionCommand
 			// This is to properly support skipping to a specific frame
 			// for example if we're on frame 3 and skipping to frame 10, we want
@@ -514,9 +524,9 @@ void idSWFSpriteInstance::RunTo( int targetFrame ) {
 			// only the DoAction commands for frame 10
 			continue;
 		}
-		command.stream.Rewind();
-		switch ( command.tag ) {
-#define HANDLE_SWF_TAG( x ) case Tag_##x: x( command.stream ); break;
+		commandStream.Rewind();
+		switch ( commandTag ) {
+#define HANDLE_SWF_TAG( x ) case Tag_##x: x( commandStream ); break;
 		HANDLE_SWF_TAG( PlaceObject2 );
 		HANDLE_SWF_TAG( PlaceObject3 );
 		HANDLE_SWF_TAG( RemoveObject2 );
@@ -524,7 +534,7 @@ void idSWFSpriteInstance::RunTo( int targetFrame ) {
 		HANDLE_SWF_TAG( DoAction );
 #undef HANDLE_SWF_TAG
 		default:
-			idLib::Printf( "Run Sprite: Unhandled tag %s\n", idSWF::GetTagName( command.tag ) );
+			idLib::Printf( "Run Sprite: Unhandled tag %s\n", idSWF::GetTagName( commandTag ) );
 		}
 	}
 

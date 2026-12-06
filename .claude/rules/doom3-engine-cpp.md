@@ -201,7 +201,9 @@ file keeps only what most engine edits need.
   scope (`HudScope`); it advances on `gameLocal.time` and draws in `idMenuHandler::Update`. Sprite
   materials that are not UI images are left out by name (`SetMaterial`), as are `SingleView`'s
   world-material overlays. New HUD work that calls the screen outside a game frame or the view needs
-  a scope of its own.
+  a scope of its own. Its multiplayer sprites are cooked out (`strip_instances`, 2026-12-06): never
+  rely on `mp_info`, `hitInfo`, `mpWeapons`, `mpChat`, `connectionMsg` or `respawnMessage` existing.
+  Every movie's sprite commands are offsets into the sprite's buffer (no bitstream each).
 - **Rigid entities draw through their game entity** (2026-12-05, reference "Rigid entities drawn by the
   game"): `idGameLocal::RegisterEntity` binds each entity by name to the cooked world's drawn record
   (`world::BindEntity`), and from the first bind no area draws those records: an unspawned, removed or

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # ================================================================================================
 # File: test_ui_swf.py
-# Brief: Synthetic native BSWF16 structure, feature inventory and malformed-input checks.
+# Brief: Synthetic native BSWF16 structure, feature inventory and malformed-input checks, and the
+# cook's stripping of instances the PS2 never shows.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -13,7 +14,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/scripts"))
 import swf_fixture as fixture
-from ui_swf import Inspector, Reader, SwfError, inspect_swf
+from ui_swf import Inspector, Reader, SwfError, inspect_swf, strip_instances
 
 
 def be(fmt, *values):
@@ -220,6 +221,42 @@ class NativeSwfInventory(unittest.TestCase):
             inspect_swf(movie([be("i", 0)]) + b"extra")
         with self.assertRaises(TypeError):
             inspect_swf(bytearray(movie([be("i", 0)])))
+
+
+def stripped_movie(reuse=False):
+    """A parent sprite holding "mp" (a sprite of a shape and its image, reached by nothing else) and
+    "status" (edit text); "mp" moves and leaves on frame 2, and with reuse its depth then holds text."""
+    panel = be("i", 4) + fixture.sprite([[fixture.place(1, 2)]])
+    second = [fixture.place(1, move=True, transform=fixture.matrix(tx=4)), (28, struct.pack("<H", 1)), (12, b"\0")]
+    if reuse:
+        second.append(fixture.place(1, 6))
+    parent = be("i", 4) + fixture.sprite([[fixture.place(1, 3, name="mp"), fixture.place(2, 6, name="status")], second])
+    return movie([be("i", 0), image(), shape(), panel, parent, font(), edittext()], [[fixture.place(1, 4, name="hud")]])
+
+
+class StripInstances(unittest.TestCase):
+    def test_instance_its_commands_and_only_its_entries_leave(self):
+        data = stripped_movie()
+        output, report = strip_instances(data, ["hud/mp"])
+        self.assertEqual(report["instances"], [{"path": "hud/mp", "character": 3, "depth": 1}])
+        # The parent's three commands on the depth and the nulled sprite's own placement.
+        self.assertEqual((report["null_entries"], report["commands"]), (3, 4))
+        before, after = inspect_swf(data), inspect_swf(output)
+        self.assertEqual([entry["type"] for entry in after["dictionary"]],
+                         ["null", "null", "null", "null", "sprite", "font", "edittext"])
+        self.assertEqual([value["path"] for value in after["instance_paths"]], ["_root.hud", "_root.hud.status"])
+        parent = next(sprite for sprite in after["sprites"] if sprite["dictionary_id"] == 4)
+        self.assertEqual((parent["frames"], parent["commands"]), (2, 2))
+        self.assertEqual(after["counts"]["DoAction"], before["counts"]["DoAction"])
+        self.assertEqual(len(data) - len(output), report["bytes"])
+
+    def test_unknown_names_and_shared_depths_are_refused(self):
+        with self.assertRaisesRegex(SwfError, "not placed"):
+            strip_instances(stripped_movie(), ["hud/missing"])
+        with self.assertRaisesRegex(SwfError, "not one placed sprite"):
+            strip_instances(stripped_movie(), ["nothing/mp"])
+        with self.assertRaisesRegex(SwfError, "holds other characters"):
+            strip_instances(stripped_movie(reuse=True), ["hud/mp"])
 
 
 if __name__ == "__main__":

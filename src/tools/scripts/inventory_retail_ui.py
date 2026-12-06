@@ -25,7 +25,7 @@ from ui_material import index_materials, resolve_material, canonical_material_na
 import ui_reexport
 from ui_retail_catalog import build_catalog
 from ui_resources import MAX_RESOURCE_BYTES, ResourceCatalog, digest, identity, logical_name
-from ui_swf import inspect_swf
+from ui_swf import inspect_swf, strip_instances
 
 ROOT = Path(__file__).resolve().parents[3]
 MAX_CONFIG_BYTES = 128 * 1024
@@ -135,6 +135,12 @@ def _configuration(path):
         raise ValueError("retail UI conversion_only must list generated/swf movies")
     for name in extra:
         logical_name(name)
+    strips = config.get("strip_instances", {})
+    if (not isinstance(strips, dict) or
+            any(name not in map(logical_name, config["roots"]) or not isinstance(paths, list) or not 1 <= len(paths) <= 64 or
+                any(not isinstance(path, str) or not path or len(path) > 256 for path in paths)
+                for name, paths in strips.items())):
+        raise ValueError("retail UI strip_instances must map root movies to instance paths")
     return config, digest(raw)
 
 
@@ -271,8 +277,13 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
     safe_language = {key: value for key, value in language.items() if key != "entries"}
     swfs, font_names, language_ids, literal_codepoints = {}, set(), set(config["language_ids"]), set()
     image_requests = {(name, False) for name in config["material_names"] if name.lower() not in ("_white", "guisolid")}
+    strips = {}
     for name in sorted(set(map(logical_name, config["roots"]))):
         data = resource(name)
+        # Instances the PS2 never shows (the HUD's multiplayer sprites) leave the movie before anything
+        # reads it, so the inventory, the atlas placements and the cooked asset all see what loads.
+        if name in config.get("strip_instances", {}):
+            data, strips[name] = strip_instances(data, config["strip_instances"][name])
         swfs[name] = inspect_swf(data)
         retained[name] = data
         dependencies = swfs[name]["dependencies"]
@@ -400,7 +411,7 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
                                 "bytes": value.identity[1], "entries": len(value.entries)} for value in catalog.containers],
                 "lookup_policy": "common then ordered; last container and last normalized-name occurrence wins",
                 "source_contracts": source_contracts, "inputs": [inputs[name] for name in sorted(inputs)],
-                "swfs": swfs, "fonts": font_details, "font_resolutions": resolutions,
+                "swfs": swfs, "swf_strips": strips, "fonts": font_details, "font_resolutions": resolutions,
                 "language": {"name": language_name, **safe_language, "selected_coverage": coverage,
                              "cook_policy": "Full validated source dictionary retained; no incomplete subset or proven dynamic coverage claim."},
                 "image_resolutions": image_resolutions, "images": image_details, "path_contracts": path_contracts,

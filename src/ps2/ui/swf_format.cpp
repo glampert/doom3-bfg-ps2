@@ -260,7 +260,9 @@ private:
             r.String();
         }
 
+        // id's sprite keeps each command as a 24-bit offset into this buffer (SWF_Sprites.h).
         const U32 bufferBytes = r.Read(4);
+        r.Require(bufferBytes < (1U << 24));
         const U8 * const buffer = r.Take(bufferBytes);
         const U32 commands = r.Count(8, 32768);
         const U8 * const descriptors = r.Pointer();

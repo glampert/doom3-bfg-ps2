@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # ================================================================================================
 # File: ui_swf.py
-# Brief: Bounded, read-only structural inventory of the engine's native BSWF16 container.
+# Brief: Bounded structural inventory of the engine's native BSWF16 container, and the cook's one
+# edit of it: leaving out named instances the PS2 never shows (strip_instances).
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -10,10 +11,11 @@
 The byte layout follows SWF_Load.cpp and SWF_Sprites.cpp. Container numbers are
 big endian, idFile strings have little endian signed lengths, and embedded SWF
 commands retain SWF little endian/bit-packed encoding. This is an inventory tool,
-not a converter, runtime safety validator, or proof of dynamic resource closure.
+not a converter, runtime safety validator, or proof of dynamic resource closure;
+strip_instances rewrites only the sprites and dictionary entries it removes.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 import hashlib
 import math
 import re
@@ -206,6 +208,9 @@ class Inspector:
         self.filter_types = set()
         self.action_count = 0
         self.literal_codepoints = set()
+        # Each dictionary entry's bytes and the entries it references, for strip_instances.
+        self.spans = []
+        self.links = []
 
     def literal(self, value):
         self.counts["script_strings"] += 1
@@ -551,6 +556,7 @@ class Inspector:
 
     def dictionary(self, reader):
         for dictionary_id in range(reader.count(limit=MAX_DICTIONARY, stride=4)):
+            start, first_reference = reader.offset, len(self.references)
             kind = reader.read(">i")
             if not 0 <= kind < len(DICT_NAMES):
                 reader.fail("unknown native dictionary type")
@@ -621,6 +627,8 @@ class Inspector:
                               "initial_text_bytes": len(initial.encode()), "initial_text_sha256": hashlib.sha256(initial.encode()).hexdigest()})
                 self.features["edit_text"] += 1
             self.entries.append(entry)
+            self.spans.append((start, reader.offset))
+            self.links.append({value for value, _ in self.references[first_reference:]})
         # Bounds use the vertex AABB, so they conservatively enclose the actual UVs.
         # Native swfMatrix_t::Inverse leaves translation zero for nonsingular matrices.
         for entry in self.entries:
@@ -688,13 +696,9 @@ class Inspector:
         return sorted(result, key=lambda item: (item["path"], item["frame"], item["character"]))
 
 
-def inspect_swf(data: bytes) -> dict:
-    """Return a deterministic JSON-safe inventory, or raise SwfError for invalid input.
-
-    File size, list counts, reads, finite floats, triangle indices, dictionary
-    references, frame ranges, action boundaries and recursion are bounded. The
-    result omits general text, AVM1 source bytes and raw script string literals.
-    """
+def _parse(data):
+    """The whole movie's Inspector and header; the inspector holds the main sprite's span and
+    references (main_span, main_links) beside every entry's."""
     if not isinstance(data, bytes):
         raise TypeError("inspect_swf expects immutable bytes")
     if len(data) > MAX_BYTES:
@@ -708,9 +712,23 @@ def inspect_swf(data: bytes) -> dict:
     if not 0 < width <= 1_048_576 or not 0 < height <= 1_048_576 or rate == 0:
         reader.fail("invalid BSWF frame dimensions/rate")
     inspector = Inspector()
+    start = reader.offset
     inspector.sprite(reader, None)
+    inspector.main_span = (start, reader.offset)
+    inspector.main_links = {value for value, _ in inspector.references}
     inspector.dictionary(reader)
     reader.end()
+    return inspector, (timestamp, width, height, rate)
+
+
+def inspect_swf(data: bytes) -> dict:
+    """Return a deterministic JSON-safe inventory, or raise SwfError for invalid input.
+
+    File size, list counts, reads, finite floats, triangle indices, dictionary
+    references, frame ranges, action boundaries and recursion are bounded. The
+    result omits general text, AVM1 source bytes and raw script string literals.
+    """
+    inspector, (timestamp, width, height, rate) = _parse(data)
     paths = inspector.paths()
     return {
         "format": "BSWF16", "version": 16, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
@@ -728,3 +746,115 @@ def inspect_swf(data: bytes) -> dict:
                     "literal_call_candidates": sorted(inspector.call_candidates)},
         "limitations": sorted(inspector.limitations), "dynamic_dependency_closure": False,
     }
+
+
+# ------------------------------------------------------------------------------------------------
+# Leaving instances out
+# ------------------------------------------------------------------------------------------------
+
+def _command_depth(tag, body):
+    """The display-list depth a PlaceObject2/3 or RemoveObject2 command acts on; None for DoAction."""
+    if tag in (26, 70):
+        return struct.unpack_from("<H", body, 2 if tag == 70 else 1)[0]
+    if tag == 28:
+        return struct.unpack_from("<H", body, 0)[0]
+    return None
+
+
+def _split_sprite(data):
+    """A sprite's serialized fields (SWF_Sprites.cpp idSWFSprite::Write), its commands as
+    (frame, tag, bytes). The inspector has validated it."""
+    reader = Reader(data)
+    frames = reader.read(">H")
+    offsets = [reader.read(">I") for _ in range(reader.read(">i"))]
+    label_start = reader.offset
+    for _ in range(reader.read(">i")):
+        reader.read(">I")
+        reader.string()
+    labels = bytes(data[label_start:reader.offset])
+    blob = bytes(reader.take(reader.read(">I")))
+    sizes = [reader.read(">iI") for _ in range(reader.read(">i"))]
+    inits = [reader.read(">I") for _ in range(reader.read(">i"))]
+    reader.end()
+    commands, used = [], 0
+    for index, (tag, size) in enumerate(sizes):
+        frame = next(frame for frame in range(frames) if offsets[frame] <= index < offsets[frame + 1])
+        commands.append((frame, tag, blob[used:used + size]))
+        used += size
+    return frames, labels, commands, inits, blob[used:]
+
+
+def _join_sprite(frames, labels, commands, inits, init_bytes):
+    offsets = [0]
+    for frame in range(frames):
+        offsets.append(offsets[-1] + sum(1 for value in commands if value[0] == frame))
+    blob = b"".join(body for _, _, body in commands) + init_bytes
+    return (struct.pack(">Hi", frames, len(offsets)) + struct.pack(f">{len(offsets)}I", *offsets) + labels +
+            struct.pack(">I", len(blob)) + blob + struct.pack(">i", len(commands)) +
+            b"".join(struct.pack(">iI", tag, len(body)) for _, tag, body in commands) +
+            struct.pack(">i", len(inits)) + b"".join(struct.pack(">I", size) for size in inits))
+
+
+def _reachable(inspector):
+    seen, stack = set(), list(inspector.main_links)
+    while stack:
+        value = stack.pop()
+        if value not in seen and 0 <= value < len(inspector.links):
+            seen.add(value)
+            stack.extend(inspector.links[value])
+    return seen
+
+
+def strip_instances(data: bytes, paths) -> tuple[bytes, dict]:
+    """Leave the named instances (slash paths from the root, "_top/mp_info") out of a movie.
+
+    Every command on the instance's depth in its parent sprite goes (its placements, moves and
+    removal), so the depth must hold that one character for the whole timeline, and every dictionary
+    entry only those instances reached becomes a null entry (no object loads for it). Names stay
+    resolvable to nothing: id's code looks them up and copes with their absence."""
+    inspector, _ = _parse(data)
+    sprites = {sprite["dictionary_id"]: sprite for sprite in inspector.sprites}
+    drops = defaultdict(set)
+    removed = []
+    for path in paths:
+        parent, names = None, path.split("/")
+        for name in names[:-1]:
+            matches = {placement["character"] for placement in sprites[parent]["placements"]
+                       if placement["name"] == name and placement["character"] is not None}
+            if len(matches) != 1 or next(iter(matches)) not in sprites:
+                raise SwfError(f"strip path {path}: {name} is not one placed sprite")
+            parent = matches.pop()
+        # Every instance of the name goes (the HUD places two mpChat sprites).
+        matches = {(placement["depth"], placement["character"]) for placement in sprites[parent]["placements"]
+                   if placement["name"] == names[-1] and placement["character"] is not None}
+        if not matches:
+            raise SwfError(f"strip path {path}: {names[-1]} is not placed")
+        for depth, character in sorted(matches):
+            placed = {placement["character"] for placement in sprites[parent]["placements"]
+                      if placement["depth"] == depth and placement["character"] is not None}
+            if placed != {character}:
+                raise SwfError(f"strip path {path}: its depth {depth} holds other characters too")
+            drops[parent].add(depth)
+            removed.append({"path": path, "character": character, "depth": depth})
+    before = _reachable(inspector)
+    edits = []
+    for parent, depths in drops.items():
+        start, end = inspector.main_span if parent is None else inspector.spans[parent]
+        prefix = 0 if parent is None else 4  # A dictionary entry starts with its type.
+        frames, labels, commands, inits, init_bytes = _split_sprite(data[start + prefix:end])
+        kept = [command for command in commands if _command_depth(command[1], command[2]) not in depths]
+        edits.append((start + prefix, end, _join_sprite(frames, labels, kept, inits, init_bytes)))
+    output = data
+    for start, end, replacement in sorted(edits, reverse=True):
+        output = output[:start] + replacement + output[end:]
+    stripped, _ = _parse(output)
+    unreached = sorted(before - _reachable(stripped))
+    for value in reversed(unreached):
+        start, end = stripped.spans[value]
+        output = output[:start] + struct.pack(">i", 0) + output[end:]
+    final, _ = _parse(output)
+    if any(final.entries[value]["type"] != "null" for value in unreached):
+        raise SwfError("stripped dictionary entries did not become null")
+    return output, {"instances": removed, "null_entries": len(unreached),
+                    "commands": inspector.counts["commands"] - final.counts["commands"],
+                    "bytes": len(data) - len(output)}

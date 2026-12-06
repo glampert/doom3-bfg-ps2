@@ -913,9 +913,15 @@ streams only world textures and packets:
       once loaded, 158 KB of it id's 4,381 sprite commands at 36 bytes each (a bitstream object per
       command), and its activation adds 540 KB of sprite and text instances (144 and 564 bytes each,
       plus a 108-byte script object per sprite).)
-- [ ] **A smaller HUD** (choose): cook `hud.bswf` without the multiplayer sprites (151 KB), and/or
+- [x] **A smaller HUD** (choose): cook `hud.bswf` without the multiplayer sprites (151 KB), and/or
       keep id's sprite commands as offsets into the command buffer instead of a bitstream each (every
       movie: about 120 KB of the HUD's 158 KB, and the shell's while the menu is open).
+      (2026-12-06, both: the UI cook leaves the six multiplayer instances out of `hud.bswf`
+      (`strip_instances` in `config/ui_retail.json`, `ui_swf.strip_instances`): 418 commands go and
+      the 67 dictionary entries only they reached become null, and the HUD's atlas loses their art
+      (52 to 35.5 KB decoded). Every movie's sprite commands are a tag and a 24-bit offset, 4 bytes
+      (`SWF_Sprites.h`, tagged). At `maploaded` (debug) `SWF` holds 680,605 bytes in 2,238
+      allocations (977,060 in 2,805), 332 KB less requested in all; 1.76 MB of heap gap (1.42).)
 - [x] `usercmdGen` from the pad (move, look, jump, crouch, attack, use) and the debug keyboard
       when `ps2_keyboard` is set, through `input/pad.cpp` and `input/keyboard.cpp`.
       (2026-12-04: id's `UsercmdGen.cpp` replaces the stub in production and the game images; its
