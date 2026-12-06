@@ -19,6 +19,7 @@
 class idRenderWorld;
 struct renderEntity_s;
 struct renderView_s;
+struct viewDef_t;
 
 namespace ps2::renderer::world
 {
@@ -62,6 +63,62 @@ struct GameLights
     u32 firstLayerPage = 0;   // the layers' pages follow the static light's
 };
 
+// The in-world GUIs (D3WD v9 Guis, RENDERING_TODO R7), from the game's first bind on: each bound game
+// entity's GUI records, and the coming pass's GUIs. Each GUI redraws into the 2D collector and its
+// triangles are packed on the EE into world batch packets of their own (world_gui.cpp), which the
+// pass draws after its glows through the world program under the GUI's matrix: a run of draws of
+// one material once a pass of it, in the GUI's order, blended as the pass's phase, depth tested and
+// not written.
+static constexpr u32 kMaxGuiViews = 8;              // GUIs a pass draws at most
+static constexpr u32 kMaxGuiDraws = 384;            // their batches
+static constexpr u32 kGuiPacketBytes = 32U * 1024U; // a frame's GUI packets, per drawing context
+static constexpr u32 kGuiMaterialCache = 64;        // materials found by their idMaterial, direct mapped
+
+// A game entity with GUI records: 'count' of them from 'first' in GameGuis::byName.
+struct GuiBinding
+{
+    u16 entity;
+    u16 first;
+    u16 count;
+    u16 pad;
+};
+
+// A GUI batch: its packet (in GameGuis::packets), the material pass it draws, and its GUI.
+struct GuiDraw
+{
+    const void * packet;
+    u16 qwords;
+    u16 material;
+    u8 view; // its GameGuis::transforms entry
+    u8 pass; // kGuiBasePass (world_textures.h): the material's base pass
+    bool first; // the first batch of its run in this pass: the pass's state, blend and plan entry
+};
+
+struct GameGuis
+{
+    u16 * byName;          // the GUI records, by entity name
+    GuiBinding * bindings; // by entity number
+    u16 * materials;       // the world's materials, by name
+    u32 bindingCount;
+    u8 * packets;          // kGuiPacketBytes per drawing context, 64-byte aligned
+    GuiDraw * draws;
+    math::Mat4 * transforms; // per GUI: GUI space (640x480) to world, row vectors
+    u32 viewCount;
+    u32 drawCount;
+    // The renderer frame and drawing context whose packets the buffer holds, and its bytes used.
+    u32 packetFrame;
+    u32 packetContext;
+    u32 packetBytes;
+    // The last pass's: GUIs redrawn, the draws the 2D collector or the packets had no room for, and
+    // the packet bytes written this frame at most.
+    u32 drawn;
+    u32 dropped;
+    u32 peakPacketBytes;
+    // The world material each recently drawn idMaterial is (kGuiMaterialCache entries).
+    const void * cachedMaterials[kGuiMaterialCache];
+    u16 cachedIndices[kGuiMaterialCache];
+};
+
 struct Level
 {
     void * storage = nullptr;
@@ -78,6 +135,8 @@ struct Level
     GameEntities * entities = nullptr;
     // Null until the game binds a layer's light: no layer draws without the game.
     GameLights * lights = nullptr;
+    // Null until the game binds an entity with GUI records: no GUI draws without the game.
+    GameGuis * guis = nullptr;
 };
 
 // Reads and validates 'path' whole (every build); false, with nothing held, if it cannot be used.
@@ -170,6 +229,10 @@ bool TexturesEnabled();
 void SetLightmapsEnabled(bool enabled);
 bool LightmapsEnabled();
 
+// The in-world GUIs (on by default; off, CollectGuis collects none).
+void SetGuisEnabled(bool enabled);
+bool GuisEnabled();
+
 #if PS2_D3BFG_GPU_SAMPLER
 // The GS fill A/B: off, a pass draws everything as usual into a one-pixel scissor (its sky box too),
 // so VU1 and the GIF do the pass's work while the GS fills almost nothing (on by default).
@@ -219,5 +282,16 @@ PS2_COLD_FUNC void BindEntity(idRenderWorld * renderWorld, int entityNumber, con
 // The drawn record a game render entity draws, or -1: its entity is bound to one and draws the
 // record's model.
 int BoundRecord(const Level & level, const renderEntity_s & entity);
+
+// Binds the game's entity 'entityNumber' registered as 'name' (null: removed) to the GUI records named
+// like it (BindEntity's half for the GUIs).
+PS2_COLD_FUNC void BindEntityGuis(Level & level, int entityNumber, const char * name);
+
+// Collects the GUIs of 'view''s entities for the coming pass (world_gui.cpp), after PlanArea and
+// PlanEntity and before BeginPass with 'viewProjection': each GUI record of a bound entity in view
+// whose GUI faces the eye within reach (kMaxGuiViews of them) redraws (idUserInterface::Redraw at the
+// view's time) into its batches, which plan their textures with the pass. Nothing without the
+// game's GUIs or textures.
+void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 & viewProjection);
 
 } // namespace ps2::renderer::world

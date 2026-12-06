@@ -147,6 +147,29 @@ PassPhase PassPhaseOf(const Textures * textures, u32 material, u32 pass);
 // condition, or a texture the arena cannot hold, counted in passFallbacks).
 bool PassBlocks(Textures * textures, dma::DisplayList & list, u32 material, u32 pass, const void *& state, const void *& color);
 
+// In-world GUIs (world_gui.cpp packs their batches, world.cpp draws them after the glows): a GUI
+// batch draws its material's base pass or one of its passes over the vertex colours the EE wrote.
+static constexpr u32 kGuiBasePass = 0xFF;
+
+// The GUIs' pool of pass state blocks: a pass no area batch draws takes one while GUIs draw it.
+static constexpr u32 kGuiPassSlots = 64;
+
+// Whether 'material' has a base pass a GUI batch draws (an opaque material's texture, or none).
+bool HasBasePass(const Textures * textures, u32 material);
+
+// The colour pass 'pass' of 'material' draws with at 'time' (0x80 = 1.0, as BeginTextures evaluates
+// it), and whether it draws then.
+bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4]);
+
+// Plans a GUI batch run's pass 'pass' (kGuiBasePass: the base pass) of 'material', after the glow
+// passes' plan: one AdvanceBatch each, before its GuiState. Its texture is read with the drawn areas'.
+void PlanGuiPass(Textures * textures, u32 material, u32 pass);
+
+// The state of a GUI batch drawing pass 'pass' of 'material' (kGuiBasePass: BatchState's), its
+// texture made resident first; a pass from the GUIs' pool samples its base level (a GUI's UV density
+// varies by draw). Null when it does not draw this frame.
+const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material, u32 pass);
+
 // The sky box of the textured pass in 'context' through the clip space of 'viewProjection' (its
 // translation ignored: the box is the directions around the eye), drawn in the list before
 // BeginDepthPass with depth neither tested nor written, its faces made resident first; a face the
@@ -163,7 +186,8 @@ struct TextureStats
     u32 untexturedFallbacks;
     u32 unlitFallbacks;
     u32 pagesResident;
-    // Material passes drawn, and those left out because the arena could not hold their texture.
+    // Material passes drawn, and those left out because the arena could not hold their texture (or,
+    // for a GUI's, the GUIs' pool had no block left).
     u32 passes;
     u32 passFallbacks;
     // Sky box faces drawn (clipped to the guard band, any part on screen), and those left out.

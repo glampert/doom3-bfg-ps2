@@ -75,6 +75,8 @@ struct Batch
     int vertexCount;
     int firstIndex;
     int indexCount;
+    // An in-world GUI's draw (BeginWorldGui): its material, which the world's textures draw.
+    const idMaterial * material = nullptr;
 };
 
 static idDrawVert * s_vertices = nullptr;
@@ -85,6 +87,11 @@ static int s_indexCount = 0;
 static int s_batchCount = 0;
 static bool s_flushing = false;
 static ps2::ui::GeometryStats s_geometryStats = {};
+
+// An in-world GUI redraws into the collector (BeginWorldGui): nothing flushes until EndWorldGui
+// hands its draws over, and what does not fit is left out.
+static bool s_worldGui = false;
+static u32 s_worldGuiDropped = 0;
 
 PS2_COLD_FUNC void FreeGeometry()
 {
@@ -478,6 +485,61 @@ idDrawVert * Allocate(int vertexCount, const triIndex_t * indexes, int indexCoun
     }
 
     return output;
+}
+
+// Records an in-world GUI's draw: null (counted) when the collector has no room left, since a GUI
+// redraw cannot flush.
+idDrawVert * AllocateWorldGui(int vertexCount, const triIndex_t * indexes, int indexCount, const idMaterial * material)
+{
+#if PS2_D3BFG_ASSERTS
+    if (vertexCount <= 0 || indexes == nullptr || indexCount <= 0 || indexCount % 3 != 0) [[unlikely]]
+    {
+        ps2::FatalError("invalid in-world GUI draw");
+    }
+
+    for (int index = 0; index < indexCount; ++index)
+    {
+        if (indexes[index] >= vertexCount) [[unlikely]]
+        {
+            ps2::FatalError("in-world GUI index outside its vertices");
+        }
+    }
+#endif // PS2_D3BFG_ASSERTS
+
+    if (vertexCount > ps2::ui::kMaxVertices - s_vertexCount || indexCount > ps2::ui::kMaxIndexes - s_indexCount ||
+        s_batchCount == ps2::ui::kMaxDraws)
+    {
+        ++s_worldGuiDropped;
+        return nullptr;
+    }
+
+    idDrawVert * const output = s_vertices + s_vertexCount;
+    Batch & batch = s_batches[s_batchCount++];
+    batch = {};
+    batch.firstVertex = s_vertexCount;
+    batch.vertexCount = vertexCount;
+    batch.firstIndex = s_indexCount;
+    batch.indexCount = indexCount;
+    batch.material = material;
+    memcpy(s_indexes + s_indexCount, indexes, static_cast<size_t>(indexCount) * sizeof(*indexes));
+    s_vertexCount += vertexCount;
+    s_indexCount += indexCount;
+    return output;
+}
+
+// An in-world GUI's quad or triangle from corners (x, y, s, t), in id's vertex colour, the current one.
+void WorldGuiCorners(const idVec4 * const * corners, int count, const triIndex_t * indexes, int indexCount, const idMaterial * material)
+{
+    idDrawVert * const vertices = AllocateWorldGui(count, indexes, indexCount, material);
+
+    for (int corner = 0; vertices != nullptr && corner < count; ++corner)
+    {
+        vertices[corner].Clear();
+        vertices[corner].xyz.Set((*corners[corner])[0], (*corners[corner])[1], 0.0f);
+        vertices[corner].SetTexCoord((*corners[corner])[2], (*corners[corner])[3]);
+        vertices[corner].SetNativeOrderColor(tr.currentColorNativeBytesOrder);
+        vertices[corner].ClearColor2();
+    }
 }
 
 void CountTriangles(u32 count)
@@ -896,6 +958,42 @@ const GeometryStats & GetGeometryStats()
     return s_geometryStats;
 }
 
+void BeginWorldGui()
+{
+#if PS2_D3BFG_ASSERTS
+    Require(&tr, "in-world GUI collection", true);
+    if (s_worldGui || s_swfDraw || s_captureMask != nullptr || s_maskCount != 0 || s_depthMaskKey != nullptr) [[unlikely]]
+    {
+        FatalError("in-world GUI collection inside another 2D scope");
+    }
+#endif // PS2_D3BFG_ASSERTS
+
+    // The screen's 2D queued so far draws first: the GUI's draws are the world's.
+    Flush();
+    s_worldGui = true;
+}
+
+void EndWorldGui(WorldGuiVisitor visit, void * context, u32 & dropped)
+{
+    PS2_AssertMsg(s_worldGui && visit != nullptr, "in-world GUI collection not open");
+
+    for (int batchIndex = 0; batchIndex < s_batchCount; ++batchIndex)
+    {
+        const Batch & batch = s_batches[batchIndex];
+        visit(context, { batch.material, s_vertices + batch.firstVertex, s_indexes + batch.firstIndex, batch.vertexCount, batch.indexCount });
+    }
+
+    s_vertexCount = s_indexCount = s_batchCount = 0;
+    dropped = s_worldGuiDropped;
+    s_worldGuiDropped = 0;
+    s_worldGui = false;
+}
+
+bool WorldGuiOpen()
+{
+    return s_worldGui;
+}
+
 void BeginSwfDraw()
 {
 #if PS2_D3BFG_ASSERTS
@@ -1086,6 +1184,12 @@ void DrawImageRect(float x, float y, float width, float height, float s0, float 
     Require(&tr, "native UI image rectangle", true);
 #endif // PS2_D3BFG_ASSERTS
 
+    // A pre-rendered glyph is screen space; an in-world GUI's text waits for the world's fonts.
+    if (s_worldGui)
+    {
+        return;
+    }
+
     const Profile profile = MaterialProfile(material, CurrentColor());
     if (profile.enabled)
     {
@@ -1132,6 +1236,7 @@ void DrawPagedRect(PagedImage & image, float x, float y, float width, float heig
 
 idDrawVert * AllocTrisForImage(int vertices, const u16 * indexes, int indexCount, const idImage * image, renderer::gs::BlendMode blend)
 {
+    PS2_AssertMsg(!s_worldGui, "a screen image drawn inside an in-world GUI");
     return Allocate(vertices, indexes, indexCount, { image, blend, { 255, 255, 255, 255 }, true, true });
 }
 
@@ -1151,7 +1256,8 @@ void DrawIndexed(const idDrawVert * vertices, int vertexCount, const u16 * index
 
 void Flush()
 {
-    if (!s_initialized || s_flushing || s_batchCount == 0)
+    // An in-world GUI's draws stay collected until EndWorldGui.
+    if (!s_initialized || s_flushing || s_batchCount == 0 || s_worldGui)
     {
         return;
     }
@@ -1374,6 +1480,13 @@ void idRenderSystemLocal::DrawFilled(const idVec4 & color, float x, float y, flo
 #endif // PS2_D3BFG_ASSERTS
 
     SetColor(color);
+
+    // The world's textures have no console white: an in-world GUI fills through its own materials.
+    if (s_worldGui)
+    {
+        return;
+    }
+
     Emit({ x, y, width, height, 0.0f, 0.0f, 1.0f, 1.0f }, ps2::renderer::ConsoleWhiteImage(), CurrentColor(), Blend(CombinedState(kBlendAlpha)));
 }
 
@@ -1383,6 +1496,21 @@ void idRenderSystemLocal::DrawStretchPic(float x, float y, float width, float he
 #if PS2_D3BFG_ASSERTS
     Require(this, "idRenderSystemLocal::DrawStretchPic", true);
 #endif // PS2_D3BFG_ASSERTS
+
+    // id's corners and indexes (RenderSystem.cpp's quadPicIndexes).
+    if (s_worldGui)
+    {
+        static constexpr triIndex_t kQuadIndexes[] = { 3, 0, 2, 2, 0, 1 };
+        const idVec4 corners[] = { idVec4(x, y, s0, t0), idVec4(x + width, y, s1, t0), idVec4(x + width, y + height, s1, t1), idVec4(x, y + height, s0, t1) };
+        const idVec4 * const pointers[] = { &corners[0], &corners[1], &corners[2], &corners[3] };
+
+        if (material != nullptr)
+        {
+            WorldGuiCorners(pointers, 4, kQuadIndexes, 6, material);
+        }
+
+        return;
+    }
 
     const Profile profile = MaterialProfile(material, CurrentColor());
     if (!profile.enabled)
@@ -1396,6 +1524,18 @@ void idRenderSystemLocal::DrawStretchPic(float x, float y, float width, float he
 void idRenderSystemLocal::DrawStretchPic(const idVec4 & tl, const idVec4 & trCorner, const idVec4 & br, const idVec4 & bl, const idMaterial * material)
 {
     const idVec4 * const corners[] = { &tl, &trCorner, &br, &bl };
+
+    if (s_worldGui)
+    {
+        static constexpr triIndex_t kWorldQuadIndexes[] = { 3, 0, 2, 2, 0, 1 };
+
+        if (material != nullptr)
+        {
+            WorldGuiCorners(corners, 4, kWorldQuadIndexes, 6, material);
+        }
+
+        return;
+    }
 
 #if PS2_D3BFG_ASSERTS
     Require(this, "idRenderSystemLocal::DrawStretchPic", true);
@@ -1469,6 +1609,11 @@ idDrawVert * idRenderSystemLocal::AllocTris(int vertices, const triIndex_t * ind
         return nullptr;
     }
 
+    if (s_worldGui)
+    {
+        return AllocateWorldGui(vertices, indexes, count, material);
+    }
+
     return Allocate(vertices, indexes, count, MaterialProfile(material, { 255, 255, 255, 255 }));
 }
 
@@ -1485,9 +1630,18 @@ void idRenderSystemLocal::DrawStretchTri(const idVec2 & p1, const idVec2 & p2, c
     }
 
     static constexpr triIndex_t kIndexes[] = { 1, 0, 2 };
-    const Profile profile = MaterialProfile(material, CurrentColor());
     const idVec2 positions[] = { p1, p2, p3 };
     const idVec2 coords[] = { t1, t2, t3 };
+
+    if (s_worldGui)
+    {
+        const idVec4 corners[] = { idVec4(p1.x, p1.y, t1.x, t1.y), idVec4(p2.x, p2.y, t2.x, t2.y), idVec4(p3.x, p3.y, t3.x, t3.y) };
+        const idVec4 * const pointers[] = { &corners[0], &corners[1], &corners[2] };
+        WorldGuiCorners(pointers, 3, kIndexes, 3, material);
+        return;
+    }
+
+    const Profile profile = MaterialProfile(material, CurrentColor());
 
 #if PS2_D3BFG_ASSERTS
     ps2::ui::Vertex input[3];

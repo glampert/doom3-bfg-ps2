@@ -208,6 +208,7 @@ void RenderView(const viewDef_t & view)
     stats.batches = 0;
     stats.rigid = 0;
     stats.moved = 0;
+    stats.guis = 0;
 
     for (int axis = 0; axis < 3; ++axis)
     {
@@ -265,8 +266,13 @@ void RenderView(const viewDef_t & view)
 
     if (drawing)
     {
+        // The GUIs in view redraw into their batches, which plan their textures with the pass's.
+        alignas(16) const math::Mat4 viewProjection = ViewProjection(view);
+        world::CollectGuis(*level, view, viewProjection);
+        stats.guis = level->guis != nullptr ? level->guis->drawn : 0U;
+
         // World surfaces are time group 0 (renderEntity_t::timeGroup), in milliseconds.
-        world::BeginPass(*level, ViewProjection(view), static_cast<float>(view.renderView.time[0]) * 0.001f, sky, view.areaNum);
+        world::BeginPass(*level, viewProjection, static_cast<float>(view.renderView.time[0]) * 0.001f, sky, view.areaNum);
     }
 
     for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && sky; entity = entity->next)
@@ -373,6 +379,20 @@ PS2_COLD_FUNC void LogLayers(const idRenderWorld & world, const char * capture)
     }
 
     Log(LogLevel::Info, "[D3BFG] LAYERS capture=%s batches=%u levels=%s\n", capture, level->lights->orderCount, levels.IsEmpty() ? "-" : levels.c_str());
+}
+
+PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture)
+{
+    const world::Level * const level = static_cast<const idRenderWorldLocal &>(world).cookedLevel;
+
+    if (level == nullptr || level->guis == nullptr)
+    {
+        return;
+    }
+
+    const world::GameGuis & guis = *level->guis;
+    Log(LogLevel::Info, "[D3BFG] GUIS capture=%s drawn=%u batches=%u dropped=%u packet_bytes=%u peak=%u bound=%u\n", capture, guis.drawn, guis.drawCount,
+        guis.dropped, guis.packetBytes, guis.peakPacketBytes, guis.bindingCount);
 }
 
 PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world)

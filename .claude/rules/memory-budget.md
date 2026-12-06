@@ -146,7 +146,8 @@ have not been re-measured.
   surfaces and materials cooked (2026-12-06, not drawn yet): D3WD 6,622,912, D3TX 7,262,016 (764
   textures, 6,278,144 bytes of VRAM over the map, streamed); section 0's resident part 1,158,528. The
   per-material state blocks are only for materials with a base pass's texture since then (a slot
-  table); the GUI passes' blocks (2 x 256 bytes a pass, 131 KB) are allocated with the package.
+  table). Drawing the GUIs (G2): their passes' blocks come from a 64-slot pool instead of 131 KB per
+  package, with 64 KB of GUI packets (32 KB per drawing context); `maploaded` holds 11 KB more than G1's.
 - Measured map baseline (authored map, 2026-10-11): fixed `PT_LOAD` 10.9 MB, three 60-frame
   reloads about 2.22 MB requested; no retail map transition peak is established. mars_city1
   `.map` is 5.48 MB (4.85 MB brush/patch text), its container holds 5.4 MB of binary

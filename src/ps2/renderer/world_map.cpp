@@ -549,6 +549,8 @@ idRenderWorld * renderWorld, int entityNumber, const char * name)
         return;
     }
 
+    BindEntityGuis(*level, entityNumber, name);
+
     if (level->entities == nullptr)
     {
         level->entities = CreateGameEntities(*level);

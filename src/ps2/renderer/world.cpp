@@ -33,6 +33,7 @@ namespace
 
 static bool s_texturesEnabled = true;
 static bool s_lightmapsEnabled = true;
+static bool s_guisEnabled = true;
 #if PS2_D3BFG_GPU_SAMPLER
 static bool s_fillEnabled = true;
 #endif // PS2_D3BFG_GPU_SAMPLER
@@ -54,9 +55,10 @@ static bool s_planning = false;
 static u32 s_entityOrder = 0;
 
 // The pass's view-projection, and the entity draw whose transform the frame constants hold (none:
-// the view-projection itself).
+// the view-projection itself; from kGuiMatrix on, a GUI's).
 alignas(16) static math::Mat4 s_viewProjection = {};
 static constexpr u32 kViewMatrix = ~0U;
+static constexpr u32 kGuiMatrix = 0x10000U;
 static u32 s_matrixDraw = kViewMatrix;
 
 // Whether a pass plans (PlanBatch) and steps over (AdvanceBatch) this batch: all but a textured
@@ -123,6 +125,12 @@ static void BeginPlanning(const Level & level)
     {
         level.lights->orderCount = 0;
     }
+
+    if (level.guis != nullptr)
+    {
+        level.guis->viewCount = 0;
+        level.guis->drawCount = 0;
+    }
 }
 
 // Whether a pass draws the switchable lights' layers: the game bound their lights, the lightmap pass
@@ -142,8 +150,8 @@ static u64 LayerOrderKey(const BatchRecord & batch)
 
 
 // Has the frame constants hold draw 'draw''s transform x the view-projection (kViewMatrix: the
-// view-projection alone) before the next batch.
-static void UseMatrix(dma::DisplayList & list, const GameEntities * entities, u32 draw)
+// view-projection alone; kGuiMatrix + n: GUI n's) before the next batch.
+static void UseMatrix(dma::DisplayList & list, const Level & level, u32 draw)
 {
     if (s_matrixDraw == draw)
     {
@@ -158,8 +166,66 @@ static void UseMatrix(dma::DisplayList & list, const GameEntities * entities, u3
         return;
     }
 
-    alignas(16) const math::Mat4 mvp = entities->draws[draw].transform * s_viewProjection;
+    const math::Mat4 & transform = draw >= kGuiMatrix ? level.guis->transforms[draw - kGuiMatrix] : level.entities->draws[draw].transform;
+    alignas(16) const math::Mat4 mvp = transform * s_viewProjection;
     list.SetViewProjection(mvp);
+}
+
+// The GUIs' batches (CollectGuis), in their order: each run's once a pass of its material, under its
+// GUI's matrix, the blend its pass's phase takes (an opaque base pass draws through its unblended
+// tags), depth tested and no longer written. A run's pass whose state cannot be had leaves its
+// batches out.
+static void DrawGuis(dma::DisplayList & list, const Level & level, gs::DrawContext context, const void * unlit)
+{
+    const GameGuis * const guis = level.guis;
+
+    if (guis == nullptr || guis->drawCount == 0)
+    {
+        return;
+    }
+
+    const void * state = nullptr;
+    bool blended = false;
+    gs::PassBlend current = gs::PassBlend::Add;
+
+    for (u32 index = 0; index < guis->drawCount; ++index)
+    {
+        const GuiDraw & draw = guis->draws[index];
+
+        if (draw.first)
+        {
+            AdvanceBatch(s_passTextures);
+            state = GuiState(s_passTextures, list, draw.material, draw.pass);
+
+            if (state == nullptr)
+            {
+                continue;
+            }
+
+            const gs::PassBlend blend = draw.pass == kGuiBasePass ? gs::PassBlend::Alpha : PhaseBlend(PassPhaseOf(s_passTextures, draw.material, draw.pass));
+
+            if (!blended || blend != current)
+            {
+                gs::SetPassBlend(list, context, blend, false);
+                blended = true;
+                current = blend;
+            }
+        }
+
+        if (state == nullptr)
+        {
+            continue;
+        }
+
+        UseMatrix(list, level, kGuiMatrix + draw.view);
+        list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, unlit, kPageStateBlockQwords);
+
+#if PS2_D3BFG_FRAME_LOG
+        ++s_drawStats.batches;
+        ++s_drawStats.passBatches;
+        s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
+    }
 }
 
 // Counts a batch the display list sent: 'lit' walks its stream again for the lightmap pass, 'pass'
@@ -415,6 +481,7 @@ PS2_COLD_FUNC void Unload(Level & level)
     system::heap::Free(level.passOrder);
     system::heap::Free(level.entities);
     system::heap::Free(level.lights);
+    system::heap::Free(level.guis);
 
     if (level.storage != nullptr)
     {
@@ -462,6 +529,16 @@ void SetLightmapsEnabled(bool enabled)
 bool LightmapsEnabled()
 {
     return s_lightmapsEnabled;
+}
+
+void SetGuisEnabled(bool enabled)
+{
+    s_guisEnabled = enabled;
+}
+
+bool GuisEnabled()
+{
+    return s_guisEnabled;
 }
 
 #if PS2_D3BFG_GPU_SAMPLER
@@ -605,6 +682,17 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
             for (u32 index = entry.firstOrder; index < entry.firstOrder + entry.count; ++index)
             {
                 PlanMaterialPasses(level.textures, sections.batches[level.passOrder[index]].material, static_cast<PassPhase>(phase));
+            }
+        }
+
+        // The GUIs draw after the glows, before the translucent phases.
+        for (u32 index = 0; level.guis != nullptr && static_cast<PassPhase>(phase) == PassPhase::Glow && index < level.guis->drawCount; ++index)
+        {
+            const GuiDraw & draw = level.guis->draws[index];
+
+            if (draw.first)
+            {
+                PlanGuiPass(level.textures, draw.material, draw.pass);
             }
         }
     }
@@ -824,7 +912,7 @@ void EndPass()
                 continue;
             }
 
-            UseMatrix(list, entities, draw);
+            UseMatrix(list, level, draw);
             const void * page = PageState(s_passTextures, list, batch.lightmapPage);
             list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, page, kPageStateBlockQwords);
             CountBatch(batch, page != unlit, false);
@@ -842,7 +930,7 @@ void EndPass()
     if (layerCount != 0)
     {
         const GameLights & lights = *level.lights;
-        UseMatrix(list, entities, kViewMatrix);
+        UseMatrix(list, level, kViewMatrix);
         gs::BeginLayerPhase(list, context);
         u32 clutBlock = ~0U;
         u32 clutGeneration = 0;
@@ -948,11 +1036,16 @@ void EndPass()
                         blending = true;
                     }
 
-                    UseMatrix(list, entities, draw);
+                    UseMatrix(list, level, draw);
                     list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords);
                     CountBatch(batch, false, true);
                 }
             }
+        }
+
+        if (current == PassPhase::Glow && s_texturesEnabled)
+        {
+            DrawGuis(list, level, context, unlit);
         }
     }
 

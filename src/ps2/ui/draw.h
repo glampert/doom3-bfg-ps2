@@ -88,4 +88,23 @@ void EndSwfMask();
 void RemoveSwfMask(const void * key);
 void ValidateSwfMaskState(int activeMasks, bool capturing);
 
+// In-world GUIs (renderer/world_gui.cpp): between BeginWorldGui and EndWorldGui the render system's
+// 2D calls record their triangles in the GUI's 640x480 space, with their material and id's vertex
+// colours, instead of drawing them. EndWorldGui hands each recorded draw to 'visit', in order, and
+// clears them; draws past the collector's room are left out (counted in 'dropped').
+struct WorldGuiDraw
+{
+    const idMaterial * material;
+    const idDrawVert * vertices;
+    const u16 * indexes;
+    int vertexCount;
+    int indexCount;
+};
+
+using WorldGuiVisitor = void (*)(void * context, const WorldGuiDraw & draw);
+
+void BeginWorldGui();
+void EndWorldGui(WorldGuiVisitor visit, void * context, u32 & dropped);
+bool WorldGuiOpen();
+
 } // namespace ps2::ui

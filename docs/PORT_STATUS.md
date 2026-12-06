@@ -7714,3 +7714,33 @@ The first of R7's four GUI steps: what the screens need is in the map's files; n
 | `make test-world-retail` (debug) | `20261206T080304Z_world_retail_a7e64c4706ba` (NTSC), `20261206T080407Z_world_retail_11c15c3fd25f` (PAL) |
 | `make test-host` | 454 tests, with the GUI placement, the Guis section's round trip and refusals, and the GUI file scan pinned |
 | Release | Builds; gates not run |
+
+## In-world GUIs drawn (R7, G2, 2026-12-06)
+
+The second of R7's GUI steps: the screens the cook placed in G1 now draw, without their text (G3).
+
+- **Which GUIs:** the game's `RegisterEntity` binds each entity's GUI records by entity number. A view
+  redraws up to 8 GUIs that face the eye within 1,024 units and fall inside the guard band
+  (`world::CollectGuis`, before the pass), at the view's time.
+- **How:** while `ui::BeginWorldGui` is open, the render system's 2D calls (`DrawStretchPic`,
+  `DrawStretchTri`, `AllocTris`) record GUI-space triangles with their material and id's colours
+  instead of drawing; solid fills and pre-rendered glyphs draw nothing there. `world_gui.cpp` packs a run
+  of one material's pass into world batch packets of the cooked format (64 vertices, 96 entries a batch),
+  32 KB per drawing context, and `world_lm` draws them after the glows under the GUI's matrix, lifted off
+  its surface by a depth-sized step, each run with its pass's blend, depth tested and unwritten. Their
+  textures join the pass's plan and stream with the drawn areas'. The cook adds id's
+  `guis/assets/white` to the map's GUI materials (302).
+- **Memory:** passes of materials no area batch draws take their GS state blocks from a 64-slot pool
+  (never one this frame used) instead of G1's 131 KB for every pass. `maploaded` (debug) is 26,252,823
+  bytes, 11 KB above G1's (the runs include the door thresholds' cook fix, below).
+- **The arrival view** draws `transport_intro.gui` on the security console in 21 batches, 4,000 bytes of
+  packets (12,032 at the walk's peak); the untextured captures draw none. `ps2_world guis on|off`.
+
+![The arrival console's GUI, NTSC](images/gui-transport-intro-arrival-ntsc.png)
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261206T123651Z_map_retail_a28c45dad522` (NTSC), `20261206T124629Z_map_retail_c315243f3c01` (PAL), menu sessions `20261206T124138Z_map_menu_7d5b526520f7` (NTSC), `20261206T125116Z_map_menu_187a7ab25b1a` (PAL); the console sessions add a textured capture of the arrival view |
+| `make test-world-retail` (debug) | `20261206T125627Z_world_retail_ea5d7e33eb97` (NTSC), `20261206T125742Z_world_retail_16300f6f8182` (PAL) |
+| `make test-host` | 454 tests |
+| Release | Builds; gates not run |

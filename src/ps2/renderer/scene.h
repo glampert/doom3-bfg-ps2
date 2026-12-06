@@ -41,6 +41,7 @@ struct Stats
     std::uint32_t batches    = 0;  // world batches the last view drew
     std::uint32_t rigid      = 0;  // the game's rigid entities the last view drew (world.h's BindEntity)
     std::uint32_t moved      = 0;  // ...and those of them away from their rest pose
+    std::uint32_t guis       = 0;  // in-world GUIs the last view redrew (world.h's CollectGuis)
     std::uint32_t arenaBytes = 0;  // the frame arena's largest use in one frame
     float         eye[3]     = {}; // the last view's origin
     float         forward[3] = {}; // and the axis it looks down
@@ -74,5 +75,9 @@ PS2_COLD_FUNC void LogRigidEntities(const idRenderWorld & world, const char * ca
 // reference: a LAYERS line with the batches the layer phase drew and each lit layer's level (in
 // world::kLayerSteps). Nothing before the game binds a light.
 PS2_COLD_FUNC void LogLayers(const idRenderWorld & world, const char * capture);
+
+// Logs the in-world GUIs the last pass over 'world''s cooked world drew, for a capture: a GUIS line
+// with the GUIs redrawn, their batches, the draws left out and the frame's packet bytes.
+PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture);
 
 } // namespace ps2::renderer::scene

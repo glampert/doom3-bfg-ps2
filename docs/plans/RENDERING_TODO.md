@@ -577,11 +577,25 @@ production link free of test inputs. Section numbers in parentheses point into t
           matrices (scroll, rotate, scale) are G3's too. Material state blocks are now only for
           materials with a base pass (a slot table): 153 KB less; the GUI passes' blocks, 131 KB, wait
           for G2 to allocate them as screens draw. `maploaded` is 201 KB above the cook before.)
-    - [ ] G2, runtime: the view's GUI surfaces (bound entities in drawn areas, within a distance and
+    - [x] G2, runtime: the view's GUI surfaces (bound entities in drawn areas, within a distance and
           facing the eye, a few a frame) redraw (`idUserInterface::Redraw`) into a world-GUI collector
           the 2D calls reach while it is open, which packs runs of one material and blend into world
           batches; their textures are planned with the pass, and a GUI phase after the layers draws
-          them depth-tested GEQUAL without writes, the blend set per run.
+          them depth-tested GEQUAL without writes, the blend set per run. (2026-12-06: the game's
+          `RegisterEntity` binds each entity's GUI records by entity number (`BindEntityGuis`); a view
+          redraws up to 8 GUIs facing the eye within 1,024 units and inside the guard band
+          (`world::CollectGuis`, before the pass). `ui::BeginWorldGui` turns the render system's
+          `DrawStretchPic`, `DrawStretchTri` and `AllocTris` into GUI-space triangles with their
+          material and id's colours (solid fills and pre-rendered glyphs draw nothing there; text is
+          G3's); `world_gui.cpp` packs a run of one material's pass into packets of the cooked format
+          (64 vertices, 96 entries a batch) in a 32 KB buffer per drawing context, colours times the
+          pass's colour at the view's time. The GUI phase follows the glows: each run takes its pass's
+          blend (`SetPassBlend`, depth tested, unwritten) and the GUI's matrix lifted off its surface by
+          a depth-sized step (`UseMatrix`), its textures in the pass's plan and streamed with the drawn
+          areas'. A pass of a material no area batch draws takes its state block from a pool of 64
+          (LRU, never one this frame used): the 131 KB of blocks G1 kept went, and `maploaded` holds 11 KB
+          more than G1's. The arrival view draws `transport_intro.gui` in 21 batches, 12 KB of packets;
+          `ps2_world guis on|off`.)
     - [ ] G3, fonts and material stages: GUI text through the cooked font atlases (id's glyph quads),
           scrolling and rotating stages, additive and filtered blends.
     - [ ] G4, gate: the arrival console's `transport_intro.gui` and a corridor screen drawn (the

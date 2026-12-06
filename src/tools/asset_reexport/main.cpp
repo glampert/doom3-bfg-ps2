@@ -1393,8 +1393,9 @@ static std::vector<std::uint32_t> StreamingOrder(const TexturePack & pack, const
 // The materials the map's in-world GUIs may draw (gui_refs.h): each GUI surface's entity's GUI file and
 // what it includes, every string naming a declared material or an image the catalog holds. An
 // undeclared image takes id's implicit material (idMaterial::SetDefaultText: one alpha-blended stage,
-// coloured by the vertex, clamped), added to 'declared'. 'files' counts the GUI files read, 'missing'
-// those the catalog lacks.
+// coloured by the vertex, clamped), added to 'declared'. The windows' filled rectangles and borders
+// draw idDeviceContext's own white material, which no GUI file names. 'files' counts the GUI files
+// read, 'missing' those the catalog lacks.
 static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const ProcFile & proc,
                                std::map<std::string, MaterialInfo> & declared, std::vector<std::string> & materials, std::size_t & files,
                                std::size_t & missing)
@@ -1424,6 +1425,38 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
     std::set<std::string> names;
     files = 0;
     missing = 0;
+
+    // A declared material, or an image the catalog holds with id's implicit material; false when the
+    // implicit text fails to scan.
+    const auto AddName = [&](const std::string & name)
+    {
+        if (name.find('/') == std::string::npos || names.count(name) != 0)
+        {
+            return true;
+        }
+
+        if (declared.count(name) != 0)
+        {
+            names.insert(name);
+            return true;
+        }
+
+        if (catalog.Find(GeneratedImageName(name, kTextureUsageDefault)) == nullptr)
+        {
+            return true;
+        }
+
+        std::string error;
+        const std::string implicit = name + " { { blend blend\ncolored\nmap \"" + name + "\"\nclamp\n} }\n";
+
+        if (!ScanMaterials(implicit, declared, error))
+        {
+            return Fail(name + ": " + error);
+        }
+
+        names.insert(name);
+        return true;
+    };
 
     for (std::size_t head = 0; head < queue.size(); ++head)
     {
@@ -1456,33 +1489,17 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
 
         for (const std::string & text : references.strings)
         {
-            const std::string name = GuiMaterialName(text);
-
-            if (name.find('/') == std::string::npos || names.count(name) != 0)
+            if (!AddName(GuiMaterialName(text)))
             {
-                continue;
+                return false;
             }
-
-            if (declared.count(name) != 0)
-            {
-                names.insert(name);
-                continue;
-            }
-
-            if (catalog.Find(GeneratedImageName(name, kTextureUsageDefault)) == nullptr)
-            {
-                continue;
-            }
-
-            const std::string implicit = name + " { { blend blend\ncolored\nmap \"" + name + "\"\nclamp\n} }\n";
-
-            if (!ScanMaterials(implicit, declared, error))
-            {
-                return Fail(name + ": " + error);
-            }
-
-            names.insert(name);
         }
+    }
+
+    // idDeviceContext::Init's whiteImage ("guis/assets/white.tga").
+    if (files != 0 && !AddName("guis/assets/white"))
+    {
+        return false;
     }
 
     materials.assign(names.begin(), names.end());

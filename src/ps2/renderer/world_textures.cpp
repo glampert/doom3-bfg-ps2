@@ -86,6 +86,11 @@ static constexpr u32 kMovedBlocks = 128;
 static constexpr u32 kNoUse = 0xFFFFFFFFU;
 static constexpr u16 kNoBlockSlot = 0xFFFFU;
 
+// The GUI passes a pass plans at most (world.h's kMaxGuiDraws: one a run's pass at most), and the
+// distinct textures they read.
+static constexpr u32 kMaxGuiPlans = 384;
+static constexpr u32 kMaxGuiTextures = 128;
+
 // How much a pass wants a texture's copy.
 enum class Want : u8
 {
@@ -456,9 +461,20 @@ struct Textures
     MaterialState * states;
     qword_t * blocks;
     PassState * passes;
+    // Each pass's slot in 'passStates' and 'passBlocks' (and 'colorBlocks' below fixedPassSlots): fixed
+    // for a pass of a material area batches draw; the rest (the in-world GUIs' materials) take one of
+    // the GUIs' pool's kGuiPassSlots, after the fixed ones, while drawn (kNoBlockSlot without).
+    u16 * passSlots;
+    u32 fixedPassSlots;
+    u16 guiSlotPass[kGuiPassSlots];
+    u32 guiSlotFrame[kGuiPassSlots];
     MaterialState * passStates;
     qword_t * passBlocks;
     qword_t * colorBlocks;
+    // The GUIs' textures the coming pass planned that no planned area names: read with the drawn
+    // areas' (Stream).
+    u16 * guiTextures;
+    u32 guiTextureCount;
     MaterialState * pageStates;
     qword_t * pageBlocks;
     Range * free;
@@ -683,9 +699,11 @@ PS2_COLD_FUNC static void FreeTables(Textures * textures)
     system::heap::Free(textures->areaTextures);
     system::heap::Free(textures->planFree);
     system::heap::Free(textures->planOrder);
+    system::heap::Free(textures->guiTextures);
     system::heap::Free(textures->colorBlocks);
     system::heap::Free(textures->passBlocks);
     system::heap::Free(textures->passStates);
+    system::heap::Free(textures->passSlots);
     system::heap::Free(textures->passes);
     system::heap::Free(textures->free);
     system::heap::Free(textures->pageBlocks);
@@ -798,12 +816,40 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
         textures->pageStates = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * (pack.pageCount + 1U), TAG_RENDER));
         textures->pageBlocks =
             static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kPageStrideQwords * 2U * (pack.pageCount + 1U), TAG_RENDER, 64));
+        // The passes of the materials area batches draw keep blocks of their own; the GUIs' share a pool.
         textures->passes = static_cast<PassState *>(system::heap::TryAlloc(sizeof(PassState) * (pack.passCount + 1U), TAG_RENDER));
-        textures->passStates = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * (pack.passCount + 1U), TAG_RENDER));
+        textures->passSlots = static_cast<u16 *>(system::heap::TryAlloc(sizeof(u16) * (pack.passCount + 1U), TAG_RENDER));
+        u8 * const drawn = static_cast<u8 *>(system::heap::TryAlloc(pack.materialCount + 1U, TAG_RENDER));
+        textures->fixedPassSlots = 0;
+
+        if (textures->passSlots != nullptr && drawn != nullptr)
+        {
+            std::fill_n(drawn, pack.materialCount, static_cast<u8>(0));
+
+            for (u32 batch = 0; batch < sections.batchCount; ++batch)
+            {
+                drawn[sections.batches[batch].material] = 1;
+            }
+
+            for (u32 material = 0; material < pack.materialCount; ++material)
+            {
+                const tex::PackMaterial & record = pack.materials[material];
+
+                for (u32 pass = record.firstPass; pass < static_cast<u32>(record.firstPass) + record.passCount; ++pass)
+                {
+                    textures->passSlots[pass] = drawn[material] != 0 ? static_cast<u16>(textures->fixedPassSlots++) : kNoBlockSlot;
+                }
+            }
+        }
+
+        system::heap::Free(drawn);
+        const u32 passSlotCount = textures->fixedPassSlots + kGuiPassSlots;
+        textures->passStates = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * passSlotCount, TAG_RENDER));
         textures->passBlocks =
-            static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * (pack.passCount + 1U), TAG_RENDER, 64));
+            static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * passSlotCount, TAG_RENDER, 64));
         textures->colorBlocks =
-            static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kPageStrideQwords * 2U * (pack.passCount + 1U), TAG_RENDER, 64));
+            static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kPageStrideQwords * 2U * (textures->fixedPassSlots + 1U), TAG_RENDER, 64));
+        textures->guiTextures = static_cast<u16 *>(system::heap::TryAlloc(sizeof(u16) * kMaxGuiTextures, TAG_RENDER));
         textures->planOrder = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * textureCount, TAG_RENDER));
         textures->gathered = static_cast<u16 *>(system::heap::TryAlloc(sizeof(u16) * textureCount, TAG_RENDER));
         textures->planFree = static_cast<Range *>(system::heap::TryAlloc(sizeof(Range) * (textureCount + 1U), TAG_RENDER));
@@ -815,7 +861,7 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
             passUses += pack.materials[sections.batches[batch].material].passCount;
         }
 
-        textures->useCapacity = 2U * (sections.batchCount + passUses);
+        textures->useCapacity = 2U * (sections.batchCount + passUses + kMaxGuiPlans);
         textures->uses = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * (textures->useCapacity + 2U), TAG_RENDER));
         textures->nextAt = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * (textures->useCapacity + 2U), TAG_RENDER));
         textures->nextUse = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * textureCount, TAG_RENDER));
@@ -824,8 +870,8 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
         error = textures->images == nullptr || textures->slots == nullptr || textures->blockSlots == nullptr || textures->states == nullptr ||
                         textures->blocks == nullptr ||
                         textures->free == nullptr || textures->pageStates == nullptr || textures->pageBlocks == nullptr ||
-                        textures->passes == nullptr || textures->passStates == nullptr || textures->passBlocks == nullptr ||
-                        textures->colorBlocks == nullptr || textures->planOrder == nullptr || textures->planFree == nullptr ||
+                        textures->passes == nullptr || textures->passSlots == nullptr || textures->passStates == nullptr ||
+                        textures->passBlocks == nullptr || textures->colorBlocks == nullptr || textures->guiTextures == nullptr || textures->planOrder == nullptr || textures->planFree == nullptr ||
                         textures->uses == nullptr || textures->nextAt == nullptr || textures->nextUse == nullptr ||
                         textures->movedBlocks == nullptr || textures->gathered == nullptr
                     ? "no memory for its residency"
@@ -860,8 +906,17 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
         {
             state.color[channel] = record.color[channel];
         }
+    }
 
-        textures->passStates[index] = {};
+    for (u32 slot = 0; slot < textures->fixedPassSlots + kGuiPassSlots; ++slot)
+    {
+        textures->passStates[slot] = {};
+    }
+
+    for (u32 slot = 0; slot < kGuiPassSlots; ++slot)
+    {
+        textures->guiSlotPass[slot] = kNoBlockSlot;
+        textures->guiSlotFrame[slot] = 0;
     }
 
     for (u32 index = 0; index < pack.textureCount; ++index)
@@ -1802,12 +1857,12 @@ static bool Streams(const Textures & textures, u32 index, bool textured, bool li
     return (textures.pack.textures[index].flags & tex::kPackFlagLightmap) != 0 ? lightmapped : textured;
 }
 
-// Marks area 'area''s textures wanted this pass at 'want' (or more).
-static void WantArea(Textures & textures, u32 area, Want want, bool textured, bool lightmapped)
+// Marks the 'count' textures at 'list' wanted this pass at 'want' (or more).
+static void WantList(Textures & textures, const u16 * list, u32 count, Want want, bool textured, bool lightmapped)
 {
-    for (u32 entry = textures.areaFirst[area]; entry < textures.areaFirst[area + 1U]; ++entry)
+    for (u32 entry = 0; entry < count; ++entry)
     {
-        const u32 index = textures.areaTextures[entry];
+        const u32 index = list[entry];
         Slot & slot = textures.slots[index];
 
         if (!Streams(textures, index, textured, lightmapped))
@@ -1825,6 +1880,13 @@ static void WantArea(Textures & textures, u32 area, Want want, bool textured, bo
     }
 }
 
+// Marks area 'area''s textures wanted this pass at 'want' (or more).
+static void WantArea(Textures & textures, u32 area, Want want, bool textured, bool lightmapped)
+{
+    WantList(textures, textures.areaTextures + textures.areaFirst[area], textures.areaFirst[area + 1U] - textures.areaFirst[area], want, textured,
+             lightmapped);
+}
+
 // Starts a gathering: the textures Gather lists next go to the loader together (SubmitGathered).
 static void BeginGather(Textures & textures)
 {
@@ -1832,12 +1894,13 @@ static void BeginGather(Textures & textures)
     ++textures.gatherStamp;
 }
 
-// Lists the wanted textures of 'area' that have no copy and no read pending, once each a gathering.
-static void Gather(Textures & textures, u32 area)
+// Lists the wanted textures of the 'count' at 'list' that have no copy and no read pending, once each a
+// gathering.
+static void GatherList(Textures & textures, const u16 * list, u32 count)
 {
-    for (u32 entry = textures.areaFirst[area]; entry < textures.areaFirst[area + 1U]; ++entry)
+    for (u32 entry = 0; entry < count; ++entry)
     {
-        const u32 index = textures.areaTextures[entry];
+        const u32 index = list[entry];
         Slot & slot = textures.slots[index];
 
         if (slot.wantedFrame != textures.frame || slot.want == Want::None || slot.loaded || slot.broken || slot.copy != nullptr ||
@@ -1849,6 +1912,11 @@ static void Gather(Textures & textures, u32 area)
         slot.gathered = textures.gatherStamp;
         textures.gathered[textures.gatheredCount++] = static_cast<u16>(index);
     }
+}
+
+static void Gather(Textures & textures, u32 area)
+{
+    GatherList(textures, textures.areaTextures + textures.areaFirst[area], textures.areaFirst[area + 1U] - textures.areaFirst[area]);
 }
 
 // Whether a wanted texture of 'area' still has no landed copy (or refusal).
@@ -1910,6 +1978,8 @@ static void Stream(Textures & textures, bool textured, bool lightmapped, int vie
         WantArea(textures, textures.drawnAreas[area], Want::Drawn, textured, lightmapped);
     }
 
+    WantList(textures, textures.guiTextures, textures.guiTextureCount, Want::Drawn, textured, lightmapped);
+
     for (u32 entry = view >= 0 ? textures.neighbourFirst[view] : 0U; view >= 0 && entry < textures.neighbourFirst[view + 1]; ++entry)
     {
         WantArea(textures, textures.neighbours[entry], Want::Neighbour, textured, lightmapped);
@@ -1934,6 +2004,7 @@ static void Stream(Textures & textures, bool textured, bool lightmapped, int vie
             Gather(textures, textures.drawnAreas[area]);
         }
 
+        GatherList(textures, textures.guiTextures, textures.guiTextureCount);
         SubmitGathered(textures, system::aio::Priority::High);
         bool missing = false;
 
@@ -2024,6 +2095,7 @@ void BeginPlan(Textures * textures)
         textures->planCount = 0;
         textures->drawnCount = 0;
         textures->useCount = 0;
+        textures->guiTextureCount = 0;
     }
 }
 
@@ -2355,14 +2427,16 @@ bool PassBlocks(Textures * textures, dma::DisplayList & list, u32 material, u32 
 
     slot.lastFrame = textures->frame;
     const int context = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
-    qword_t * const block = textures->passBlocks + (index * 2U + static_cast<u32>(context)) * kStateStrideQwords;
-    qword_t * const colorBlock = textures->colorBlocks + (index * 2U + static_cast<u32>(context)) * kPageStrideQwords;
+    const u32 blockSlot = textures->passSlots[index];
+    PS2_AssertMsg(blockSlot < textures->fixedPassSlots, "an area batch's material pass has no state block");
+    qword_t * const block = textures->passBlocks + (blockSlot * 2U + static_cast<u32>(context)) * kStateStrideQwords;
+    qword_t * const colorBlock = textures->colorBlocks + (blockSlot * 2U + static_cast<u32>(context)) * kPageStrideQwords;
     const tex::Image & image = textures->images[record.texture];
 
     // As with materials, only this context's blocks are rewritten: the chain in flight reads the other's.
     // The base pass's UVs, density and depth; additive, its tags blending through ALPHA.
     const qword_t * const current =
-        CurrentBlock(*textures, textures->passStates[index], context, block, slot.generation, textures->focalVersion, [&](qword_t * target)
+        CurrentBlock(*textures, textures->passStates[blockSlot], context, block, slot.generation, textures->focalVersion, [&](qword_t * target)
                      {
                          WriteState(target, s_context, true, tex::RelocateTex0(image.tex0, slot.base),
                                     Tex1(image, owner.uvDensityLog2, textures->focalLog2), tex::RelocateMiptbp(image.miptbp1, slot.base),
@@ -2405,6 +2479,183 @@ bool PassBlocks(Textures * textures, dma::DisplayList & list, u32 material, u32 
 
     color = colorBlock;
     return true;
+}
+
+bool HasBasePass(const Textures * textures, u32 material)
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount, "GUI material outside the texture package");
+    const u32 texture = textures->pack.materials[material].texture;
+    return texture != tex::kPackHidden && texture != tex::kPackSky;
+}
+
+bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4])
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "material pass outside the texture package");
+    const tex::PackPass & record = textures->pack.passes[textures->pack.materials[material].firstPass + pass];
+
+    for (u32 channel = 0; channel < 4; ++channel)
+    {
+        color[channel] = record.color[channel];
+    }
+
+    if (record.nodeCount == 0)
+    {
+        return record.condition == tex::kPackNoNode;
+    }
+
+    // As EvaluatePasses will at the pass's BeginTextures.
+    float registers[tex::kPackMaxNodesPerPass];
+    tex::EvaluatePassNodes(textures->pack, record, time, registers);
+
+    for (u32 channel = 0; channel < 4; ++channel)
+    {
+        if (record.colorNodes[channel] != tex::kPackNoNode)
+        {
+            const float value = registers[record.colorNodes[channel] - record.firstNode] * 128.0f + 0.5f;
+            color[channel] = value <= 0.0f ? 0U : value >= 255.0f ? 255U : static_cast<u32>(value);
+        }
+    }
+
+    return record.condition == tex::kPackNoNode || registers[record.condition - record.firstNode] != 0.0f;
+}
+
+void PlanGuiPass(Textures * textures, u32 material, u32 pass)
+{
+    if (textures == nullptr)
+    {
+        return;
+    }
+
+    if (pass == kGuiBasePass)
+    {
+        PlanBatch(textures, material, kNoLightmap, true, false);
+        return;
+    }
+
+    PS2_AssertMsg(material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "planned GUI pass outside the texture package");
+    const u32 texture = textures->pack.passes[textures->pack.materials[material].firstPass + pass].texture;
+
+    // A texture no planned area names is read with the drawn areas' (Stream), once a pass.
+    if (textures->slots[texture].plannedFrame != textures->planFrame && textures->guiTextureCount < kMaxGuiTextures)
+    {
+        textures->guiTextures[textures->guiTextureCount++] = static_cast<u16>(texture);
+    }
+
+    PlanTexture(*textures, texture);
+
+    if (textures->useCount + 2U <= textures->useCapacity)
+    {
+        textures->uses[textures->useCount++] = texture;
+        textures->uses[textures->useCount++] = kNoUse;
+    }
+}
+
+// A block slot of the GUIs' pool for pass 'index', which has none: a free one, else the one drawn
+// longest ago, unless this pass drew it (its blocks may be REF'd in the chain being built). Its old
+// pass loses it; the new one writes this context's block on first use, and the other context's only
+// in a frame of that context, once the chain that read it has ended.
+static u32 TakeGuiSlot(Textures & textures, u32 index)
+{
+    u32 best = kGuiPassSlots;
+
+    for (u32 slot = 0; slot < kGuiPassSlots; ++slot)
+    {
+        if (textures.guiSlotPass[slot] == kNoBlockSlot)
+        {
+            best = slot;
+            break;
+        }
+
+        if (textures.guiSlotFrame[slot] != textures.frame && (best == kGuiPassSlots || textures.guiSlotFrame[slot] < textures.guiSlotFrame[best]))
+        {
+            best = slot;
+        }
+    }
+
+    if (best == kGuiPassSlots)
+    {
+        return kNoBlockSlot;
+    }
+
+    if (textures.guiSlotPass[best] != kNoBlockSlot)
+    {
+        textures.passSlots[textures.guiSlotPass[best]] = kNoBlockSlot;
+    }
+
+    const u32 blockSlot = textures.fixedPassSlots + best;
+    textures.guiSlotPass[best] = static_cast<u16>(index);
+    textures.passSlots[index] = static_cast<u16>(blockSlot);
+    textures.passStates[blockSlot] = {};
+    return blockSlot;
+}
+
+const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material, u32 pass)
+{
+    if (pass == kGuiBasePass)
+    {
+        return BatchState(textures, list, material);
+    }
+
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "GUI pass outside the texture package");
+    const tex::PackMaterial & owner = textures->pack.materials[material];
+    const u32 index = owner.firstPass + pass;
+    const tex::PackPass & record = textures->pack.passes[index];
+
+    if (!textures->passes[index].enabled)
+    {
+        return nullptr;
+    }
+
+    Slot & slot = textures->slots[record.texture];
+
+    if (!slot.resident && (textures->arenaBlocks == 0 || !MakeResident(*textures, list, record.texture, true)))
+    {
+        ++textures->stats.passFallbacks;
+        return nullptr;
+    }
+
+    u32 blockSlot = textures->passSlots[index];
+    blockSlot = blockSlot != kNoBlockSlot ? blockSlot : TakeGuiSlot(*textures, index);
+
+    if (blockSlot == kNoBlockSlot)
+    {
+        ++textures->stats.passFallbacks;
+        return nullptr;
+    }
+
+    const bool pooled = blockSlot >= textures->fixedPassSlots;
+
+    if (pooled)
+    {
+        textures->guiSlotFrame[blockSlot - textures->fixedPassSlots] = textures->frame;
+    }
+
+    slot.lastFrame = textures->frame;
+    const int context = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
+    qword_t * const block = textures->passBlocks + (blockSlot * 2U + static_cast<u32>(context)) * kStateStrideQwords;
+    const tex::Image & image = textures->images[record.texture];
+
+    // A pooled block samples the base level (TEX1.LCM fixed, K 0); a fixed one keeps its areas' LOD.
+    const qword_t * const current =
+        CurrentBlock(*textures, textures->passStates[blockSlot], context, block, slot.generation, textures->focalVersion, [&](qword_t * target)
+                     {
+                         const u64 tex1 = pooled ? (image.tex1 & ~(0xFFFULL << 32)) | 1U : Tex1(image, owner.uvDensityLog2, textures->focalLog2);
+                         WriteState(target, s_context, true, tex::RelocateTex0(image.tex0, slot.base), tex1,
+                                    tex::RelocateMiptbp(image.miptbp1, slot.base), tex::RelocateMiptbp(image.miptbp2, slot.base), image.clamp,
+                                    TestState(0), true);
+                     });
+
+    if (current == nullptr)
+    {
+        ++textures->stats.passFallbacks;
+        return nullptr;
+    }
+
+    ++textures->stats.passes;
+    return current;
 }
 
 bool IsSky(const Textures * textures, u32 material)

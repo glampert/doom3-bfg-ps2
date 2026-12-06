@@ -100,6 +100,7 @@ def completed(standard="ntsc", permille=516):
             "[D3BFG] HUD opened count=1 heap=1/2/3\n"
             f"{player_view(f'player_{standard}.tga', draws=0)}"
             f"{player_view(f'player_light_{standard}.tga', draws=0)}"
+            f"{player_view(f'player_textured_{standard}.tga', draws=0)}"
             f"{player_view(f'hud_textured_{standard}.tga', '64.3664,50.5340', 196)}"
             f"{player_view(f'hud_{standard}.tga', '64.3664,50.5340', 198)}"
             f"{player_view(f'player_start_{standard}.tga', '64.3664,50.5340')}"

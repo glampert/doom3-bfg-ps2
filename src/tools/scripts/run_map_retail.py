@@ -223,16 +223,21 @@ def capture_name(standard: str) -> str:
     return f"loading_{standard}.tga"
 
 
-def player_capture_name(standard: str, lit: bool = False) -> str:
-    return f"player_{'light_' if lit else ''}{standard}.tga"
+def player_capture_name(standard: str, lit: bool = False, textured: bool = False) -> str:
+    return f"player_{'textured_' if textured else 'light_' if lit else ''}{standard}.tga"
+
+
+# Frames the textured view waits for its textures (a GUI's stream in after the pass first plans them).
+TEXTURED_SETTLE_FRAMES = 30
 
 
 def player_view_commands(standard: str) -> list:
     """The player's view untextured and unlit (the vertex colours), then lit by its lightmaps alone;
-    textures and lightmaps on again after."""
+    textures and lightmaps on again after, and the textured view (checked by eye: the in-world GUIs)."""
     return [f"wait {PLAYER_VIEW_FRAMES}", "ps2_world textures off", "ps2_world lightmaps off", "wait 2",
             f"ps2_capture {player_capture_name(standard)}", "wait 2", "ps2_world lightmaps on", "wait 2",
-            f"ps2_capture {player_capture_name(standard, True)}", "wait 2", "ps2_world textures on"]
+            f"ps2_capture {player_capture_name(standard, True)}", "wait 2", "ps2_world textures on", f"wait {TEXTURED_SETTLE_FRAMES}",
+            f"ps2_capture {player_capture_name(standard, textured=True)}", "wait 2"]
 
 
 def hud_capture_name(standard: str, textured: bool = False) -> str:
@@ -576,13 +581,14 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     if not CAPTURE_PERMILLE <= permille <= 1000:
         return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
     views = player_views(log)
-    expected = {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard),
+    expected = {player_capture_name(standard), player_capture_name(standard, True), player_capture_name(standard, textured=True),
+                player_start_capture_name(standard),
                 hud_capture_name(standard), hud_capture_name(standard, True), hud_weapon_capture_name(standard, False),
                 hud_weapon_capture_name(standard, True), hud_weapon_capture_name(standard, True, True),
                 layer_capture_name(standard, False), layer_capture_name(standard, True), layer_capture_name(standard, True, True)} | \
                {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
     if set(views) != expected:
-        return False, "the player's view was not captured unlit, lit by its lightmaps, at the player start with and without " \
+        return False, "the player's view was not captured unlit, lit by its lightmaps, textured, at the player start with and without " \
             "its HUD, along the walk and with the pistol's pickup", {}
     if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
         return False, "a player view capture drew no world area", {}

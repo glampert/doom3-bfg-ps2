@@ -291,7 +291,8 @@ keyframe reached FRAMES frames after the one before, one step a Common frame wha
 every run draws the same frames; FRAMES limits the frames played) and logs `[D3BFG] WORLD path
 done` at its end;
 `textures on|off` draws the world textured (the default) or untextured, `lightmaps on|off` its
-lightmap pass (the default) or the vertex chroma alone, and `textures status` logs the last pass's
+lightmap pass (the default) or the vertex chroma alone, `guis on|off` the in-world GUIs (the default;
+a textured pass draws them) or none, and `textures status` logs the last pass's
 texture arena, residents, uploads, evictions, untextured fallbacks, resident lightmap pages and
 batches drawn without their page. `fill off|on|status` (builds with `PS2_D3BFG_GPU_SAMPLER`) is
 the GS fill A/B: off, every world pass draws as usual into a one-pixel scissor (its sky box too), so

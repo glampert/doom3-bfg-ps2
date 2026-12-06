@@ -1033,6 +1033,20 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         return;
     }
 
+    // The in-world GUIs, drawn by default: off, a pass collects none (the gate's GUI-less captures).
+    if (strcmp(verb, "guis") == 0 && args.Argc() == 3)
+    {
+        const bool on = strcmp(args.Argv(2), "on") == 0;
+
+        if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
+        {
+            ps2::FatalError("ps2_world guis needs on or off");
+        }
+
+        ps2::renderer::world::SetGuisEnabled(on);
+        return;
+    }
+
 #if PS2_D3BFG_GPU_SAMPLER
     // The GS fill A/B: off, every pass draws into a one-pixel scissor.
     if (strcmp(verb, "fill") == 0 && args.Argc() == 3)
@@ -1374,6 +1388,7 @@ void Present(const bool frame)
                      static_cast<u32>(stats.batches));
             ps2::renderer::scene::LogRigidEntities(*common->RW(), s_captureName);
             ps2::renderer::scene::LogLayers(*common->RW(), s_captureName);
+            ps2::renderer::scene::LogGuis(*common->RW(), s_captureName);
             ps2::ui::HudStatus(s_captureName);
         }
 

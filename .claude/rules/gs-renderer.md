@@ -196,6 +196,13 @@ coordinates; CLUTs; VRAM and mipmaps.
   layer's ramp at its level (layer pages are only ever read by layers), then adds its diffuse times
   its chroma at `(Cs - 0) x Ad + Cd` with blended tags over the material state's. Only in 32-bit draw
   buffers with lightmaps on; `EndLayerPhase` gives back `BeginDepthPass`'s registers.
+- **In-world GUIs** (2026-12-06, RENDERING_TODO R7 G2): the game binds each entity's cooked GUI records
+  (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
+  `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of
+  drawing (no flush while it is open). `world_gui.cpp` packs them into world batch packets of the
+  cooked format, drawn by `world_lm` after the glows under the GUI's matrix (lifted off its surface by
+  a depth-sized step), each run with its pass's blend, depth tested and unwritten. Passes of materials
+  no area draws take state blocks from a 64-slot pool that never hands out one this frame used.
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes
