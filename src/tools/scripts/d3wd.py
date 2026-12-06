@@ -13,9 +13,9 @@ import struct
 
 MAGIC = 0x44573344
 HEADER_BYTES = 32
-SECTION_COUNT = 13
+SECTION_COUNT = 14
 # Section order (world.h's D3wdSection).
-STRINGS, MATERIALS, AREAS, SURFACES, BATCHES, ENTITIES, LAYERS, PACKETS = 0, 1, 2, 3, 7, 10, 11, 12
+STRINGS, MATERIALS, AREAS, SURFACES, BATCHES, ENTITIES, LAYERS, GUIS, PACKETS = 0, 1, 2, 3, 7, 10, 11, 12, 13
 ENTITY_DRAWN = 2
 FLAG_INDEXED_STRIPS = 1 << 4
 FLAG_LAYER = 1 << 5
@@ -35,6 +35,9 @@ Vertex = namedtuple("Vertex", "position uv lightmap color")
 # A layer of switchable lights: its class (1 animated, 2 switched, 3 sound), its lights' names and
 # the colour each was baked with.
 Layer = namedtuple("Layer", "light_class lights colors")
+# An entity GUI's surface: its entity, which of its GUIs (1-3) and the rows from the GUI's 640x480 to
+# the entity's model (a GUI point (x, y) lands at x * rows[0] + y * rows[1] + rows[3]).
+Gui = namedtuple("Gui", "entity gui rows")
 
 
 class World:
@@ -85,6 +88,12 @@ class World:
                 names.append(section[offset:section.index(b"\0", offset)].decode("latin1"))
                 colors.append(tuple(color))
             self.layers.append(Layer(light_class, names, colors))
+        section = data[directory[GUIS][0]:directory[GUIS][0] + directory[GUIS][1]]
+        self.guis = []
+        for index in range(directory[GUIS][2]):
+            offset, gui, *values = struct.unpack_from("<II12f", section, 64 * index)
+            name = section[offset:section.index(b"\0", offset)].decode("latin1")
+            self.guis.append(Gui(name, gui, tuple(tuple(values[row * 3:row * 3 + 3]) for row in range(4))))
 
     def packet(self, batch: Batch) -> bytes:
         return self.packets[batch.packet_offset:batch.packet_offset + 16 * batch.packet_qwords]

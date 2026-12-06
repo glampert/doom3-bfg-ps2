@@ -13,6 +13,7 @@
 #include "assets/collision_file.h"
 #include "assets/entity_defs.h"
 #include "assets/glyph_set.h"
+#include "assets/gui_refs.h"
 #include "assets/json.h"
 #include "assets/light.h"
 #include "assets/lightmap.h"
@@ -1389,6 +1390,105 @@ static std::vector<std::uint32_t> StreamingOrder(const TexturePack & pack, const
     return order;
 }
 
+// The materials the map's in-world GUIs may draw (gui_refs.h): each GUI surface's entity's GUI file and
+// what it includes, every string naming a declared material or an image the catalog holds. An
+// undeclared image takes id's implicit material (idMaterial::SetDefaultText: one alpha-blended stage,
+// coloured by the vertex, clamped), added to 'declared'. 'files' counts the GUI files read, 'missing'
+// those the catalog lacks.
+static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const ProcFile & proc,
+                               std::map<std::string, MaterialInfo> & declared, std::vector<std::string> & materials, std::size_t & files,
+                               std::size_t & missing)
+{
+    std::map<std::string, const MapEntity *> byName;
+
+    for (const MapEntity & entity : entities)
+    {
+        byName.emplace(Lowercase(entity.String("name")), &entity);
+    }
+
+    std::vector<std::string> queue;
+    std::set<std::string> seen;
+
+    for (const ProcGuiSurface & gui : proc.guiSurfaces)
+    {
+        const auto found = byName.find(Lowercase(gui.entity));
+        const std::string key = gui.gui == 1 ? std::string("gui") : "gui" + std::to_string(gui.gui);
+        const std::string file = found != byName.end() ? Lowercase(found->second->String(key)) : std::string();
+
+        if (!file.empty() && seen.insert(file).second)
+        {
+            queue.push_back(file);
+        }
+    }
+
+    std::set<std::string> names;
+    files = 0;
+    missing = 0;
+
+    for (std::size_t head = 0; head < queue.size(); ++head)
+    {
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        GuiReferences references;
+
+        if (catalog.Find(queue[head]) == nullptr || !catalog.Read(queue[head], bytes, error))
+        {
+            ++missing;
+            continue;
+        }
+
+        if (!ScanGuiReferences(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), references, error))
+        {
+            return Fail(queue[head] + ": " + error);
+        }
+
+        ++files;
+
+        for (const std::string & include : references.includes)
+        {
+            const std::string file = Lowercase(include);
+
+            if (seen.insert(file).second)
+            {
+                queue.push_back(file);
+            }
+        }
+
+        for (const std::string & text : references.strings)
+        {
+            const std::string name = GuiMaterialName(text);
+
+            if (name.find('/') == std::string::npos || names.count(name) != 0)
+            {
+                continue;
+            }
+
+            if (declared.count(name) != 0)
+            {
+                names.insert(name);
+                continue;
+            }
+
+            if (catalog.Find(GeneratedImageName(name, kTextureUsageDefault)) == nullptr)
+            {
+                continue;
+            }
+
+            const std::string implicit = name + " { { blend blend\ncolored\nmap \"" + name + "\"\nclamp\n} }\n";
+
+            if (!ScanMaterials(implicit, declared, error))
+            {
+                return Fail(name + ": " + error);
+            }
+
+            names.insert(name);
+        }
+    }
+
+    materials.assign(names.begin(), names.end());
+    return true;
+}
+
 static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::string, MaterialInfo> & declared, const MaterialTables & tables,
                               const WorldTextureJob & job, const World & world, const std::vector<float> & density,
                               const std::vector<LightmapPage> & pages, const fs::path & output, const std::string & stem,
@@ -2472,6 +2572,16 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         MarkFoldedEntities(proc, entities, context, staticModels);
     }
 
+    // What the in-world GUIs draw, named by the world so its D3TX cooks them.
+    std::size_t guiFiles = 0;
+    std::size_t guiFilesMissing = 0;
+
+    if (textures.enabled && lightingJob.staticModels &&
+        !GatherGuiMaterials(materialCatalog, entities, proc, declared, policy.extraMaterials, guiFiles, guiFilesMissing))
+    {
+        return false;
+    }
+
     if (lightingJob.enabled &&
         !BakeWorldLighting(materialCatalog, declared, tables, entities, context, proc, lightingJob, lighting, pages, output, stem))
     {
@@ -2567,7 +2677,10 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   ", \"mesh_triangles\": " + std::to_string(staticModels.meshTriangles) + ", \"mesh_solid_triangles\": " +
                   std::to_string(staticModels.meshSolidTriangles) + ", \"mesh_kept\": { " + meshKept + " }, \"drawn_entities\": " +
                   std::to_string(staticModels.drawnEntities) + ", \"drawn_class_entities\": " + std::to_string(staticModels.drawnClassEntities) +
-                  ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) +
+                  ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) + ", \"gui_surfaces\": " +
+                  std::to_string(staticModels.guiSurfaces) + ", \"gui_surfaces_left_out\": " + std::to_string(staticModels.guiSurfacesLeftOut) +
+                  ", \"gui_files\": " + std::to_string(guiFiles) + ", \"gui_files_missing\": " + std::to_string(guiFilesMissing) +
+                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size()) +
                   ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) +
                   ", \"folded_entities\": " + std::to_string(staticModels.foldedEntities) + ", \"fold_kept\": { " + foldKept + " } },\n";
 

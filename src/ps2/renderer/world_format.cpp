@@ -17,7 +17,7 @@ namespace ps2::renderer::world
 namespace
 {
 
-static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, 8, 64, 64, 16, 12, 24, 64, 6, 2, 0, 0, 0 };
+static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, 8, 64, 64, 16, 12, 24, 64, 6, 2, 0, 0, 0, 0 };
 static constexpr std::uint32_t kPacketsSection = static_cast<std::uint32_t>(Section::Packets);
 
 static_assert(kPacketsSection == kSectionCount - 1U, "the packets are the file's last section");
@@ -674,6 +674,53 @@ PS2_COLD_FUNC const char * ValidateResident(const std::uint8_t * file, std::uint
     {
         output = {};
         return error;
+    }
+
+    // The entity GUIs' surfaces: records, then their entities' names packed in record order.
+    const std::uint8_t * const guis = sections[at(Section::Guis)];
+    const std::uint32_t guiBytes = sizes[at(Section::Guis)];
+    output.guiCount = counts[at(Section::Guis)];
+
+    if (output.guiCount > guiBytes / sizeof(GuiRecord)) [[unlikely]]
+    {
+        output = {};
+        return "bad world GUI count";
+    }
+
+    output.guis = Records<GuiRecord>(guis);
+    output.guiNames = static_cast<const char *>(static_cast<const void *>(guis));
+    std::uint32_t guiNameEnd = output.guiCount * static_cast<std::uint32_t>(sizeof(GuiRecord));
+
+    for (std::uint32_t index = 0; index < output.guiCount; ++index)
+    {
+        const GuiRecord & gui = output.guis[index];
+        std::uint32_t end = gui.nameOffset;
+        bool finite = true;
+
+        for (std::uint32_t row = 0; row < 4; ++row)
+        {
+            finite = finite && Finite(gui.rows[row][0]) && Finite(gui.rows[row][1]) && Finite(gui.rows[row][2]);
+        }
+
+        while (end < guiBytes && guis[end] != 0)
+        {
+            ++end;
+        }
+
+        if (gui.nameOffset != guiNameEnd || end == gui.nameOffset || end >= guiBytes || gui.gui < 1U || gui.gui > 3U || !finite ||
+            gui.reserved[0] != 0 || gui.reserved[1] != 0) [[unlikely]]
+        {
+            output = {};
+            return "bad world GUI record";
+        }
+
+        guiNameEnd = end + 1U;
+    }
+
+    if (guiNameEnd != guiBytes) [[unlikely]]
+    {
+        output = {};
+        return "unused world GUI bytes";
     }
 
     // The merged entities: records, then their names packed in record order, name before model.

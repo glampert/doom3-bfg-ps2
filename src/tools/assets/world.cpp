@@ -41,7 +41,7 @@ static constexpr std::size_t kMirrorIndexBytes = 2;
 
 static constexpr std::size_t kRecordBytes[kD3wdSectionCount] = {
     0, kMaterialRecordBytes, kAreaRecordBytes, kSurfaceRecordBytes, kPortalRecordBytes, kPointRecordBytes,
-    kNodeRecordBytes, kBatchRecordBytes, kMirrorPositionBytes, kMirrorIndexBytes, 0, 0, 0
+    kNodeRecordBytes, kBatchRecordBytes, kMirrorPositionBytes, kMirrorIndexBytes, 0, 0, 0, 0
 };
 
 constexpr std::uint32_t VifCode(std::uint32_t command, std::uint32_t num, std::uint32_t immediate)
@@ -608,6 +608,11 @@ public:
             }
         }
 
+        for (const std::string & material : m_policy.extraMaterials)
+        {
+            m_materialIndex.emplace(std::make_pair(material, std::uint32_t(0)), std::uint16_t(0));
+        }
+
         if (m_materialIndex.size() > 0xFFFFU)
         {
             return Fail("too many materials");
@@ -676,6 +681,7 @@ public:
         }
 
         m_world.entities = m_entities;
+        m_world.guiSurfaces = proc.guiSurfaces;
 
         for (const ProcPortal & portal : proc.portals)
         {
@@ -1832,6 +1838,39 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
         counts[static_cast<int>(D3wdSection::Layers)] = static_cast<std::uint32_t>(world.layers.size());
     }
 
+    {
+        Writer & out = sections[static_cast<int>(D3wdSection::Guis)];
+        Writer names;
+        const std::size_t namesAt = kD3wdGuiRecordBytes * world.guiSurfaces.size();
+
+        for (const ProcGuiSurface & gui : world.guiSurfaces)
+        {
+            if (gui.entity.empty() || gui.entity.find('\0') != std::string::npos || gui.gui < 1 || gui.gui > 3)
+            {
+                error = "a GUI surface without an entity or an entity GUI";
+                return false;
+            }
+
+            out.U32(static_cast<std::uint32_t>(namesAt + names.bytes.size()));
+            out.U32(gui.gui);
+
+            for (const std::array<float, 3> & row : gui.rows)
+            {
+                for (const float value : row)
+                {
+                    out.F32(value);
+                }
+            }
+
+            out.Zero(8);
+            names.bytes.insert(names.bytes.end(), gui.entity.begin(), gui.entity.end());
+            names.U8(0);
+        }
+
+        out.bytes.insert(out.bytes.end(), names.bytes.begin(), names.bytes.end());
+        counts[static_cast<int>(D3wdSection::Guis)] = static_cast<std::uint32_t>(world.guiSurfaces.size());
+    }
+
     for (int section = 1; section <= static_cast<int>(D3wdSection::MirrorIndices); ++section)
     {
         counts[section] = static_cast<std::uint32_t>(sections[section].bytes.size() / kRecordBytes[section]);
@@ -2243,6 +2282,56 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         if (nameEnd != layerBytes.size())
         {
             return fail("unused layer bytes");
+        }
+    }
+
+    // The GUI surfaces: their records, then their entities' names packed in record order.
+    {
+        const std::span<const std::uint8_t> guiBytes = sections[static_cast<int>(D3wdSection::Guis)];
+        const std::size_t guiCount = counts[static_cast<int>(D3wdSection::Guis)];
+
+        if (guiCount > guiBytes.size() / kD3wdGuiRecordBytes)
+        {
+            return fail("bad GUI surface count");
+        }
+
+        Reader guiRecords(guiBytes);
+        std::size_t nameEnd = kD3wdGuiRecordBytes * guiCount;
+
+        for (std::size_t index = 0; index < guiCount; ++index)
+        {
+            ProcGuiSurface gui;
+            const std::uint32_t nameOffset = guiRecords.U32();
+            gui.gui = guiRecords.U32();
+            bool finite = true;
+
+            for (std::array<float, 3> & row : gui.rows)
+            {
+                for (float & value : row)
+                {
+                    value = guiRecords.F32();
+                    finite = finite && std::isfinite(value);
+                }
+            }
+
+            const auto terminator = nameOffset < guiBytes.size()
+                                        ? std::find(guiBytes.begin() + static_cast<std::ptrdiff_t>(nameOffset), guiBytes.end(), std::uint8_t(0))
+                                        : guiBytes.end();
+
+            if (!guiRecords.Zero(8) || gui.gui < 1 || gui.gui > 3 || !finite || nameOffset != nameEnd || terminator == guiBytes.end() ||
+                terminator == guiBytes.begin() + static_cast<std::ptrdiff_t>(nameOffset))
+            {
+                return fail("bad GUI surface record");
+            }
+
+            gui.entity.assign(reinterpret_cast<const char *>(guiBytes.data() + nameOffset), static_cast<std::size_t>(terminator - guiBytes.begin()) - nameOffset);
+            nameEnd = static_cast<std::size_t>(terminator - guiBytes.begin()) + 1;
+            world.guiSurfaces.push_back(std::move(gui));
+        }
+
+        if (nameEnd != guiBytes.size())
+        {
+            return fail("unused GUI surface bytes");
         }
     }
 

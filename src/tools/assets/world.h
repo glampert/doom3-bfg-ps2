@@ -27,7 +27,7 @@ namespace assets
 // valid encoding. Packets come last, so the PS2 reads everything before them as one block and
 // streams each area's packets on its own.
 //
-// Header:    u32 magic 'D3WD', u16 version 8, u16 header bytes 32, u16 section count 13, u16 flags 0,
+// Header:    u32 magic 'D3WD', u16 version 9, u16 header bytes 32, u16 section count 14, u16 flags 0,
 //            u32 file bytes, u32 FNV-1a of header and directory with this field read as zero,
 //            u32 converter version, u32 lightmap pages (the map's D3TX holds them), 4 zero bytes.
 // Directory: per section u32 offset, u32 bytes, u32 record count, u32 FNV-1a of its bytes.
@@ -65,6 +65,10 @@ namespace assets
 //                   switched, 3 sound, 4 zero), then 16-byte light records (u32 name offset into the
 //                   section, f32 the colour it was baked with, rgb), then the names, NUL-terminated
 //                   and packed in record order. A layer's lights are contiguous and in layer order.
+//   Guis            The entity GUIs' surfaces (ProcGuiSurface): the count's 64-byte records (u32 name
+//                   offset into the section, u32 the entity's GUI 1-3, f32 rows[4][3] from the GUI's
+//                   640x480 to the entity's model, 8 zero bytes), then the entities' names,
+//                   NUL-terminated and packed in record order.
 //   Packets         VIF packets; the count is the qword total.
 //
 // An area's surfaces and batches, and a surface's batches, are contiguous; surfaces are ordered by
@@ -72,8 +76,8 @@ namespace assets
 // them, unless it keeps none: a section's world (assets/sections.h) keeps the surfaces and mirror of
 // the areas it plays in only, and every area's batches.
 static constexpr std::uint32_t kD3wdMagic = 0x44573344;
-static constexpr std::uint16_t kD3wdVersion = 8;
-static constexpr std::uint32_t kD3wdConverterVersion = 8;
+static constexpr std::uint16_t kD3wdVersion = 9;
+static constexpr std::uint32_t kD3wdConverterVersion = 9;
 static constexpr std::uint32_t kD3wdMaxLightmapPages = 256;
 static constexpr std::size_t kD3wdHeaderBytes = 32;
 static constexpr std::size_t kD3wdDirectoryRecordBytes = 16;
@@ -93,9 +97,12 @@ enum class D3wdSection : std::uint8_t
     MirrorIndices,
     Entities,
     Layers,
+    Guis,
     Packets,
     Count
 };
+
+static constexpr std::size_t kD3wdGuiRecordBytes = 64;
 
 static constexpr std::size_t kD3wdLayerRecordBytes = 16;
 static constexpr std::size_t kD3wdLayerLightRecordBytes = 16;
@@ -246,6 +253,7 @@ struct World
     std::uint32_t lightmapPages = 0;
     std::vector<ProcMergedEntity> entities;
     std::vector<WorldLightLayer> layers;
+    std::vector<ProcGuiSurface> guiSurfaces;
 };
 
 enum class WorldTopology : std::uint8_t
@@ -317,6 +325,9 @@ struct WorldPolicy
     // Materials without a colour vary around the default by up to this fraction per channel, from a
     // hash of their name (0 keeps every one at the default).
     float tint = 0.0f;
+    // Materials the world names though no surface draws them (its in-world GUIs' images and
+    // materials), so the map's D3TX cooks them, at the world's parms (numbered among the rest by name).
+    std::vector<std::string> extraMaterials;
     // The colour a material's diffuse stage multiplies its texture by under 'parms' (its colour
     // registers), folded into the vertex colours; unset is white.
     std::function<std::array<float, 3>(const std::string & material, const ShaderParms & parms)> stageColor;

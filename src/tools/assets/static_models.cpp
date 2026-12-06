@@ -234,6 +234,111 @@ std::string CanonicalDeclName(const std::string & name)
 namespace
 {
 
+// R_SurfaceToTextureAxis on a model surface: the GUI's 640x480 placed by its first triangle and the
+// floor of its UV bounds' middle, scaled to rows a GUI point multiplies (ProcGuiSurface); false when
+// that triangle's UVs are degenerate.
+static bool GuiPlacement(const ProcSurface & surface, std::array<std::array<float, 3>, 4> & rows)
+{
+    if (surface.indices.size() < 3)
+    {
+        return false;
+    }
+
+    float boundsMin[2] = { 999999.0f, 999999.0f };
+    float boundsMax[2] = { -999999.0f, -999999.0f };
+
+    for (const ProcVertex & vertex : surface.vertices)
+    {
+        for (std::size_t axis = 0; axis < 2; ++axis)
+        {
+            boundsMin[axis] = std::min(boundsMin[axis], vertex.uv[axis]);
+            boundsMax[axis] = std::max(boundsMax[axis], vertex.uv[axis]);
+        }
+    }
+
+    const float originS = std::floor((boundsMin[0] + boundsMax[0]) * 0.5f);
+    const float originT = std::floor((boundsMin[1] + boundsMax[1]) * 0.5f);
+    const ProcVertex & a = surface.vertices[surface.indices[0]];
+    const ProcVertex & b = surface.vertices[surface.indices[1]];
+    const ProcVertex & c = surface.vertices[surface.indices[2]];
+    float d0[5] = {};
+    float d1[5] = {};
+
+    for (std::size_t axis = 0; axis < 3; ++axis)
+    {
+        d0[axis] = b.position[axis] - a.position[axis];
+        d1[axis] = c.position[axis] - a.position[axis];
+    }
+
+    d0[3] = b.uv[0] - a.uv[0];
+    d0[4] = b.uv[1] - a.uv[1];
+    d1[3] = c.uv[0] - a.uv[0];
+    d1[4] = c.uv[1] - a.uv[1];
+    const float area = d0[3] * d1[4] - d0[4] * d1[3];
+
+    if (area == 0.0f)
+    {
+        return false;
+    }
+
+    const float inverse = 1.0f / area;
+    std::array<float, 3> s = {};
+    std::array<float, 3> t = {};
+
+    for (std::size_t axis = 0; axis < 3; ++axis)
+    {
+        s[axis] = (d0[axis] * d1[4] - d0[4] * d1[axis]) * inverse;
+        t[axis] = (d0[3] * d1[axis] - d0[axis] * d1[3]) * inverse;
+    }
+
+    // idPlane::FromPoints(a, b, c): (a - b) x (c - b), normalized.
+    const std::array<float, 3> u = { a.position[0] - b.position[0], a.position[1] - b.position[1], a.position[2] - b.position[2] };
+    const std::array<float, 3> v = { c.position[0] - b.position[0], c.position[1] - b.position[1], c.position[2] - b.position[2] };
+    std::array<float, 3> normal = { u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0] };
+    const float length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+
+    for (float & component : normal)
+    {
+        component = length > 0.0f ? component / length : 0.0f;
+    }
+
+    for (std::size_t axis = 0; axis < 3; ++axis)
+    {
+        rows[0][axis] = s[axis] * (1.0f / 640.0f);
+        rows[1][axis] = t[axis] * (1.0f / 480.0f);
+        rows[2][axis] = normal[axis];
+        rows[3][axis] = a.position[axis] + (originS - a.uv[0]) * s[axis] + (originT - a.uv[1]) * t[axis];
+    }
+
+    return true;
+}
+
+// Records a GUI surface the entity keeps in its model (ProcFile::guiSurfaces): an entity GUI's; a
+// GUI file a material names is counted and left out.
+static void RecordGuiSurface(ProcFile & proc, const MapEntity & entity, const ProcSurface & surface,
+                             const std::map<std::string, MaterialInfo> & materials, StaticModelStats & stats)
+{
+    const auto found = materials.find(Lower(surface.material));
+
+    if (found == materials.end() || !found->second.gui)
+    {
+        return;
+    }
+
+    ProcGuiSurface gui;
+    gui.entity = entity.String("name");
+    gui.gui = static_cast<std::uint32_t>(found->second.entityGui);
+
+    if (gui.gui == 0 || !GuiPlacement(surface, gui.rows))
+    {
+        ++stats.guiSurfacesLeftOut;
+        return;
+    }
+
+    ++stats.guiSurfaces;
+    proc.guiSurfaces.push_back(gui);
+}
+
 // Places the surfaces of 'model' (the entity's, at its origin and axis) into the area models, each
 // triangle into the area holding its centroid (else a corner, else the origin), joining an area
 // surface of its material, parms and lighting while that has room. Surfaces that stay with the
@@ -256,6 +361,7 @@ static void PlaceModel(ProcFile & proc, const std::vector<std::size_t> & areaMod
 
         if (SurfaceStaysWithEntity(entity, surface, materials))
         {
+            RecordGuiSurface(proc, entity, surface, materials, stats);
             kept.push_back(surface);
             continue;
         }
@@ -825,6 +931,7 @@ bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities,
 
             if (SurfaceStaysWithEntity(entity, surface, materials) || surface.indices.empty())
             {
+                RecordGuiSurface(proc, entity, surface, materials, stats);
                 continue;
             }
 

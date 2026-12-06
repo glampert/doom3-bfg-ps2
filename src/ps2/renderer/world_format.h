@@ -18,10 +18,10 @@ namespace ps2::renderer::world
 
 // The layout is defined by src/tools/assets/world.h, which writes it.
 static constexpr std::uint32_t kMagic = 0x44573344;
-static constexpr std::uint32_t kVersion = 8;
-static constexpr std::uint32_t kConverterVersion = 8;
+static constexpr std::uint32_t kVersion = 9;
+static constexpr std::uint32_t kConverterVersion = 9;
 static constexpr std::uint32_t kHeaderBytes = 32;
-static constexpr std::uint32_t kSectionCount = 13;
+static constexpr std::uint32_t kSectionCount = 14;
 static constexpr std::uint32_t kDirectoryBytes = kHeaderBytes + kSectionCount * 16U;
 static constexpr std::uint32_t kPacketAlignment = 64;
 static constexpr std::uint32_t kMaxFileBytes = 16U * 1024U * 1024U;
@@ -62,6 +62,7 @@ enum class Section : std::uint32_t
     MirrorIndices,
     Entities,
     Layers,
+    Guis,
     Packets
 };
 
@@ -164,6 +165,17 @@ struct LayerLightRecord
     float color[3];
 };
 
+// An entity GUI's surface: the entity (by name, bytes into the Guis section), which of its GUIs
+// (1-3: renderEntity_t::gui[gui - 1]) and the rows taking the GUI's 640x480 to its model
+// (R_SurfaceToTextureAxis): a GUI point (x, y) lands at x * rows[0] + y * rows[1] + rows[3].
+struct GuiRecord
+{
+    std::uint32_t nameOffset;
+    std::uint32_t gui;
+    float rows[4][3];
+    std::uint32_t reserved[2];
+};
+
 static constexpr std::uint32_t kEntityPartial = 1U;
 static constexpr std::uint32_t kEntityDrawn = 2U;
 // Merged whole and named by nothing: the game keeps only its collision, on the world entity.
@@ -173,7 +185,7 @@ static_assert(sizeof(MaterialRecord) == 8  && sizeof(AreaRecord)   == 64 &&
               sizeof(SurfaceRecord)  == 64 && sizeof(PortalRecord) == 16 &&
               sizeof(NodeRecord)     == 24 && sizeof(BatchRecord)  == 64 &&
               sizeof(EntityRecord)   == 80 && sizeof(LayerRecord)  == 16 &&
-              sizeof(LayerLightRecord) == 16);
+              sizeof(LayerLightRecord) == 16 && sizeof(GuiRecord) == 64);
 
 // Views into a validated file. Names are NUL-terminated inside 'strings'.
 struct Sections
@@ -197,6 +209,9 @@ struct Sections
     const LayerRecord * layers;
     const LayerLightRecord * layerLights;
     const char * layerNames;
+    // The entity GUIs' surfaces, their names in the same section after the records.
+    const GuiRecord * guis;
+    const char * guiNames;
     std::uint32_t materialCount;
     std::uint32_t areaCount;
     std::uint32_t surfaceCount;
@@ -212,6 +227,7 @@ struct Sections
     std::uint32_t entityCount;
     std::uint32_t layerCount;
     std::uint32_t layerLightCount;
+    std::uint32_t guiCount;
     // The map's D3TX holds this many Light8 pages; a batch names one or kNoLightmap.
     std::uint32_t lightmapPages;
     // Every batch has the strip index stream (world_lm.vusl), or none has (world_strips.vusl).

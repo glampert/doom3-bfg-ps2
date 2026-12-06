@@ -84,6 +84,7 @@ static constexpr u32 kMovedBlocks = 128;
 
 // A planned batch's texture use the pass has none of (PlanBatch).
 static constexpr u32 kNoUse = 0xFFFFFFFFU;
+static constexpr u16 kNoBlockSlot = 0xFFFFU;
 
 // How much a pass wants a texture's copy.
 enum class Want : u8
@@ -448,6 +449,10 @@ struct Textures
     tex::Pack pack;
     tex::Image * images;
     Slot * slots;
+    // A material with a base pass's texture: its slot in 'states' and 'blocks' (kNoBlockSlot for the
+    // rest: untextured, translucent or a sky, which never take a material block; the in-world GUIs'
+    // materials, most of the map's, are translucent).
+    u16 * blockSlots;
     MaterialState * states;
     qword_t * blocks;
     PassState * passes;
@@ -686,6 +691,7 @@ PS2_COLD_FUNC static void FreeTables(Textures * textures)
     system::heap::Free(textures->pageBlocks);
     system::heap::Free(textures->pageStates);
     system::heap::Free(textures->blocks);
+    system::heap::Free(textures->blockSlots);
     system::heap::Free(textures->states);
     system::heap::Free(textures->slots);
     system::heap::Free(textures->images);
@@ -773,9 +779,21 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
         const u32 textureCount = pack.textureCount > 0 ? pack.textureCount : 1U;
         textures->images = static_cast<tex::Image *>(system::heap::TryAlloc(sizeof(tex::Image) * textureCount, TAG_RENDER));
         textures->slots = static_cast<Slot *>(system::heap::TryAlloc(sizeof(Slot) * textureCount, TAG_RENDER));
-        textures->states = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * (pack.materialCount + 1U), TAG_RENDER));
-        textures->blocks =
-            static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * (pack.materialCount + 1U), TAG_RENDER, 64));
+        u32 blockCount = 0;
+
+        for (u32 material = 0; material < pack.materialCount; ++material)
+        {
+            blockCount += pack.materials[material].texture < tex::kPackSky ? 1U : 0U;
+        }
+
+        textures->blockSlots = static_cast<u16 *>(system::heap::TryAlloc(sizeof(u16) * (pack.materialCount + 1U), TAG_RENDER));
+        textures->states = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * (blockCount + 1U), TAG_RENDER));
+        textures->blocks = static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * (blockCount + 1U), TAG_RENDER, 64));
+
+        for (u32 material = 0, slot = 0; textures->blockSlots != nullptr && material < pack.materialCount; ++material)
+        {
+            textures->blockSlots[material] = pack.materials[material].texture < tex::kPackSky ? static_cast<u16>(slot++) : kNoBlockSlot;
+        }
         textures->free = static_cast<Range *>(system::heap::TryAlloc(sizeof(Range) * (textureCount + 1U), TAG_RENDER));
         textures->pageStates = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * (pack.pageCount + 1U), TAG_RENDER));
         textures->pageBlocks =
@@ -803,7 +821,8 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
         textures->nextUse = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * textureCount, TAG_RENDER));
         textures->movedBlocks =
             static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * kMovedBlocks, TAG_RENDER, 64));
-        error = textures->images == nullptr || textures->slots == nullptr || textures->states == nullptr || textures->blocks == nullptr ||
+        error = textures->images == nullptr || textures->slots == nullptr || textures->blockSlots == nullptr || textures->states == nullptr ||
+                        textures->blocks == nullptr ||
                         textures->free == nullptr || textures->pageStates == nullptr || textures->pageBlocks == nullptr ||
                         textures->passes == nullptr || textures->passStates == nullptr || textures->passBlocks == nullptr ||
                         textures->colorBlocks == nullptr || textures->planOrder == nullptr || textures->planFree == nullptr ||
@@ -889,7 +908,10 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
 
     for (u32 index = 0; index < pack.materialCount; ++index)
     {
-        textures->states[index] = {};
+        if (textures->blockSlots[index] != kNoBlockSlot)
+        {
+            textures->states[textures->blockSlots[index]] = {};
+        }
     }
 
     for (u32 index = 0; index < pack.pageCount; ++index)
@@ -2229,13 +2251,15 @@ const void * BatchState(Textures * textures, dma::DisplayList & list, u32 materi
 
     slot.lastFrame = textures->frame;
     const int index = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
-    qword_t * const block = textures->blocks + (material * 2U + static_cast<u32>(index)) * kStateStrideQwords;
+    const u32 blockSlot = textures->blockSlots[material];
+    PS2_AssertMsg(blockSlot != kNoBlockSlot, "a material drawn with a base pass has no state block");
+    qword_t * const block = textures->blocks + (blockSlot * 2U + static_cast<u32>(index)) * kStateStrideQwords;
     const tex::Image & image = textures->images[record.texture];
     const bool alphaTest = (textures->pack.textures[record.texture].flags & tex::kPackFlagAlphaTest) != 0;
 
     // Only this context's block is rewritten: the chain in flight drew the other one.
     const qword_t * const current =
-        CurrentBlock(*textures, textures->states[material], index, block, slot.generation, textures->focalVersion, [&](qword_t * target)
+        CurrentBlock(*textures, textures->states[blockSlot], index, block, slot.generation, textures->focalVersion, [&](qword_t * target)
                      {
                          WriteState(target, s_context, true, tex::RelocateTex0(image.tex0, slot.base),
                                     Tex1(image, record.uvDensityLog2, textures->focalLog2), tex::RelocateMiptbp(image.miptbp1, slot.base),

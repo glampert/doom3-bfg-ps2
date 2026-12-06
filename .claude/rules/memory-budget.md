@@ -142,7 +142,11 @@ have not been re-measured.
   the switched lights' layers cooked (2026-12-06, not drawn yet): D3WD 6,539,040 (651 layer batches,
   359,328 bytes of their packets, streamed with their areas), D3TX 5,876,992 (2 more lightmap pages);
   section 0's resident part 1,137,408. Drawing them holds 39,379 bytes once the game binds a light
-  (`world::GameLights`: 33 CLUT uploads, the bindings, the pass's order).
+  (`world::GameLights`: 33 CLUT uploads, the bindings, the pass's order). With the in-world GUIs'
+  surfaces and materials cooked (2026-12-06, not drawn yet): D3WD 6,622,912, D3TX 7,262,016 (764
+  textures, 6,278,144 bytes of VRAM over the map, streamed); section 0's resident part 1,158,528. The
+  per-material state blocks are only for materials with a base pass's texture since then (a slot
+  table); the GUI passes' blocks (2 x 256 bytes a pass, 131 KB) are allocated with the package.
 - Measured map baseline (authored map, 2026-10-11): fixed `PT_LOAD` 10.9 MB, three 60-frame
   reloads about 2.22 MB requested; no retail map transition peak is established. mars_city1
   `.map` is 5.48 MB (4.85 MB brush/patch text), its container holds 5.4 MB of binary

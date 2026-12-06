@@ -1773,6 +1773,61 @@ static bool LayeredGraybox()
     return Check(passed, "light layers cook as layer batches on their base batches' positions and round trip");
 }
 
+// A cooked world carries its entity GUIs' surfaces through the file: both readers keep them, and
+// refuse an entity GUI outside 1-3 or a record without a name.
+static bool GuiSurfaces()
+{
+    std::string text;
+    ProcFile proc;
+    std::string error;
+
+    if (!ReadText(kGrayboxProc, text) || !ParseProc(text, proc, error))
+    {
+        return Check(false, "graybox proc parses for GUI surfaces");
+    }
+
+    ProcGuiSurface screen;
+    screen.entity = "func_static_7";
+    screen.gui = 2;
+    screen.rows = { std::array<float, 3>{ 0.0f, 0.0125f, 0.0f }, { 0.0f, 0.0f, 0.0125f }, { -1.0f, 0.0f, 0.0f }, { 4.0f, -2.0f, 48.0f } };
+    proc.guiSurfaces = { screen, screen };
+    proc.guiSurfaces[1].entity = "panel";
+    proc.guiSurfaces[1].gui = 1;
+
+    World world;
+    WorldCookStats stats;
+    std::vector<std::uint8_t> file;
+    World read;
+    bool passed = CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && WriteD3wd(world, file, error) &&
+                  ReadD3wd(file, read, error) && read.guiSurfaces.size() == 2 && read.guiSurfaces[0].entity == "func_static_7" &&
+                  read.guiSurfaces[0].gui == 2 && read.guiSurfaces[0].rows == screen.rows && read.guiSurfaces[1].entity == "panel";
+    ps2::renderer::world::Sections sections = {};
+    passed = passed && TargetValidate(file, sections) == nullptr && sections.guiCount == 2 && sections.guis[0].gui == 2 &&
+             sections.guis[0].rows[3][2] == 48.0f && std::strcmp(sections.guiNames + sections.guis[1].nameOffset, "panel") == 0;
+
+    World broken = world;
+    broken.guiSurfaces[0].gui = 4;
+    passed = passed && !WriteD3wd(broken, file, error);
+
+    // A record past 1-3 written by hand (the writer refuses one): both readers refuse it.
+    passed = passed && WriteD3wd(world, file, error);
+    std::vector<std::uint8_t> patched = file;
+    const std::size_t directory = kD3wdHeaderBytes + kD3wdDirectoryRecordBytes * static_cast<std::size_t>(D3wdSection::Guis);
+    const std::uint32_t at = static_cast<std::uint32_t>(patched[directory]) | (static_cast<std::uint32_t>(patched[directory + 1]) << 8) |
+                             (static_cast<std::uint32_t>(patched[directory + 2]) << 16) | (static_cast<std::uint32_t>(patched[directory + 3]) << 24);
+    const std::uint32_t bytes = static_cast<std::uint32_t>(patched[directory + 4]) | (static_cast<std::uint32_t>(patched[directory + 5]) << 8) |
+                                (static_cast<std::uint32_t>(patched[directory + 6]) << 16) | (static_cast<std::uint32_t>(patched[directory + 7]) << 24);
+    patched[at + 4] = 9;
+
+    // Checksums made good again, so only the record's GUI is wrong.
+    WriteLe32(patched.data() + directory + 12, Fnv1a32(std::span<const std::uint8_t>(patched).subspan(at, bytes)));
+    std::vector<std::uint8_t> header(patched.begin(), patched.begin() + static_cast<std::ptrdiff_t>(kD3wdHeaderBytes + kD3wdDirectoryRecordBytes * kD3wdSectionCount));
+    WriteLe32(header.data() + 16, 0);
+    WriteLe32(patched.data() + 16, Fnv1a32(header));
+    passed = passed && !ReadD3wd(patched, read, error) && error.find("GUI") != std::string::npos && TargetValidate(patched, sections) != nullptr;
+    return Check(passed, "entity GUI surfaces round trip through the world file");
+}
+
 // One surface drawn twice, once with a merged entity's parms: two materials of one name, the
 // variant's vertex colours tinted by its diffuse stage colour, both accepted by the target.
 static bool ParmVariants()
@@ -1951,7 +2006,7 @@ static bool SectionWorlds()
 
 int main()
 {
-    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LayeredGraybox() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants() &&
+    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LayeredGraybox() && GuiSurfaces() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants() &&
                         SectionWorlds();
 
     if (passed)

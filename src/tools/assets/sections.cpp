@@ -1999,6 +1999,17 @@ bool SectionWorld(const World & world, const std::vector<MapEntity> & entities, 
         output.entities.push_back(std::move(record));
     }
 
+    // The GUI surfaces of the entities it spawns.
+    output.guiSurfaces.clear();
+
+    for (const ProcGuiSurface & gui : world.guiSurfaces)
+    {
+        if (names.count(Lower(gui.entity)) != 0)
+        {
+            output.guiSurfaces.push_back(gui);
+        }
+    }
+
     return true;
 }
 

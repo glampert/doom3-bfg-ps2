@@ -10,6 +10,7 @@
 // ================================================================================================
 
 #include "assets/entity_defs.h"
+#include "assets/gui_refs.h"
 #include "assets/light.h"
 #include "assets/lightmap.h"
 #include "assets/map_entities.h"
@@ -834,13 +835,17 @@ static bool GuiAndSkinnedModels()
     std::string error;
     const bool scanned = ScanMaterials("textures/wall { diffusemap textures/wall_d }\n"
                                        "textures/rust { diffusemap textures/rust_d }\n"
-                                       "textures/screen { guiSurf entity translucent }\n",
+                                       "textures/screen { guiSurf entity translucent }\n"
+                                       "textures/screen2 { guiSurf entity2 }\n"
+                                       "textures/filescreen { guiSurf guis/Lobby.gui }\n",
                                        materials, error) &&
                          ScanSkins("// a comment\nskin skins/rusty\n{\n model models/crate.lwo\n textures/wall textures/rust\n}\n"
                                    "skins/any { * textures/rust }\n",
                                    skins, error);
 
-    if (!scanned || !materials.at("textures/screen").gui || materials.at("textures/wall").gui || skins.size() != 2 ||
+    if (!scanned || !materials.at("textures/screen").gui || materials.at("textures/wall").gui || materials.at("textures/screen").entityGui != 1 ||
+        materials.at("textures/screen2").entityGui != 2 || materials.at("textures/filescreen").entityGui != 0 ||
+        materials.at("textures/filescreen").guiFile != "guis/lobby.gui" || skins.size() != 2 ||
         skins.at("skins/rusty").remaps.size() != 1 || !skins.at("skins/any").remaps[0].first.empty())
     {
         std::fprintf(stderr, "materials or skins: %s\n", error.c_str());
@@ -861,6 +866,11 @@ static bool GuiAndSkinnedModels()
         {
             AddTriangle(surface, { 0.0f, 0.0f, 0.0f }, { 0.0f, 8.0f, 0.0f }, { 0.0f, 0.0f, 8.0f });
         }
+
+        // The screen's UVs: S along y, T along z, the whole GUI on the triangle's square.
+        std::vector<ProcVertex> & screen = proc.models.back().surfaces[1].vertices;
+        screen[1].uv = { 1.0f, 0.0f };
+        screen[2].uv = { 0.0f, 1.0f };
     }
 
     const std::vector<MapEntity> entities = {
@@ -877,9 +887,39 @@ static bool GuiAndSkinnedModels()
     passed = passed && stats.partial == 2 && stats.merged == 0 && stats.kept["skin"] == 1 && proc.mergedEntities.size() == 2 &&
              proc.mergedEntities[0].partial && proc.mergedEntities[0].surfaces == 1U && proc.mergedEntities[1].surfaces == 1U &&
              area0.surfaces.size() == 2 && area0.surfaces[0].material == "textures/wall" && area0.surfaces[1].material == "textures/rust";
+    // Each merged entity's screen is a GUI surface: the GUI's 640 across y's 8 units, its 480 up z's,
+    // facing -x, from the model's origin (R_SurfaceToTextureAxis).
+    passed = passed && stats.guiSurfaces == 2 && stats.guiSurfacesLeftOut == 0 && proc.guiSurfaces.size() == 2 &&
+             proc.guiSurfaces[0].entity == "func_static_1" && proc.guiSurfaces[1].entity == "func_static_2" && proc.guiSurfaces[0].gui == 1;
+
+    for (const ProcGuiSurface & gui : proc.guiSurfaces)
+    {
+        passed = passed && Near(gui.rows[0][1], 8.0f / 640.0f, 1e-7f) && gui.rows[0][0] == 0.0f && gui.rows[0][2] == 0.0f &&
+                 Near(gui.rows[1][2], 8.0f / 480.0f, 1e-7f) && gui.rows[1][0] == 0.0f && gui.rows[1][1] == 0.0f &&
+                 Near(gui.rows[2][0], -1.0f, 1e-6f) && gui.rows[3] == std::array<float, 3>{ 0.0f, 0.0f, 0.0f };
+    }
+
     passed = passed && CanonicalDeclName("Skins\\Rusty.Skin") == "skins/rusty" && RemapBySkin(skins.at("skins/any"), "textures/x") == "textures/rust" &&
              RemapBySkin(skins.at("skins/rusty"), "textures/x") == "textures/x";
     return Check(passed, "GUI and skinned func_static models merge");
+}
+
+// A GUI file's strings and includes, past its comments, and the canonical names the cook looks up.
+static bool GuiReferenceScan()
+{
+    GuiReferences references;
+    std::string error;
+    const char * const text = "#include \"guis/common/frame.guifragment\"\n"
+                              "windowDef Desktop // \"not this\"\n"
+                              "{\n  background \"guis/assets/Comm/Logo1.tga\"\n /* \"nor this\" */\n"
+                              "  onTime 0 { set \"Roq::background\" \"gui/marscity/dropship\" ; }\n}\n";
+    bool passed = ScanGuiReferences(text, references, error) && references.includes == std::vector<std::string>{ "guis/common/frame.guifragment" } &&
+                  references.strings == std::vector<std::string>{ "guis/assets/Comm/Logo1.tga", "Roq::background", "gui/marscity/dropship" };
+    passed = passed && GuiMaterialName("guis\\Assets\\Comm/Logo1.TGA") == "guis/assets/comm/logo1" &&
+             GuiMaterialName("gui/marscity/dropship") == "gui/marscity/dropship" && GuiMaterialName("guis/v1.5/name") == "guis/v1";
+    passed = passed && !ScanGuiReferences("windowDef { background \"open", references, error) &&
+             !ScanGuiReferences("/* never closed", references, error);
+    return Check(passed, "GUI files' strings and includes are scanned for their materials");
 }
 
 // The rigid entities the merge leaves draw whole at their rest pose, in the area holding their origin,
@@ -1029,6 +1069,7 @@ int main()
     passed = ChromaSubdivision() && passed;
     passed = StaticModels() && passed;
     passed = GuiAndSkinnedModels() && passed;
+    passed = GuiReferenceScan() && passed;
     passed = RigidEntityModels() && passed;
     passed = ClassModelEntities() && passed;
     passed = FoldedEntities() && passed;

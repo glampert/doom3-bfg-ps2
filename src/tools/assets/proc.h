@@ -80,6 +80,17 @@ struct ProcMergedEntity
     std::uint32_t surfaceCount = 0;
 };
 
+// A GUI surface of an entity's model (static_models.h): the entity's GUI 'gui' (1 to 3,
+// renderEntity_t::gui[gui - 1]) shows on it through 'rows', R_SurfaceToTextureAxis's placement from the
+// GUI's 640x480 to the model: a GUI point (x, y) lands at x * rows[0] + y * rows[1] + rows[3] (rows[2]
+// is the surface's normal), which the entity's render pose then places as id's R_RenderGuiSurf does.
+struct ProcGuiSurface
+{
+    std::string entity;
+    std::uint32_t gui = 1;
+    std::array<std::array<float, 3>, 4> rows = {};
+};
+
 struct ProcPortal
 {
     // The winding faces the first area, from which the second is seen through it.
@@ -108,6 +119,8 @@ struct ProcFile
     std::vector<ShaderParms> parmSets;
     // The entities whose models the areas now draw, in map order.
     std::vector<ProcMergedEntity> mergedEntities;
+    // The GUI surfaces of the entities the cook merged or placed, which their GUIs draw on.
+    std::vector<ProcGuiSurface> guiSurfaces;
 };
 
 // A surface's parms.

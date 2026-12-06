@@ -951,6 +951,14 @@ bool ScanMaterials(std::string_view text, std::map<std::string, MaterialInfo> & 
             {
                 scan.info.gui = true;
                 ++at;
+
+                if (at < tokens.size())
+                {
+                    const std::string which = Lower(tokens[at].text);
+                    scan.info.entityGui = which == "entity" ? 1 : which == "entity2" ? 2 : which == "entity3" ? 3 : 0;
+                    scan.info.guiFile = scan.info.entityGui == 0 ? which : std::string();
+                    ++at;
+                }
             }
             else if (depth == 1 && word == "deform" && at + 1 < tokens.size())
             {

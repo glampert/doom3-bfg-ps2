@@ -172,6 +172,10 @@ struct MaterialInfo
     bool translucent = false;
     // 'guiSurf': the surface shows its entity's GUI (in-world screens), which changes at run time.
     bool gui = false;
+    // Which: 'guiSurf entity', 'entity2' or 'entity3' show renderEntity_t::gui[0..2] (1 to 3 here);
+    // 0 for a GUI file the material names ('guiFile', lowercase) or none.
+    int entityGui = 0;
+    std::string guiFile;
     // 'deform X', lowercase (sprite, tube, flare and the like: the renderer rebuilds the geometry), and
     // 'mirror' (a subview): empty and false without.
     std::string deform;

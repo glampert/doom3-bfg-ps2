@@ -93,6 +93,7 @@ add_library(assets STATIC
     assets/collision_file.cpp
     assets/entity_defs.cpp
     assets/glyph_set.cpp
+    assets/gui_refs.cpp
     assets/gs_memory.cpp
     assets/gs_texture.cpp
     assets/gstx.cpp

@@ -7686,3 +7686,31 @@ showing the new objective). `make run-game-menu` stages and runs it.
 | `make test-map-retail` (debug) | `20261206T063641Z_map_retail_16a1aa1e8c95` (NTSC), `20261206T064611Z_map_retail_cc07e9164f8a` (PAL), menu sessions `20261206T064121Z_map_menu_6f4bc75001b6` (NTSC), `20261206T065619Z_map_menu_60d4e3d97193` (PAL, after the HostFs console replay flake: `menu_newgame_pal.tga`'s capture submitted twice in `20261206T065053Z_map_menu_4731a417099f`) |
 | `make test-host` | 454 tests, with the slice's walk in the menu session's log |
 | Release | Builds; gates not run |
+
+## In-world GUIs cooked (R7, G1, 2026-12-06)
+
+The first of R7's four GUI steps: what the screens need is in the map's files; nothing draws them yet.
+
+- **Where each GUI goes:** the merges record every surface showing an entity's GUI (`guiSurf entity`,
+  `entity2`, `entity3`) with id's placement, from the GUI's 640x480 to the entity's model
+  (`R_SurfaceToTextureAxis`). The D3WD (v9) names them by entity in a new Guis section: 173 on
+  mars_city1, 70 in section 0. Placed at its entity's pose, the arrival console's first GUI centres
+  19 units ahead of the arrival camera, on its line of sight.
+- **What they draw:** the world cook reads the GUI files those entities name (64 with their includes),
+  keeps the strings that are materials or images (301), and has the D3TX cook them as translucent
+  materials with passes, an undeclared image as id's implicit GUI material. A material may now have 32
+  passes (one GUI flipbook has 18).
+- **Sizes:** D3WD 6,622,912 bytes, section 0's resident part 1,158,528 (+21 KB); D3TX 7,262,016 (764
+  textures; 6,278,144 bytes of VRAM over the whole map, streamed by what a view needs).
+- **Memory:** the texture package kept two GS state blocks for every material; only materials with a
+  base pass's texture take them now (a slot table), since translucent ones, the GUIs' among them, never
+  use them. At `maploaded` (debug) the map holds 26,241,825 bytes, 201 KB more than before the GUIs'
+  materials (the D3TX tables' 16 KB, per-texture state, and 131 KB of the GUI passes' state blocks, which
+  G2 can allocate as screens draw); the heap's gap is 1.32 MB (1.53).
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261206T080544Z_map_retail_575604ba7ca7` (NTSC), `20261206T081539Z_map_retail_51ac9c0bc9a6` (PAL), menu sessions `20261206T081047Z_map_menu_8f2e4871f1ac` (NTSC), `20261206T082031Z_map_menu_ed663b64433b` (PAL) |
+| `make test-world-retail` (debug) | `20261206T080304Z_world_retail_a7e64c4706ba` (NTSC), `20261206T080407Z_world_retail_11c15c3fd25f` (PAL) |
+| `make test-host` | 454 tests, with the GUI placement, the Guis section's round trip and refusals, and the GUI file scan pinned |
+| Release | Builds; gates not run |

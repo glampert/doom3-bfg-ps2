@@ -558,11 +558,25 @@ production link free of test inputs. Section numbers in parentheses point into t
       blended tags (`BlendedTags`). Rendering into a texture would cost a VRAM target per GUI and blur
       a screen that fills the view (the arrival shot); projecting on the EE would duplicate the
       clipper. Steps:
-    - [ ] G1, cook: each GUI surface of a drawn or kept entity (its `entitygui` surface index, the
+    - [x] G1, cook: each GUI surface of a drawn or kept entity (its `entitygui` surface index, the
           GUI-space to model matrix `R_SurfaceToTextureAxis` gives) as a D3WD record beside its
           entity's; the map's GUI materials, their images and the GUIs' fonts' atlases as D3TX
           textures and materials (image, colour, blend, the stage's texture matrix), sized and
-          paletted like the world's; videos as their material's first frame or black.
+          paletted like the world's; videos as their material's first frame or black. (2026-12-06:
+          the merge and the placement record each `guiSurf entity`/`entity2`/`entity3` surface they
+          skip with id's placement (`GuiPlacement`, R_SurfaceToTextureAxis over 640 and 480) in the
+          D3WD v9 Guis section, by entity name: 173 on mars_city1, 70 in section 0; the arrival
+          console's lands where the arrival camera looks. The world cook scans the GUI files those
+          entities name and their includes (`gui_refs.h`: 64 files) and names the 301 strings that
+          are materials or images as world materials no surface draws (`WorldPolicy::extraMaterials`),
+          undeclared images with id's implicit text (`blend blend`, `colored`, clamped); the D3TX cooks
+          them as translucent materials with passes, a material up to 32 passes (`gui/commSpin`'s
+          flipbook has 18). The D3TX: 764 textures, 6,278,144 bytes of VRAM over the map (4,997,376),
+          7,262,016 bytes (5,876,992); the D3WD 6,622,912, section 0's resident part 1,158,528. Fonts
+          wait for G3; videos cook nothing (their stage draws nothing yet). Material stages' texture
+          matrices (scroll, rotate, scale) are G3's too. Material state blocks are now only for
+          materials with a base pass (a slot table): 153 KB less; the GUI passes' blocks, 131 KB, wait
+          for G2 to allocate them as screens draw. `maploaded` is 201 KB above the cook before.)
     - [ ] G2, runtime: the view's GUI surfaces (bound entities in drawn areas, within a distance and
           facing the eye, a few a frame) redraw (`idUserInterface::Redraw`) into a world-GUI collector
           the 2D calls reach while it is open, which packs runs of one material and blend into world

@@ -65,6 +65,10 @@ struct StaticModelStats
     std::size_t drawnClassEntities = 0;
     std::size_t drawnTriangles = 0;
     std::map<std::string, std::size_t> drawnKept;
+    // The GUI surfaces recorded (ProcFile::guiSurfaces), and those left out: a GUI file a material
+    // names rather than the entity's, or a degenerate first triangle.
+    std::size_t guiSurfaces = 0;
+    std::size_t guiSurfacesLeftOut = 0;
     // Entities merged whole that the game may leave unspawned (MarkFoldedEntities), and the whole
     // merges it must still spawn, by reason.
     std::size_t foldedEntities = 0;
