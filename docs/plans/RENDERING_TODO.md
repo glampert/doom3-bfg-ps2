@@ -548,6 +548,31 @@ production link free of test inputs. Section numbers in parentheses point into t
       VU1 program transforming and clipping their vertices (the clipper library), against
       rendering each GUI into a texture. Section 0: 41 GUI entities, 37 GUI files, 187 materials (121
       images, 2.16 MB of BIMAGE; 69 declared, 5 of them videos), fonts `micro`, `bank` and `an`.
+      The investigation (2026-12-06): the VU1 path needs no program of its own. id places a GUI with
+      one matrix (`R_SurfaceToTextureAxis`: the GUI's 640x480 to the surface, from its first triangle
+      and UV bounds) and draws it through the ordinary 2D calls. A GUI's triangles, packed on the EE
+      into world batch packets (s16 GUI-space positions, normalized ST, RGBA) written into the chain
+      (`DisplayList::Cnt`, as `DrawBatch` REFs a cooked one), draw through `world_lm` itself under
+      `SetViewProjection(GUI matrix x view-projection)`, the rigid entities' path: the same transform,
+      clipper, perspective-correct STQ and depth test as the world, the material state's TEX0 and
+      blended tags (`BlendedTags`). Rendering into a texture would cost a VRAM target per GUI and blur
+      a screen that fills the view (the arrival shot); projecting on the EE would duplicate the
+      clipper. Steps:
+    - [ ] G1, cook: each GUI surface of a drawn or kept entity (its `entitygui` surface index, the
+          GUI-space to model matrix `R_SurfaceToTextureAxis` gives) as a D3WD record beside its
+          entity's; the map's GUI materials, their images and the GUIs' fonts' atlases as D3TX
+          textures and materials (image, colour, blend, the stage's texture matrix), sized and
+          paletted like the world's; videos as their material's first frame or black.
+    - [ ] G2, runtime: the view's GUI surfaces (bound entities in drawn areas, within a distance and
+          facing the eye, a few a frame) redraw (`idUserInterface::Redraw`) into a world-GUI collector
+          the 2D calls reach while it is open, which packs runs of one material and blend into world
+          batches; their textures are planned with the pass, and a GUI phase after the layers draws
+          them depth-tested GEQUAL without writes, the blend set per run.
+    - [ ] G3, fonts and material stages: GUI text through the cooked font atlases (id's glyph quads),
+          scrolling and rotating stages, additive and filtered blends.
+    - [ ] G4, gate: the arrival console's `transport_intro.gui` and a corridor screen drawn (the
+          GUI's projected rectangle changes against the GUI-less capture, nothing outside it), and the
+          ledgers of a walk past every screen in section 0.
 - [ ] Gate: mars_city1 start sequence captures (monitors, particles, hallway heat haze)
       against PC references.
 
