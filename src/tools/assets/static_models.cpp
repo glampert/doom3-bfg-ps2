@@ -339,8 +339,12 @@ static void RecordGuiSurface(ProcFile & proc, const MapEntity & entity, const Pr
     proc.guiSurfaces.push_back(gui);
 }
 
+// How far off its face a triangle on a brush face looks for its area (world units).
+static constexpr float kAreaProbeOffset = 1.0f;
+
 // Places the surfaces of 'model' (the entity's, at its origin and axis) into the area models, each
-// triangle into the area holding its centroid (else a corner, else the origin), joining an area
+// triangle into the area holding its centroid (else the point a unit off its face, else a corner,
+// else the origin), joining an area
 // surface of its material, parms and lighting while that has room. Surfaces that stay with the
 // entity go to 'kept'; 'merged' gets bit i for each surface i the areas now draw (bits past 31 are
 // not recorded). 'triangles' and 'solid' count what was placed and what fell in solid space.
@@ -413,6 +417,38 @@ static void PlaceModel(ProcFile & proc, const std::vector<std::size_t> & areaMod
             }
 
             int area = PointInArea(proc, centroid);
+
+            // A triangle lying on a brush face (a door frame's threshold on the floor) has its centroid
+            // and corners on the face's plane, which the area walk puts behind it, in the solid: the
+            // area it is seen from lies a unit off its face, along its vertices' normals.
+            if (area < 0)
+            {
+                const Vec3f & a = world[surface.indices[first]].position;
+                const Vec3f & b = world[surface.indices[first + 1]].position;
+                const Vec3f & c = world[surface.indices[first + 2]].position;
+                const Vec3f ab = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+                const Vec3f ac = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+                Vec3f face = { ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0] };
+                float facing = 0.0f;
+                float length = 0.0f;
+
+                for (std::size_t component = 0; component < 3; ++component)
+                {
+                    for (std::size_t corner = 0; corner < 3; ++corner)
+                    {
+                        facing += face[component] * world[surface.indices[first + corner]].normal[component];
+                    }
+
+                    length += face[component] * face[component];
+                }
+
+                if (length > 0.0f)
+                {
+                    const float scale = (facing < 0.0f ? -kAreaProbeOffset : kAreaProbeOffset) / std::sqrt(length);
+                    const Vec3f probe = { centroid[0] + face[0] * scale, centroid[1] + face[1] * scale, centroid[2] + face[2] * scale };
+                    area = PointInArea(proc, probe);
+                }
+            }
 
             for (std::size_t corner = 0; corner < 3 && area < 0; ++corner)
             {

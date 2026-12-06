@@ -7744,3 +7744,13 @@ The second of R7's GUI steps: the screens the cook placed in G1 now draw, withou
 | `make test-world-retail` (debug) | `20261206T125627Z_world_retail_ea5d7e33eb97` (NTSC), `20261206T125742Z_world_retail_16300f6f8182` (PAL) |
 | `make test-host` | 454 tests |
 | Release | Builds; gates not run |
+
+## Door thresholds kept in their areas (2026-12-06)
+
+A hole under the start room's north door showed the sky: the door frame's threshold
+(`deldoor1frm.lwo`, `tim_func_static_2336`) lies on the floor at z = 208, and the world cook places a
+merged triangle by the area of its centroid, then its corners, then its entity's origin, all on the
+floor's plane, which the BSP walk puts in the solid below it. Such a triangle now tries a point a unit
+off its face, on the side its vertex normals face (`kAreaProbeOffset`, `static_models.cpp`): mars_city1
+drops 851 merged triangles as solid instead of 961, and the 851 are faces nobody sees (backs flush
+against walls, parts below the floor). The gates are the in-world GUIs' runs above.
