@@ -7594,3 +7594,33 @@ Both levers the HUD's memory survey found are in.
 | Release | Builds; gates not run |
 
 The loaded image is unchanged in debug (3,996,553 bytes) and grows 640 bytes in release (3,895,689).
+
+## Switched lights cooked as layers (R3, L1, 2026-12-06)
+
+The start room of mars_city1 is dark because its lights start off: the hangar cinematic's last camera
+turns them on (`trigger_remove_light` fires `trigger_relay_41`), and the cook baked only the static
+lights. The first of R3's three layer steps cooks the switchable lights apart, so the PS2 can add them
+in at their current level (RENDERING_TODO R3: L2 draws them, L3 gates them).
+
+- **Groups:** the 42 lights of classes B (animated), C (switched) and D (sound) make 27 layers. Switched
+  lights the same entities alone switch, starting alike, are one layer whatever their shaders, so
+  `trigger_relay_41`'s seven start-room lights are one; a light a script names, that can break or that
+  nothing switches is its own, as is each animated and sound light.
+- **Bake:** each layer bakes on copies of the base charts its lights reach, at the same texel grid with
+  its own exposure and chroma: 1,146 charts, 71,003 texels, on 2 more lightmap pages after the static
+  light's 8. The static bake is unchanged. Drawn entities' surfaces get no layer, since they move.
+- **Batches:** a base batch a layer reaches gets a layer batch of the touched triangles, quantised with
+  the base batch's position offset and scale so the GS finds the same depths, with the layer's lightmap
+  UVs and colours: 651 batches, 359,328 bytes of packets, at the end of their area's batch range.
+- **D3WD v8:** a Layers section (each layer's lights with the colours they were baked with), each
+  area's layer batch count and a layer flag on its batches; the host reader, the PS2's validator and
+  `d3wd.py` check them. The runtime leaves layer batches out of every pass until L2.
+- **Sizes:** D3WD 6,539,040 bytes (6,136,384), D3TX 5,876,992 (5,743,296), section 0's resident part
+  1,137,408 (1,094,080). The loaded image grows 768 bytes debug, 896 release.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261206T042605Z_map_retail_0b9ff2f555ae` (NTSC), `20261206T043407Z_map_retail_96f05d2a40ba` (PAL), menu sessions `20261206T043039Z_map_menu_bbfe464c8b50` (NTSC), `20261206T043835Z_map_menu_6a9d6d255f6f` (PAL); captures unchanged (layers not drawn) |
+| `make test-world-retail` (debug) | `20261206T044927Z_world_retail_5738ba795eae` (NTSC), `20261206T045111Z_world_retail_2fe4fa06d2e5` (PAL) |
+| `make test-host` | 451 tests, with the layer bake and the layered world's format and refusals pinned |
+| Release | Builds; gates not run |

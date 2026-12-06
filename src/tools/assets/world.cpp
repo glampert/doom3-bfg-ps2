@@ -41,7 +41,7 @@ static constexpr std::size_t kMirrorIndexBytes = 2;
 
 static constexpr std::size_t kRecordBytes[kD3wdSectionCount] = {
     0, kMaterialRecordBytes, kAreaRecordBytes, kSurfaceRecordBytes, kPortalRecordBytes, kPointRecordBytes,
-    kNodeRecordBytes, kBatchRecordBytes, kMirrorPositionBytes, kMirrorIndexBytes, 0, 0
+    kNodeRecordBytes, kBatchRecordBytes, kMirrorPositionBytes, kMirrorIndexBytes, 0, 0, 0
 };
 
 constexpr std::uint32_t VifCode(std::uint32_t command, std::uint32_t num, std::uint32_t immediate)
@@ -633,6 +633,26 @@ public:
 
         m_world.lightmapPages = m_lighting != nullptr ? m_lighting->pages : 0U;
 
+        if (m_lighting != nullptr)
+        {
+            if (m_lighting->layers.size() > 0xFFFFU)
+            {
+                return Fail("too many light layers");
+            }
+
+            for (const WorldLightLayer & layer : m_lighting->layers)
+            {
+                if (layer.lights.empty() || layer.lights.size() != layer.colors.size())
+                {
+                    return Fail("a light layer without lights or colours");
+                }
+            }
+
+            m_world.layers = m_lighting->layers;
+        }
+
+        m_stats.batchesPerLayer.assign(m_world.layers.size(), 0);
+
         for (int area = 0; area < proc.areaCount; ++area)
         {
             const ProcModel * model = FindAreaModel(proc, area);
@@ -748,6 +768,16 @@ private:
             }
         }
 
+        // The layers' batches follow the surfaces' (their packets with them, in batch order).
+        for (PendingBatch & pending : m_pending)
+        {
+            pending.batch.packetOffset = static_cast<std::uint32_t>(m_world.packets.size());
+            m_world.packets.insert(m_world.packets.end(), pending.packet.begin(), pending.packet.end());
+            m_world.batches.push_back(pending.batch);
+        }
+
+        area.layerBatchCount = static_cast<std::uint32_t>(m_pending.size());
+        m_pending.clear();
         area.surfaceCount = static_cast<std::uint32_t>(m_world.surfaces.size()) - area.firstSurface;
         area.batchCount = static_cast<std::uint32_t>(m_world.batches.size()) - area.firstBatch;
         m_world.areas.push_back(area);
@@ -783,6 +813,23 @@ private:
                 if (index >= lit->vertices.size())
                 {
                     return Fail("a lit surface's index is out of range");
+                }
+            }
+
+            for (const WorldLitLayer & layer : lit->layers)
+            {
+                if (layer.layer >= m_world.layers.size() || layer.lightmapUv.size() != lit->vertices.size() || layer.color.size() != lit->vertices.size() ||
+                    layer.pages.size() != lit->pages.size())
+                {
+                    return Fail("a lit surface's layer does not match it");
+                }
+
+                for (const std::uint16_t page : layer.pages)
+                {
+                    if (page != kBatchNoLightmap && page != kLayerUntouched && page >= m_lighting->pages)
+                    {
+                        return Fail("a lit surface's layer names a page the lighting lacks");
+                    }
                 }
             }
 
@@ -844,6 +891,8 @@ private:
 
         std::vector<SourceTriangle> triangles;
         std::vector<std::uint16_t> trianglePages;
+        // Per layer of the lit surface, each kept triangle's page on it (kLayerUntouched: not lit).
+        std::vector<std::vector<std::uint16_t> > layerPages(lit != nullptr ? lit->layers.size() : 0U);
 
         for (std::size_t index = 0; index + 2 < surface.indices.size(); index += 3)
         {
@@ -864,6 +913,11 @@ private:
 
             triangles.push_back(triangle);
             trianglePages.push_back(pages.empty() ? kBatchNoLightmap : pages[index / 3]);
+
+            for (std::size_t layer = 0; layer < layerPages.size(); ++layer)
+            {
+                layerPages[layer].push_back(lit->layers[layer].pages[index / 3]);
+            }
 
             for (std::size_t corner = 0; corner < triangle.corners.size() && mirrored; ++corner)
             {
@@ -942,6 +996,17 @@ private:
                 return false;
             }
 
+            // Each layer the run's triangles reach draws them again, on the base batch's positions.
+            const WorldBatch base = m_world.batches.back();
+
+            for (std::size_t layer = 0; layer < layerPages.size(); ++layer)
+            {
+                if (!LayerBatches(surface, record, triangles, rest.first(low), layerPages[layer], lit->layers[layer], base))
+                {
+                    return false;
+                }
+            }
+
             start += low;
         }
 
@@ -950,12 +1015,75 @@ private:
         return true;
     }
 
-    bool Batch(const ProcSurface & surface, WorldSurface & record, const Fit & fit, std::uint16_t page)
+    // One layer's batches over a base batch's run: its touched triangles grouped by the layer's page,
+    // each group in as few batches as fit (a group that does not fit whole splits in halves).
+    bool LayerBatches(const ProcSurface & surface, WorldSurface & record, const std::vector<SourceTriangle> & triangles,
+                      std::span<const std::size_t> run, const std::vector<std::uint16_t> & pages, const WorldLitLayer & lit, const WorldBatch & base)
+    {
+        std::map<std::uint16_t, std::vector<std::size_t> > groups;
+
+        for (const std::size_t index : run)
+        {
+            if (pages[index] != kLayerUntouched)
+            {
+                groups[pages[index]].push_back(index);
+            }
+        }
+
+        for (const auto & [page, group] : groups)
+        {
+            std::vector<std::span<const std::size_t> > pieces = { std::span<const std::size_t>(group) };
+
+            while (!pieces.empty())
+            {
+                const std::span<const std::size_t> piece = pieces.back();
+                pieces.pop_back();
+                Fit fit;
+
+                if (TryFit(triangles, piece, m_policy.topology, fit))
+                {
+                    const LayerSource layer = { &lit, &base };
+
+                    if (!Batch(surface, record, fit, page, &layer))
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
+                if (piece.size() < 2)
+                {
+                    return Fail("a layer triangle does not fit a VU1 input half");
+                }
+
+                pieces.push_back(piece.subspan(piece.size() / 2));
+                pieces.push_back(piece.first(piece.size() / 2));
+            }
+        }
+
+        return true;
+    }
+
+    // A layer batch's source: the layer's light on the surface, and the base batch whose positions it
+    // repeats.
+    struct LayerSource
+    {
+        const WorldLitLayer * lit = nullptr;
+        const WorldBatch * base = nullptr;
+    };
+
+    bool Batch(const ProcSurface & surface, WorldSurface & record, const Fit & fit, std::uint16_t page, const LayerSource * layer = nullptr)
     {
         WorldBatch batch;
         batch.material = static_cast<std::uint16_t>(record.material);
         batch.lightmapPage = page;
         batch.flags = kBatchLayoutWorldLightmapped | (m_policy.topology == WorldTopology::IndexedStrips ? kBatchFlagIndexedStrips : 0U);
+
+        if (layer != nullptr)
+        {
+            batch.flags |= kBatchFlagLayer | (static_cast<std::uint32_t>(layer->lit->layer) << kBatchLayerShift);
+        }
 
         WorldBounds source;
         bool empty = true;
@@ -975,7 +1103,14 @@ private:
             Extend(source, vertex.position, empty);
         }
 
-        if (!QuantizeStep(source, batch.positionOffset, batch.positionScale))
+        if (layer != nullptr)
+        {
+            // The base batch's quantisation: its vertices, and so the layer's, land on the same s16
+            // positions, which the VU transforms to the same depths.
+            batch.positionOffset = layer->base->positionOffset;
+            batch.positionScale = layer->base->positionScale;
+        }
+        else if (!QuantizeStep(source, batch.positionOffset, batch.positionScale))
         {
             return Fail("batch too large for s16 positions");
         }
@@ -1046,11 +1181,12 @@ private:
             if (!m_colors.empty())
             {
                 // The lightmap UV in 4.12 of the page (the program's itof12), exact at texel centres.
-                const std::array<float, 3> & color = m_colors[fit.vertices[index]];
+                const std::array<float, 3> & color = layer != nullptr ? layer->lit->color[fit.vertices[index]] : m_colors[fit.vertices[index]];
+                const std::array<float, 2> & lightmapUv = layer != nullptr ? layer->lit->lightmapUv[fit.vertices[index]] : m_lightmapUvs[fit.vertices[index]];
 
                 for (std::size_t axis = 0; axis < 2; ++axis)
                 {
-                    const float value = page == kBatchNoLightmap ? 0.0f : m_lightmapUvs[fit.vertices[index]][axis];
+                    const float value = page == kBatchNoLightmap ? 0.0f : lightmapUv[axis];
                     output.uv[2 + axis] = static_cast<std::int16_t>(std::clamp(std::round(value * 4096.0f), 0.0f, 4096.0f));
                 }
 
@@ -1065,9 +1201,14 @@ private:
             }
         }
 
-        // The surface's bounds already hold its source vertices; add what the batch draws.
+        // The surface's bounds already hold its source vertices; add what the batch draws (a layer
+        // batch draws nothing its base batch does not).
         bool recordEmpty = false;
-        Extend(record.bounds, batch.bounds, recordEmpty);
+
+        if (layer == nullptr)
+        {
+            Extend(record.bounds, batch.bounds, recordEmpty);
+        }
 
         // The vertex stream: unique vertices for indexed strips, strip order for plain strips.
         std::vector<Encoded> stream;
@@ -1162,15 +1303,25 @@ private:
 
         batch.vertexCount = count;
         batch.indexCount = static_cast<std::uint16_t>(indices.size());
-        batch.packetOffset = static_cast<std::uint32_t>(m_world.packets.size());
         batch.packetQwords = static_cast<std::uint32_t>(words.size() / 4);
+        std::vector<std::uint8_t> & packets = layer != nullptr ? m_pending.emplace_back().packet : m_world.packets;
+        batch.packetOffset = static_cast<std::uint32_t>(packets.size());
 
         for (const std::uint32_t word : words)
         {
             for (int shift = 0; shift < 32; shift += 8)
             {
-                m_world.packets.push_back(static_cast<std::uint8_t>((word >> shift) & 0xFFU));
+                packets.push_back(static_cast<std::uint8_t>((word >> shift) & 0xFFU));
             }
+        }
+
+        if (layer != nullptr)
+        {
+            m_pending.back().batch = batch;
+            ++m_stats.layerBatches;
+            m_stats.layerPacketBytes += words.size() * 4;
+            ++m_stats.batchesPerLayer[layer->lit->layer];
+            return true;
         }
 
         m_world.batches.push_back(batch);
@@ -1194,6 +1345,15 @@ private:
     std::vector<std::array<float, 3> > m_colors;
     // The proc's entity records, drawn ones getting their surface ranges.
     std::vector<ProcMergedEntity> m_entities;
+
+    // The current area's layer batches, its packet each, appended after its surfaces' batches.
+    struct PendingBatch
+    {
+        WorldBatch batch;
+        std::vector<std::uint8_t> packet;
+    };
+
+    std::vector<PendingBatch> m_pending;
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -1477,7 +1637,7 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
         out.U32(area.firstBatch);
         out.U32(area.batchCount);
         out.U32(areaChecksums[static_cast<std::size_t>(&area - world.areas.data())]);
-        out.Zero(4);
+        out.U32(area.layerBatchCount);
     }
 
     for (const WorldSurface & surface : world.surfaces)
@@ -1615,6 +1775,61 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
 
         out.bytes.insert(out.bytes.end(), names.bytes.begin(), names.bytes.end());
         counts[static_cast<int>(D3wdSection::Entities)] = static_cast<std::uint32_t>(world.entities.size());
+    }
+
+    {
+        Writer & out = sections[static_cast<int>(D3wdSection::Layers)];
+        Writer lights;
+        Writer names;
+        std::size_t lightCount = 0;
+
+        for (const WorldLightLayer & layer : world.layers)
+        {
+            lightCount += layer.lights.size();
+        }
+
+        const std::size_t namesAt = kD3wdLayerRecordBytes * world.layers.size() + kD3wdLayerLightRecordBytes * lightCount;
+        std::uint32_t firstLight = 0;
+
+        for (const WorldLightLayer & layer : world.layers)
+        {
+            if (layer.lights.empty() || layer.lights.size() != layer.colors.size() || layer.lightClass < 1 || layer.lightClass > 3)
+            {
+                error = "a light layer without lights, colours or a class";
+                return false;
+            }
+
+            out.U32(firstLight);
+            out.U32(static_cast<std::uint32_t>(layer.lights.size()));
+            out.U32(layer.lightClass);
+            out.Zero(4);
+            firstLight += static_cast<std::uint32_t>(layer.lights.size());
+
+            for (std::size_t index = 0; index < layer.lights.size(); ++index)
+            {
+                const std::string & name = layer.lights[index];
+
+                if (name.empty() || name.find('\0') != std::string::npos)
+                {
+                    error = "a light layer's light without a name";
+                    return false;
+                }
+
+                lights.U32(static_cast<std::uint32_t>(namesAt + names.bytes.size()));
+
+                for (const float channel : layer.colors[index])
+                {
+                    lights.F32(channel);
+                }
+
+                names.bytes.insert(names.bytes.end(), name.begin(), name.end());
+                names.U8(0);
+            }
+        }
+
+        out.bytes.insert(out.bytes.end(), lights.bytes.begin(), lights.bytes.end());
+        out.bytes.insert(out.bytes.end(), names.bytes.begin(), names.bytes.end());
+        counts[static_cast<int>(D3wdSection::Layers)] = static_cast<std::uint32_t>(world.layers.size());
     }
 
     for (int section = 1; section <= static_cast<int>(D3wdSection::MirrorIndices); ++section)
@@ -1831,8 +2046,9 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         area.firstBatch = areas.U32();
         area.batchCount = areas.U32();
         areaChecksums.push_back(areas.U32());
+        area.layerBatchCount = areas.U32();
 
-        if (!areas.Zero(4) || areaCount > 0xFFFFU || area.firstSurface != nextSurface || area.surfaceCount > surfaceCount - nextSurface || area.firstBatch != nextBatch ||
+        if (area.layerBatchCount > area.batchCount || areaCount > 0xFFFFU || area.firstSurface != nextSurface || area.surfaceCount > surfaceCount - nextSurface || area.firstBatch != nextBatch ||
             area.batchCount > batchCount - nextBatch || !(area.mirrorScale > 0.0f) || !std::isfinite(area.mirrorScale))
         {
             return fail("bad area record");
@@ -1887,7 +2103,7 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         world.surfaces.push_back(surface);
         const WorldArea & area = world.areas[surface.area];
 
-        if (index + 1 == area.firstSurface + area.surfaceCount && nextBatch != area.firstBatch + area.batchCount)
+        if (index + 1 == area.firstSurface + area.surfaceCount && nextBatch != area.firstBatch + area.batchCount - area.layerBatchCount)
         {
             return fail("an area's surfaces do not cover its batches");
         }
@@ -1959,6 +2175,77 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         return fail("no nodes");
     }
 
+    // The layers: their records, then their lights' records, then the names packed in order.
+    const std::span<const std::uint8_t> layerBytes = sections[static_cast<int>(D3wdSection::Layers)];
+    const std::size_t layerCount = counts[static_cast<int>(D3wdSection::Layers)];
+
+    if (layerCount > 0xFFFFU || layerCount > layerBytes.size() / kD3wdLayerRecordBytes)
+    {
+        return fail("bad layer count");
+    }
+
+    {
+        Reader layerRecords(layerBytes);
+        std::uint32_t nextLight = 0;
+        std::vector<std::array<std::uint32_t, 2> > ranges;
+
+        for (std::size_t index = 0; index < layerCount; ++index)
+        {
+            WorldLightLayer layer;
+            const std::uint32_t firstLight = layerRecords.U32();
+            const std::uint32_t lightCount = layerRecords.U32();
+            layer.lightClass = layerRecords.U32();
+
+            if (!layerRecords.Zero(4) || firstLight != nextLight || lightCount == 0 || lightCount > 4096U || layer.lightClass < 1 ||
+                layer.lightClass > 3)
+            {
+                return fail("bad layer record");
+            }
+
+            nextLight += lightCount;
+            ranges.push_back({ firstLight, lightCount });
+            world.layers.push_back(std::move(layer));
+        }
+
+        const std::size_t lightsAt = kD3wdLayerRecordBytes * layerCount;
+        std::size_t nameEnd = lightsAt + kD3wdLayerLightRecordBytes * static_cast<std::size_t>(nextLight);
+
+        if (nameEnd > layerBytes.size())
+        {
+            return fail("bad layer light count");
+        }
+
+        Reader lightRecords(layerBytes.subspan(lightsAt));
+
+        for (std::size_t index = 0; index < layerCount; ++index)
+        {
+            for (std::uint32_t light = 0; light < ranges[index][1]; ++light)
+            {
+                const std::uint32_t nameOffset = lightRecords.U32();
+                std::array<float, 3> color = { lightRecords.F32(), lightRecords.F32(), lightRecords.F32() };
+                const auto terminator = nameOffset < layerBytes.size()
+                                            ? std::find(layerBytes.begin() + static_cast<std::ptrdiff_t>(nameOffset), layerBytes.end(), std::uint8_t(0))
+                                            : layerBytes.end();
+
+                if (nameOffset != nameEnd || terminator == layerBytes.end() || terminator == layerBytes.begin() + static_cast<std::ptrdiff_t>(nameOffset) ||
+                    !std::isfinite(color[0]) || !std::isfinite(color[1]) || !std::isfinite(color[2]))
+                {
+                    return fail("bad layer light record");
+                }
+
+                world.layers[index].lights.emplace_back(reinterpret_cast<const char *>(layerBytes.data() + nameOffset),
+                                                        static_cast<std::size_t>(terminator - layerBytes.begin()) - nameOffset);
+                world.layers[index].colors.push_back(color);
+                nameEnd = static_cast<std::size_t>(terminator - layerBytes.begin()) + 1;
+            }
+        }
+
+        if (nameEnd != layerBytes.size())
+        {
+            return fail("unused layer bytes");
+        }
+    }
+
     Reader batches(sections[static_cast<int>(D3wdSection::Batches)]);
     std::size_t nextPacket = 0;
     std::size_t batchArea = 0;
@@ -1981,7 +2268,17 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         batch.lightmapPage = batches.U16();
         batch.indexCount = batches.U16();
 
-        if (batches.U16() != batchArea || (batch.flags & ~(kBatchLayoutMask | kBatchFlagIndexedStrips)) != 0 ||
+        // A layer batch: one of its area's last ones, of a layer the file has.
+        const bool layer = (batch.flags & kBatchFlagLayer) != 0;
+        const bool layerPlace = batchArea < areaCount && index >= world.areas[batchArea].firstBatch + world.areas[batchArea].batchCount -
+                                                                   world.areas[batchArea].layerBatchCount;
+
+        if (layer != layerPlace || (layer && (batch.flags >> kBatchLayerShift) >= layerCount) || (!layer && (batch.flags >> kBatchLayerShift) != 0))
+        {
+            return fail("bad layer batch");
+        }
+
+        if (batches.U16() != batchArea || (batch.flags & ~(kBatchLayoutMask | kBatchFlagIndexedStrips | kBatchFlagLayer | (0xFFFFU << kBatchLayerShift))) != 0 ||
             (batch.flags & kBatchLayoutMask) != kBatchLayoutWorldLightmapped || batch.material >= world.materials.size() ||
             (batch.lightmapPage != kBatchNoLightmap && batch.lightmapPage >= world.lightmapPages) || batch.packetOffset != nextPacket || batch.packetQwords == 0 ||
             batch.packetQwords > (packets.size() - nextPacket) / 16 || !(batch.positionScale > 0.0f) || !std::isfinite(batch.positionScale))

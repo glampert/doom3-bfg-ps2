@@ -125,7 +125,7 @@ coordinates; CLUTs; VRAM and mipmaps.
   `heap::LargeHeadroom`): texture copies and packet read-aheads refuse to cut into it (after freeing
   the copies no pass keeps); a planned area's packets ignore it. Without it a debug textured view's
   copies took the heap's last bytes and the next ordinary allocation failed.
-- **Streamed world packets (2026-11-30):** a map's D3WD (v7, packets its last section) keeps everything
+- **Streamed world packets (2026-11-30):** a map's D3WD (v8, packets its last section) keeps everything
   before the packets resident (`world::Open`); each area's packets stream into a copy of their own
   (`world_packets.cpp`), checked against the area's checksum and batch headers as they land. A pass waits
   for its planned areas' packets (geometry has no fallback; an area refused is left out), then reads ahead

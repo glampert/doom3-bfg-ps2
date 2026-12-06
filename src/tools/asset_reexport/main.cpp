@@ -40,6 +40,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -1990,6 +1991,27 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
     std::size_t shadowed = 0;
     std::string lightList;
 
+    // Who switches each light: the entities whose target keys name it.
+    std::map<std::string, std::set<std::string> > targeters;
+
+    for (const MapEntity & entity : entities)
+    {
+        for (const auto & [key, value] : entity.keys)
+        {
+            if (key.rfind("target", 0) == 0 && key.find("_") == std::string::npos)
+            {
+                targeters[Lowercase(value)].insert(Lowercase(entity.String("name")));
+            }
+        }
+    }
+
+    // A layer per switch group (RENDERING_ARCHITECTURE.md 8.2): lights the same entities alone switch,
+    // starting alike, light together (a switched light's stages do not move, so its level alone sets
+    // its scale, whatever its shader). One a script names, that can break or that nothing switches is
+    // a group of its own, as is every sound light; animated lights group by shader and parms, which
+    // their tables read.
+    std::map<std::string, std::size_t> layerOfKey;
+
     for (const MapEntity & entity : entities)
     {
         if (Lowercase(entity.String("classname")) != "light")
@@ -2016,7 +2038,9 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
         lightList += std::string(lightList.empty() ? "" : ",") + "\n    { \"name\": " + JsonString(light.name) + ", \"class\": \"" +
                      LightClassName(lightClass) + "\", \"shader\": " + JsonString(light.shader) + ", \"reason\": " + JsonString(reason) + " }";
 
-        if (lightClass != LightClass::Static)
+        const bool layered = lightClass == LightClass::Animated || lightClass == LightClass::Switched || lightClass == LightClass::Sound;
+
+        if (lightClass != LightClass::Static && !layered)
         {
             continue;
         }
@@ -2057,6 +2081,56 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
             }
 
             source.images.push_back(image);
+        }
+
+        if (layered)
+        {
+            const std::string name = Lowercase(light.name);
+            const auto switched = targeters.find(name);
+            const bool alone = lightClass == LightClass::Sound || switched == targeters.end() || ScriptMentions(context, light.name) ||
+                               entity.Int("health", 0) > 0 || !entity.String("broken").empty() || entity.Bool("break", false);
+            std::string key = std::to_string(static_cast<int>(lightClass)) + "|" + (lightClass == LightClass::Switched ? std::string() : light.shader) + "|" +
+                              (entity.Bool("start_off", false) ? "off" : "on");
+
+            if (alone)
+            {
+                key += "|" + name;
+            }
+            else
+            {
+                for (const std::string & targeter : switched->second)
+                {
+                    key += "|" + targeter;
+                }
+            }
+
+            if (lightClass == LightClass::Animated)
+            {
+                for (const float parm : light.parms)
+                {
+                    key += "|" + Real(parm);
+                }
+            }
+
+            const auto [entry, inserted] = layerOfKey.emplace(key, scene.layers.size());
+
+            if (inserted)
+            {
+                LightmapLayer layer;
+                layer.lightClass = lightClass;
+                scene.layers.push_back(std::move(layer));
+            }
+
+            Vec3 color = {};
+
+            for (const LightStageColor & stage : source.stages)
+            {
+                color = { color[0] + stage.color[0], color[1] + stage.color[1], color[2] + stage.color[2] };
+            }
+
+            source.layer = static_cast<int>(entry->second);
+            scene.layers[entry->second].lights.push_back(light.name);
+            scene.layers[entry->second].colors.push_back(color);
         }
 
         shadowed += source.castsShadows ? 1U : 0U;
@@ -2159,8 +2233,31 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
         reasonReport += std::string(reasonReport.empty() ? "" : ",") + "\n    " + JsonString(reason) + ": " + std::to_string(count);
     }
 
+    std::string layerReport;
+    std::size_t layerLights = 0;
+
+    for (std::size_t index = 0; index < scene.layers.size(); ++index)
+    {
+        const LightmapLayer & layer = scene.layers[index];
+        const LightmapStats::Layer & baked = stats.layers[index];
+        std::string names;
+
+        for (const std::string & name : layer.lights)
+        {
+            names += std::string(names.empty() ? "" : ", ") + JsonString(name);
+        }
+
+        layerLights += layer.lights.size();
+        layerReport += std::string(layerReport.empty() ? "" : ",") + "\n    { \"class\": \"" + LightClassName(layer.lightClass) + "\", \"lights\": [" + names +
+                       "], \"charts\": " + std::to_string(baked.charts) + ", \"texels\": " + std::to_string(baked.texels) + ", \"surfaces\": " +
+                       std::to_string(baked.surfaces) + ", \"triangles\": " + std::to_string(baked.triangles) + " }";
+    }
+
     const std::string report = "{\n  \"lights\": " + std::to_string(lights) + ",\n  \"refused\": " + std::to_string(refused) + ",\n  \"classes\": { " +
-                               classReport + " },\n  \"baked\": " + std::to_string(scene.lights.size()) + ",\n  \"baked_shadowed\": " +
+                               classReport + " },\n  \"baked\": " + std::to_string(scene.lights.size() - layerLights) + ",\n  \"layer_lights\": " +
+                               std::to_string(layerLights) + ",\n  \"layer_charts\": " + std::to_string(stats.layerCharts) + ",\n  \"layer_texels\": " +
+                               std::to_string(stats.layerTexels) + ",\n  \"layer_pages\": " + std::to_string(stats.layerPages) +
+                               ",\n  \"baked_shadowed\": " +
                                std::to_string(shadowed) + ",\n  \"baked_dark\": " + std::to_string(dark) + ",\n  \"entity_occluder_models\": " +
                                std::to_string(staticModels) + ",\n  \"occluders\": " + std::to_string(stats.occluders) + ",\n  \"lit_surfaces\": " +
                                std::to_string(stats.litSurfaces) + ",\n  \"vertex_lit_surfaces\": " + std::to_string(stats.vertexLitSurfaces) +
@@ -2175,10 +2272,12 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
                                ",\n  \"chroma_vertices\": " + std::to_string(stats.chromaVertices) + ",\n  \"chroma_rays\": " +
                                std::to_string(stats.chromaRays) + ",\n  \"lit_texels\": " + std::to_string(stats.litTexels) +
                                ",\n  \"off_color_texels\": " + std::to_string(stats.offColorTexels) +
-                               ",\n  \"seconds\": " + Number(seconds) + ",\n  \"reasons\": {" + reasonReport + "\n  },\n  \"light_list\": [" + lightList +
+                               ",\n  \"seconds\": " + Number(seconds) + ",\n  \"reasons\": {" + reasonReport + "\n  },\n  \"layers\": [" + layerReport +
+                               "\n  ],\n  \"light_list\": [" + lightList +
                                "\n  ]\n}\n";
-    std::cout << stem << ".lights.json: " << lights << " lights, " << scene.lights.size() << " baked (" << shadowed << " shadowed) into "
-              << stats.pages << " pages of " << stats.charts << " charts, " << stats.rays << " rays, " << stats.chromaTriangles
+    std::cout << stem << ".lights.json: " << lights << " lights, " << scene.lights.size() - layerLights << " baked (" << shadowed << " shadowed) into "
+              << stats.pages << " pages of " << stats.charts << " charts, " << scene.layers.size() << " layers of " << layerLights << " lights on "
+              << stats.layerPages << " pages of " << stats.layerCharts << " charts, " << stats.rays << " rays, " << stats.chromaTriangles
               << " triangles added for chroma, " << Number(seconds) << " s\n";
     return WriteFile(output / (stem + ".lights.json"), report.data(), report.size());
 }
@@ -2390,7 +2489,9 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
               ",\n  \"transformed_per_triangle\": " + Ratio(stats.transformedVertices, stats.triangles) +
               ",\n  \"emitted_per_triangle\": " + Ratio(stats.emittedVertices, stats.triangles) +
               ",\n  \"triangles_per_batch\": " + Ratio(stats.triangles, stats.batches) +
-              ",\n  \"lit_batches\": " + std::to_string(stats.litBatches) + ",\n  \"lightmap_pages\": " + std::to_string(world.lightmapPages) +
+              ",\n  \"lit_batches\": " + std::to_string(stats.litBatches) + ",\n  \"layers\": " + std::to_string(world.layers.size()) +
+              ",\n  \"layer_batches\": " + std::to_string(stats.layerBatches) + ",\n  \"layer_packet_bytes\": " +
+              std::to_string(stats.layerPacketBytes) + ",\n  \"lightmap_pages\": " + std::to_string(world.lightmapPages) +
               ",\n  \"packet_bytes\": " + std::to_string(stats.packetBytes) + ",\n  \"file_bytes\": " + std::to_string(file.size()) +
               ",\n  \"max_position_error\": " + Real(stats.maxPositionError) + ",\n  \"max_uv_error\": " + Real(stats.maxUvError) + ",\n";
 
@@ -2487,7 +2588,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         }
 
         report += std::string(index == 0 ? "" : ",") + "\n    { \"surfaces\": " + std::to_string(area.surfaceCount) + ", \"batches\": " +
-                  std::to_string(area.batchCount) + ", \"triangles\": " + std::to_string(triangles) + ", \"bounds\": " + Bounds(area.bounds) + " }";
+                  std::to_string(area.batchCount - area.layerBatchCount) + ", \"layer_batches\": " + std::to_string(area.layerBatchCount) +
+                  ", \"triangles\": " + std::to_string(triangles) + ", \"bounds\": " + Bounds(area.bounds) + " }";
     }
 
     // The material names in the file's order: test packages declare them until the cook compiles

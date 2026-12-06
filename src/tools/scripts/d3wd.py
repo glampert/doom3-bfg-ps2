@@ -2,8 +2,8 @@
 # ================================================================================================
 # File: d3wd.py
 # Brief: Read the records of a cooked D3WD world (src/tools/assets/world.h) that scripts need: the
-# areas' batch ranges, each batch's header and VIF packet, and the vertices and triangles a packet
-# draws. The C++ readers validate the file; this one only checks the magic and the section table.
+# areas' batch ranges, each batch's header and VIF packet, the vertices and triangles a packet
+# draws, and the switchable lights' layers. The C++ readers validate the file; this one only checks the magic and the section table.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -13,15 +13,18 @@ import struct
 
 MAGIC = 0x44573344
 HEADER_BYTES = 32
-SECTION_COUNT = 12
+SECTION_COUNT = 13
 # Section order (world.h's D3wdSection).
-STRINGS, MATERIALS, AREAS, SURFACES, BATCHES, ENTITIES, PACKETS = 0, 1, 2, 3, 7, 10, 11
+STRINGS, MATERIALS, AREAS, SURFACES, BATCHES, ENTITIES, LAYERS, PACKETS = 0, 1, 2, 3, 7, 10, 11, 12
 ENTITY_DRAWN = 2
 FLAG_INDEXED_STRIPS = 1 << 4
+FLAG_LAYER = 1 << 5
+LAYER_SHIFT = 16
 NO_LIGHTMAP = 0xFFFF
 VERTEX_QWORDS = 4
 
-Area = namedtuple("Area", "first_batch batch_count")
+# An area's batches: its surfaces' first, then its last 'layer_batches' the layers'.
+Area = namedtuple("Area", "first_batch batch_count layer_batches")
 Surface = namedtuple("Surface", "area first_batch batch_count")
 # A merged or drawn entity: a drawn one's rest pose (a model point p lands at origin + p[i] * axis[i])
 # and its surfaces in its area.
@@ -29,6 +32,9 @@ Entity = namedtuple("Entity", "name model flags origin axis area first_surface s
 Batch = namedtuple("Batch", "flags vertex_count packet_offset packet_qwords index_count material lightmap_page")
 # A decoded vertex: world position, texture UV, lightmap UV (0..1 of its page), RGBA bytes.
 Vertex = namedtuple("Vertex", "position uv lightmap color")
+# A layer of switchable lights: its class (1 animated, 2 switched, 3 sound), its lights' names and
+# the colour each was baked with.
+Layer = namedtuple("Layer", "light_class lights colors")
 
 
 class World:
@@ -43,7 +49,10 @@ class World:
         for index in range(directory[MATERIALS][2]):
             offset, length = struct.unpack_from("<II", data, directory[MATERIALS][0] + 8 * index)
             self.materials.append(strings[offset:offset + length].decode("latin1"))
-        self.areas = [Area(*struct.unpack_from("<II", data, directory[AREAS][0] + 64 * index + 48)) for index in range(directory[AREAS][2])]
+        self.areas = []
+        for index in range(directory[AREAS][2]):
+            first, count, _, layers = struct.unpack_from("<IIII", data, directory[AREAS][0] + 64 * index + 48)
+            self.areas.append(Area(first, count, layers))
         self.surfaces = [Surface(*struct.unpack_from("<III", data, directory[SURFACES][0] + 64 * index + 28))
                          for index in range(directory[SURFACES][2])]
         self.entities = []
@@ -65,6 +74,17 @@ class World:
             material, page, indices = struct.unpack_from("<HHH", data, at + 56)
             self.batches.append(Batch(flags, vertices, offset, qwords, indices, material, page))
         self.packets = data[directory[PACKETS][0]:directory[PACKETS][0] + directory[PACKETS][1]]
+        section = data[directory[LAYERS][0]:directory[LAYERS][0] + directory[LAYERS][1]]
+        count = directory[LAYERS][2]
+        records = [struct.unpack_from("<IIII", section, 16 * index) for index in range(count)]
+        self.layers = []
+        for first, lights, light_class, _ in records:
+            names, colors = [], []
+            for light in range(first, first + lights):
+                offset, *color = struct.unpack_from("<I3f", section, 16 * count + 16 * light)
+                names.append(section[offset:section.index(b"\0", offset)].decode("latin1"))
+                colors.append(tuple(color))
+            self.layers.append(Layer(light_class, names, colors))
 
     def packet(self, batch: Batch) -> bytes:
         return self.packets[batch.packet_offset:batch.packet_offset + 16 * batch.packet_qwords]
@@ -129,7 +149,20 @@ class World:
         return range(self.surfaces[entity.first_surface].first_batch, last.first_batch + last.batch_count)
 
     def area_batches(self, areas) -> int:
-        return sum(self.areas[area].batch_count for area in areas)
+        """The areas' base batches (their layers' left out)."""
+        return sum(self.areas[area].batch_count - self.areas[area].layer_batches for area in areas)
+
+    def base_batches(self, area: int) -> range:
+        record = self.areas[area]
+        return range(record.first_batch, record.first_batch + record.batch_count - record.layer_batches)
+
+    def layer_batches(self, area: int) -> range:
+        record = self.areas[area]
+        return range(record.first_batch + record.batch_count - record.layer_batches, record.first_batch + record.batch_count)
+
+    @staticmethod
+    def batch_layer(batch: Batch) -> int | None:
+        return batch.flags >> LAYER_SHIFT if batch.flags & FLAG_LAYER else None
 
     def indexed(self) -> bool:
         return all(batch.flags & FLAG_INDEXED_STRIPS for batch in self.batches)

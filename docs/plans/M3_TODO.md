@@ -983,6 +983,9 @@ streams only world textures and packets:
 
 ## M3.6: saves and load-game
 
+Deferred (the user's call, 2026-12-06): saves wait until the rendering work is done. Next are
+RENDERING_TODO's switched-light layers (R3) and in-world GUIs (R7), then the rest of the rendering.
+
 - [ ] miniz behind `idFile_SaveGamePipelined` (`File_SaveGame.cpp` built, its zlib calls mapped),
       on the background loader or synchronously with a bounded buffer: measure the save's size first.
 - [ ] The offline session's `SaveGameSync`, `LoadGameSync`, enumeration and delete over the save

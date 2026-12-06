@@ -18,10 +18,10 @@ namespace ps2::renderer::world
 
 // The layout is defined by src/tools/assets/world.h, which writes it.
 static constexpr std::uint32_t kMagic = 0x44573344;
-static constexpr std::uint32_t kVersion = 7;
-static constexpr std::uint32_t kConverterVersion = 7;
+static constexpr std::uint32_t kVersion = 8;
+static constexpr std::uint32_t kConverterVersion = 8;
 static constexpr std::uint32_t kHeaderBytes = 32;
-static constexpr std::uint32_t kSectionCount = 12;
+static constexpr std::uint32_t kSectionCount = 13;
 static constexpr std::uint32_t kDirectoryBytes = kHeaderBytes + kSectionCount * 16U;
 static constexpr std::uint32_t kPacketAlignment = 64;
 static constexpr std::uint32_t kMaxFileBytes = 16U * 1024U * 1024U;
@@ -29,6 +29,10 @@ static constexpr std::uint32_t kMaxFileBytes = 16U * 1024U * 1024U;
 static constexpr std::uint32_t kLayoutMask = 0xFU;
 static constexpr std::uint32_t kLayoutWorldLightmapped = 0;
 static constexpr std::uint32_t kFlagIndexedStrips = 1U << 4;
+// A layer batch (the last ones of its area's range): some of a base batch's triangles on its
+// positions, lit by the layer in bits 16-31.
+static constexpr std::uint32_t kFlagLayer = 1U << 5;
+static constexpr std::uint32_t kLayerShift = 16;
 static constexpr std::uint32_t kNoLightmap = 0xFFFFU;
 static constexpr std::uint32_t kMaxLightmapPages = 256;
 static constexpr std::uint32_t kEntryAdc = 0x8000U;
@@ -57,6 +61,7 @@ enum class Section : std::uint32_t
     MirrorPositions,
     MirrorIndices,
     Entities,
+    Layers,
     Packets
 };
 
@@ -78,7 +83,7 @@ struct AreaRecord
     std::uint32_t firstBatch;
     std::uint32_t batchCount;
     std::uint32_t packetChecksum; // FNV-1a of the area's packets (AreaPacketRange)
-    std::uint32_t reserved;
+    std::uint32_t layerBatchCount; // the last batches of the range: the layers'
 };
 
 struct SurfaceRecord
@@ -142,6 +147,23 @@ struct EntityRecord
     std::uint32_t reserved;
 };
 
+// A layer of switchable lights (RENDERING_ARCHITECTURE.md 8.2): its lights' records, contiguous.
+struct LayerRecord
+{
+    std::uint32_t firstLight;
+    std::uint32_t lightCount;
+    std::uint32_t lightClass; // 1 animated, 2 switched, 3 sound
+    std::uint32_t reserved;
+};
+
+// A layer's light: its name (bytes into the Layers section, NUL-terminated) and the colour it was
+// baked with, which its current colour scales.
+struct LayerLightRecord
+{
+    std::uint32_t nameOffset;
+    float color[3];
+};
+
 static constexpr std::uint32_t kEntityPartial = 1U;
 static constexpr std::uint32_t kEntityDrawn = 2U;
 // Merged whole and named by nothing: the game keeps only its collision, on the world entity.
@@ -150,7 +172,8 @@ static constexpr std::uint32_t kEntityFolded = 4U;
 static_assert(sizeof(MaterialRecord) == 8  && sizeof(AreaRecord)   == 64 &&
               sizeof(SurfaceRecord)  == 64 && sizeof(PortalRecord) == 16 &&
               sizeof(NodeRecord)     == 24 && sizeof(BatchRecord)  == 64 &&
-              sizeof(EntityRecord)   == 80);
+              sizeof(EntityRecord)   == 80 && sizeof(LayerRecord)  == 16 &&
+              sizeof(LayerLightRecord) == 16);
 
 // Views into a validated file. Names are NUL-terminated inside 'strings'.
 struct Sections
@@ -170,6 +193,10 @@ struct Sections
     // The merged entities; their names lie in the same section, after the records.
     const EntityRecord * entities;
     const char * entityNames;
+    // The light layers, their lights, and the section their names lie in.
+    const LayerRecord * layers;
+    const LayerLightRecord * layerLights;
+    const char * layerNames;
     std::uint32_t materialCount;
     std::uint32_t areaCount;
     std::uint32_t surfaceCount;
@@ -183,6 +210,8 @@ struct Sections
     // Where the packet section starts in the file: the bytes before it are the resident part.
     std::uint32_t packetsOffset;
     std::uint32_t entityCount;
+    std::uint32_t layerCount;
+    std::uint32_t layerLightCount;
     // The map's D3TX holds this many Light8 pages; a batch names one or kNoLightmap.
     std::uint32_t lightmapPages;
     // Every batch has the strip index stream (world_lm.vusl), or none has (world_strips.vusl).

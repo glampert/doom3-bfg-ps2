@@ -27,7 +27,7 @@ namespace assets
 // valid encoding. Packets come last, so the PS2 reads everything before them as one block and
 // streams each area's packets on its own.
 //
-// Header:    u32 magic 'D3WD', u16 version 7, u16 header bytes 32, u16 section count 12, u16 flags 0,
+// Header:    u32 magic 'D3WD', u16 version 8, u16 header bytes 32, u16 section count 13, u16 flags 0,
 //            u32 file bytes, u32 FNV-1a of header and directory with this field read as zero,
 //            u32 converter version, u32 lightmap pages (the map's D3TX holds them), 4 zero bytes.
 // Directory: per section u32 offset, u32 bytes, u32 record count, u32 FNV-1a of its bytes.
@@ -38,7 +38,8 @@ namespace assets
 //   Areas      64   f32 bounds min[3], u32 first surface, f32 bounds max[3], u32 surface count,
 //                   f32 mirror offset[3], f32 mirror scale, u32 first batch, u32 batch count, u32
 //                   FNV-1a of the area's packets (its batches' packets, contiguous in batch order;
-//                   the basis for an area without batches), 4 zero.
+//                   the basis for an area without batches), u32 layer batches (the last ones of its
+//                   range: its surfaces' batches come first).
 //   Surfaces   64   f32 bounds min[3], u32 material, f32 bounds max[3], u32 area, u32 first batch,
 //                   u32 batch count, u32 first mirror vertex, u32 mirror vertex count, u32 first
 //                   mirror index, u32 mirror index count, 8 zero.
@@ -59,15 +60,20 @@ namespace assets
 //                   set for a whole merge), f32 origin[3], f32 axis rows[3][3], then for a drawn
 //                   entity u32 its area, u32 its first surface, u32 its surface count (contiguous,
 //                   in that area; zeros for a merged one), 4 zero bytes.
+//   Layers          The switchable lights' layers (RENDERING_ARCHITECTURE.md 8.2): the count's 16-byte
+//                   layer records (u32 first light, u32 light count, u32 class: 1 animated, 2
+//                   switched, 3 sound, 4 zero), then 16-byte light records (u32 name offset into the
+//                   section, f32 the colour it was baked with, rgb), then the names, NUL-terminated
+//                   and packed in record order. A layer's lights are contiguous and in layer order.
 //   Packets         VIF packets; the count is the qword total.
 //
 // An area's surfaces and batches, and a surface's batches, are contiguous; surfaces are ordered by
-// area, batches by surface. An area's surfaces cover its batches, unless it keeps none: a section's
-// world (assets/sections.h) keeps the surfaces and mirror of the areas it plays in only, and every
-// area's batches.
+// area, batches by surface. An area's surfaces cover its batches but its layer batches, which follow
+// them, unless it keeps none: a section's world (assets/sections.h) keeps the surfaces and mirror of
+// the areas it plays in only, and every area's batches.
 static constexpr std::uint32_t kD3wdMagic = 0x44573344;
-static constexpr std::uint16_t kD3wdVersion = 7;
-static constexpr std::uint32_t kD3wdConverterVersion = 7;
+static constexpr std::uint16_t kD3wdVersion = 8;
+static constexpr std::uint32_t kD3wdConverterVersion = 8;
 static constexpr std::uint32_t kD3wdMaxLightmapPages = 256;
 static constexpr std::size_t kD3wdHeaderBytes = 32;
 static constexpr std::size_t kD3wdDirectoryRecordBytes = 16;
@@ -86,9 +92,13 @@ enum class D3wdSection : std::uint8_t
     MirrorPositions,
     MirrorIndices,
     Entities,
+    Layers,
     Packets,
     Count
 };
+
+static constexpr std::size_t kD3wdLayerRecordBytes = 16;
+static constexpr std::size_t kD3wdLayerLightRecordBytes = 16;
 
 static constexpr std::size_t kD3wdEntityRecordBytes = 80;
 static constexpr std::uint32_t kD3wdEntityPartial = 1U;
@@ -103,7 +113,10 @@ static constexpr int kD3wdSectionCount = static_cast<int>(D3wdSection::Count);
 //   u16 material, u16 lightmap page (0xFFFF none, else below the header's page count), u16 index
 //   count, u16 area (the area whose batch range holds it).
 //
-// Flags: bits 0-3 vertex layout (0: WA), bit 4 indexed strips. Every packet is, in order:
+// Flags: bits 0-3 vertex layout (0: WA), bit 4 indexed strips, bit 5 a layer batch, bits 16-31 its
+// layer. A layer batch draws some of one base batch's triangles (in its area): the same positions
+// under that batch's position offset and scale, so the GS finds the same depths, with the layer's
+// lightmap UVs and colours. Every packet is, in order:
 //   STCYCL 1,1
 //   UNPACK V4-32 2 qwords at +0 (TOPS):  qw0 position offset xyz (f32), w index qwords Q (u32);
 //                                        qw1 position scale, UV scale, UV offset s, t (f32)
@@ -127,6 +140,8 @@ static constexpr int kD3wdSectionCount = static_cast<int>(D3wdSection::Count);
 static constexpr std::uint32_t kBatchLayoutWorldLightmapped = 0;
 static constexpr std::uint32_t kBatchLayoutMask = 0xF;
 static constexpr std::uint32_t kBatchFlagIndexedStrips = 1U << 4;
+static constexpr std::uint32_t kBatchFlagLayer = 1U << 5;
+static constexpr std::uint32_t kBatchLayerShift = 16;
 static constexpr std::uint16_t kBatchNoLightmap = 0xFFFF;
 // BuildStrips and WalkStrips number vertices 0..127 with the ADC flag in bit 7; packets use bit 15.
 static constexpr std::uint8_t kStripIndexAdc = 0x80;
@@ -160,6 +175,8 @@ struct WorldArea
     float mirrorScale = 1.0f;
     std::uint32_t firstBatch = 0;
     std::uint32_t batchCount = 0;
+    // The last batches of the range: the layers' (kBatchFlagLayer).
+    std::uint32_t layerBatchCount = 0;
 };
 
 struct WorldSurface
@@ -202,6 +219,15 @@ struct WorldBatch
     std::uint16_t indexCount = 0;
 };
 
+// A layer as the D3WD names it: its lights' names, the colour each was baked with, and its class
+// (assets::LightClass: 1 animated, 2 switched, 3 sound).
+struct WorldLightLayer
+{
+    std::uint32_t lightClass = 2;
+    std::vector<std::string> lights;
+    std::vector<std::array<float, 3>> colors;
+};
+
 struct World
 {
     // A name may appear more than once, once per parm set its surfaces draw with.
@@ -219,6 +245,7 @@ struct World
     std::vector<std::uint8_t> packets;
     std::uint32_t lightmapPages = 0;
     std::vector<ProcMergedEntity> entities;
+    std::vector<WorldLightLayer> layers;
 };
 
 enum class WorldTopology : std::uint8_t
@@ -246,19 +273,36 @@ struct WorldLitVertex
     std::array<float, 3> color = { 1.0f, 1.0f, 1.0f };
 };
 
+// A layer's light on a lit surface, beside its vertices: each vertex's UV on the layer's page and
+// its colour (the layer's chroma times its chart's exposure, or the whole light for a surface lit per
+// vertex), and per triangle the layer's page, kBatchNoLightmap (lit per vertex) or
+// kLayerUntouched (the layer does not reach it).
+struct WorldLitLayer
+{
+    std::uint16_t layer = 0;
+    std::vector<std::array<float, 2>> lightmapUv;
+    std::vector<std::array<float, 3>> color;
+    std::vector<std::uint16_t> pages;
+};
+
+static constexpr std::uint16_t kLayerUntouched = 0xFFFE;
+
 struct WorldLitSurface
 {
     std::vector<WorldLitVertex> vertices;
     std::vector<std::uint32_t> indices;
     // Per triangle (indices / 3): the page, or kBatchNoLightmap for a surface lights do not reach.
     std::vector<std::uint16_t> pages;
+    std::vector<WorldLitLayer> layers;
 };
+
 
 // Per area model, per surface in .proc order.
 struct WorldLighting
 {
     std::vector<std::vector<WorldLitSurface> > areas;
     std::uint32_t pages = 0;
+    std::vector<WorldLightLayer> layers;
 };
 
 // Without lighting the vertex colour is the material's base colour shaded by one fixed direction:
@@ -291,6 +335,10 @@ struct WorldCookStats
     float maxPositionError = 0.0f;
     float maxUvError = 0.0f;
     std::size_t litBatches = 0;
+    // The layers' batches, their packets' bytes and per layer the batches.
+    std::size_t layerBatches = 0;
+    std::size_t layerPacketBytes = 0;
+    std::vector<std::size_t> batchesPerLayer;
 };
 
 // Cooks every area model of 'proc'. Other models (entity brush models) are counted and skipped.

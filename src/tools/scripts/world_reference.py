@@ -346,7 +346,7 @@ def load_cooked_triangles(world: Path, only: set | None = None, lightmaps: bool 
     for area, record in enumerate(cooked.areas):
         if only is not None and area not in only:
             continue
-        for index in range(record.first_batch, record.first_batch + record.batch_count):
+        for index in cooked.base_batches(area):
             batch = cooked.batches[index]
             pose = owned.get(index, ())
             if pose is None:

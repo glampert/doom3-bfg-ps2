@@ -1627,6 +1627,152 @@ static bool LitGraybox()
     return Check(passed, "a lit graybox keeps each batch on one page with its lightmap UVs and colours");
 }
 
+// The lit graybox with a layer of two lights on every other triangle of its first surfaces (its own
+// page) and lit per vertex on others: the layer batches end their areas' ranges, each on a base
+// batch's quantisation with the layer's UVs and colours, the layers round trip and the target
+// accepts them; a layer batch out of its place, or one naming no layer, is refused.
+static bool LayeredGraybox()
+{
+    std::string text;
+    ProcFile proc;
+    std::string error;
+
+    if (!ReadText(kGrayboxProc, text) || !ParseProc(text, proc, error))
+    {
+        return Check(false, "graybox proc parses for layers");
+    }
+
+    WorldLighting lighting;
+    lighting.pages = 3;
+    lighting.areas.resize(static_cast<std::size_t>(proc.areaCount));
+    WorldLightLayer layer;
+    layer.lightClass = 2;
+    layer.lights = { "light_a", "light_b" };
+    layer.colors = { { 1.0f, 0.5f, 0.25f }, { 0.5f, 0.5f, 0.5f } };
+    lighting.layers.push_back(layer);
+    std::size_t layered = 0;
+
+    for (int area = 0; area < proc.areaCount; ++area)
+    {
+        std::size_t surfaceIndex = 0;
+
+        for (const ProcSurface & surface : FindAreaModel(proc, area)->surfaces)
+        {
+            WorldLitSurface lit;
+            WorldLitLayer light;
+            light.layer = 0;
+
+            for (std::size_t index = 0; index < surface.vertices.size(); ++index)
+            {
+                WorldLitVertex vertex;
+                vertex.position = surface.vertices[index].position;
+                vertex.uv = surface.vertices[index].uv;
+                vertex.normal = surface.vertices[index].normal;
+                vertex.lightmapUv = { 0.25f, 0.5f };
+                vertex.color = { 0.5f, 0.25f, 1.0f };
+                lit.vertices.push_back(vertex);
+                light.lightmapUv.push_back({ 0.75f, 0.125f });
+                light.color.push_back({ 1.0f, 0.5f, 0.25f });
+            }
+
+            lit.indices = surface.indices;
+
+            // The first two surfaces of each area: every other triangle on the layer's page 2, then
+            // (the second) lit per vertex.
+            for (std::size_t triangle = 0; triangle < surface.indices.size() / 3; ++triangle)
+            {
+                lit.pages.push_back(0);
+                light.pages.push_back(triangle % 2 != 0 ? kLayerUntouched : surfaceIndex == 0 ? std::uint16_t(2) : kBatchNoLightmap);
+            }
+
+            if (surfaceIndex < 2)
+            {
+                lit.layers.push_back(light);
+                ++layered;
+            }
+
+            lighting.areas[static_cast<std::size_t>(area)].push_back(std::move(lit));
+            ++surfaceIndex;
+        }
+    }
+
+    World world;
+    WorldCookStats stats;
+    std::vector<std::uint8_t> file;
+    World read;
+    const WorldPolicy policy = GrayboxPolicy(WorldTopology::IndexedStrips);
+    bool passed = CookWorld(proc, policy, world, stats, error, &lighting) && WriteD3wd(world, file, error) && ReadD3wd(file, read, error) &&
+                  layered > 0 && stats.layerBatches > 0 && stats.batchesPerLayer.size() == 1 && stats.batchesPerLayer[0] == stats.layerBatches &&
+                  read.layers.size() == 1 && read.layers[0].lights == layer.lights && read.layers[0].colors == layer.colors && read.layers[0].lightClass == 2;
+    std::size_t layerBatches = 0;
+
+    for (const WorldArea & area : world.areas)
+    {
+        for (std::uint32_t index = area.firstBatch; passed && index < area.firstBatch + area.batchCount; ++index)
+        {
+            const WorldBatch & batch = world.batches[index];
+            const bool layerBatch = index >= area.firstBatch + area.batchCount - area.layerBatchCount;
+            passed = ((batch.flags & kBatchFlagLayer) != 0) == layerBatch;
+
+            if (!layerBatch)
+            {
+                continue;
+            }
+
+            ++layerBatches;
+
+            // A base batch of the area with the same material and quantisation.
+            bool based = false;
+
+            for (std::uint32_t other = area.firstBatch; other < area.firstBatch + area.batchCount - area.layerBatchCount; ++other)
+            {
+                const WorldBatch & base = world.batches[other];
+                based = based || (base.material == batch.material && base.positionOffset == batch.positionOffset && base.positionScale == batch.positionScale);
+            }
+
+            Unpacked unpacked;
+            const std::size_t first = 2U + (batch.indexCount + 3U) / 4U;
+            passed = based && (batch.flags >> kBatchLayerShift) == 0 && (batch.lightmapPage == 2 || batch.lightmapPage == kBatchNoLightmap) &&
+                     RunVif(std::span<const std::uint8_t>(world.packets).subspan(batch.packetOffset, static_cast<std::size_t>(batch.packetQwords) * 16U),
+                            unpacked);
+
+            for (std::uint32_t vertex = 0; passed && vertex < batch.vertexCount; ++vertex)
+            {
+                const std::array<std::uint32_t, 4> & uv = unpacked.memory[first + kWorldVertexQwords * vertex + 1U];
+                const std::array<std::uint32_t, 4> & color = unpacked.memory[first + kWorldVertexQwords * vertex + 2U];
+                const bool paged = batch.lightmapPage == 2;
+                passed = uv[2] == (paged ? 3072U : 0U) && uv[3] == (paged ? 512U : 0U) && color[0] == 128U && color[1] == 64U && color[2] == 32U;
+            }
+        }
+    }
+
+    ps2::renderer::world::Sections sections = {};
+    passed = passed && layerBatches == stats.layerBatches && TargetValidate(file, sections) == nullptr && sections.layerCount == 1 &&
+             sections.layerLightCount == 2 && sections.layerLights[1].color[0] == 0.5f &&
+             std::strcmp(sections.layerNames + sections.layerLights[0].nameOffset, "light_a") == 0;
+
+    // A layer batch moved among its area's surface batches, and one naming a layer the file lacks.
+    World misplaced = world;
+    World unnamed = world;
+    const WorldArea & area = world.areas[0];
+    misplaced.batches[area.firstBatch].flags |= kBatchFlagLayer;
+    unnamed.batches[area.firstBatch + area.batchCount - 1].flags |= 1U << kBatchLayerShift;
+
+    for (const World * broken : { &misplaced, &unnamed })
+    {
+        passed = passed && area.layerBatchCount > 0 && WriteD3wd(*broken, file, error) && !ReadD3wd(file, read, error) &&
+                 TargetValidate(file, sections) != nullptr;
+    }
+
+    // The cook refuses a layer the lighting lacks and a layer page past its pages.
+    WorldLighting nameless = lighting;
+    nameless.areas[0][0].layers[0].layer = 1;
+    WorldLighting overflow = lighting;
+    overflow.areas[0][0].layers[0].pages[0] = 3;
+    passed = passed && !CookWorld(proc, policy, world, stats, error, &nameless) && !CookWorld(proc, policy, world, stats, error, &overflow);
+    return Check(passed, "light layers cook as layer batches on their base batches' positions and round trip");
+}
+
 // One surface drawn twice, once with a merged entity's parms: two materials of one name, the
 // variant's vertex colours tinted by its diffuse stage colour, both accepted by the target.
 static bool ParmVariants()
@@ -1805,7 +1951,7 @@ static bool SectionWorlds()
 
 int main()
 {
-    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants() &&
+    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LayeredGraybox() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants() &&
                         SectionWorlds();
 
     if (passed)

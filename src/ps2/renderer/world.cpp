@@ -568,7 +568,8 @@ bool PlanArea(const Level & level, u32 area)
     const AreaRecord & record = level.sections.areas[area];
     bool sky = false;
 
-    for (u32 index = record.firstBatch; index < record.firstBatch + record.batchCount; ++index)
+    // The layer batches that end the range draw in the layer phase.
+    for (u32 index = record.firstBatch; index < record.firstBatch + record.batchCount - record.layerBatchCount; ++index)
     {
         const BatchRecord & batch = level.sections.batches[index];
 
@@ -681,7 +682,7 @@ void DrawAreaSky(const Level & level, u32 area)
     const Sections & sections = level.sections;
     const AreaRecord & record = sections.areas[area];
 
-    for (u32 index = record.firstBatch; index < record.firstBatch + record.batchCount; ++index)
+    for (u32 index = record.firstBatch; index < record.firstBatch + record.batchCount - record.layerBatchCount; ++index)
     {
         const BatchRecord & batch = sections.batches[index];
 

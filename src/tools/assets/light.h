@@ -136,6 +136,8 @@ struct LightSource
     const LightImage * falloff = nullptr;
     std::vector<LightStageColor> stages;
     std::vector<const LightImage *> images;
+    // The layer a switchable light (classes B to D) bakes into, -1 for a static one (class A).
+    int layer = -1;
 };
 
 // The unshadowed light at 'point' on a surface facing 'normal': per stage colour x projection x

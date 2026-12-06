@@ -17,7 +17,7 @@ namespace ps2::renderer::world
 namespace
 {
 
-static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, 8, 64, 64, 16, 12, 24, 64, 6, 2, 0, 0 };
+static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, 8, 64, 64, 16, 12, 24, 64, 6, 2, 0, 0, 0 };
 static constexpr std::uint32_t kPacketsSection = static_cast<std::uint32_t>(Section::Packets);
 
 static_assert(kPacketsSection == kSectionCount - 1U, "the packets are the file's last section");
@@ -212,7 +212,7 @@ static const char * CheckRecords(Sections & s)
     {
         const AreaRecord & area = s.areas[index];
 
-        if (area.reserved != 0 || area.firstSurface != nextSurface || area.surfaceCount > s.surfaceCount - nextSurface ||
+        if (area.layerBatchCount > area.batchCount || area.firstSurface != nextSurface || area.surfaceCount > s.surfaceCount - nextSurface ||
             area.firstBatch != nextBatch || area.batchCount > s.batchCount - nextBatch || !(area.mirrorScale > 0.0f) || !Finite(area.mirrorScale)) [[unlikely]]
         {
             return "bad area record";
@@ -273,7 +273,7 @@ static const char * CheckRecords(Sections & s)
         nextIndex += surface.indexCount;
         const AreaRecord & area = s.areas[surface.area];
 
-        if (index + 1U == area.firstSurface + area.surfaceCount && nextBatch != area.firstBatch + area.batchCount) [[unlikely]]
+        if (index + 1U == area.firstSurface + area.surfaceCount && nextBatch != area.firstBatch + area.batchCount - area.layerBatchCount) [[unlikely]]
         {
             return "an area's surfaces do not cover its batches";
         }
@@ -342,7 +342,19 @@ static const char * CheckRecords(Sections & s)
             return "batches mix topologies";
         }
 
-        if (batch.area != batchArea || (batch.flags & ~(kLayoutMask | kFlagIndexedStrips)) != 0 || (batch.flags & kLayoutMask) != kLayoutWorldLightmapped ||
+        // A layer batch: one of its area's last ones, of a layer the file has.
+        const AreaRecord & area = s.areas[batchArea < s.areaCount ? batchArea : 0U];
+        const bool layer = (batch.flags & kFlagLayer) != 0;
+        const bool layerPlace = index - area.firstBatch >= area.batchCount - area.layerBatchCount;
+
+        if (batchArea >= s.areaCount || layer != layerPlace || (layer ? (batch.flags >> kLayerShift) >= s.layerCount : (batch.flags >> kLayerShift) != 0))
+            [[unlikely]]
+        {
+            return "bad layer batch";
+        }
+
+        if (batch.area != batchArea || (batch.flags & ~(kLayoutMask | kFlagIndexedStrips | kFlagLayer | (0xFFFFU << kLayerShift))) != 0 ||
+            (batch.flags & kLayoutMask) != kLayoutWorldLightmapped ||
             batch.material >= s.materialCount || (batch.lightmapPage != kNoLightmap && batch.lightmapPage >= s.lightmapPages) ||
             batch.packetOffset != nextPacket || batch.packetQwords == 0 ||
             batch.packetQwords > (s.packetBytes - nextPacket) / 16U || !(batch.positionScale > 0.0f) || !Finite(batch.positionScale)) [[unlikely]]
@@ -590,6 +602,72 @@ PS2_COLD_FUNC const char * ValidateResident(const std::uint8_t * file, std::uint
     {
         output = {};
         return "unused string bytes";
+    }
+
+    // The light layers before the records, whose layer batches name them: their records, their
+    // lights' records, then the names packed in order.
+    const std::uint8_t * const layers = sections[at(Section::Layers)];
+    const std::uint32_t layerBytes = sizes[at(Section::Layers)];
+    output.layerCount = counts[at(Section::Layers)];
+
+    if (output.layerCount > 0xFFFFU || output.layerCount > layerBytes / sizeof(LayerRecord)) [[unlikely]]
+    {
+        output = {};
+        return "bad world layer count";
+    }
+
+    output.layers = Records<LayerRecord>(layers);
+    output.layerNames = static_cast<const char *>(static_cast<const void *>(layers));
+
+    for (std::uint32_t index = 0; index < output.layerCount; ++index)
+    {
+        const LayerRecord & layer = output.layers[index];
+
+        if (layer.firstLight != output.layerLightCount || layer.lightCount == 0 || layer.lightCount > 4096U || layer.lightClass < 1U ||
+            layer.lightClass > 3U || layer.reserved != 0) [[unlikely]]
+        {
+            output = {};
+            return "bad world layer record";
+        }
+
+        output.layerLightCount += layer.lightCount;
+    }
+
+    const std::uint32_t lightsAt = output.layerCount * static_cast<std::uint32_t>(sizeof(LayerRecord));
+
+    if (output.layerLightCount > (layerBytes - lightsAt) / sizeof(LayerLightRecord)) [[unlikely]]
+    {
+        output = {};
+        return "bad world layer light count";
+    }
+
+    output.layerLights = Records<LayerLightRecord>(layers + lightsAt);
+    std::uint32_t layerNameEnd = lightsAt + output.layerLightCount * static_cast<std::uint32_t>(sizeof(LayerLightRecord));
+
+    for (std::uint32_t index = 0; index < output.layerLightCount; ++index)
+    {
+        const LayerLightRecord & light = output.layerLights[index];
+        std::uint32_t end = light.nameOffset;
+
+        while (end < layerBytes && layers[end] != 0)
+        {
+            ++end;
+        }
+
+        if (light.nameOffset != layerNameEnd || end == light.nameOffset || end >= layerBytes || !Finite(light.color[0]) || !Finite(light.color[1]) ||
+            !Finite(light.color[2])) [[unlikely]]
+        {
+            output = {};
+            return "bad world layer light record";
+        }
+
+        layerNameEnd = end + 1U;
+    }
+
+    if (layerNameEnd != layerBytes) [[unlikely]]
+    {
+        output = {};
+        return "unused world layer bytes";
     }
 
     if (const char * error = CheckRecords(output)) [[unlikely]]

@@ -1008,7 +1008,13 @@ Implemented for class A on 2026-11-08 (`assets/light.cpp`, `assets/lightmap.cpp`
   transformed vertices rise 7%, and the lit texels whose rebuilt light misses its colour by more
   than 10% fall from 4.39% to 1.70%. Uniform 64-unit subdivision reaches 1.42% for 63,608
   triangles; the rest is colour that changes within 64 units (shadow edges).
-- Classes B to F are not baked; the start room of mars_city1 is dark until R3's layers add its
+- Layers (cooked 2026-12-06, RENDERING_TODO R3's L1): each switch group of classes B to D bakes on
+  copies of the base charts it reaches (same texel grid, its own exposure and chroma), packed onto
+  pages after the static ones; a base batch it reaches gets a layer batch of the touched triangles,
+  quantised with the base batch's position offset and scale so the GS finds the same depths. The
+  layer batches end their area's batch range, and the D3WD's Layers section names each group's lights
+  with the colours they were baked with, the reference their run-time level scales.
+- Classes E and F are not baked, and B to D not drawn yet; the start room of mars_city1 is dark until R3's layers add its
   switchable lights.
 
 ### 8.3 Lightmap baker

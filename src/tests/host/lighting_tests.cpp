@@ -472,6 +472,117 @@ static bool Bake()
     return Check(passed, "lightmaps bake intensity, chroma, shadows and pages");
 }
 
+// The floor and grate of Bake() under the static light, with a switched layer's light over the
+// floor's far corner: the static bake stays as it was, the layer gets its own page and charts, the
+// floor's triangles there sample the layer's light, the grate takes it per vertex, and the panel
+// outside its reach has no layer.
+static bool LayerBake()
+{
+    ProcFile proc;
+    proc.areaCount = 1;
+    ProcModel model;
+    model.name = "_area0";
+    ProcSurface floor;
+    floor.material = "floor";
+    AddQuad(floor, { -256.0f, -256.0f, 0.0f }, { 256.0f, -256.0f, 0.0f }, { 256.0f, 256.0f, 0.0f }, { -256.0f, 256.0f, 0.0f }, { 0.0f, 0.0f, 1.0f });
+    ProcSurface grate;
+    grate.material = "grate";
+    AddQuad(grate, { 180.0f, 180.0f, 8.0f }, { 212.0f, 180.0f, 8.0f }, { 212.0f, 212.0f, 8.0f }, { 180.0f, 212.0f, 8.0f }, { 0.0f, 0.0f, 1.0f });
+    ProcSurface panel;
+    panel.material = "floor";
+    AddQuad(panel, { -216.0f, -216.0f, 16.0f }, { -200.0f, -216.0f, 16.0f }, { -200.0f, -200.0f, 16.0f }, { -216.0f, -200.0f, 16.0f },
+            { 0.0f, 0.0f, 1.0f });
+    model.surfaces = { floor, grate, panel };
+    proc.models.push_back(model);
+
+    const LightImage white = Flat(4, 1.0f);
+    LightmapScene scene;
+    scene.proc = &proc;
+    scene.materials["floor"] = { true, true, false };
+    scene.materials["grate"] = { true, false, true };
+    scene.lights.push_back(PointSource({ 0.0f, 0.0f, 128.0f }, 512.0f, { 0.5f, 0.75f, 1.0f }, &white, &white));
+
+    LightmapPolicy policy;
+    WorldLighting plain;
+    std::vector<LightmapPage> plainPages;
+    LightmapStats plainStats;
+    std::string error;
+    bool passed = BakeLightmaps(scene, policy, plain, plainPages, plainStats, error);
+
+    LightSource layerLight = PointSource({ 200.0f, 200.0f, 64.0f }, 100.0f, { 1.0f, 0.5f, 0.25f }, &white, &white);
+    layerLight.castsShadows = false;
+    layerLight.layer = 0;
+    scene.lights.push_back(layerLight);
+    LightmapLayer layer;
+    layer.lights = { "switched" };
+    layer.colors = { { 1.0f, 0.5f, 0.25f } };
+    scene.layers.push_back(layer);
+    WorldLighting lighting;
+    std::vector<LightmapPage> pages;
+    LightmapStats stats;
+    passed = passed && BakeLightmaps(scene, policy, lighting, pages, stats, error);
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "layer bake: %s\n", error.c_str());
+        return Check(false, "a layer bakes apart from the static light");
+    }
+
+    // The static light's pages and surfaces are as without the layer; the layer adds a page.
+    passed = plainPages.size() == 1 && pages.size() == 2 && lighting.pages == 2 && pages[0].texels == plainPages[0].texels &&
+             stats.layerPages == 1 && stats.layerCharts > 0 && stats.layers.size() == 1 && stats.layers[0].surfaces == 2 &&
+             lighting.layers.size() == 1 && lighting.layers[0].lights == layer.lights && lighting.layers[0].lightClass == 2;
+
+    for (std::size_t surface = 0; passed && surface < 3; ++surface)
+    {
+        const WorldLitSurface & before = plain.areas[0][surface];
+        const WorldLitSurface & after = lighting.areas[0][surface];
+        passed = before.pages == after.pages && before.indices == after.indices && before.vertices.size() == after.vertices.size();
+    }
+
+    // The floor: its layer on page 1. Through the layer's UVs, the texel under the light times the
+    // vertex colour is its value there: N.L 1 at 64 units, white images, the colour's red 1.0.
+    const WorldLitSurface & lit = lighting.areas[0][0];
+    passed = passed && lit.layers.size() == 1 && lit.layers[0].layer == 0 && lit.layers[0].pages.size() == lit.pages.size();
+
+    if (passed)
+    {
+        const WorldLitLayer & light = lit.layers[0];
+        bool sampled = false;
+
+        for (std::size_t triangle = 0; triangle < light.pages.size(); ++triangle)
+        {
+            if (light.pages[triangle] == kLayerUntouched)
+            {
+                continue;
+            }
+
+            passed = passed && light.pages[triangle] == 1;
+            const auto & a = light.lightmapUv[lit.indices[0]];
+            const auto & c = light.lightmapUv[lit.indices[2]];
+            const float u = (200.0f + 256.0f) / 512.0f;
+            const float pageX = (a[0] + (c[0] - a[0]) * u) * static_cast<float>(pages[1].size);
+            const float pageY = (a[1] + (c[1] - a[1]) * u) * static_cast<float>(pages[1].size);
+            const float texel = static_cast<float>(pages[1].texels[static_cast<std::size_t>(static_cast<int>(pageY) * pages[1].size + static_cast<int>(pageX))]) /
+                                128.0f;
+            passed = passed && Near(texel * light.color[lit.indices[0]][0], 1.0f, 0.06f);
+            sampled = true;
+        }
+
+        passed = passed && sampled;
+    }
+
+    // The grate: per vertex, no page; the panel far from the layer's light: no layer.
+    const WorldLitSurface & grated = lighting.areas[0][1];
+    passed = passed && grated.layers.size() == 1 && grated.layers[0].pages[0] == kBatchNoLightmap && grated.layers[0].color[0][0] > 0.5f &&
+             lighting.areas[0][2].layers.empty();
+
+    // A light naming a layer the scene lacks is refused.
+    scene.lights.back().layer = 1;
+    passed = passed && !BakeLightmaps(scene, policy, lighting, pages, stats, error);
+    return Check(passed, "a layer bakes apart from the static light");
+}
+
 // A floor between a red and a blue light, an unlit wall sharing one of its edges. Chroma subdivision
 // splits the floor where the colour turns (and the wall alike along their edge), never under one
 // white light, and the rebuilt light misses its colour on fewer texels.
@@ -914,6 +1025,7 @@ int main()
     passed = Classes() && passed;
     passed = Evaluation() && passed;
     passed = Bake() && passed;
+    passed = LayerBake() && passed;
     passed = ChromaSubdivision() && passed;
     passed = StaticModels() && passed;
     passed = GuiAndSkinnedModels() && passed;

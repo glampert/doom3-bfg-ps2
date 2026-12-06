@@ -292,7 +292,7 @@ void RenderView(const viewDef_t & view)
 
         // The area's batches draw at EndPass, with the pass's others in texture order.
         ++stats.areas;
-        stats.batches += level->sections.areas[area].batchCount;
+        stats.batches += level->sections.areas[area].batchCount - level->sections.areas[area].layerBatchCount;
     }
 
     if (drawing)

@@ -138,7 +138,10 @@ have not been re-measured.
   entities), and each area's packets in a copy of their own under a 1.5 MiB budget (the whole tour
   peaked at 1,572,480 of the 3,779,424). With the moveables and items placed (2026-12-06): D3WD
   6,136,384 bytes (135,629 triangles; 1,969,600 resident, the drawn records keeping no CPU mirror),
-  D3TX 5,743,296 (512 textures, 4,997,376 bytes of VRAM); section 0's resident part 1,094,080.
+  D3TX 5,743,296 (512 textures, 4,997,376 bytes of VRAM); section 0's resident part 1,094,080. With
+  the switched lights' layers cooked (2026-12-06, not drawn yet): D3WD 6,539,040 (651 layer batches,
+  359,328 bytes of their packets, streamed with their areas), D3TX 5,876,992 (2 more lightmap pages);
+  section 0's resident part 1,137,408.
 - Measured map baseline (authored map, 2026-10-11): fixed `PT_LOAD` 10.9 MB, three 60-frame
   reloads about 2.22 MB requested; no retail map transition peak is established. mars_city1
   `.map` is 5.48 MB (4.85 MB brush/patch text), its container holds 5.4 MB of binary

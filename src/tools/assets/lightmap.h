@@ -61,13 +61,25 @@ struct SurfaceShading
     bool vertexLit = false;
 };
 
+// A layer: the lights of classes B to D one switch group drives (RENDERING_ARCHITECTURE.md 8.2),
+// baked apart from the static light so the PS2 can add it in at its current level.
+struct LightmapLayer
+{
+    LightClass lightClass = LightClass::Switched;
+    std::vector<std::string> lights;
+    // Each light's colour as baked (its stages' colours summed), the reference its level scales.
+    std::vector<Vec3> colors;
+};
+
 struct LightmapScene
 {
     const ProcFile * proc = nullptr;
     // Keyed by the material name as the proc spells it; an absent material is neither lit nor
     // a shadow caster.
     std::map<std::string, SurfaceShading> materials;
+    // Every light the bake reads: the static ones (layer -1) and the layers' (their LightSource::layer).
     std::vector<LightSource> lights;
+    std::vector<LightmapLayer> layers;
     // Shadow casters besides the area models (entity brush models placed in the world).
     std::vector<std::array<Vec3, 3> > occluders;
 };
@@ -108,11 +120,24 @@ struct LightmapStats
     // light (intensity times the interpolated chroma) misses the true one by more than 10%.
     std::size_t litTexels = 0;
     std::size_t offColorTexels = 0;
+    // The layers: charts (copies of base charts a layer's light reaches), their texels and pages
+    // (after the base pages), and per layer the surfaces and triangles it lights.
+    std::size_t layerCharts = 0;
+    std::size_t layerTexels = 0;
+    std::size_t layerPages = 0;
+    struct Layer
+    {
+        std::size_t charts = 0;
+        std::size_t texels = 0;
+        std::size_t surfaces = 0;
+        std::size_t triangles = 0;
+    };
+    std::vector<Layer> layers;
 };
 
 // Bakes every area model of the scene's proc: 'lighting' gets one entry per area surface (lit or
-// not), 'pages' the Light8 pages its triangles name. With chroma subdivision, its surfaces hold
-// the subdivided triangles, which replace the proc's.
+// not), 'pages' the Light8 pages its triangles name, the layers' after the static light's. With
+// chroma subdivision, its surfaces hold the subdivided triangles, which replace the proc's.
 bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, WorldLighting & lighting, std::vector<LightmapPage> & pages,
                    LightmapStats & stats, std::string & error);
 

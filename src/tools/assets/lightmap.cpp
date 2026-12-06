@@ -30,6 +30,8 @@ static constexpr int kBvhLeafTriangles = 4;
 static constexpr float kChromaDark = 0.02f;
 // A texel's rebuilt light this far from the true one (relative) counts as off colour.
 static constexpr float kOffColor = 0.1f;
+// A vertex or triangle no chart took (degenerate triangles).
+static constexpr std::size_t kNoChart = std::numeric_limits<std::size_t>::max();
 
 static Vec3 Add(const Vec3 & a, const Vec3 & b)
 {
@@ -1596,6 +1598,32 @@ static std::vector<std::size_t> SurfaceLights(const ProcSurface & surface, const
     return lights;
 }
 
+// The lights of 'lights' that bake into 'layer' (-1: the static light).
+static std::vector<std::size_t> OfLayer(const std::vector<std::size_t> & lights, const std::vector<LightSource> & sources, int layer)
+{
+    std::vector<std::size_t> output;
+
+    for (const std::size_t light : lights)
+    {
+        if (sources[light].layer == layer)
+        {
+            output.push_back(light);
+        }
+    }
+
+    return output;
+}
+
+// Whether a layer's baked chart lights anything: a texel of at least two steps (1.5% of the least
+// exposure) is worth a draw.
+static bool LayerTouches(const Chart & chart)
+{
+    return std::any_of(chart.texels.begin(), chart.texels.end(), [](std::uint8_t texel)
+                       {
+                           return texel >= 2;
+                       });
+}
+
 // A chart whose texels vary by at most 'steps' becomes one texel (3x3 with its border).
 static void CollapseFlat(Chart & chart, const LightmapPolicy & policy)
 {
@@ -1734,6 +1762,15 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
         return false;
     }
 
+    for (const LightSource & light : scene.lights)
+    {
+        if (light.layer < -1 || light.layer >= static_cast<int>(scene.layers.size()))
+        {
+            error = "light " + light.name + " names a layer the scene lacks";
+            return false;
+        }
+    }
+
     const ProcFile & proc = *scene.proc;
     std::vector<const ProcModel *> models(static_cast<std::size_t>(proc.areaCount), nullptr);
     std::vector<AreaBounds> areaBounds(static_cast<std::size_t>(proc.areaCount));
@@ -1803,7 +1840,8 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
 
                 const auto found = scene.materials.find(surface.material);
                 const bool lightmapped = found != scene.materials.end() && found->second.lit && !found->second.vertexLit && !surface.vertexLit;
-                subdivider.AddSurface(surface, lightmapped ? SurfaceLights(surface, areaLights[area], scene.lights) : std::vector<std::size_t>{},
+                subdivider.AddSurface(surface, lightmapped ? OfLayer(SurfaceLights(surface, areaLights[area], scene.lights), scene.lights, -1)
+                                                           : std::vector<std::size_t>{},
                                       lightmapped);
             }
         }
@@ -1821,7 +1859,33 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
 
     std::vector<Chart> charts;
     std::map<std::pair<std::size_t, std::size_t>, std::vector<Vec3> > vertexLit;
+    // A layer's charts: copies of the base charts its lights reach, baked with them alone, and per
+    // vertex-lit surface each layer's vertex colours.
+    struct LayerChart
+    {
+        int layer = 0;
+        std::size_t base = 0;
+        Chart chart;
+    };
+
+    std::vector<LayerChart> layerCharts;
+    std::map<std::pair<std::size_t, std::size_t>, std::map<int, std::vector<Vec3> > > vertexLitLayers;
+    stats.layers.resize(scene.layers.size());
     lighting.areas.resize(static_cast<std::size_t>(proc.areaCount));
+
+    for (const LightmapLayer & layer : scene.layers)
+    {
+        WorldLightLayer record;
+        record.lightClass = static_cast<std::uint32_t>(layer.lightClass);
+        record.lights = layer.lights;
+
+        for (const Vec3 & color : layer.colors)
+        {
+            record.colors.push_back({ color[0], color[1], color[2] });
+        }
+
+        lighting.layers.push_back(std::move(record));
+    }
 
     for (std::size_t area = 0; area < models.size(); ++area)
     {
@@ -1838,7 +1902,19 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
             }
 
             ++stats.litSurfaces;
-            const std::vector<std::size_t> lights = SurfaceLights(surface, areaLights[area], scene.lights);
+            const std::vector<std::size_t> reaching = SurfaceLights(surface, areaLights[area], scene.lights);
+            const std::vector<std::size_t> lights = OfLayer(reaching, scene.lights, -1);
+            std::map<int, std::vector<std::size_t> > layerLights;
+
+            // A drawn entity's surfaces move with the game, so no layer lights them where they rest.
+            for (const std::size_t light : reaching)
+            {
+                if (scene.lights[light].layer >= 0 && surface.entity == 0)
+                {
+                    layerLights[scene.lights[light].layer].push_back(light);
+                }
+            }
+
             stats.surfaceLights += lights.size();
             stats.maxSurfaceLights = std::max(stats.maxSurfaceLights, lights.size());
 
@@ -1849,6 +1925,23 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                 for (const ProcVertex & vertex : surface.vertices)
                 {
                     colors.push_back(baker.VertexLight(vertex.position, Normalize(vertex.normal, Vec3{ 0.0f, 0.0f, 1.0f }), lights));
+                }
+
+                for (const auto & [layer, sources] : layerLights)
+                {
+                    std::vector<Vec3> layerColors;
+                    bool touched = false;
+
+                    for (const ProcVertex & vertex : surface.vertices)
+                    {
+                        layerColors.push_back(baker.VertexLight(vertex.position, Normalize(vertex.normal, Vec3{ 0.0f, 0.0f, 1.0f }), sources));
+                        touched = touched || MaxChannel(layerColors.back()) >= 2.0f / 128.0f;
+                    }
+
+                    if (touched)
+                    {
+                        vertexLitLayers[{ area, surfaceIndex }][layer] = std::move(layerColors);
+                    }
                 }
 
                 ++stats.vertexLitSurfaces;
@@ -1874,9 +1967,26 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                     chart.height = chart.width;
                 }
 
+                // Each layer bakes the chart's texels as they stand, before the static light flattens them.
+                const Chart geometry = chart;
                 baker.Bake(surface, lights, chart);
                 CollapseFlat(chart, policy);
                 charts.push_back(std::move(chart));
+
+                for (const auto & [layer, sources] : layerLights)
+                {
+                    LayerChart copy;
+                    copy.layer = layer;
+                    copy.base = charts.size() - 1;
+                    copy.chart = geometry;
+                    baker.Bake(surface, sources, copy.chart);
+
+                    if (LayerTouches(copy.chart))
+                    {
+                        CollapseFlat(copy.chart, policy);
+                        layerCharts.push_back(std::move(copy));
+                    }
+                }
             }
         }
     }
@@ -1943,7 +2053,107 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
     }
 
     stats.pages = pages.size();
+
+    // The layers' charts on pages after the static light's, layer by layer, so a layer's charts
+    // share as few pages as they can.
+    const std::size_t basePages = pages.size();
+    std::vector<std::size_t> layerOrder(layerCharts.size());
+    std::iota(layerOrder.begin(), layerOrder.end(), std::size_t(0));
+    std::stable_sort(layerOrder.begin(), layerOrder.end(), [&layerCharts](std::size_t a, std::size_t b)
+                     {
+                         const Chart & left = layerCharts[a].chart;
+                         const Chart & right = layerCharts[b].chart;
+
+                         if (layerCharts[a].layer != layerCharts[b].layer)
+                         {
+                             return layerCharts[a].layer < layerCharts[b].layer;
+                         }
+
+                         return left.area != right.area ? left.area < right.area : left.height > right.height;
+                     });
+    std::vector<Skyline> layerSkylines;
+
+    for (const std::size_t index : layerOrder)
+    {
+        Chart & chart = layerCharts[index].chart;
+        bool placed = false;
+
+        for (std::size_t back = 0; back < 2 && back < layerSkylines.size() && !placed; ++back)
+        {
+            const std::size_t page = layerSkylines.size() - 1 - back;
+
+            if (layerSkylines[page].Place(chart.width, chart.height, chart.pageX, chart.pageY))
+            {
+                chart.page = static_cast<int>(basePages + page);
+                placed = true;
+            }
+        }
+
+        if (!placed)
+        {
+            if (pages.size() >= kD3wdMaxLightmapPages)
+            {
+                error = "the lightmaps and their layers need more than " + std::to_string(kD3wdMaxLightmapPages) + " pages";
+                return false;
+            }
+
+            layerSkylines.emplace_back(policy.pageSize);
+            pages.push_back({ policy.pageSize, std::vector<std::uint8_t>(static_cast<std::size_t>(policy.pageSize) * static_cast<std::size_t>(policy.pageSize), 0) });
+
+            if (!layerSkylines.back().Place(chart.width, chart.height, chart.pageX, chart.pageY))
+            {
+                error = "a layer chart does not fit a lightmap page";
+                return false;
+            }
+
+            chart.page = static_cast<int>(pages.size()) - 1;
+        }
+
+        LightmapPage & page = pages[static_cast<std::size_t>(chart.page)];
+
+        for (int y = 0; y < chart.height; ++y)
+        {
+            for (int x = 0; x < chart.width; ++x)
+            {
+                page.texels[static_cast<std::size_t>(chart.pageY + y) * static_cast<std::size_t>(page.size) + static_cast<std::size_t>(chart.pageX + x)] =
+                    chart.texels[static_cast<std::size_t>(y) * static_cast<std::size_t>(chart.width) + static_cast<std::size_t>(x)];
+            }
+        }
+
+        const std::size_t texels = static_cast<std::size_t>(chart.width) * static_cast<std::size_t>(chart.height);
+        ++stats.layerCharts;
+        stats.layerTexels += texels;
+        ++stats.layers[static_cast<std::size_t>(layerCharts[index].layer)].charts;
+        stats.layers[static_cast<std::size_t>(layerCharts[index].layer)].texels += texels;
+    }
+
+    stats.layerPages = pages.size() - basePages;
     lighting.pages = static_cast<std::uint32_t>(pages.size());
+
+    // Each base chart's layer copies, by layer.
+    std::map<std::size_t, std::map<int, std::size_t> > layersOfChart;
+
+    for (std::size_t index = 0; index < layerCharts.size(); ++index)
+    {
+        layersOfChart[layerCharts[index].base][layerCharts[index].layer] = index;
+    }
+
+    // A vertex's place on a chart's page, as the GS samples it (4.12 of the page).
+    const auto ChartUv = [&policy](const Chart & chart, const Vec3 & position)
+    {
+        const float scale = 1.0f / static_cast<float>(policy.pageSize);
+        float x = static_cast<float>(policy.border) + 0.5f;
+        float y = x;
+
+        if (!chart.point)
+        {
+            const std::array<float, 2> at = Project(chart, position);
+            x = at[0] - static_cast<float>(chart.x0);
+            y = at[1] - static_cast<float>(chart.y0);
+        }
+
+        return std::array<float, 2>{ (static_cast<float>(chart.pageX) + x) * scale, (static_cast<float>(chart.pageY) + y) * scale };
+    };
 
     // The lit surfaces: a vertex per (source vertex, chart), every triangle on its chart's page.
     std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t> > chartsOf;
@@ -1988,10 +2198,47 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
 
                 output.indices = surface.indices;
                 output.pages.assign(surface.indices.size() / 3, kBatchNoLightmap);
+                const auto layered = vertexLitLayers.find({ area, surfaceIndex });
+
+                if (layered != vertexLitLayers.end())
+                {
+                    for (const auto & [layer, colors] : layered->second)
+                    {
+                        WorldLitLayer lit;
+                        lit.layer = static_cast<std::uint16_t>(layer);
+                        lit.lightmapUv.assign(output.vertices.size(), {});
+
+                        for (const Vec3 & color : colors)
+                        {
+                            lit.color.push_back({ color[0], color[1], color[2] });
+                        }
+
+                        for (std::size_t triangle = 0; triangle * 3 + 2 < output.indices.size(); ++triangle)
+                        {
+                            bool touched = false;
+
+                            for (std::size_t corner = 0; corner < 3; ++corner)
+                            {
+                                touched = touched || MaxChannel(colors[output.indices[triangle * 3 + corner]]) >= 2.0f / 128.0f;
+                            }
+
+                            lit.pages.push_back(touched ? kBatchNoLightmap : kLayerUntouched);
+                            stats.layers[static_cast<std::size_t>(layer)].triangles += touched ? 1U : 0U;
+                        }
+
+                        ++stats.layers[static_cast<std::size_t>(layer)].surfaces;
+                        output.layers.push_back(std::move(lit));
+                    }
+                }
+
                 continue;
             }
 
             std::map<std::pair<std::uint32_t, std::size_t>, std::uint32_t> remap;
+            // Each output vertex's source vertex and chart, and each triangle's chart (kNoChart for
+            // the degenerate ones no chart took), for the layers.
+            std::vector<std::pair<std::uint32_t, std::size_t> > vertexCharts;
+            std::vector<std::size_t> triangleCharts;
 
             for (const std::size_t chartIndex : found->second)
             {
@@ -2033,12 +2280,14 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                             }
 
                             output.vertices.push_back(lit);
+                            vertexCharts.emplace_back(source, chartIndex);
                         }
 
                         output.indices.push_back(entry->second);
                     }
 
                     output.pages.push_back(static_cast<std::uint16_t>(chart.page));
+                    triangleCharts.push_back(chartIndex);
                 }
             }
 
@@ -2066,9 +2315,77 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                     copy.normal = vertex.normal;
                     output.indices.push_back(static_cast<std::uint32_t>(output.vertices.size()));
                     output.vertices.push_back(copy);
+                    vertexCharts.emplace_back(0U, kNoChart);
                 }
 
                 output.pages.push_back(output.pages.empty() ? kBatchNoLightmap : output.pages.back());
+                triangleCharts.push_back(kNoChart);
+            }
+
+            // The layers this surface's charts have copies for.
+            std::set<int> surfaceLayers;
+
+            for (const std::size_t chartIndex : found->second)
+            {
+                const auto copies = layersOfChart.find(chartIndex);
+
+                if (copies != layersOfChart.end())
+                {
+                    for (const auto & entry : copies->second)
+                    {
+                        surfaceLayers.insert(entry.first);
+                    }
+                }
+            }
+
+            for (const int layer : surfaceLayers)
+            {
+                WorldLitLayer lit;
+                lit.layer = static_cast<std::uint16_t>(layer);
+                lit.lightmapUv.assign(output.vertices.size(), {});
+                lit.color.assign(output.vertices.size(), {});
+
+                const auto CopyOf = [&layersOfChart, &layerCharts, layer](std::size_t chartIndex) -> const Chart *
+                {
+                    const auto copies = layersOfChart.find(chartIndex);
+
+                    if (copies == layersOfChart.end())
+                    {
+                        return nullptr;
+                    }
+
+                    const auto copy = copies->second.find(layer);
+                    return copy == copies->second.end() ? nullptr : &layerCharts[copy->second].chart;
+                };
+
+                for (std::size_t index = 0; index < output.vertices.size(); ++index)
+                {
+                    const auto [source, chartIndex] = vertexCharts[index];
+                    const Chart * copy = chartIndex == kNoChart ? nullptr : CopyOf(chartIndex);
+
+                    if (copy == nullptr)
+                    {
+                        continue;
+                    }
+
+                    lit.lightmapUv[index] = ChartUv(*copy, surface.vertices[source].position);
+                    const Vec3 chroma = copy->chroma.at(source);
+
+                    for (std::size_t channel = 0; channel < 3; ++channel)
+                    {
+                        lit.color[index][channel] = std::min(chroma[channel] * copy->exposure, kMaxScale);
+                    }
+                }
+
+                for (const std::size_t chartIndex : triangleCharts)
+                {
+                    const Chart * copy = chartIndex == kNoChart ? nullptr : CopyOf(chartIndex);
+                    lit.pages.push_back(copy != nullptr ? static_cast<std::uint16_t>(copy->page) : kLayerUntouched);
+                    stats.layers[static_cast<std::size_t>(layer)].triangles += copy != nullptr ? 1U : 0U;
+                }
+
+                ++stats.layers[static_cast<std::size_t>(layer)].surfaces;
+                output.layers.push_back(std::move(lit));
             }
         }
     }
