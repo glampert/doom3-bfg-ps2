@@ -202,6 +202,8 @@ def menu_completed(standard="ntsc"):
             f"[D3BFG] LOADSCREEN capture=menu_loading_{standard}.tga permille=505 picture=1\n"
             "[D3BFG] MAP loaded map=game/mars_city1 section=0 in_game=1 entities=587 spawned=580 player=1 ms=13041\n"
             "[D3BFG] MEMORY maploaded requested=24615664 backing=24804828 allocations=78860\n"
+            f"{walk(standard)}"
+            f"{player_view(f'slice_end_textured_{standard}.tga', '64.3664,50.5340')}"
             f"{runner.WORLD_REFUSED}\n"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=15830607 backing=15954252 allocations=49122\n"
@@ -225,6 +227,9 @@ class MenuLog(unittest.TestCase):
             "step on another screen": menu_completed().replace("screen=23 next=23", "screen=3 next=3"),
             "step not reached": menu_completed().replace(f"{IDENTITY}_newgame \n", ""),
             "map from the console": menu_completed() + "]map game/mars_city1\n",
+            "slice walk missing": menu_completed().replace(walk(), ""),
+            "slice held in a cinematic": menu_completed().replace("leg through", "leg other"),
+            "slice end capture missing": menu_completed().replace(player_view("slice_end_textured_ntsc.tga", "64.3664,50.5340"), ""),
             "two map changes": menu_completed() + "--------- Execute Map Change ---------\n",
             "capture standard": menu_completed().replace("menu_loading_ntsc", "menu_loading_pal"),
             "capture early": menu_completed().replace("permille=505", "permille=100"),

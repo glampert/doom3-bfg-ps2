@@ -7660,3 +7660,29 @@ The start room lights up when its lights switch on
 | `make test-renderer` (debug) | passes, every expected-fatal case included |
 | `make test-host` | 454 tests, with the reference's layer model pinned |
 | Release | Builds; gates not run (the layer captures need the debug `trigger`) |
+
+## A vertical slice: from the menu into Mars City (2026-12-06)
+
+The game boots into its main menu, New Game loads mars_city1's first section under the loading
+screen, and the player walks it with the pad at once
+([the corridor past the office's door](images/game-slice-mars_city1-corridor-ntsc.png), NTSC, the HUD
+showing the new objective). `make run-game-menu` stages and runs it.
+
+- **Cinematics skipped:** `ps2_skipCinematics` (on by default, tagged in `Camera.cpp`) ends a cinematic
+  camera on the frame after it starts, firing its targets as at its end, so mars_city1's arrival
+  cinematic, which held control for 92 s, takes a frame and the player plays about 4 s after the load
+  (its 1.5 s fade from black first). Scripted scenes that are no camera still play (the sentry's in the
+  office, which teleports the player).
+- **Where it plays:** section 0, from the security checkpoint through the offices to the corridors; the
+  doors to the other sections need S8. The player starts in the security room (the hangar, where the PC
+  starts after its cinematic, lies in section 2; M3_TODO), its start-room lights off.
+- **Gate:** the map gate's menu session now walks the console session's route after New Game: every leg
+  on the route, the door opening, every capture matching its reference at 99.38 % or more (NTSC, 99.49 %
+  PAL); the console session sets `ps2_skipCinematics 0` to keep following the arrival camera.
+- **Size:** the loaded image grows 320 bytes in either build.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261206T063641Z_map_retail_16a1aa1e8c95` (NTSC), `20261206T064611Z_map_retail_cc07e9164f8a` (PAL), menu sessions `20261206T064121Z_map_menu_6f4bc75001b6` (NTSC), `20261206T065619Z_map_menu_60d4e3d97193` (PAL, after the HostFs console replay flake: `menu_newgame_pal.tga`'s capture submitted twice in `20261206T065053Z_map_menu_4731a417099f`) |
+| `make test-host` | 454 tests, with the slice's walk in the menu session's log |
+| Release | Builds; gates not run |

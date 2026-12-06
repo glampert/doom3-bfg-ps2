@@ -247,6 +247,23 @@ def walk_capture_name(standard: str, leg: str) -> str:
     return f"walk_{leg}_{standard}.tga"
 
 
+def walk_commands(standard: str, sound: bool) -> list:
+    """The walk's legs (WALK) with their captures, and with 'sound' the sound world's walk before them
+    and after SOUND_AFTER_LEG."""
+    hz = ENGINE_HZ[standard]
+    probe = "ps2_world sound " + " ".join(str(value) for value in SOUND_LISTENER + SOUND_SOURCE) + f" {SOUND_MAX:g}"
+    commands = [probe] if sound else []
+    for name, state, seconds, settle, capture in WALK:
+        frames = round(seconds * hz)
+        commands += [f'echo "leg {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}", f"wait {frames + round(settle * hz)}",
+                     "ps2_usercmd"]
+        if capture:
+            commands += [f"ps2_capture {walk_capture_name(standard, name)}", "wait 2"]
+        if sound and name == SOUND_AFTER_LEG:
+            commands += [probe]
+    return commands
+
+
 def control_commands(standard: str) -> list:
     """After the cinematics: the player start with its HUD, textured (for inspection), then untextured
     and unlit with the HUD and without it; with the HUD hidden (g_showHud), the walk through the door
@@ -257,16 +274,7 @@ def control_commands(standard: str) -> list:
                 "ps2_world textures off", "ps2_world lightmaps off", "wait 2", f"ps2_capture {hud_capture_name(standard)}", "wait 2",
                 "g_showHud 0", "wait 2", f"ps2_capture {player_start_capture_name(standard)}", "wait 2", *layer_commands(standard),
                 "ps2_usercmd"]
-    sound = "ps2_world sound " + " ".join(str(value) for value in SOUND_LISTENER + SOUND_SOURCE) + f" {SOUND_MAX:g}"
-    commands += [sound]
-    for name, state, seconds, settle, capture in WALK:
-        frames = round(seconds * hz)
-        commands += [f'echo "leg {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}", f"wait {frames + round(settle * hz)}",
-                     "ps2_usercmd"]
-        if capture:
-            commands += [f"ps2_capture {walk_capture_name(standard, name)}", "wait 2"]
-        if name == SOUND_AFTER_LEG:
-            commands += [sound]
+    commands += walk_commands(standard, True)
     for name, state, frames, mid in CONTROLS:
         commands += [f'echo "step {name}"', f"ps2_pad input {' '.join(map(str, state))} {frames}"]
         if mid:
@@ -549,7 +557,8 @@ def rigid_views(log: str) -> dict:
 
 def driver(identity: str, standard: str):
     """One map change under the loading screen's capture, then the quit."""
-    yield ([f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}", "ps2_memory maploaded",
+    # This session follows the cinematics (the arrival camera's view, then the player's at their end).
+    yield (["ps2_skipCinematics 0", f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}", "ps2_memory maploaded",
             *player_view_commands(standard), *control_commands(standard), "disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"'],
            lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
     yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
@@ -621,6 +630,30 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
 def pixel(pixels: bytes, width: int, x: int, y: int) -> tuple:
     offset = (y * width + x) * 3
     return tuple(pixels[offset:offset + 3])
+
+
+def verify_walk_views(output: Path, standard: str, log: str) -> dict:
+    """The slice's walk captures (the menu session's) against the section's cooked world, unlit."""
+    world = output / "base/maps" / (MAP + ".section0.d3wd")
+    images = output / "references"
+    images.mkdir(exist_ok=True)
+    views = player_views(log)
+    rigid = rigid_views(log)
+    results = {}
+    for name in (walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]):
+        view = views[name]
+        bits = [int(capture[4]) for capture in run_world.CAPTURE_RE.findall(log) if capture[0] == name]
+        if len(bits) != 1:
+            raise ValueError(f"{name} has no capture line")
+        eye = tuple(view["eye"])
+        target = tuple(e + 100.0 * f for e, f in zip(eye, view["forward"]))
+        triangles = world_reference.load_cooked_triangles(world, rigid=rigid.get(name))
+        share = world_reference.compare_image(output / name, triangles, (eye, target), bits[0], world_reference.CLEAR_RGB, images, name[:-4],
+                                              None, view["fov"][1])
+        if share < PLAYER_MIN_MATCH:
+            raise ValueError(f"{name}: {share:.2f}% of the slice's view matches its reference; expected at least {PLAYER_MIN_MATCH}%")
+        results[name[:-4]] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2), "minimum_percent": PLAYER_MIN_MATCH, **view}
+    return results
 
 
 def verify_player_view(output: Path, standard: str, log: str) -> dict:
@@ -732,6 +765,15 @@ MENU_STEPS = (("start", (), 60, 0, "PRESS_START"), ("root", ("enter",), 90, 1, "
 MENU_CAPTURES = ("newgame", "difficulty")
 # After leaving the map, the reopened menu draws for this many frames before its status and capture.
 MENU_RETURN_FRAMES = 90
+# The vertical slice: from the menu's New Game the cinematics are skipped (ps2_skipCinematics, on by
+# default), so the player plays this many frames after the load (the start's 1.5 s fade, then the
+# arrival camera ends at once) and walks WALK's route, untextured and unlit with the HUD hidden, its
+# captures held to the references; then the walk's end textured, for inspection.
+SLICE_START_FRAMES = 240
+
+
+def slice_capture_name(standard: str) -> str:
+    return f"slice_end_textured_{standard}.tga"
 MENU_STATUS_RE = re.compile(r"\[D3BFG\] RETAIL menu screen=(-?\d+) next=(-?\d+) session=(\w+)")
 # The world viewer shares the game's render world: it refuses to load another over a played map.
 WORLD_REFUSED = "[D3BFG] WORLD load refused: the game holds a map"
@@ -754,7 +796,10 @@ def menu_driver(identity: str, standard: str):
             commands += [f"ps2_capture {menu_capture_name(standard, step)}", "wait 1"]
     commands += ["ps2_memory menu", f"ps2_capture {menu_capture_name(standard, 'loading')} {CAPTURE_PERMILLE}", "ps2_uiRetail key enter"]
     yield commands, lambda log: run_headless.MAP_LOADED_RE.search(log) is not None
-    yield ([f"wait {MAP_FRAMES}", "ps2_memory maploaded", f"ps2_world load {MAP}", "disconnect", f"wait {MENU_RETURN_FRAMES}", "ps2_memory mapleft",
+    walk = ["ps2_world textures off", "ps2_world lightmaps off", "g_showHud 0", "wait 2", "ps2_usercmd", *walk_commands(standard, False),
+            "ps2_world textures on", "ps2_world lightmaps on", "g_showHud 1", "wait 2", f"ps2_capture {slice_capture_name(standard)}", "wait 2"]
+    yield ([f"wait {MAP_FRAMES}", "ps2_memory maploaded", f"wait {SLICE_START_FRAMES}", *walk, f"ps2_world load {MAP}", "disconnect",
+            f"wait {MENU_RETURN_FRAMES}", "ps2_memory mapleft",
             "ps2_uiRetail status", f'echo "{run_world.barrier(identity, "back")}"', f"ps2_capture {menu_capture_name(standard, 'back')}",
             "wait 1", "ps2_memory menuback", f'echo "{run_world.barrier(identity, "left")}"'],
            lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
@@ -795,6 +840,13 @@ def classify_menu(log: str, identity: str, standard: str) -> tuple[bool, str, di
         return False, "the map did not play its first section with its player and leave it", {}
     if log.count(WORLD_REFUSED) != 1:
         return False, "the world viewer loaded over the game's map instead of refusing", {}
+    views = player_views(log)
+    expected = {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]} | {slice_capture_name(standard)}
+    if set(views) != expected:
+        return False, "the slice's walk was not captured along its route", {}
+    failure, walk = check_walk(log, views, standard)
+    if failure is not None:
+        return False, f"the slice: {failure}", {}
     back = menu_state(log, identity, "back")
     if back != (1, "IDLE"):
         return False, f"the menu did not reopen on its root, signed in: {back}", {}
@@ -805,8 +857,9 @@ def classify_menu(log: str, identity: str, standard: str) -> tuple[bool, str, di
     memory = run_headless.MEMORY_RE.findall(log)
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != BASELINE or memory[0][:3] != memory[0][3:6]:
         return False, "production shutdown did not recover the startup allocation ledger", {}
-    return True, "the menu's New Game loaded mars_city1's first section under the loading screen, and leaving it reopened the menu", \
-        {"steps": steps, "capture_permille": permille, "map": changes[0], "ledgers": ledgers}
+    return True, "the menu's New Game loaded mars_city1's first section under the loading screen, skipped its cinematics, " \
+        "walked through the office's door into the corridor, and leaving it reopened the menu", \
+        {"steps": steps, "capture_permille": permille, "map": changes[0], "walk": walk, "ledgers": ledgers}
 
 
 def stage_menu_package(args: argparse.Namespace, output: Path, standard: str) -> Path:
@@ -822,7 +875,7 @@ def stage_package(args: argparse.Namespace, output: Path, standard: str) -> Path
 
 
 def run(args: argparse.Namespace, standard: str, version: str) -> bool:
-    def verify(name: str, player: bool = False):
+    def verify(name: str, player: bool = False, walk: bool = False):
         def check(output: Path) -> dict:
             log = run_headless.read_log(output)
             permille = int(LOADING_CAPTURE_RE.findall(log)[0][1])
@@ -831,6 +884,8 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
             if player:
                 result["player_view"] = verify_player_view(output, standard, log)
                 result["hud"] = verify_hud(output, standard)
+            if walk:
+                result["walk_views"] = verify_walk_views(output, standard, log)
             return result
         return check
 
@@ -842,7 +897,7 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
     return args.session == "console" or run_world.run_session(
         args, standard, version, "map_menu", lambda output: stage_menu_package(args, output, standard),
         lambda identity: menu_driver(identity, standard), lambda log, identity: classify_menu(log, identity, standard),
-        verify(menu_capture_name(standard, "loading")), PICTURE)
+        verify(menu_capture_name(standard, "loading"), walk=True), PICTURE)
 
 
 def main() -> int:

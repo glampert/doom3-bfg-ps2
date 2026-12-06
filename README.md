@@ -13,6 +13,12 @@ presses sent from the development computer. A host tool converts the original in
 textures that stay in the PS2's graphics memory. Gameplay systems are being brought up
 with small test maps before moving on to the full campaign.
 
+A first vertical slice runs end to end: the game boots into its main menu, New Game loads the
+first part of Mars City (the security checkpoint, the offices and the corridors north of them),
+the cutscenes are skipped for now, and the controller walks the player through the level, its
+doors opening, with the original HUD drawn over the view. Characters, the in-world screens,
+sound and the rest of Mars City are still to come.
+
 - [x] PS2 startup, a sustained game loop and developer console.
 - [x] Basic 2D graphics, fonts and interface foundations.
 - [x] Initial map loading, movement, collision and AI tests.
@@ -109,6 +115,10 @@ Replace `PCSX2` with the path to your emulator executable if it is not on `PATH`
 On macOS, this is typically `/Applications/PCSX2.app/Contents/MacOS/PCSX2`.
 `make run-console` stages and launches the same package; set `PCSX2=/path/to/PCSX2`
 to override the Makefile's emulator path.
+
+The vertical slice (the menu, then New Game into Mars City) needs the map cooks too:
+`make world-cook-retail map-cook-retail ui-cook`, then `make run-game-menu`
+(`BUILD=release` for the release build, `CONSOLE_STANDARD=pal` for PAL).
 
 While PCSX2 is closed, set these development options in `PCSX2.ini`:
 

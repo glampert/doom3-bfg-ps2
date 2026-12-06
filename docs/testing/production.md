@@ -117,6 +117,12 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   those layers (`load_cooked_layers`) at 99 % or more, as does the cinematic's lightmap-only capture,
   where two layers that start on draw (2026-12-06: 99.97 / 99.70 % NTSC, 99.97 / 99.73 % PAL). Release builds lack
   `trigger`, so the session needs a debug build.
+- The vertical slice (2026-12-06), the menu session: after New Game loads the map, cinematics skipped
+  (`ps2_skipCinematics`, on by default; the console session sets it to 0 to follow the arrival
+  camera), the player plays within `SLICE_START_FRAMES` (240) and walks the console session's route
+  (`walk_commands`, without the sound probes) untextured, unlit and with the HUD hidden; `check_walk`
+  holds each leg to the route and every walk capture matches its reference at 99 % or more
+  (`verify_walk_views`); the walk's end is captured textured with the HUD for inspection.
 - The walk (M3.4's gate, 2026-12-04), untextured and unlit: from the start through the office's door
   (`tim_func_door_180`, the doorway x -3820 to -3730 at y -3120) into the corridor north of it, nine
   legs of `echo "leg NAME"`, `ps2_pad input` for a time in seconds of game time (frames at 60 NTSC,

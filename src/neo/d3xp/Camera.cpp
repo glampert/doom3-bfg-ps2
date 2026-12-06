@@ -31,6 +31,12 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "Game_local.h"
 
+// [PS2_D3BFG]: Cinematics are skipped for now: a cinematic camera ends on the frame after it starts,
+// firing its targets as at its end (the next camera, teleports, removals), so the player plays at once.
+#if defined( ID_PS2 )
+idCVar ps2_skipCinematics( "ps2_skipCinematics", "1", CVAR_GAME | CVAR_BOOL, "end every cinematic camera as it starts" );
+#endif
+
 /*
 ===============================================================================
 
@@ -428,6 +434,13 @@ void idCameraAnim::Start() {
 	starttime = gameLocal.time;
 	gameLocal.SetCamera( this );
 	BecomeActive( TH_THINK );
+
+// [PS2_D3BFG]: A skipped cinematic stops next frame (a script waiting on the camera still gets its callback).
+#if defined( ID_PS2 )
+	if ( ps2_skipCinematics.GetBool() ) {
+		PostEventMS( &EV_Camera_Stop, 0 );
+	}
+#endif
 
 	// if the player has already created the renderview for this frame, have him update it again so that the camera starts this frame
 	if ( gameLocal.GetLocalPlayer()->GetRenderView()->time[TIME_GROUP2] == gameLocal.fast.time ) {
