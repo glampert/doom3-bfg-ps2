@@ -876,11 +876,22 @@ streams only world textures and packets:
       `--fov-y`): 100 % in both standards. Drawing the view holds 1.98 MB of streamed copies, so the
       debug map holds 24.41 MB at `maploaded`, 3.2 MB of heap gap left. The player's own first-person
       view comes after the hangar cinematic, minutes in; the walk gate below starts there.)
-- [ ] **The opening camera's window draws black textured** (found 2026-12-04): the arrival camera
+- [x] **The opening camera's window draws black textured** (found 2026-12-04): the arrival camera
       looks through the hangar window at the landing pad, but with textures on the window is black,
       from the world viewer at the same eye too (its untextured and lightmap-only views match the
       reference). Find what lies beyond the window in the source map and whether section 0's cook or
-      the translucent pass drops it.
+      the translucent pass drops it. (2026-12-06: there is no window. `marscity_cinematic_cam_2`'s
+      `window_camera.md5camera` holds for 38 s 20 units in front of the security console
+      `tim_func_static_2337` (`modconsole4.lwo`), whose screen is an in-world GUI,
+      `guis/marscity/transport_intro.gui`: a Mars map, a starfield, a ship scan and the dropship fly-by
+      videos. The cook keeps the model's three `entitygui` surfaces off the drawn record, as it does
+      every `guisurf`, and the PS2 draws no in-world GUI yet (RENDERING_TODO R7), so the console's body
+      shows, dark. The pose is id's: `origin` less `old_origin` and `ToMat3` give the logged view.
+      Separately, the player start's wall is dark because the room's lights start off: the hangar
+      cinematic's last camera fires `trigger_remove_light`, whose `trigger_relay_41` turns on eight of
+      them (`tim_light_3748`, `light_4750`, ...) before the player gets control, and the cook leaves
+      `start_off` lights unbaked (class C, R3's switch layers). Both captures match their lightmap-only
+      models, so nothing in the cook or the passes is wrong.)
 - [x] The HUD: what the player's HUD SWF needs from the 2D path, drawn over the view, or left out
       by name until a later step. (2026-12-05: `hud.bswf` is the UI cook's third movie (the profile,
       `movies.uim`, is version 2 with three), staged in every visible game package; the player gets a

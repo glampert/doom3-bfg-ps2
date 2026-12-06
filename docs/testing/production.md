@@ -90,8 +90,8 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   forward axis and vertical field of view (99 % of pixels, the world viewer's threshold;
   `references/` holds the references and the differences): the unlit one its vertex colours, the
   other the lightmap pass's model with the whole map's pages (`build/world/mars_city1.lightmaps.raw`;
-  the section shares the map's D3TX). No textured capture: this camera looks through the hangar
-  window, which draws black textured, in the viewer too (M3_TODO).
+  the section shares the map's D3TX). No textured capture: this camera looks at the security
+  console's screen, an in-world GUI the PS2 does not draw yet (M3_TODO, RENDERING_TODO R7).
 - The player start and the pad (M3.4, 2026-12-04): the cinematics hand the player control 5,500
   game frames into the map (the window camera's 40 s, then the hangar's 51.5 s). After 5,560 more
   frames, `player_start_<standard>.tga` (unlit) must log the player's own field of view (fov_y

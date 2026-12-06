@@ -1337,7 +1337,8 @@ M3.4's input step: the player moves with the pad through id's own usercmd genera
 - **Checking it.** `ps2_pad input LX LY RX RY BUTTONS FRAMES` stands in for the pad (the same key
   events and joystick events), and `ps2_usercmd` logs the last command and the player it drove.
   `test-map-retail` waits out mars_city1's cinematics (5,500 game frames; the player gets control at
-  (-3632, -3416), facing the hangar window) and checks nine controls (production.md).
+  (-3632, -3416), facing the start room's wall, dark until R3 bakes the lights the hangar cinematic
+  switches on) and checks nine controls (production.md).
 - **Size.** The generator adds 16,080 bytes to debug's loaded image and 18,128 to release's.
 - **The walk** (M3.4's gate). The first door inside section 0 is the office's, `tim_func_door_180`
   (the cut door `kitchen_door1` waits for S8). The room around the player start is Sarge's office:

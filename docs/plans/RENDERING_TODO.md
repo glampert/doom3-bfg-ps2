@@ -446,6 +446,9 @@ production link free of test inputs. Section numbers in parentheses point into t
 ## R3: layers, switches, fog and blend lights
 
 - [ ] Cook: layers for categories B, C, D per switch group and waveform (8.2, 8.3).
+      mars_city1's start room shows why (2026-12-06): the hangar cinematic switches on eight `start_off`
+      lights (`trigger_relay_41`) before the player gets control, so until they are a layer the start
+      view is lit only by the one orange light that starts on.
 - [ ] Runtime: layer passes through destination alpha with the light shader registers
       evaluated per frame; `r_lightScale` as a per-frame global or dropped (8.1, 8.2).
 - [ ] Fog and blend lights through the projective STQ path (8.6).
@@ -499,6 +502,8 @@ production link free of test inputs. Section numbers in parentheses point into t
 - [ ] In-world GUIs through the 2D collector with the surface matrix; one bounded subview;
       `_currentRender` heat haze; portal sky as the cooked skybox; `videomap` still frames
       (13.3, 10.1).
+      mars_city1 opens on one (2026-12-06): its arrival camera holds 38 s on the security console's
+      `transport_intro.gui`, which the cook leaves off the console's drawn record (`entitygui`).
 - [ ] Gate: mars_city1 start sequence captures (monitors, particles, hallway heat haze)
       against PC references.
 
