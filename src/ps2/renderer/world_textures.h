@@ -30,6 +30,10 @@ static constexpr u32 kBatchStateBlockQwords = 10;
 // vertex takes, and a second qword whose word 3 is negative.
 static constexpr u32 kPageStateBlockQwords = 3;
 
+// One VIFcode qword (STCYCL 1,1; UNPACK V4-32 2 over the material state's strip and list tags) and
+// the 2 blending tags a layer's diffuse draw takes (BlendedTags).
+static constexpr u32 kTagBlockQwords = 3;
+
 struct Textures;
 
 // Opens the D3TX at 'path' (an OS path the loader thread reads; 'name' is logged), reads and
@@ -117,6 +121,15 @@ bool IsSky(const Textures * textures, u32 material);
 // The state of a sky batch in the pass's context: untextured, every pixel failing an alpha test
 // that keeps depth (AFAIL ZB_ONLY), so it writes depth GEQUAL and no colour.
 const void * SkyDepthState();
+
+// The drawing tags with blending for a batch drawn with 'state' (a BatchState block): textured
+// unless 'state' is the untextured one. A layer's diffuse draw sends them after its material state.
+const void * BlendedTags(const void * state);
+
+// A resident lightmap page's CLUT (after its PageState): its GS block and the generation of its
+// upload, which a re-upload changes. A layer page's CLUT is the layer's ramp at its level, uploaded
+// over the page's own before the layer draws (world.cpp).
+bool PageClut(const Textures * textures, u32 page, u32 & block, u32 & generation);
 
 // The page state for a batch of lightmap 'page' (kNoLightmap for none): the page made resident
 // first, or the state without a lightmap pass when it cannot be.

@@ -18,6 +18,7 @@
 
 class idRenderWorld;
 struct renderEntity_s;
+struct renderView_s;
 
 namespace ps2::renderer::world
 {
@@ -44,6 +45,23 @@ struct GameEntities
     u32 drawCount = 0;
 };
 
+// The switchable lights' layers (D3WD v8, RENDERING_ARCHITECTURE.md 8.2), from the game's first
+// light bind on: each layer light's light def, each layer's level this view, the layer CLUTs and the
+// coming pass's layer batches.
+static constexpr u32 kLayerSteps = 32;          // a level in 1/32 steps, 0 (off) to 1 (as baked)
+static constexpr u32 kLayerClutQwords = 5U + 64U; // TRXPOS, TRXREG, TRXDIR, the IMAGE tag and 256 entries
+
+struct GameLights
+{
+    s32 * handles = nullptr;  // per layer light: its light def, or -1
+    u16 * byName = nullptr;   // the layer lights' indices, sorted by name
+    u8 * levels = nullptr;    // per layer: 0 to kLayerSteps
+    qword_t * cluts = nullptr; // kLayerSteps + 1 uploads of a ramp at each level (UploadImage streams)
+    u32 * order = nullptr;    // the coming pass's layer batches
+    u32 orderCount = 0;
+    u32 firstLayerPage = 0;   // the layers' pages follow the static light's
+};
+
 struct Level
 {
     void * storage = nullptr;
@@ -58,6 +76,8 @@ struct Level
     u32 * passOrder = nullptr;
     // Null until the game binds an entity: every drawn record then draws at its area's rest pose.
     GameEntities * entities = nullptr;
+    // Null until the game binds a layer's light: no layer draws without the game.
+    GameLights * lights = nullptr;
 };
 
 // Reads and validates 'path' whole (every build); false, with nothing held, if it cannot be used.
@@ -113,6 +133,19 @@ struct alignas(16) EntityDraw
     u32 count;
     bool moved;
 };
+
+// Binds a layer light (by its entity's name; others are ignored) to the game's light def
+// 'lightDefHandle', -1 when the light def is freed (idLight, tagged).
+PS2_COLD_FUNC void BindLight(idRenderWorld * renderWorld, const char * name, int lightDefHandle);
+
+// Writes the layer CLUT upload for 'level' (0 to kLayerSteps) at 'out' (kLayerClutQwords, 16-byte aligned).
+PS2_COLD_FUNC void WriteLayerClut(qword_t * out, u32 level);
+
+// Sets each layer's level for the coming pass from its bound lights' current colours, as id's front
+// end evaluates a light's shader for 'view' (its time and global parms), over the colours they were
+// baked with; a light the game has not bound, or freed, is dark. Before PlanArea, which takes the
+// layer batches of the lit layers in a 32-bit frame with lightmaps on.
+void UpdateLayers(const Level & level, const idRenderWorld & renderWorld, const renderView_s & view);
 
 // Plans the game entity's drawn record 'record' (BoundRecord) into the coming pass, like PlanArea
 // and before BeginPass, with 'transform' (null at rest): its batches draw after the areas', with

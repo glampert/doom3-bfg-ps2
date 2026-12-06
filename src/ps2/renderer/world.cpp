@@ -16,6 +16,7 @@
 #include "ps2/system/heap.h"
 #include "ps2/system/log.h"
 
+#include <gs_gp.h>
 #include <idlib/precompiled.h> // memTag_t for the world allocation
 #include <kernel.h>
 
@@ -117,7 +118,28 @@ static void BeginPlanning(const Level & level)
         level.entities->drawCount = 0;
         std::fill_n(level.entities->plannedAreas, (level.sections.areaCount + 31U) / 32U, 0U);
     }
+
+    if (level.lights != nullptr)
+    {
+        level.lights->orderCount = 0;
+    }
 }
+
+// Whether a pass draws the switchable lights' layers: the game bound their lights, the lightmap pass
+// is on, and the draw buffer has the 8-bit alpha the layers weight their diffuse by.
+static bool LayersDrawn(const Level & level)
+{
+    return level.lights != nullptr && s_lightmapsEnabled && gs::FrameFormatBits(gs::GetFrameFormat()) == 32;
+}
+
+// The layer phase's order: lit through a page, then per vertex; by layer (a CLUT and a level a run),
+// page, then material.
+static u64 LayerOrderKey(const BatchRecord & batch)
+{
+    const u64 perVertex = batch.lightmapPage == kNoLightmap ? 1U : 0U;
+    return (perVertex << 48) | (static_cast<u64>(batch.flags >> kLayerShift) << 32) | (static_cast<u64>(batch.lightmapPage) << 16) | batch.material;
+}
+
 
 // Has the frame constants hold draw 'draw''s transform x the view-projection (kViewMatrix: the
 // view-projection alone) before the next batch.
@@ -158,6 +180,32 @@ static void CountBatch(const BatchRecord & batch, bool lit, bool pass)
 }
 
 } // namespace
+
+// The ramp CLUT upload at 'level' for a layer page (kLayerClutQwords): TRXPOS, TRXREG and TRXDIR for a
+// 16x16 PSMCT32 rectangle at the CLUT's blocks, then its 256 entries in CSM1's order (each 32-entry
+// group's middle two runs of 8 swapped), entry i's alpha i x level / kLayerSteps.
+PS2_COLD_FUNC void WriteLayerClut(qword_t * out, u32 level)
+{
+    out[0].dw[0] = GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1);
+    out[0].dw[1] = GIF_REG_AD;
+    out[1].dw[0] = GS_SET_TRXPOS(0, 0, 0, 0, 0);
+    out[1].dw[1] = GS_REG_TRXPOS;
+    out[2].dw[0] = GS_SET_TRXREG(16, 16);
+    out[2].dw[1] = GS_REG_TRXREG;
+    out[3].dw[0] = GS_SET_TRXDIR(0);
+    out[3].dw[1] = GS_REG_TRXDIR;
+    out[4].dw[0] = GIF_SET_TAG(64, 1, 0, 0, GIF_FLG_IMAGE, 0);
+    out[4].dw[1] = 0;
+    u32 * const entries = static_cast<u32 *>(static_cast<void *>(out + 5));
+
+    for (u32 position = 0; position < 256U; ++position)
+    {
+        const u32 index = (position & ~0x18U) | ((position & 0x08U) << 1) | ((position & 0x10U) >> 1);
+        const u32 ramp = (index * level + kLayerSteps / 2U) / kLayerSteps;
+        const u32 alpha = ramp < 255U ? ramp : 255U;
+        entries[position] = alpha << 24;
+    }
+}
 
 
 static_assert(kInputHalfQwords == vu::kInputHalfQwords, "world_format.h and the world programs disagree on the input half");
@@ -366,6 +414,7 @@ PS2_COLD_FUNC void Unload(Level & level)
     FreePackets(level.packets);
     system::heap::Free(level.passOrder);
     system::heap::Free(level.entities);
+    system::heap::Free(level.lights);
 
     if (level.storage != nullptr)
     {
@@ -460,6 +509,20 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         }
 
         s_passCount = kept;
+        kept = 0;
+
+        for (u32 index = 0; level.lights != nullptr && index < level.lights->orderCount; ++index)
+        {
+            if (BatchPacket(level.packets, sections.batches[level.lights->order[index]]) != nullptr)
+            {
+                level.lights->order[kept++] = level.lights->order[index];
+            }
+        }
+
+        if (level.lights != nullptr)
+        {
+            level.lights->orderCount = kept;
+        }
 
         // A moved entity's batches all lie in its area: it draws whole or not at all.
         for (u32 draw = 0; level.entities != nullptr && draw < level.entities->drawCount; ++draw)
@@ -507,6 +570,25 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
             const BatchRecord & batch = sections.batches[level.passOrder[index]];
             PlanBatch(level.textures, batch.material, batch.lightmapPage, s_texturesEnabled, s_lightmapsEnabled);
         }
+    }
+
+    // Then the layer phase's batches, in their order.
+    const u32 layerCount = LayersDrawn(level) ? level.lights->orderCount : 0U;
+
+    if (layerCount != 0)
+    {
+        std::sort(level.lights->order, level.lights->order + layerCount, [&](u32 a, u32 b)
+                  {
+                      const u64 keyA = LayerOrderKey(sections.batches[a]);
+                      const u64 keyB = LayerOrderKey(sections.batches[b]);
+                      return keyA != keyB ? keyA < keyB : a < b;
+                  });
+    }
+
+    for (u32 index = 0; index < layerCount; ++index)
+    {
+        const BatchRecord & batch = sections.batches[level.lights->order[index]];
+        PlanBatch(level.textures, batch.material, batch.lightmapPage, s_texturesEnabled, s_lightmapsEnabled);
     }
 
     for (u32 phase = 0; phase < static_cast<u32>(PassPhase::Count) && s_texturesEnabled; ++phase)
@@ -588,6 +670,20 @@ bool PlanArea(const Level & level, u32 area)
 
         PS2_AssertMsg(s_passCount < s_entityOrder, "an area planned twice in one pass");
         level.passOrder[s_passCount++] = index;
+    }
+
+    // The area's layer batches whose layer is lit.
+    if (LayersDrawn(level))
+    {
+        GameLights & lights = *level.lights;
+
+        for (u32 index = record.firstBatch + record.batchCount - record.layerBatchCount; index < record.firstBatch + record.batchCount; ++index)
+        {
+            if (lights.levels[level.sections.batches[index].flags >> kLayerShift] != 0)
+            {
+                lights.order[lights.orderCount++] = index;
+            }
+        }
     }
 
     return sky;
@@ -735,12 +831,84 @@ void EndPass()
         }
     }
 
+    // Then the switchable lights' layers. A layer batch lit through a page draws twice: its lightmap
+    // pass writes the page's intensity, through the layer's ramp at its level (uploaded over the page's
+    // CLUT, which only layers read), into the frame's alpha (the base pass writes nothing), then its
+    // diffuse times the layer's chroma adds weighted by that alpha. One lit per vertex adds its colours
+    // at the layer's level.
+    const gs::DrawContext context = renderer::DrawingContext();
+    const u32 layerCount = LayersDrawn(level) ? level.lights->orderCount : 0U;
+
+    if (layerCount != 0)
+    {
+        const GameLights & lights = *level.lights;
+        UseMatrix(list, entities, kViewMatrix);
+        gs::BeginLayerPhase(list, context);
+        u32 clutBlock = ~0U;
+        u32 clutGeneration = 0;
+        u32 clutLevel = ~0U;
+        u32 fixLevel = ~0U;
+
+        for (u32 index = 0; index < layerCount; ++index)
+        {
+            const BatchRecord & batch = sections.batches[lights.order[index]];
+            const u32 levelSteps = lights.levels[batch.flags >> kLayerShift];
+            AdvanceBatch(s_passTextures);
+            const void * state = BatchState(s_passTextures, list, batch.material);
+
+            if (state == nullptr)
+            {
+                continue;
+            }
+
+            const u8 * const packet = BatchPacket(level.packets, batch);
+
+            if (batch.lightmapPage == kNoLightmap)
+            {
+                if (levelSteps != fixLevel)
+                {
+                    gs::SetLayerFix(list, context, levelSteps * 128U / kLayerSteps);
+                    fixLevel = levelSteps;
+                }
+
+                list.DrawBatch(packet, batch.packetQwords, state, kBatchStateBlockQwords, unlit, kPageStateBlockQwords, BlendedTags(state),
+                               kTagBlockQwords);
+                CountBatch(batch, false, true);
+                continue;
+            }
+
+            const void * page = PageState(s_passTextures, list, batch.lightmapPage);
+            u32 block = 0;
+            u32 generation = 0;
+
+            if (page == unlit || !PageClut(s_passTextures, batch.lightmapPage, block, generation))
+            {
+                continue;
+            }
+
+            // The ramp goes over the page's CLUT when the page, its upload or the level changed.
+            if (block != clutBlock || generation != clutGeneration || levelSteps != clutLevel)
+            {
+                list.UploadImage(lights.cluts + levelSteps * kLayerClutQwords, kLayerClutQwords, block);
+                clutBlock = block;
+                clutGeneration = generation;
+                clutLevel = levelSteps;
+            }
+
+            list.DrawBatch(packet, batch.packetQwords, SkyDepthState(), kBatchStateBlockQwords, page, kPageStateBlockQwords);
+            list.DrawBatch(packet, batch.packetQwords, state, kBatchStateBlockQwords, unlit, kPageStateBlockQwords, BlendedTags(state),
+                           kTagBlockQwords);
+            CountBatch(batch, true, true);
+        }
+
+        gs::EndLayerPhase(list, context);
+    }
+
     // Then the material passes, once every diffuse texture drew: each batch again with the pass's
     // texture, its colour (or its vertex colours) and blending tags, phase by phase. Depth GEQUAL makes
     // the order within a phase safe: a pass lands only where its own surface is the nearest. The
     // blend changes before a phase's first pass, and from the translucent phases on depth is no
     // longer written (the opaque passes' phase keeps BeginDepthPass's additive blend).
-    const gs::DrawContext context = renderer::DrawingContext();
 
     for (u32 phase = 0; phase < static_cast<u32>(PassPhase::Count); ++phase)
     {

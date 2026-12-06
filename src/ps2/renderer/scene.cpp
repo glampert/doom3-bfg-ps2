@@ -224,6 +224,12 @@ void RenderView(const viewDef_t & view)
     bool drawing = false;
     bool sky = false;
 
+    // The switchable lights' layers take their levels before the areas plan their batches.
+    if (level != nullptr)
+    {
+        world::UpdateLayers(*level, renderWorld, view.renderView);
+    }
+
     for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr; entity = entity->next)
     {
         const int area = DrawnArea(renderWorld, level, *entity);
@@ -345,6 +351,28 @@ PS2_COLD_FUNC void LogRigidEntities(const idRenderWorld & world, const char * ca
             static_cast<double>(m.m[2][1]), static_cast<double>(m.m[2][2]), static_cast<double>(m.m[3][0]), static_cast<double>(m.m[3][1]),
             static_cast<double>(m.m[3][2]));
     }
+}
+
+PS2_COLD_FUNC void LogLayers(const idRenderWorld & world, const char * capture)
+{
+    const world::Level * const level = static_cast<const idRenderWorldLocal &>(world).cookedLevel;
+
+    if (level == nullptr || level->lights == nullptr)
+    {
+        return;
+    }
+
+    idStr levels;
+
+    for (u32 layer = 0; layer < level->sections.layerCount; ++layer)
+    {
+        if (level->lights->levels[layer] != 0)
+        {
+            levels += va(levels.IsEmpty() ? "%u:%u" : ",%u:%u", layer, static_cast<u32>(level->lights->levels[layer]));
+        }
+    }
+
+    Log(LogLevel::Info, "[D3BFG] LAYERS capture=%s batches=%u levels=%s\n", capture, level->lights->orderCount, levels.IsEmpty() ? "-" : levels.c_str());
 }
 
 PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world)

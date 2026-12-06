@@ -542,11 +542,13 @@ LightClass ClassifyLight(const MapEntity & entity, const RenderLight & light, co
 }
 
 std::vector<LightStageColor> EvaluateLightStages(const MaterialInfo & material, const RenderLight & light, const MaterialTables * tables,
-                                                 float lightScale)
+                                                 float lightScale, float time, float sound)
 {
     ExpressionInputs inputs;
     inputs.parms = light.parms;
     inputs.tables = tables;
+    inputs.time = time;
+    inputs.sound = sound;
     std::vector<LightStageColor> stages;
 
     for (const MaterialStage & stage : material.stages)

@@ -31,6 +31,11 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "Game_local.h"
 
+// [PS2_D3BFG]: The world's switchable-light layers follow the game's lights.
+#if defined( ID_PS2 )
+#include "ps2/renderer/world.h"
+#endif
+
 /*
 ===============================================================================
 
@@ -721,6 +726,10 @@ void idLight::PresentLightDefChange() {
 		gameRenderWorld->UpdateLightDef( lightDefHandle, &renderLight );
 	} else {
 		lightDefHandle = gameRenderWorld->AddLightDef( &renderLight );
+// [PS2_D3BFG]: A light the cook baked into a layer draws it at its level from now on.
+#if defined( ID_PS2 )
+		ps2::renderer::world::BindLight( gameRenderWorld, name.c_str(), lightDefHandle );
+#endif
 	}
 }
 
@@ -842,6 +851,10 @@ void idLight::FreeLightDef() {
 	if ( lightDefHandle != -1 ) {
 		gameRenderWorld->FreeLightDef( lightDefHandle );
 		lightDefHandle = -1;
+// [PS2_D3BFG]: Its layer goes dark with it.
+#if defined( ID_PS2 )
+		ps2::renderer::world::BindLight( gameRenderWorld, name.c_str(), -1 );
+#endif
 	}
 }
 

@@ -73,7 +73,9 @@ public:
     // material's state into the same half. The previous batch starts from the first state's tag, so
     // the states land in this batch's half; this one starts from the next batch's tag, or from
     // EndBatches.
-    void DrawBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * pageState, u32 pageQwords);
+    // 'tags' (optional, 'tagQwords' long) unpacks after the material's state, over its drawing tags.
+    void DrawBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * pageState, u32 pageQwords,
+                   const void * tags = nullptr, u32 tagQwords = 0);
 
     // A batch whose packet rides in the list: 'qwords' (V4-32, STCYCL 1,1) unpacked at the start
     // of the next double buffer half. Returns where to write them; it starts like a DrawBatch.

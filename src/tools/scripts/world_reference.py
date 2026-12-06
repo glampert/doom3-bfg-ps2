@@ -364,6 +364,35 @@ def load_cooked_triangles(world: Path, only: set | None = None, lightmaps: bool 
     return triangles
 
 
+def load_cooked_layers(world: Path, levels: dict) -> list:
+    """The cooked D3WD's layer batches whose layer 'levels' (layer: level in LAYER_STEPS, the LAYERS
+    line's) lights, as the layer phase draws them: (level, corners of (position, colour), for a batch
+    lit through a page (page, the corners' lightmap UVs) else None, the layer)."""
+    cooked = d3wd.load(world)
+    triangles = []
+    for area in range(len(cooked.areas)):
+        for index in cooked.layer_batches(area):
+            batch = cooked.batches[index]
+            level = levels.get(cooked.batch_layer(batch), 0)
+            if level == 0:
+                continue
+            vertices = cooked.vertices(batch)
+            paged = batch.lightmap_page != d3wd.NO_LIGHTMAP
+            for corners in cooked.triangles(batch):
+                lightmap = (batch.lightmap_page, tuple(vertices[k].lightmap for k in corners)) if paged else None
+                triangles.append((level, tuple((vertices[k].position, list(vertices[k].color[:3])) for k in corners), lightmap,
+                                  cooked.batch_layer(batch)))
+    return triangles
+
+
+def layer_page(page: tuple, level: int) -> tuple:
+    """A layer page through its ramp CLUT at 'level' (world.cpp's WriteLayerClut): entry i's alpha
+    i x level / LAYER_STEPS, rounded, at most 255. The GS filters the looked-up entries."""
+    width, height, texels = page
+    ramp = bytes(min(255, (index * level + LAYER_STEPS // 2) // LAYER_STEPS) for index in range(256))
+    return width, height, bytes(texels).translate(ramp)
+
+
 def load_lightmap_pages(path: Path) -> list:
     """The cook's <stem>.lightmaps.raw: each lightmap page as (width, height, texels), the texels
     the GS reads back out of the D3TX (its CLUT entries' alpha, 128 = 1.0), row by row."""
@@ -392,6 +421,10 @@ def sample_lightmap(page: tuple, u: float, v: float) -> int:
     top = texels[y0 * width + x0] * (1 - fx) + texels[y0 * width + x1] * fx
     bottom = texels[y1 * width + x0] * (1 - fx) + texels[y1 * width + x1] * fx
     return int(top * (1 - fy) + bottom * fy + 0.5)
+
+
+# A layer's level steps (world::kLayerSteps).
+LAYER_STEPS = 32
 
 
 def lightmap_shade(colour: tuple, alpha: int) -> tuple:
@@ -434,14 +467,17 @@ DEPTH_TOLERANCE = DEPTH_LEVELS / (65535.0 * NEAR)
 
 
 def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: int, background: tuple = (0, 0, 0),
-              ties: list | None = None, pages: list | None = None, fov_y: float = FOV_Y_DEGREES) -> tuple:
+              ties: list | None = None, pages: list | None = None, fov_y: float = FOV_Y_DEGREES, layers: list | None = None) -> tuple:
     """The view's pixels (rows of RGB tuples, 'background' where nothing draws) and, per pixel, the
     index of the triangle that won the depth test (None where nothing draws). With 'ties' (an empty
     list), it also receives per pixel the colours of every surface the 16-bit depth buffer could
     not tell from the nearest (DEPTH_TOLERANCE in 1 / distance), coplanar decals in particular.
     With 'pages' (load_lightmap_pages), a triangle carrying a lightmap (load_cooked_triangles with
     lightmaps) is multiplied by its page, sampled at its perspective-correct lightmap UV. 'fov_y' is the
-    vertical field of view in degrees (the viewer's 90; a player's view logs its own)."""
+    vertical field of view in degrees (the viewer's 90; a player's view logs its own). 'layers'
+    (load_cooked_layers, with 'pages') then add the switchable lights where they lie on the nearest
+    surface, as the layer phase does: their colour times the layer page's alpha through its ramp
+    ((Cs - 0) x Ad + Cd), or for a layer lit per vertex times its level (FIX)."""
     forward = _normalize(_sub(eye, target))  # the camera looks down -forward
     right = _normalize(_cross(UP, forward))
     up = _cross(forward, right)
@@ -518,8 +554,63 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
                         front = 1.0 / depth[y][x]
                         kept = [entry for entry in near_set[y][x] or () if entry[0] >= front - DEPTH_TOLERANCE]
                         near_set[y][x] = kept + [(inverse, colour)]
+    # Each pixel's colour before the layers, so the depth ties below take what they added too.
+    unlayered = [row[:] for row in image] if layers else None
+    # A layer's triangles do not overlap (they are its surfaces'): the GS fills a shared edge once.
+    lit = set()
+    for level, corners, lightmap, layer in layers or ():
+        page = layer_page(pages[lightmap[0]], level) if lightmap is not None else None
+        polygon = []
+        for corner, (position, colour) in enumerate(corners):
+            offset = _sub(position, eye)
+            attributes = list(colour) + (list(lightmap[1][corner]) if page is not None else [])
+            polygon.append(([_dot(offset, right), _dot(offset, up), -_dot(offset, forward)], attributes))
+        clipped = []
+        for k, (a, colour_a) in enumerate(polygon):
+            b, colour_b = polygon[(k + 1) % len(polygon)]
+            if a[2] >= NEAR:
+                clipped.append((a, colour_a))
+            if (a[2] >= NEAR) != (b[2] >= NEAR):
+                t = (NEAR - a[2]) / (b[2] - a[2])
+                clipped.append(([a[q] + (b[q] - a[q]) * t for q in range(3)],
+                                [colour_a[q] + (colour_b[q] - colour_a[q]) * t for q in range(len(colour_a))]))
+        if len(clipped) < 3 or any(p[2] > FAR for p, _ in clipped):
+            continue
+        for k in range(1, len(clipped) - 1):
+            screen = [(width / 2 + focal_x * p[0] / p[2], height / 2 - focal_y * p[1] / p[2], p[2], c)
+                      for p, c in (clipped[0], clipped[k], clipped[k + 1])]
+            (x0, y0, z0, c0), (x1, y1, z1, c1), (x2, y2, z2, c2) = screen
+            area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+            if abs(area) < 1e-9:
+                continue
+            for y in range(max(0, int(min(y0, y1, y2))), min(height, int(max(y0, y1, y2)) + 2)):
+                for x in range(max(0, int(min(x0, x1, x2))), min(width, int(max(x0, x1, x2)) + 2)):
+                    w0 = ((x1 - x) * (y2 - y) - (x2 - x) * (y1 - y)) / area
+                    w1 = ((x2 - x) * (y0 - y) - (x0 - x) * (y2 - y)) / area
+                    w2 = 1.0 - w0 - w1
+                    if w0 < 0 or w1 < 0 or w2 < 0:
+                        continue
+                    inverse = w0 / z0 + w1 / z1 + w2 / z2
+                    # The layer's triangles are its surface's, on its batch's positions: depth GEQUAL
+                    # lands it only where that surface is the nearest.
+                    if 1.0 / inverse > depth[y][x] * (1.0 + 1e-5) or (layer, y, x) in lit:
+                        continue
+                    lit.add((layer, y, x))
+                    rgb = tuple(int(round(w0 * c0[q] + w1 * c1[q] + w2 * c2[q])) for q in range(3))
+                    if page is not None:
+                        u = (w0 * c0[3] / z0 + w1 * c1[3] / z1 + w2 * c2[3] / z2) / inverse
+                        v = (w0 * c0[4] / z0 + w1 * c1[4] / z1 + w2 * c2[4] / z2) / inverse
+                        weight = sample_lightmap(page, u, v)
+                    else:
+                        weight = level * 128 // LAYER_STEPS
+                    image[y][x] = tuple(min(255, d + ((c * weight) >> 7)) for c, d in zip(rgb, image[y][x]))
     if ties is not None:
         ties[:] = [[tuple({c for _, c in cell}) if cell else () for cell in row] for row in near_set]
+        for y in range(height) if unlayered is not None else ():
+            for x in range(width):
+                added = tuple(a - b for a, b in zip(image[y][x], unlayered[y][x]))
+                if any(added) and ties[y][x]:
+                    ties[y][x] = tuple(tuple(min(255, c + d) for c, d in zip(colour, added)) for colour in ties[y][x])
     return image, owner
 
 
@@ -643,7 +734,7 @@ def scene_triangles(scene: str, data: Path) -> tuple:
 
 def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, background: tuple,
                   images: Path | None = None, label: str = "view", pages: list | None = None,
-                  fov_y: float = FOV_Y_DEGREES) -> float:
+                  fov_y: float = FOV_Y_DEGREES, layers: list | None = None) -> float:
     """The share (percent) of the capture's pixels within the profile's tolerance of the reference
     image from 'camera' (eye, target), or of any colour the 16-bit depth buffer could have kept there
     instead. A half-height capture is a FRAME buffer: its row y is the reference's row 2y."""
@@ -652,7 +743,7 @@ def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, back
     if lines not in renderer_capture.VISIBLE_LINES.values() or width not in renderer_capture.RESOLUTION_WIDTHS:
         raise ValueError(f"{capture} is {width}x{height}, not a world display mode")
     ties = []
-    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages, fov_y)
+    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages, fov_y, layers)
     step = lines // height
     slack = renderer_capture.tolerance(bits)
     mismatches = 0

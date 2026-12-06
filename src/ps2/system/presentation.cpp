@@ -1373,6 +1373,7 @@ void Present(const bool frame)
                      static_cast<double>(stats.fovX), static_cast<double>(stats.fovY), stats.area, static_cast<u32>(stats.areas),
                      static_cast<u32>(stats.batches));
             ps2::renderer::scene::LogRigidEntities(*common->RW(), s_captureName);
+            ps2::renderer::scene::LogLayers(*common->RW(), s_captureName);
             ps2::ui::HudStatus(s_captureName);
         }
 

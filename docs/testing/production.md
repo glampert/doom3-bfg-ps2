@@ -107,6 +107,16 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   screen: the status panel 0-0.47 x 0.88-1, the crosshair 0.46-0.54 x 0.44-0.56, the weapon panel
   0.55-1 x 0.80-1), with 2,000 or more in the status panel and 20 at the crosshair. The walk and the
   controls run with the HUD hidden; `g_showHud 1` after.
+- The start room's lights (R3's layers, 2026-12-06): at the player start, before the walk, the view
+  lit by its lightmaps alone (`layers_off_<std>.tga`), then `trigger trigger_relay_41` (the debug
+  build's command: the hangar cinematic's last camera, which fires it on the PC, lies in section 2, so
+  section 0 never does), the view again (`layers_on_<std>.tga`) and textured for inspection. Each
+  capture's `LAYERS` line gives the batches the layer phase drew and every lit layer's level; the
+  start room's layer (the one holding `tim_light_3748`) must be dark before and at its full level
+  after, with more layer batches drawn, and both captures match `world_reference.py`'s model with
+  those layers (`load_cooked_layers`) at 99 % or more, as does the cinematic's lightmap-only capture,
+  where two layers that start on draw (2026-12-06: 99.97 / 99.70 % NTSC, 99.97 / 99.73 % PAL). Release builds lack
+  `trigger`, so the session needs a debug build.
 - The walk (M3.4's gate, 2026-12-04), untextured and unlit: from the start through the office's door
   (`tim_func_door_180`, the doorway x -3820 to -3730 at y -3120) into the corridor north of it, nine
   legs of `echo "leg NAME"`, `ps2_pad input` for a time in seconds of game time (frames at 60 NTSC,

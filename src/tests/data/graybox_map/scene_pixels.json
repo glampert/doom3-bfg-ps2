@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "generator": "src/tools/scripts/world_reference.py",
-  "inputs_sha256": "123f7e9aed742f1d1acc2af52d36c6a3c2b88d6f53cb2d2b81992ccb4f69a2f3",
+  "inputs_sha256": "5746472eca2b314994086286da200d6314b251461addebaaadde828d91670644",
   "tables": {
     "512": {
       "NTSC": {

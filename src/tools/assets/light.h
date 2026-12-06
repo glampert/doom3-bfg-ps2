@@ -102,8 +102,8 @@ bool ScriptMentions(const LightContext & context, const std::string & name);
 LightClass ClassifyLight(const MapEntity & entity, const RenderLight & light, const MaterialInfo * material, const LightContext & context,
                          std::string & reason);
 
-// A stage that draws, its RGB evaluated once with the light's parms (time 0), times the
-// brightness scale (r_lightScale): idRenderBackend's per-stage lightColor.
+// A stage that draws, its RGB evaluated once with the light's parms at 'time' (seconds) and sound
+// amplitude 'sound', times the brightness scale (r_lightScale): idRenderBackend's per-stage lightColor.
 struct LightStageColor
 {
     std::string image;
@@ -112,7 +112,7 @@ struct LightStageColor
 };
 
 std::vector<LightStageColor> EvaluateLightStages(const MaterialInfo & material, const RenderLight & light, const MaterialTables * tables,
-                                                 float lightScale);
+                                                 float lightScale, float time = 0.0f, float sound = 0.0f);
 
 // A light image as linear RGB in [0, 1], sampled bilinearly as GL does (texel centres at +0.5),
 // outside [0, 1] black ('zero') or the edge texels.

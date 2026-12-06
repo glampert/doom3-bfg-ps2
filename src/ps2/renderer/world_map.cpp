@@ -17,6 +17,8 @@
 #include "ps2/system/heap.h"
 #include "ps2/system/log.h"
 
+#include <kernel.h>
+
 #include <idlib/precompiled.h>
 #include <renderer/tr_local.h>
 
@@ -329,9 +331,216 @@ PS2_COLD_FUNC ps2::renderer::world::GameEntities * CreateGameEntities(const Leve
     return entities;
 }
 
+// The switchable lights' layers for 'level', at the game's first light bind: one TAG_RENDER block
+// holding the CLUTs, the light defs, the lights by name, the pass's layer batches and the levels.
+// Null (logged) when the level has no layers, or its layer pages are not the last ones.
+PS2_COLD_FUNC ps2::renderer::world::GameLights * CreateGameLights(const Level & level)
+{
+    using namespace ps2::renderer::world;
+    const Sections & sections = level.sections;
+
+    if (sections.layerCount == 0)
+    {
+        return nullptr;
+    }
+
+    // The layers' pages follow the static light's: no surface batch may name one.
+    u32 layerBatches = 0;
+    u32 firstLayerPage = kNoLightmap;
+
+    for (u32 area = 0; area < sections.areaCount; ++area)
+    {
+        const AreaRecord & record = sections.areas[area];
+        layerBatches += record.layerBatchCount;
+
+        for (u32 batch = record.firstBatch + record.batchCount - record.layerBatchCount; batch < record.firstBatch + record.batchCount; ++batch)
+        {
+            const u32 page = sections.batches[batch].lightmapPage;
+            firstLayerPage = page != kNoLightmap && page < firstLayerPage ? page : firstLayerPage;
+        }
+    }
+
+    for (u32 area = 0; area < sections.areaCount; ++area)
+    {
+        const AreaRecord & record = sections.areas[area];
+
+        for (u32 batch = record.firstBatch; batch < record.firstBatch + record.batchCount - record.layerBatchCount; ++batch)
+        {
+            const u32 page = sections.batches[batch].lightmapPage;
+
+            if (page != kNoLightmap && page >= firstLayerPage) [[unlikely]]
+            {
+                ps2::Log(ps2::LogLevel::Warning, "[D3BFG] world layers refused: a surface batch draws layer page %u\n", page);
+                return nullptr;
+            }
+        }
+    }
+
+    const u32 lights = sections.layerLightCount;
+    const u32 clutsOffset = (static_cast<u32>(sizeof(GameLights)) + 63U) & ~63U;
+    const u32 handlesOffset = clutsOffset + (kLayerSteps + 1U) * kLayerClutQwords * 16U;
+    const u32 byNameOffset = handlesOffset + lights * 4U;
+    const u32 orderOffset = (byNameOffset + lights * 2U + 3U) & ~3U;
+    const u32 levelsOffset = orderOffset + layerBatches * 4U;
+    const u32 bytes = levelsOffset + sections.layerCount;
+
+    auto * const block = static_cast<u8 *>(ps2::system::heap::Alloc(bytes, TAG_RENDER, 64U));
+    std::memset(block, 0, bytes);
+    auto * const output = new (block) GameLights;
+    output->cluts = static_cast<qword_t *>(static_cast<void *>(block + clutsOffset));
+    output->handles = static_cast<s32 *>(static_cast<void *>(block + handlesOffset));
+    output->byName = static_cast<u16 *>(static_cast<void *>(block + byNameOffset));
+    output->order = static_cast<u32 *>(static_cast<void *>(block + orderOffset));
+    output->levels = block + levelsOffset;
+    output->firstLayerPage = firstLayerPage;
+
+    for (u32 step = 0; step <= kLayerSteps; ++step)
+    {
+        WriteLayerClut(output->cluts + step * kLayerClutQwords, step);
+    }
+
+    SyncDCache(output->cluts, output->cluts + (kLayerSteps + 1U) * kLayerClutQwords);
+
+    for (u32 light = 0; light < lights; ++light)
+    {
+        output->handles[light] = -1;
+        output->byName[light] = static_cast<u16>(light);
+    }
+
+    const char * const names = sections.layerNames;
+    std::sort(output->byName, output->byName + lights, [&](u16 a, u16 b)
+              {
+                  return std::strcmp(names + sections.layerLights[a].nameOffset, names + sections.layerLights[b].nameOffset) < 0;
+              });
+
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] world layers: layers=%u lights=%u batches=%u first_page=%u bytes=%u\n", static_cast<u32>(sections.layerCount), lights,
+             layerBatches, firstLayerPage, bytes);
+    return output;
+}
+
+// The sum of a light's colour channels as id's front end evaluates its shader for a view
+// (R_AddSingleLight): every stage whose condition holds, each channel under 0.001 dropped.
+float LightColorSum(const idRenderLightLocal & light, const renderView_t & view)
+{
+    const idMaterial * const shader = light.lightShader != nullptr ? light.lightShader : light.parms.shader;
+
+    if (shader == nullptr || shader->GetNumRegisters() <= 0)
+    {
+        return 0.0f;
+    }
+
+    float * const registers = static_cast<float *>(R_FrameAlloc(shader->GetNumRegisters() * static_cast<int>(sizeof(float)), FRAME_ALLOC_SHADER_REGISTER));
+    shader->EvaluateRegisters(registers, light.parms.shaderParms, view.shaderParms, static_cast<float>(view.time[0]) * 0.001f, light.parms.referenceSound);
+    float sum = 0.0f;
+
+    for (int stage = 0; stage < shader->GetNumStages(); ++stage)
+    {
+        const shaderStage_t * const lightStage = shader->GetStage(stage);
+
+        if (registers[lightStage->conditionRegister] == 0.0f)
+        {
+            continue;
+        }
+
+        for (int channel = 0; channel < 3; ++channel)
+        {
+            const float value = registers[lightStage->color.registers[channel]];
+            sum += value >= 0.001f ? value : 0.0f;
+        }
+    }
+
+    return sum;
+}
+
 } // namespace
 
-PS2_COLD_FUNC void ps2::renderer::world::BindEntity(idRenderWorld * renderWorld, int entityNumber, const char * name)
+PS2_COLD_FUNC void ps2::renderer::world::BindLight(idRenderWorld * renderWorld, const char * name, int lightDefHandle)
+{
+    Level * const level = renderWorld != nullptr ? static_cast<idRenderWorldLocal *>(renderWorld)->cookedLevel : nullptr;
+
+    if (level == nullptr || name == nullptr || name[0] == '\0' || level->sections.layerCount == 0)
+    {
+        return;
+    }
+
+    if (level->lights == nullptr)
+    {
+        level->lights = CreateGameLights(*level);
+
+        if (level->lights == nullptr)
+        {
+            return;
+        }
+    }
+
+    // A binary search of the layer lights' names.
+    GameLights & lights = *level->lights;
+    const Sections & sections = level->sections;
+    u32 low = 0;
+    u32 high = sections.layerLightCount;
+
+    while (low < high)
+    {
+        const u32 middle = (low + high) / 2U;
+        const u16 light = lights.byName[middle];
+        const int order = std::strcmp(sections.layerNames + sections.layerLights[light].nameOffset, name);
+
+        if (order == 0)
+        {
+            lights.handles[light] = lightDefHandle;
+            return;
+        }
+
+        if (order < 0)
+        {
+            low = middle + 1U;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+}
+
+void ps2::renderer::world::UpdateLayers(const Level & level, const idRenderWorld & renderWorld, const renderView_s & view)
+{
+    GameLights * const lights = level.lights;
+
+    if (lights == nullptr)
+    {
+        return;
+    }
+
+    const idRenderWorldLocal & world = static_cast<const idRenderWorldLocal &>(renderWorld);
+    const Sections & sections = level.sections;
+
+    for (u32 layer = 0; layer < sections.layerCount; ++layer)
+    {
+        const LayerRecord & record = sections.layers[layer];
+        float baked = 0.0f;
+        float current = 0.0f;
+
+        for (u32 light = record.firstLight; light < record.firstLight + record.lightCount; ++light)
+        {
+            const LayerLightRecord & source = sections.layerLights[light];
+            baked += source.color[0] + source.color[1] + source.color[2];
+            const s32 handle = lights->handles[light];
+
+            if (handle >= 0 && handle < world.lightDefs.Num() && world.lightDefs[handle] != nullptr)
+            {
+                current += LightColorSum(*world.lightDefs[handle], view);
+            }
+        }
+
+        // The level in 1/32 steps, at most the baked light.
+        const float ratio = baked > 0.0f ? current / baked : 0.0f;
+        const float steps = ratio * static_cast<float>(kLayerSteps) + 0.5f;
+        lights->levels[layer] = static_cast<u8>(steps >= static_cast<float>(kLayerSteps) ? kLayerSteps : steps >= 1.0f ? static_cast<u32>(steps) : 0U);
+    }
+}
+
+PS2_COLD_FUNC void ps2::renderer::world::BindEntity(
+idRenderWorld * renderWorld, int entityNumber, const char * name)
 {
     Level * const level = renderWorld != nullptr ? static_cast<idRenderWorldLocal *>(renderWorld)->cookedLevel : nullptr;
 

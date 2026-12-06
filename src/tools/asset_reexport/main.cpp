@@ -2057,6 +2057,36 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
 
         source.stages = EvaluateLightStages(*material, light, &tables, job.lightScale);
 
+        // An animated or sound light bakes at its brightest (its tables over eight seconds, sound at
+        // full amplitude), which its run-time level then scales down.
+        if (lightClass == LightClass::Animated || lightClass == LightClass::Sound)
+        {
+            const auto Sum = [](const std::vector<LightStageColor> & stages)
+            {
+                float sum = 0.0f;
+
+                for (const LightStageColor & stage : stages)
+                {
+                    sum += stage.color[0] + stage.color[1] + stage.color[2];
+                }
+
+                return sum;
+            };
+
+            const float sound = lightClass == LightClass::Sound ? 1.0f : 0.0f;
+            source.stages = EvaluateLightStages(*material, light, &tables, job.lightScale, 0.0f, sound);
+
+            for (int step = 1; step < 128; ++step)
+            {
+                std::vector<LightStageColor> stages = EvaluateLightStages(*material, light, &tables, job.lightScale, static_cast<float>(step) / 16.0f, sound);
+
+                if (Sum(stages) > Sum(source.stages))
+                {
+                    source.stages = std::move(stages);
+                }
+            }
+        }
+
         if (source.stages.empty())
         {
             ++dark;
@@ -2121,11 +2151,14 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
                 scene.layers.push_back(std::move(layer));
             }
 
+            // The reference the run-time level scales: the stages' colours without r_lightScale, as the
+            // PS2 evaluates the light's shader.
             Vec3 color = {};
 
             for (const LightStageColor & stage : source.stages)
             {
-                color = { color[0] + stage.color[0], color[1] + stage.color[1], color[2] + stage.color[2] };
+                color = { color[0] + stage.color[0] / job.lightScale, color[1] + stage.color[1] / job.lightScale,
+                          color[2] + stage.color[2] / job.lightScale };
             }
 
             source.layer = static_cast<int>(entry->second);

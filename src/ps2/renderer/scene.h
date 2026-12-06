@@ -70,4 +70,9 @@ PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world);
 // its rest pose (rows of a 4x3 matrix, row vectors). Nothing for a world the game does not own.
 PS2_COLD_FUNC void LogRigidEntities(const idRenderWorld & world, const char * capture);
 
+// Logs the switchable lights' layers of the last pass over 'world''s cooked world, for a capture's
+// reference: a LAYERS line with the batches the layer phase drew and each lit layer's level (in
+// world::kLayerSteps). Nothing before the game binds a light.
+PS2_COLD_FUNC void LogLayers(const idRenderWorld & world, const char * capture);
+
 } // namespace ps2::renderer::scene

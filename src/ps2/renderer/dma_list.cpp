@@ -140,15 +140,23 @@ void DisplayList::SetProgram(vu::Program program)
     m_programEntry = static_cast<u32>(binding.entry);
 }
 
-void DisplayList::DrawBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * pageState, u32 pageQwords)
+void DisplayList::DrawBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * pageState, u32 pageQwords,
+                            const void * tags, u32 tagQwords)
 {
-    PS2_AssertMsg(m_programEntry != kNoProgram && m_directTag == nullptr, "batch drawn without a program or inside DIRECT");
+    PS2_AssertMsg(m_programEntry != kNoProgram && m_directTag == nullptr && (tags == nullptr) == (tagQwords == 0U),
+                  "batch drawn without a program, inside DIRECT or with half its tags");
 
     // The previous batch's MSCAL swaps TOPS before the state unpacks, so every REF lands in this
     // batch's half; its own start is left pending.
-    Ensure(4U);
+    Ensure(5U);
     Ref(pageState, pageQwords, kVifNop, m_pendingStart);
     Ref(state, stateQwords, kVifNop, kVifNop);
+
+    if (tags != nullptr)
+    {
+        Ref(tags, tagQwords, kVifNop, kVifNop);
+    }
+
     Ref(packet, qwords, kVifNop, kVifNop);
     m_pendingStart = VifMscal(m_programEntry);
 }

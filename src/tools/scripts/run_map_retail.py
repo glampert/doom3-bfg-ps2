@@ -50,6 +50,7 @@ import math
 from pathlib import Path
 import re
 
+import d3wd
 import renderer_capture
 import run_headless
 import run_pcsx2_test as smoke
@@ -142,6 +143,13 @@ USERCMD_RE = re.compile(r"\[D3BFG\] USERCMD commands=(\d+) buttons=0x([0-9a-f]+)
 PLAYER_RE = re.compile(r"\[D3BFG\] PLAYER eye=(\S+),(\S+),(\S+) view=(\S+),(\S+) onground=([01]) crouch=([01]) jump=([01])")
 RIGID_RE = re.compile(r"\[D3BFG\] RIGID capture=(\S+) drawn=(\d+) records=(\S+)")
 RIGID_POSE_RE = re.compile(r"\[D3BFG\] RIGIDPOSE capture=(\S+) record=(\d+) name=(\S+) rows=(\S+)")
+LAYERS_RE = re.compile(r"\[D3BFG\] LAYERS capture=(\S+) batches=(\d+) levels=(\S+)")
+# The start room's lights: the hangar cinematic's last camera fires trigger_remove_light, whose
+# trigger_relay_41 turns them on before the player gets control. That camera lies in section 2 (the
+# hangar), so the first section never fires it; the gate does (the debug build's trigger command),
+# then holds the start view, lit by its lightmaps alone, to the reference with the layers it logs.
+LAYER_RELAY = "trigger_relay_41"
+LAYER_LIGHT = "tim_light_3748"
 SOUND_RE = re.compile(r"\[D3BFG\] WORLD sound listener_area=(-?\d+) source_area=(-?\d+) direct=([\d.]+) spatialized=([\d.]+) "
                       r"origin=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+) door_add=([\d.]+)")
 # The office's door, which the walk opens: drawn moved by its game entity as it slides open.
@@ -247,7 +255,8 @@ def control_commands(standard: str) -> list:
     hz = ENGINE_HZ[standard]
     commands = [f"wait {PLAYER_START_FRAMES}", f"ps2_capture {hud_capture_name(standard, True)}", "wait 2",
                 "ps2_world textures off", "ps2_world lightmaps off", "wait 2", f"ps2_capture {hud_capture_name(standard)}", "wait 2",
-                "g_showHud 0", "wait 2", f"ps2_capture {player_start_capture_name(standard)}", "wait 2", "ps2_usercmd"]
+                "g_showHud 0", "wait 2", f"ps2_capture {player_start_capture_name(standard)}", "wait 2", *layer_commands(standard),
+                "ps2_usercmd"]
     sound = "ps2_world sound " + " ".join(str(value) for value in SOUND_LISTENER + SOUND_SOURCE) + f" {SOUND_MAX:g}"
     commands += [sound]
     for name, state, seconds, settle, capture in WALK:
@@ -276,6 +285,29 @@ def control_commands(standard: str) -> list:
 
 def player_start_capture_name(standard: str) -> str:
     return f"player_start_{standard}.tga"
+
+
+def layer_capture_name(standard: str, switched: bool, textured: bool = False) -> str:
+    """The player start lit by its lightmaps (and textured, for inspection) before and after the gate
+    switches the start room's lights on."""
+    return f"layers_{'on' if switched else 'off'}_{'textured_' if textured else ''}{standard}.tga"
+
+
+def layer_commands(standard: str) -> list:
+    """The start view lit by its lightmaps alone, the start room's lights switched on (LAYER_RELAY),
+    the view again, lit and textured; then untextured and unlit again for the walk."""
+    return ["ps2_world lightmaps on", "wait 2", f"ps2_capture {layer_capture_name(standard, False)}", "wait 2", f"trigger {LAYER_RELAY}",
+            "wait 4", f"ps2_capture {layer_capture_name(standard, True)}", "wait 2", "ps2_world textures on", "wait 2",
+            f"ps2_capture {layer_capture_name(standard, True, True)}", "wait 2", "ps2_world textures off", "ps2_world lightmaps off", "wait 2"]
+
+
+def layer_views(log: str) -> dict:
+    """Each capture's layers (LAYERS): the batches the layer phase drew and each lit layer's level."""
+    views = {}
+    for name, batches, levels in LAYERS_RE.findall(log):
+        pairs = [] if levels == "-" else [entry.split(":") for entry in levels.split(",")]
+        views[name] = {"batches": int(batches), "levels": {int(layer): int(level) for layer, level in pairs}}
+    return views
 
 
 def parse_state(text: str) -> list:
@@ -537,7 +569,9 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     views = player_views(log)
     expected = {player_capture_name(standard), player_capture_name(standard, True), player_start_capture_name(standard),
                 hud_capture_name(standard), hud_capture_name(standard, True), hud_weapon_capture_name(standard, False),
-                hud_weapon_capture_name(standard, True), hud_weapon_capture_name(standard, True, True)} | {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
+                hud_weapon_capture_name(standard, True), hud_weapon_capture_name(standard, True, True),
+                layer_capture_name(standard, False), layer_capture_name(standard, True), layer_capture_name(standard, True, True)} | \
+               {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
     if set(views) != expected:
         return False, "the player's view was not captured unlit, lit by its lightmaps, at the player start with and without " \
             "its HUD, along the walk and with the pistol's pickup", {}
@@ -600,9 +634,20 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
     images.mkdir(exist_ok=True)
     views = player_views(log)
     rigid = rigid_views(log)
+    layers = layer_views(log)
     results = {}
     captures = [(False, player_capture_name(standard)), (True, player_capture_name(standard, True)),
-                (False, player_start_capture_name(standard))] + [(False, walk_capture_name(standard, leg[0])) for leg in WALK if leg[4]]
+                (False, player_start_capture_name(standard)), (True, layer_capture_name(standard, False)),
+                (True, layer_capture_name(standard, True))] + [(False, walk_capture_name(standard, leg[0])) for leg in WALK if leg[4]]
+    pages = world_reference.load_lightmap_pages(LIGHTMAP_PAGES)
+
+    # The start room's layer: dark before the switch, at its full level after it, its batches drawn.
+    cooked = d3wd.load(world)
+    room = next(index for index, layer in enumerate(cooked.layers) if LAYER_LIGHT in layer.lights)
+    before, after = layers.get(layer_capture_name(standard, False)), layers.get(layer_capture_name(standard, True))
+    if before is None or after is None or before["levels"].get(room, 0) != 0 or after["levels"].get(room) != world_reference.LAYER_STEPS or \
+            after["batches"] <= before["batches"]:
+        raise ValueError(f"the start room's layer {room} was not dark before {LAYER_RELAY} and lit after it: {before} {after}")
     for lit, name in captures:
         view = views[name]
         bits = [int(capture[4]) for capture in run_world.CAPTURE_RE.findall(log) if capture[0] == name]
@@ -611,13 +656,14 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
         eye = tuple(view["eye"])
         target = tuple(e + 100.0 * f for e, f in zip(eye, view["forward"]))
         triangles = world_reference.load_cooked_triangles(world, lightmaps=lit, rigid=rigid.get(name))
+        lit_layers = world_reference.load_cooked_layers(world, layers[name]["levels"]) if lit and name in layers else None
         share = world_reference.compare_image(output / name, triangles, (eye, target),
                                               bits[0], world_reference.CLEAR_RGB, images, name[:-4],
-                                              world_reference.load_lightmap_pages(LIGHTMAP_PAGES) if lit else None, view["fov"][1])
+                                              pages if lit else None, view["fov"][1], lit_layers)
         if share < PLAYER_MIN_MATCH:
             raise ValueError(f"{name}: {share:.2f}% of the player's view matches its reference; expected at least {PLAYER_MIN_MATCH}%")
         moved = sorted(rigid[name]["names"].values()) if name in rigid else []
-        results[name[:-4]] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2),
+        results[name[:-4]] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2), "layers": layers.get(name),
                                                 "minimum_percent": PLAYER_MIN_MATCH, "rigid": len(rigid.get(name, {}).get("records", ())),
                                                 "moved": moved, **view}
     return results

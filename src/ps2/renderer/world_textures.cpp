@@ -2402,6 +2402,52 @@ const void * SkyDepthState()
     return s_skyDepth[index];
 }
 
+// Per context, untextured and textured: blended strip and list tags over the material state's.
+alignas(64) static qword_t s_blendedTags[2][2][4];
+static bool s_blendedTagsWritten[2][2] = {};
+
+const void * BlendedTags(const void * state)
+{
+    const int index = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
+    const int textured = state != Untextured(s_context) ? 1 : 0;
+    qword_t * const block = s_blendedTags[index][textured];
+
+    if (!s_blendedTagsWritten[index][textured])
+    {
+        block[0].sw[0] = static_cast<s32>(dma::kVifNop);
+        block[0].sw[1] = static_cast<s32>(dma::kVifNop);
+        block[0].sw[2] = static_cast<s32>(dma::VifStcycl(1U, 1U));
+        block[0].sw[3] = static_cast<s32>(dma::VifUnpack(dma::UnpackFormat::V4_32, 2U, vu::kBatchStateOffset + vu::kBatchStateQwords - 2U, true, false));
+        block[1] = gs::DrawingTag(gs::Primitive::TriangleStrip, gs::VertexFormat::StColorPosition, s_context, textured != 0, true);
+        block[2] = gs::DrawingTag(gs::Primitive::Triangle, gs::VertexFormat::StColorPosition, s_context, textured != 0, true);
+        SyncDCache(block, block + 4);
+        s_blendedTagsWritten[index][textured] = true;
+    }
+
+    return block;
+}
+
+bool PageClut(const Textures * textures, u32 page, u32 & block, u32 & generation)
+{
+    if (textures == nullptr || page >= textures->pack.pageCount)
+    {
+        return false;
+    }
+
+    const u32 texture = textures->pack.pages[page];
+    const Slot & slot = textures->slots[texture];
+
+    if (!slot.resident)
+    {
+        return false;
+    }
+
+    // TEX0's CBP, bits 37-50, after the slot's relocation.
+    block = static_cast<u32>((tex::RelocateTex0(textures->images[texture].tex0, slot.base) >> 37) & 0x3FFFU);
+    generation = slot.generation;
+    return true;
+}
+
 void DrawSkyBox(Textures * textures, dma::DisplayList & list, gs::DrawContext context, const math::Mat4 & viewProjection)
 {
     if (textures == nullptr || !s_textured || textures->pack.sky == nullptr)

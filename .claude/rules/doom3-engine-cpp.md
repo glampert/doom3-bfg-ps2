@@ -211,6 +211,11 @@ file keeps only what most engine edits need.
   only while its render entity's model is the record's. The cook places moveables and items from their
   `def/*.def` class (2026-12-06); entities spawned in play and md5 models draw nothing yet, and drawn
   records are not in the CPU mirror (render-world traces miss them).
+- **Switchable lights draw through their light defs** (2026-12-06, tagged in `Light.cpp`): `idLight`
+  binds its def to its cooked layer by name (`world::BindLight`) when it creates it and unbinds it when
+  it frees it; a layer's level follows its lights' shader colours, so On/Off, levels and fades show
+  with no other call. A light the game never spawns leaves its layer dark. mars_city1's start-room
+  lights stay off in section 0: the hangar cinematic that switches them lies in section 2 (M3_TODO).
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the

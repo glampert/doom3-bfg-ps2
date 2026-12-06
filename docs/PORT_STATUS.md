@@ -7624,3 +7624,39 @@ in at their current level (RENDERING_TODO R3: L2 draws them, L3 gates them).
 | `make test-world-retail` (debug) | `20261206T044927Z_world_retail_5738ba795eae` (NTSC), `20261206T045111Z_world_retail_2fe4fa06d2e5` (PAL) |
 | `make test-host` | 451 tests, with the layer bake and the layered world's format and refusals pinned |
 | Release | Builds; gates not run |
+
+## Switched lights drawn as layers (R3, L2 and L3, 2026-12-06)
+
+The start room lights up when its lights switch on
+([before](images/game-layers-1-mars_city1-start-off-ntsc.png),
+[after](images/game-layers-2-mars_city1-start-on-ntsc.png), NTSC, textured).
+
+- **Levels:** `idLight` binds its light def to its cooked layer light by name when it creates it (tagged in
+  `Light.cpp`), and unbinds it when it frees it. Each view evaluates every bound light's shader as id's
+  front end does (registers at the view's time with its `shaderParms`, each stage whose condition holds)
+  and sets each layer's level in 1/32 steps against the colours it was baked with. The cook now bakes
+  animated and sound lights at their peak and records the colours without `r_lightScale`.
+- **The layer phase,** after a pass's batches and before its material passes: a layer batch lit through a
+  page writes the page into the frame's alpha (the lightmap pass, colour write-masked), its CLUT first
+  replaced by the layer's ramp at its level, then adds its diffuse times the layer's chroma weighted by
+  that alpha; one lit per vertex adds its colours at the level. 32-bit draw buffers with lightmaps on.
+  The layer state takes 39,379 bytes once the game binds a light (33 CLUT uploads, the bindings, the
+  pass's order).
+- **What the game does in section 0:** two layers whose lights start on draw from the arrival cinematic
+  on. The start room's seven lights stay off: the hangar cinematic whose last camera switches them
+  (`trigger_remove_light`, then `trigger_relay_41`) lies in section 2, so section 0 never plays it, nor
+  its other effects (M3_TODO, a decision for the sections). The gate fires `trigger_relay_41` with the
+  debug `trigger` command.
+- **Gate:** `test-map-retail` captures the start view lit by its lightmaps before and after the switch
+  and holds both to `world_reference.py`'s layer model at the logged levels (each capture logs `LAYERS`):
+  99.97 / 99.70 % NTSC, 99.97 / 99.73 % PAL; the start room's layer is dark before and at its full level
+  after. The reference adds a layer once per pixel and carries it into the depth ties.
+- **Size:** the loaded image grows 11,264 bytes debug, 10,368 release.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261206T053332Z_map_retail_21911b81aeb8` (NTSC), `20261206T054138Z_map_retail_cbe526bfc6a2` (PAL), menu sessions `20261206T053811Z_map_menu_c68ae35792c6` (NTSC), `20261206T054620Z_map_menu_d8bb18ed1707` (PAL) |
+| `make test-world-retail` (debug) | `20261206T055001Z_world_retail_188ae3b2f5a9` (NTSC), `20261206T055104Z_world_retail_27f60e955c38` (PAL) |
+| `make test-renderer` (debug) | passes, every expected-fatal case included |
+| `make test-host` | 454 tests, with the reference's layer model pinned |
+| Release | Builds; gates not run (the layer captures need the debug `trigger`) |

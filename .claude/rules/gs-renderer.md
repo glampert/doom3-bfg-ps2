@@ -187,6 +187,15 @@ coordinates; CLUTs; VRAM and mipmaps.
   surface into depth alone (`ATST NEVER`, `AFAIL ZB_ONLY`) before the other batches. The faces give
   way first, even after they drew: their `TEX0` is in the chain's DIRECT data, no state block. Any
   pixel no surface covers shows the sky (a doorway without its door model).
+- **Switchable lights' layers** (2026-12-06, RENDERING_ARCHITECTURE 8.2): a D3WD v8 area's batch range
+  ends with its layer batches (copies of base batches' triangles on their quantisation, so depths
+  match). `idLight` binds each layer light's def by name; `world::UpdateLayers` sets each layer's level
+  (1/32 steps) per view from its lights' shaders. The layer phase, after a pass's batches: a paged layer
+  batch writes its page into the frame's alpha through the lightmap pass (FBMSK masks the colour; the
+  base pass draws under the sky's never-passing alpha test), its page's CLUT first replaced by the
+  layer's ramp at its level (layer pages are only ever read by layers), then adds its diffuse times
+  its chroma at `(Cs - 0) x Ad + Cd` with blended tags over the material state's. Only in 32-bit draw
+  buffers with lightmaps on; `EndLayerPhase` gives back `BeginDepthPass`'s registers.
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

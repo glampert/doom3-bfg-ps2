@@ -1014,8 +1014,19 @@ Implemented for class A on 2026-11-08 (`assets/light.cpp`, `assets/lightmap.cpp`
   quantised with the base batch's position offset and scale so the GS finds the same depths. The
   layer batches end their area's batch range, and the D3WD's Layers section names each group's lights
   with the colours they were baked with, the reference their run-time level scales.
-- Classes E and F are not baked, and B to D not drawn yet; the start room of mars_city1 is dark until R3's layers add its
-  switchable lights.
+- Layers drawn (2026-12-06, L2): `idLight` binds its light def to its layer light by name (tagged),
+  and each view sets every layer's level in 1/32 steps from its lights' shaders evaluated as id's front
+  end does (`EvaluateRegisters` at the view's time with the light's `shaderParms`, each stage whose
+  condition holds) over the colours they were baked with; animated and sound lights bake at their
+  peak, so their level only falls. A pass's layer phase follows its batches: `gs::BeginLayerPhase`
+  masks the lightmap context's colour (FBMSK) and sets this context to `(Cs - 0) x Ad + Cd` with depth
+  writes off. A paged layer batch draws twice: its lightmap pass writes the layer page into the alpha
+  (the base pass under the sky's alpha test, writing nothing), the page's CLUT first replaced by the
+  layer's ramp at its level (33 precomputed uploads; only layers read layer pages), then its diffuse
+  times the layer's chroma under blended tags (`BlendedTags`, two qwords over the material state's).
+  A layer lit per vertex draws once at `(Cs - 0) x FIX + Cd`. 32-bit draw buffers only, lightmaps on.
+- Classes E and F are not baked. mars_city1's start room is lit once its lights switch on, which in
+  the first section the gate does by hand (the hangar cinematic that switches them lies in section 2).
 
 ### 8.3 Lightmap baker
 

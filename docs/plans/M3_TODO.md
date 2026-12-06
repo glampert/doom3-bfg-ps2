@@ -691,6 +691,15 @@ bind).
       an entity of a section not loaded (the plan's crossing targets) is queued and replayed after
       the section spawns, and a script event on an entity of another section is skipped with a
       warning (a tagged interpreter change).
+- [ ] The opening's hangar cinematic lies in section 2 (found 2026-12-06): `marscity_cinematic_cam_2`
+      (the window camera, section 0) targets `fredrelay1`, and the hangar's cameras (`cam_1`, `cam_4` to
+      `cam_15`, `cam_5` last) all stand in area 1, the hangar, which the plan puts in section 2. So the
+      first section never plays the hangar cinematic, nor what its last camera fires:
+      `trigger_remove_light` (the intro's fill lights off, `trigger_relay_41`'s start-room lights on,
+      `light_5644` off), `info_player_teleport_1` and the hangar statics. The relays are carried into
+      section 0, their trigger is not. Decide: carry the opening's camera chain (model-less, drawn from
+      section 0's world, which keeps every area's batches) into section 0, move the cut, or queue it
+      to S8. Until then `test-map-retail` fires `trigger_relay_41` itself.
 - [ ] S9. Two-way, if one-way blocks another map: each left section's state kept (in memory or the
       package folder) and applied when it loads again.
 - [ ] S10. Saves (M3.6) record the section, and the left sections' state when two-way.

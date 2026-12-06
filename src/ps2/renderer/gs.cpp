@@ -1123,6 +1123,49 @@ void SetPassBlend(dma::DisplayList & list, DrawContext context, PassBlend blend,
     list.EndDirect(writer);
 }
 
+void BeginLayerPhase(dma::DisplayList & list, DrawContext context)
+{
+    PS2_AssertMsg(s_initialized, "layer phase before GS initialization");
+
+    // The last base batch starts first, so the FLUSH covers it.
+    list.EndBatches();
+    list.FlushPaths();
+
+    // ALPHA (Cs - 0) x Ad + Cd: A Cs, B zero, C Ad, D Cd. FBMSK masks the colour, so the lightmap
+    // pass writes its alpha alone (its blend applies to the colour only).
+    const DrawContext other = OtherContext(context);
+    GifWriter writer = list.BeginDirect(6);
+    writer.SetRegister(ContextReg(GS_REG_ALPHA, context), GS_SET_ALPHA(0, 2, 1, 1, 0));
+    writer.SetRegister(ContextReg(GS_REG_ZBUF, context), DepthState(false));
+    writer.SetRegister(ContextReg(GS_REG_FRAME, other), FrameState(context, 0x00FFFFFFU));
+    list.EndDirect(writer);
+}
+
+void SetLayerFix(dma::DisplayList & list, DrawContext context, u32 fix)
+{
+    PS2_AssertMsg(s_initialized && fix <= 0xFFU, "invalid layer level");
+
+    list.EndBatches();
+    list.FlushPaths();
+    GifWriter writer = list.BeginDirect(2);
+    writer.SetRegister(ContextReg(GS_REG_ALPHA, context), GS_SET_ALPHA(0, 2, 2, 1, fix));
+    list.EndDirect(writer);
+}
+
+void EndLayerPhase(dma::DisplayList & list, DrawContext context)
+{
+    PS2_AssertMsg(s_initialized, "layer phase before GS initialization");
+
+    list.EndBatches();
+    list.FlushPaths();
+    const DrawContext other = OtherContext(context);
+    GifWriter writer = list.BeginDirect(6);
+    writer.SetRegister(ContextReg(GS_REG_ALPHA, context), GS_SET_ALPHA(0, 2, 2, 1, 0x80));
+    writer.SetRegister(ContextReg(GS_REG_ZBUF, context), DepthState(true));
+    writer.SetRegister(ContextReg(GS_REG_FRAME, other), FrameState(context, 0xFF000000U));
+    list.EndDirect(writer);
+}
+
 void EndDepthPass(dma::DisplayList & list, DrawContext context)
 {
     PS2_AssertMsg(s_initialized, "depth pass before GS initialization");

@@ -247,6 +247,15 @@ enum class PassBlend : u8
 
 void SetPassBlend(dma::DisplayList & list, DrawContext context, PassBlend blend, bool depthWrites);
 
+// The switchable lights' layers (world.h), between a world pass's batches and its material passes.
+// The other context's lightmap pass writes the frame's alpha alone (its colour masked), and this
+// context adds its diffuse weighted by that alpha, (Cs - 0) x Ad + Cd (Ad 0x80 = 1.0), depth tested
+// GEQUAL and not written. SetLayerFix switches this context to (Cs - 0) x FIX + Cd, a layer lit per
+// vertex at FIX (0x80 = 1.0). EndLayerPhase gives both contexts back BeginDepthPass's registers.
+void BeginLayerPhase(dma::DisplayList & list, DrawContext context);
+void SetLayerFix(dma::DisplayList & list, DrawContext context, u32 fix);
+void EndLayerPhase(dma::DisplayList & list, DrawContext context);
+
 // The depth buffer holds one mask: these write coverage into it without touching color, and
 // ClearMask removes it from a pixel rectangle. A masked DrawState passes only inside it.
 void MaskTriangleFixed(dma::DisplayList & list, DrawContext context, const ui::FixedTriangle & triangle);

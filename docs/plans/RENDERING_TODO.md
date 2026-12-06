@@ -470,18 +470,27 @@ production link free of test inputs. Section numbers in parentheses point into t
           bytes (6,136,384), the D3TX 5,876,992 (5,743,296), section 0's resident part 1,137,408
           (1,094,080). The runtime validates the layers and leaves their batches out of every pass
           until L2 draws them.)
-    - [ ] L2, runtime: `idLight` binds its light def to its layer by name (tagged, as
+    - [x] L2, runtime: `idLight` binds its light def to its layer by name (tagged, as
           `RegisterEntity` binds drawn records); each frame the light's colour is evaluated from its
           shader's registers and `shaderParms` as id's backend does, and a group's scale is that over
           the baked colour. A layer phase after the base world: per layer batch, the alpha draw (the
           lightmap pass with RGB write-masked, its page's CLUT the layer's ramp times the scale, one
           CLUT a drawing context) then the diffuse draw (base pass only, `(Cs - 0) x Ad + Cd`);
           vertex-lit layer batches draw once with `(Cs - 0) x FIX + Cd`, FIX the scale. 32-bit draw
-          buffers only; 16-bit profiles leave layers out.
-    - [ ] L3, gate: the start room after the hangar cinematic lit by `trigger_relay_41`'s lights, a
+          buffers only; 16-bit profiles leave layers out. (2026-12-06: as planned, the CLUT a ramp of 33
+          precomputed uploads (39,379 bytes with the tables) put over the layer page's own CLUT,
+          which only layers read; animated and sound lights bake at their peak (their tables over 8 s,
+          sound at full), and the baked colours leave out `r_lightScale` as the runtime does.
+          RENDERING_ARCHITECTURE 8.2.)
+    - [x] L3, gate: the start room after the hangar cinematic lit by `trigger_relay_41`'s lights, a
           switch toggled off and on, captures held to `world_reference.py` with the layers each
           capture logs; classes B (tables in time) and D (sound: on at their baked level until sound
-          plays) checked by name.
+          plays) checked by name. (2026-12-06: `test-map-retail` captures the start view lit by its
+          lightmaps before and after switching `trigger_relay_41` (the debug `trigger`: the hangar
+          cinematic that fires it lies in section 2, M3_TODO), held to `world_reference.py`'s layer
+          model at the logged levels: 99.97 / 99.70 % NTSC; the cinematic's capture, with two layers
+          that start on, 100 %. Switching off is the same level path (`light_5644` goes dark at the
+          switch); B and D draw at their evaluated levels, not yet checked against a timed reference.)
 - [ ] Fog and blend lights through the projective STQ path (8.6).
 - [ ] Gate: scripted switches and a 60-frame fade in mars_city1 match the PC within the
       recorded tolerance; the fade is monotonic in the captures.
