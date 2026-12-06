@@ -277,9 +277,10 @@ production link free of test inputs. Section numbers in parentheses point into t
       D3WD 5.37 MB. D3WD v5 entity records name a drawn entity's area and surface range: at M3 the
       renderer draws those surfaces with the entity's transform (its rest pose undone) instead of as
       area geometry. Doors show closed, as they spawn.
-- [ ] Rigid entities still missing: moveables and items whose model comes from their entityDef
-      (cans, chairs, keyboards, weapons and ammo: the cook does not read .def files yet; M3.5). The
-      per-entity matrix for when the game moves them is in (2026-12-05, M3_TODO M3.5).
+- [x] Rigid entities still missing: moveables and items whose model comes from their entityDef
+      (cans, chairs, keyboards, weapons and ammo; M3.5). The per-entity matrix for when the game moves
+      them is in (2026-12-05), and the cook places them from their `def/*.def` class (2026-12-06,
+      M3_TODO M3.5: 119 on mars_city1). Entities spawned in play and md5 models wait for R3.
 - [x] Translucent materials with a diffuse stage (decals, lettering: id adds the stage's light over the
       surface below) are hidden from the textured pass like those without one, instead of drawing
       their black background (2026-11-25; 8 on mars_city1). Their passes below draw them.

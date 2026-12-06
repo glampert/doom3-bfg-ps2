@@ -121,6 +121,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   draw after the areas' with its own matrix (`DisplayList::SetViewProjection`: the pending batch
   starts, `FLUSHE`, the mvp rows unpack over the frame constants'); every other batch keeps the view's.
   Never unpack into the frame constants while a world program may run.
+- **Streamed copies leave the heap 256 KB** (2026-12-06, `kStreamHeapReserveBytes`,
+  `heap::LargeHeadroom`): texture copies and packet read-aheads refuse to cut into it (after freeing
+  the copies no pass keeps); a planned area's packets ignore it. Without it a debug textured view's
+  copies took the heap's last bytes and the next ordinary allocation failed.
 - **Streamed world packets (2026-11-30):** a map's D3WD (v7, packets its last section) keeps everything
   before the packets resident (`world::Open`); each area's packets stream into a copy of their own
   (`world_packets.cpp`), checked against the area's checksum and batch headers as they land. A pass waits

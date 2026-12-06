@@ -13,12 +13,25 @@
 
 #include "ps2/common.h"
 #include "ps2/renderer/world_format.h"
+#include "ps2/system/heap.h"
 #include <tamtypes.h>
 
 namespace ps2::renderer::world
 {
 
 struct Packets;
+
+// What the streamed copies (packets read ahead, textures) leave of the heap's large headroom
+// (system::heap::LargeHeadroom) for every other allocation: within their budgets they would otherwise
+// take the last free byte of a debug heap. A planned area's packets ignore it (geometry has no
+// fallback); a texture missing draws its VRAM fallback.
+static constexpr u32 kStreamHeapReserveBytes = 256U * 1024U;
+
+// Whether a streamed copy of 'bytes' leaves the reserve.
+inline bool StreamCopyFits(u32 bytes)
+{
+    return system::heap::LargeHeadroom() >= static_cast<size_t>(bytes) + kStreamHeapReserveBytes;
+}
 
 // Every area's packets of a world read whole: 'packets' is its packet section (Validate), never
 // freed here.

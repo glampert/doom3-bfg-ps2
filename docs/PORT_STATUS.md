@@ -7532,3 +7532,41 @@ game holds them ([the office's door opening](images/game-door-1-mars_city1-openi
 | `make test-world`, `make test-renderer` (debug) | `20261205T050815Z_world_6492d18bce7f`, `20261205T050826Z_world_93d869e1e4f5`; 19 renderer cases |
 | `make test-host` | 449 tests (the reference's rigid entities pinned) |
 | Release | Builds; gates not run |
+
+## Moveables and items drawn (M3.5, 2026-12-06)
+
+The world cook places the moveables and items whose model comes from their class's entityDef, and
+the game draws them where its physics holds them
+([the briefing room's cart, cups and chair](images/game-moveables-mars_city1-briefing-ntsc.png),
+NTSC, untextured and unlit).
+
+- **The cook:** reads the containers' `def/*.def` and places each entity whose class spawns an
+  `idMoveable` or `idItem` (and their kin), with its class's model, skin and shader parms under its
+  own keys. On mars_city1 that is 119 entities: cans, cups, keyboards, chairs, carts, weapons, ammo,
+  medkits, armor, PDAs and video discs, all but the hidden `player_pda`. That adds 17,220 triangles
+  (135,629 in all); the D3WD is 6,136,384 bytes and the D3TX 5,743,296 (512 textures, 4,997,376
+  bytes of VRAM). Section 0 holds 94 drawn records (28).
+- **Drawing:** the records bind and draw as the doors do. Physics settles them at spawn, so they
+  draw moved: the briefing room's foam cups 3.44 units down, the table cart 0.75, a chair 0.16, the
+  corridor's trashcan 8.75. The walk's captures match the reference with them, at 99.38 % or more
+  NTSC and 99.49 % or more PAL.
+- **No CPU mirror for drawn records:** their surfaces leave the mirror and the area models, so the
+  render world's traces and decals no longer find a door closed where the game opened it. Section 0's
+  resident part is 1,094,080 bytes (1,071,744 yesterday; 1,217,344 with the new records' mirror).
+- **The heap's reserve:** the first runs failed at the last capture, whose 80 KB strip could not be
+  allocated, because the streamed copies (1.5 + 2 MiB budgets) had taken the debug heap's last
+  bytes in the textured view. Texture copies and packet read-aheads now leave 256 KB of
+  `heap::LargeHeadroom`; a planned area's packets do not wait on it.
+- **Memory** (debug, `maploaded`): 26,152,197 bytes requested, 266,650 more than yesterday. Most of it
+  is copies streamed for the view at that moment, within their budgets; the lasting part is the
+  resident D3WD (+22 KB), the D3TX tables (20,988 bytes) and the records (16,492). The loaded image
+  grows 128 bytes debug, 384 release.
+- **Not yet:** entities the game spawns in play (a dropped weapon) have no record, and md5 models
+  (characters, animated props, AF bodies) draw nothing; both wait for models drawn at run time (R3).
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261206T002417Z_map_retail_09e2701a2d34` (NTSC), `20261206T003217Z_map_retail_627e7674c2c4` (PAL), menu sessions `20261206T002851Z_map_menu_959195fc6f5f` (NTSC), `20261206T003647Z_map_menu_ffc1708a01da` (PAL) |
+| `make test-world-retail` (debug) | `20261206T004029Z_world_retail_68c05dc585c9` (NTSC), `20261206T004132Z_world_retail_41c5e65784d4` (PAL) |
+| `make test-host` | 449 tests, with the class-model placement and the mirror-free drawn surfaces pinned |
+| Release | Builds; gates not run |

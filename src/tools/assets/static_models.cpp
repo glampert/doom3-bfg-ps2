@@ -628,8 +628,71 @@ static bool DrawnClass(const std::string & classname)
     return false;
 }
 
+// Spawn classes whose entities draw their class's model as a rigid body: moveables and items, the
+// game's idMoveable and idItem families.
+static bool RigidSpawnClass(const EntityDefs & defs, const std::string & classname)
+{
+    static constexpr const char * kClasses[] = { "idMoveable", "idBarrel", "idExplodingBarrel", "idItem", "idItemPowerup", "idObjective",
+                                                 "idVideoCDItem", "idPDAItem", "idMoveableItem", "idMoveablePDAItem" };
+    const std::string * const spawnclass = FindEntityDefKey(defs, classname, "spawnclass");
+
+    if (spawnclass == nullptr)
+    {
+        return false;
+    }
+
+    for (const char * name : kClasses)
+    {
+        if (*spawnclass == name)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The entity with its class's keys under its own (idDict::SetDefaults over the class and its parents
+// through "inherit", nearest first), as SpawnEntityDef gives them to the spawned entity. Editor keys
+// stay out.
+static MapEntity WithClassKeys(const MapEntity & entity, const EntityDefs & defs, const std::string & classname)
+{
+    MapEntity merged = entity;
+    std::string current = classname;
+
+    for (int depth = 0; depth < 32; ++depth)
+    {
+        const auto found = defs.find(current);
+
+        if (found == defs.end())
+        {
+            break;
+        }
+
+        for (const auto & [key, value] : found->second.keys)
+        {
+            if (key != "inherit" && key.rfind("editor_", 0) != 0 && merged.Find(key) == nullptr)
+            {
+                merged.keys.emplace_back(key, value);
+            }
+        }
+
+        const auto parent = found->second.keys.find("inherit");
+
+        if (parent == found->second.keys.end())
+        {
+            break;
+        }
+
+        current = Lower(parent->second);
+    }
+
+    return merged;
+}
+
 bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities, const std::map<std::string, MaterialInfo> & materials,
-                       StaticModelStats & stats, std::string & error, const ResourceReader * readMesh, const std::map<std::string, Skin> * skins)
+                       StaticModelStats & stats, std::string & error, const ResourceReader * readMesh, const std::map<std::string, Skin> * skins,
+                       const EntityDefs * defs)
 {
     std::map<std::string, std::size_t> models;
     std::vector<std::size_t> areaModels(static_cast<std::size_t>(proc.areaCount), proc.models.size());
@@ -658,12 +721,14 @@ bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities,
 
     std::map<std::string, ProcModel> meshes;
 
-    for (const MapEntity & entity : entities)
+    for (const MapEntity & mapEntity : entities)
     {
-        const std::string classname = Lower(entity.String("classname"));
+        const std::string classname = Lower(mapEntity.String("classname"));
+        const bool classKeys = defs != nullptr && !DrawnClass(classname) && RigidSpawnClass(*defs, classname);
+        const MapEntity entity = classKeys ? WithClassKeys(mapEntity, *defs, classname) : mapEntity;
         const std::string key = entity.String("model");
 
-        if (key.empty() || !DrawnClass(classname) || merged.count(Lower(entity.String("name"))) != 0)
+        if (key.empty() || !(classKeys || DrawnClass(classname)) || merged.count(Lower(entity.String("name"))) != 0)
         {
             continue;
         }
@@ -814,6 +879,7 @@ bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities,
         record.area = static_cast<std::uint32_t>(home);
         proc.mergedEntities.push_back(record);
         ++stats.drawnEntities;
+        stats.drawnClassEntities += classKeys ? 1U : 0U;
     }
 
     stats.parmSets = proc.parmSets.size();

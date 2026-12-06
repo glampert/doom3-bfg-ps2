@@ -93,6 +93,11 @@ struct ArenaStats
 };
 
 ArenaStats GetArenaStats();
+
+// What large allocations may still take, in constant time: the gap between the tiers and the large
+// tier's free blocks (fragmentation can refuse a block this counts). Streaming copies keep a reserve
+// of it for every other allocation.
+size_t LargeHeadroom();
 PS2_COLD_FUNC void ResetPeaks();
 
 } // namespace ps2::system::heap

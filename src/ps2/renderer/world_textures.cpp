@@ -13,6 +13,7 @@
 // ================================================================================================
 
 #include "ps2/renderer/world_textures.h"
+#include "ps2/renderer/world_packets.h"
 #include "ps2/fnv.h"
 #include "ps2/renderer/dma.h"
 #include "ps2/renderer/pipeline_wait.h"
@@ -1626,11 +1627,23 @@ static void MakeRoom(Textures & textures, u32 bytes, bool all)
     }
 }
 
-// A new copy for texture 'index', within the budget if the copies leaving allow; null when none fits.
+// A new copy for texture 'index', within the budget if the copies leaving allow and leaving the heap's
+// reserve (kStreamHeapReserveBytes); null when none fits.
 static u8 * AllocateCopy(Textures & textures, u32 index)
 {
     const u32 bytes = CopyBytes(textures, index);
     MakeRoom(textures, bytes, false);
+
+    if (!StreamCopyFits(bytes))
+    {
+        MakeRoom(textures, bytes, true);
+
+        if (!StreamCopyFits(bytes))
+        {
+            return nullptr;
+        }
+    }
+
     void * copy = system::heap::TryAlloc(bytes, TAG_RENDER, 64);
 
     if (copy == nullptr)

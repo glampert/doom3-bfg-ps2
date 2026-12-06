@@ -88,8 +88,8 @@ have not been re-measured.
   1.78 MB, strings 1.23 MB, container file tables 1.08 MB, smoke particles 0.68 MB;
   event callback maps 126 KB (0.64 MB before they became 16-bit pool indexes).
 - Production `PT_LOAD` (2026-12-04, the first segment; the boot data's 190,784 bytes after it
-  are the heap's once the drivers run): 3,996,425 debug / 3,894,665 release bytes with rigid entities
-  drawn by the game (2026-12-05; 3,988,297 / 3,887,305 with the player's HUD, 3,977,481 / 3,878,025 with id's usercmd generator, 3,961,401 / 3,859,897 without,
+  are the heap's once the drivers run): 3,996,553 debug / 3,895,049 release bytes with moveables and
+  items drawn (2026-12-06; 3,996,425 / 3,894,665 with rigid entities drawn by the game, 3,988,297 / 3,887,305 with the player's HUD, 3,977,481 / 3,878,025 with id's usercmd generator, 3,961,401 / 3,859,897 without,
   5,006,329 / 4,124,281 the day before), from the `--gc-sections` runnable link, `-O2` without alignment
   padding, all of id's code at `-Os` in debug and its cold sources in release, heap script
   storage, smaller console/command/scratch buffers, no multiplayer code, no developer commands,
@@ -136,7 +136,9 @@ have not been re-measured.
   stages (D3TX v5): D3TX 5,290,176 (468 textures, 4,563,200 bytes of VRAM, 108 passes). Streamed by
   area since 2026-11-30 (D3WD v7, 5,777,248 bytes): 1,997,824 resident (tables, the CPU mirror, nodes,
   entities), and each area's packets in a copy of their own under a 1.5 MiB budget (the whole tour
-  peaked at 1,572,480 of the 3,779,424).
+  peaked at 1,572,480 of the 3,779,424). With the moveables and items placed (2026-12-06): D3WD
+  6,136,384 bytes (135,629 triangles; 1,969,600 resident, the drawn records keeping no CPU mirror),
+  D3TX 5,743,296 (512 textures, 4,997,376 bytes of VRAM); section 0's resident part 1,094,080.
 - Measured map baseline (authored map, 2026-10-11): fixed `PT_LOAD` 10.9 MB, three 60-frame
   reloads about 2.22 MB requested; no retail map transition peak is established. mars_city1
   `.map` is 5.48 MB (4.85 MB brush/patch text), its container holds 5.4 MB of binary
@@ -168,6 +170,10 @@ have not been re-measured.
   (logical, not SPU2); the 256 KiB per-sample cap is a fixture limit, not a sound budget.
 
 ## Recurring lessons
+
+- Elastic memory must leave a reserve. The streamed copies' budgets (3.5 MiB) exceed a debug map's
+  heap gap, so in a textured view they took the last free bytes and the next ordinary allocation (a
+  capture's strip) failed; they now leave 256 KB of `heap::LargeHeadroom` (2026-12-06, gs-renderer.md).
 
 - `R_IdentifySilEdges` used `MAX_SIL_EDGES` as list/hash granularity and reserved
   multi-megabyte scratch for tiny models (8.2 MB peak, about 12 MB arena). PS2 scratch is

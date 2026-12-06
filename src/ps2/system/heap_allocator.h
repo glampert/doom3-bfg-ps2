@@ -228,6 +228,12 @@ public:
     size_t UsableSize(const void * pointer) const;
     TierStats GetTierStats() const;
 
+    // The large tier's free blocks plus the gap between the tiers, without walking anything.
+    size_t LargeHeadroom() const
+    {
+        return static_cast<size_t>(m_smallLow - m_largeTop) + m_large.freeBytes;
+    }
+
 #if PS2_D3BFG_ASSERTS
     // The tag and requested size of a live allocation; fatal for any other pointer.
     void GetTracking(const void * pointer, std::uint8_t & tag, size_t & requested) const;

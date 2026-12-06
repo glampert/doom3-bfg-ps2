@@ -522,6 +522,12 @@ ArenaStats GetArenaStats()
     return stats;
 }
 
+size_t LargeHeadroom()
+{
+    EnsureArena();
+    return s_allocator.LargeHeadroom();
+}
+
 PS2_COLD_FUNC void ResetPeaks()
 {
     s_ledger.ResetPeaks();

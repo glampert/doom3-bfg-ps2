@@ -951,8 +951,18 @@ streams only world textures and packets:
       moved and matching the reference, and the sound walk from the start to the corridor is
       `s_doorDistanceAdd` longer before the walk (588.93 units, door closed) than at the door (438.93,
       open). id's portal code needed no change: the cooked world builds its `doublePortals`.)
-- [ ] Entities the cook does not place yet (moveables and items whose model comes from their
-      entityDef) draw through the same rigid path, from their spawned model.
+- [x] Entities the cook does not place yet (moveables and items whose model comes from their
+      entityDef) draw through the same rigid path, from their spawned model. (2026-12-06: the world
+      cook reads the containers' `def/*.def` and places every entity whose class spawns an
+      `idMoveable` or `idItem` (and their kin) with its class's model, skin and shader parms: 119 on
+      mars_city1 (cans, cups, keyboards, chairs, carts, weapons, ammo, medkits, armor, PDAs), all but
+      the hidden `player_pda`; 17,220 triangles more, the D3WD 6.14 MB. They bind and draw as the doors
+      do; physics settles them at spawn (foam cups 3.4 units down, a trashcan 8.75), so they draw
+      moved, and the walk's captures match the reference. A drawn entity's surfaces leave the CPU
+      mirror (traces found them at rest; 123 KB of section 0's). Streamed copies now leave the heap a
+      256 KB reserve: the debug heap's last bytes went to them and a capture could not allocate.
+      Entities the game spawns later (a dropped item, a thrown weapon) and md5 models (characters,
+      animated props, AF bodies) still draw nothing.)
 
 ## M3.6: saves and load-game
 

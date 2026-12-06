@@ -206,7 +206,9 @@ file keeps only what most engine edits need.
   game"): `idGameLocal::RegisterEntity` binds each entity by name to the cooked world's drawn record
   (`world::BindEntity`), and from the first bind no area draws those records: an unspawned, removed or
   hidden one draws nothing, a moved one draws with its transform from the rest pose. A record draws
-  only while its render entity's model is the record's.
+  only while its render entity's model is the record's. The cook places moveables and items from their
+  `def/*.def` class (2026-12-06); entities spawned in play and md5 models draw nothing yet, and drawn
+  records are not in the CPU mirror (render-world traces miss them).
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the

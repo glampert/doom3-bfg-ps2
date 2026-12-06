@@ -1427,8 +1427,9 @@ pose and surface range (`kEntityDrawn`). The game now draws those records where 
   unpacks the four matrix rows over the frame constants'; the windows and the double buffer carry on.
   Only a moved entity costs a switch, and the pass switches back once. The entity's area's packets
   are planned even when the area itself does not draw (an entity seen through another area).
-- **What stays at rest.** The baked vertex lighting moves with the surface. The area models' CPU
-  mirror (traces and decals on the render world) keeps the record at rest.
+- **What stays at rest.** The baked vertex lighting moves with the surface. Since 2026-12-06 a drawn
+  record's surfaces have no CPU mirror and no area-model surface, so the render world's traces and
+  decals miss them (they found a closed door where the game had opened it).
 - **Portals and sound.** idDoor's `FindPortal` and `SetPortalState` already run on the cooked portals
   (`InitFromCookedMap` builds id's `doublePortals`); the sound world walks them as before. The gate's
   sound walk from the player start to the corridor is `s_doorDistanceAdd` longer while the office's
@@ -1439,5 +1440,20 @@ pose and surface range (`kEntityDrawn`). The game now draws those records where 
   not draw and move the moved ones.
 - **Memory.** One `TAG_RENDER` block at the first bind: 11,040 bytes for section 0's 28 drawn records
   (the entity-number table is 8 KB of it).
-- **Not yet.** Entities the cook does not place (moveables and items whose model comes from their
-  entityDef) draw nothing; M3.5's third step draws them from their spawned model.
+- **Moveables and items** (2026-12-06). The world cook reads the containers' `def/*.def` and places
+  every entity whose class spawns an `idMoveable`, `idBarrel`, `idExplodingBarrel`, `idItem`,
+  `idItemPowerup`, `idObjective`, `idVideoCDItem`, `idPDAItem`, `idMoveableItem` or
+  `idMoveablePDAItem` with its class's keys under its own (model, skin, shader parms through
+  `inherit`), as `SpawnEntityDef` gives them. mars_city1: 119 (all but the hidden `player_pda`),
+  17,220 triangles. Their records hold the class's model, which is the spawned render entity's, so
+  they bind and draw like the doors; physics settles them at spawn (foam cups 3.4 units, a trashcan
+  8.75), so they draw moved. A picked-up item's entity is removed and its record draws no more.
+- **The heap's reserve** (2026-12-06). Within their budgets (1.5 MiB of packets, 2 MiB of textures)
+  the streamed copies took the debug heap's last bytes in the textured views, and the capture's
+  80 KB strip could not allocate. Copies now leave `kStreamHeapReserveBytes` (256 KB) of
+  `heap::LargeHeadroom` (the tiers' gap and the large tier's free blocks, constant time): a texture
+  copy or a read-ahead that would cut into it first frees the copies no pass keeps, then is refused (a
+  texture draws its VRAM fallback). A planned area's packets ignore it: geometry has no fallback.
+- **Not yet.** Entities the game spawns in play (a dropped weapon, a thrown item) have no record and
+  draw nothing, nor do md5 models (characters, animated props, AF bodies): both need models drawn
+  at run time (R3).

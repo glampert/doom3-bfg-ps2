@@ -349,8 +349,13 @@ or a mesh), and `func_static`s kept for a bind, a target or the script. Triggers
 are left out, as are hidden entities and the surfaces that stay with their entity. Each goes into
 the area holding its origin (else a vertex), in surfaces of its own (`ProcSurface::entity`) lit per
 vertex, and its D3WD entity record (v5, 80 bytes) is marked drawn with that area and its surface
-range. The report adds `drawn_entities`, `drawn_triangles` and `drawn_kept`. mars_city1 draws 94,
-8,258 triangles; 515 entity records in all.
+range. The report adds `drawn_entities`, `drawn_triangles` and `drawn_kept`. Moveables and items whose
+class spawns them (`idMoveable`, `idItem` and their kin, by the class's `spawnclass` through
+`inherit`) are placed the same way with their class's keys under their own (its model, skin and
+shader parms: the containers' `def/*.def`), counted apart as `drawn_class_entities`. A drawn
+entity's surfaces keep no CPU mirror (the game moves them; render-world traces would find them at
+rest). mars_city1 draws 213 (119 of them moveables and items), 25,478 triangles; 634 entity records
+in all.
 
 A translucent material has no base pass (`kD3txHidden`), with or without a diffuse stage: its stages
 draw over the frame as passes (D3TX v5). Its diffuse stage is an add of the diffuse with the vertex

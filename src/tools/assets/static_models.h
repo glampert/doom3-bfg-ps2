@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include "assets/entity_defs.h"
 #include "assets/light.h"
 #include "assets/map_entities.h"
 #include "assets/material.h"
@@ -60,6 +61,8 @@ struct StaticModelStats
     // Rigid entities drawn at their rest pose (PlaceEntityModels), their triangles, and those left
     // out by reason.
     std::size_t drawnEntities = 0;
+    // ...of which moveables and items placed with their class's keys.
+    std::size_t drawnClassEntities = 0;
     std::size_t drawnTriangles = 0;
     std::map<std::string, std::size_t> drawnKept;
     // Entities merged whole that the game may leave unspawned (MarkFoldedEntities), and the whole
@@ -158,11 +161,14 @@ bool MergeStaticModels(ProcFile & proc, const std::vector<MapEntity> & entities,
 // Places the models of the rigid entities the merge left, which the game may move (doors, movers,
 // lights and items with models, and func_statics kept for a bind, a target or the script), whole at
 // their rest pose into the area holding their origin, in surfaces of their own lit per vertex, and
-// lists them in proc.mergedEntities as drawn. Hidden entities, triggers and other classes are left
-// out; so are GUI surfaces and translucent surfaces their parms colour (SurfaceStaysWithEntity).
-// Call after MergeStaticModels, with the same inputs.
+// lists them in proc.mergedEntities as drawn. With 'defs', so are the moveables and items whose class
+// spawns them (idMoveable, idItem and their kin): their class's keys (its model, skin and shader
+// parms, through "inherit") apply under the entity's own, as SpawnEntityDef gives them. Hidden
+// entities, triggers and other classes are left out; so are GUI surfaces and translucent surfaces
+// their parms colour (SurfaceStaysWithEntity). Call after MergeStaticModels, with the same inputs.
 bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities, const std::map<std::string, MaterialInfo> & materials,
-                       StaticModelStats & stats, std::string & error, const ResourceReader * readMesh, const std::map<std::string, Skin> * skins);
+                       StaticModelStats & stats, std::string & error, const ResourceReader * readMesh, const std::map<std::string, Skin> * skins,
+                       const EntityDefs * defs = nullptr);
 
 // Marks the entities merged whole that nothing can reach (ProcMergedEntity::folded): no other
 // entity's value and no string in the script names them, and their keys only place and draw their

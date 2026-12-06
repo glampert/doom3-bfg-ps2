@@ -1265,6 +1265,10 @@ static bool Graybox()
                        read.entities[2].firstSurface == doorSurfaceIndex,
                    "a drawn entity reads back with its surfaces") &&
              passed;
+    passed = Check(world.surfaces[doorSurfaceIndex].vertexCount == 0 && world.surfaces[doorSurfaceIndex].indexCount == 0 &&
+                       world.surfaces[doorSurfaceIndex].batchCount != 0 && world.surfaces[doorSurfaceIndex - 1U].indexCount != 0,
+                   "a drawn entity's surfaces draw but leave the CPU mirror") &&
+             passed;
     passed = Check(targetError == nullptr && sections.entityCount == 3 && sections.entities[2].flags == ps2::renderer::world::kEntityDrawn &&
                        sections.entities[2].firstSurface == doorSurfaceIndex &&
                        std::string(sections.entityNames + sections.entities[0].nameOffset) == "crate_1" &&

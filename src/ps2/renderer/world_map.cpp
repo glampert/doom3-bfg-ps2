@@ -74,8 +74,9 @@ PS2_COLD_FUNC idBounds Bounds(const float (&min)[3], const float (&max)[3])
     return idBounds(idVec3(min[0], min[1], min[2]), idVec3(max[0], max[1], max[2]));
 }
 
-// One area's model: a surface per cooked surface, its triangles naming the file's mirror (the
-// indexes are referenced, so freeing the model leaves them), and the area's bounds.
+// One area's model: a surface per cooked surface with a mirror (a drawn entity's have none), its
+// triangles naming the file's mirror (the indexes are referenced, so freeing the model leaves them),
+// and the area's bounds.
 PS2_COLD_FUNC idRenderModel * AreaModel(const Sections & sections, u32 area)
 {
     const auto & record = sections.areas[area];
@@ -93,6 +94,12 @@ PS2_COLD_FUNC idRenderModel * AreaModel(const Sections & sections, u32 area)
     {
         const auto & surface = sections.surfaces[index];
         const auto & material = sections.materials[surface.material];
+
+        // A drawn entity's surfaces have no mirror: the game moves them, and its entity draws them.
+        if (surface.indexCount == 0)
+        {
+            continue;
+        }
 
         srfTriangles_t * tri = R_AllocStaticTriSurf();
         tri->bounds = Bounds(surface.boundsMin, surface.boundsMax);

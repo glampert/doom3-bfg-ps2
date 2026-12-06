@@ -210,6 +210,17 @@ static bool Submit(Packets & packets, const Sections & sections, u32 index, syst
         return false;
     }
 
+    // A read-ahead leaves the heap's reserve, if need be after the copies a pass no longer keeps.
+    if (!must && !StreamCopyFits(bytes))
+    {
+        MakeRoom(packets, bytes, true, kept);
+
+        if (!StreamCopyFits(bytes))
+        {
+            return false;
+        }
+    }
+
     void * copy = system::heap::TryAlloc(bytes, TAG_RENDER, 64);
 
     if (copy == nullptr)

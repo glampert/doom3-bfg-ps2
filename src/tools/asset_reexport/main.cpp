@@ -1237,6 +1237,35 @@ static bool ScanCatalogSkins(ResourceCatalog & catalog, std::map<std::string, Sk
     return true;
 }
 
+// The catalog's entityDefs (def/*.def) in file-name order, as id's declaration manager lists them,
+// the first definition of a class winning.
+static bool ScanCatalogEntityDefs(ResourceCatalog & catalog, EntityDefs & defs)
+{
+    std::string error;
+    std::vector<std::uint8_t> bytes;
+
+    for (const auto & [name, entry] : catalog.Entries())
+    {
+        if (name.rfind("def/", 0) != 0 || name.size() < 8 || name.compare(name.size() - 4, 4, ".def") != 0)
+        {
+            continue;
+        }
+
+        if (!catalog.Read(name, bytes, error) ||
+            !ParseEntityDefs(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), defs, error))
+        {
+            return Fail(entry.name + ": " + error);
+        }
+    }
+
+    if (defs.empty())
+    {
+        return Fail("the containers hold no entityDef");
+    }
+
+    return true;
+}
+
 // textureUsage_t's TD_BUMP, which id loads bump maps with.
 static constexpr int kTextureUsageBump = 3;
 
@@ -2288,11 +2317,21 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         return Fail("static models: " + error);
     }
 
-    // The rigid entities the merge left (doors, movers, bound models), whole at their rest pose.
-    if (lightingJob.staticModels && lightingJob.meshModels &&
-        !PlaceEntityModels(proc, entities, declared, staticModels, error, &readModel, &skins))
+    // The rigid entities the merge left (doors, movers, bound models) and the moveables and items whose
+    // class gives their model, whole at their rest pose.
+    EntityDefs defs;
+
+    if (lightingJob.staticModels && lightingJob.meshModels)
     {
-        return Fail("entity models: " + error);
+        if (!ScanCatalogEntityDefs(materialCatalog, defs))
+        {
+            return false;
+        }
+
+        if (!PlaceEntityModels(proc, entities, declared, staticModels, error, &readModel, &skins, &defs))
+        {
+            return Fail("entity models: " + error);
+        }
     }
 
     // The whole merges nothing names, which the game keeps only as collision.
@@ -2393,7 +2432,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   std::to_string(staticModels.meshMerged) + ", \"mesh_partial\": " + std::to_string(staticModels.meshPartial) +
                   ", \"mesh_triangles\": " + std::to_string(staticModels.meshTriangles) + ", \"mesh_solid_triangles\": " +
                   std::to_string(staticModels.meshSolidTriangles) + ", \"mesh_kept\": { " + meshKept + " }, \"drawn_entities\": " +
-                  std::to_string(staticModels.drawnEntities) + ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) +
+                  std::to_string(staticModels.drawnEntities) + ", \"drawn_class_entities\": " + std::to_string(staticModels.drawnClassEntities) +
+                  ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) +
                   ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) +
                   ", \"folded_entities\": " + std::to_string(staticModels.foldedEntities) + ", \"fold_kept\": { " + foldKept + " } },\n";
 
@@ -2891,27 +2931,13 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
         script.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
     }
 
-    // The entityDefs in the def/ files (in name order, as id's declaration manager lists them), for
-    // which classes have a model: a model-less entity named across a cut is carried, not crossed.
+    // The entityDefs, for which classes have a model: a model-less entity named across a cut is
+    // carried, not crossed.
     EntityDefs defs;
 
-    for (const auto & [name, entry] : catalog.Entries())
+    if (!ScanCatalogEntityDefs(catalog, defs))
     {
-        if (name.rfind("def/", 0) != 0 || name.size() < 8 || name.compare(name.size() - 4, 4, ".def") != 0)
-        {
-            continue;
-        }
-
-        if (!catalog.Read(name, bytes, error) ||
-            !ParseEntityDefs(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), defs, error))
-        {
-            return Fail(entry.name + ": " + error);
-        }
-    }
-
-    if (defs.empty())
-    {
-        return Fail("the containers hold no entityDef");
+        return false;
     }
 
     const ClassModelTest classHasModel = [&defs](const std::string & className)

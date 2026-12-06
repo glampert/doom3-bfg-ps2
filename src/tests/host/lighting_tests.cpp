@@ -9,6 +9,7 @@
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
+#include "assets/entity_defs.h"
 #include "assets/light.h"
 #include "assets/lightmap.h"
 #include "assets/map_entities.h"
@@ -807,6 +808,50 @@ static bool RigidEntityModels()
     return Check(passed, "rigid entities draw whole at their rest pose");
 }
 
+// Moveables and items whose class gives their model draw it whole, with their class's keys under
+// their own through "inherit"; a monster's class does not, and nothing does without the defs.
+static bool ClassModelEntities()
+{
+    std::map<std::string, MaterialInfo> materials;
+    EntityDefs defs;
+    std::string error;
+    const bool scanned = ScanMaterials("textures/can { diffusemap textures/can_d }\n", materials, error) &&
+                         ParseEntityDefs("entityDef moveable_base { \"spawnclass\" \"idMoveable\" \"model\" \"base_model\" }\n"
+                                         "entityDef moveable_can { \"inherit\" \"moveable_base\" \"model\" \"can_model\" "
+                                         "\"editor_color\" \"1 0 0\" }\n"
+                                         "entityDef ammo_small { \"spawnclass\" \"idItem\" \"model\" \"ammo_model\" }\n"
+                                         "entityDef monster_x { \"spawnclass\" \"idAI\" \"model\" \"monster_model\" }\n",
+                                         defs, error);
+    ProcFile proc;
+    proc.areaCount = 1;
+    proc.nodes.push_back(ProcNode{ { 1.0f, 0.0f, 0.0f, -1000.0f }, { -1, -1 } });
+    proc.models.push_back(ProcModel{ "_area0", {} });
+
+    for (const char * name : { "can_model", "ammo_model", "ammo_override", "monster_model" })
+    {
+        proc.models.push_back(ProcModel{ name, { ProcSurface{ "textures/can", {}, {} } } });
+        AddTriangle(proc.models.back().surfaces[0], { 0.0f, 0.0f, 0.0f }, { 0.0f, 8.0f, 0.0f }, { 0.0f, 0.0f, 8.0f });
+    }
+
+    std::vector<MapEntity> entities(4);
+    entities[0].keys = { { "classname", "moveable_can" }, { "name", "can_1" }, { "origin", "16 0 0" } };
+    entities[1].keys = { { "classname", "ammo_small" }, { "name", "ammo_1" }, { "origin", "16 0 0" } };
+    entities[2].keys = { { "classname", "ammo_small" }, { "name", "ammo_2" }, { "model", "ammo_override" }, { "origin", "16 0 0" } };
+    entities[3].keys = { { "classname", "monster_x" }, { "name", "monster_1" }, { "origin", "16 0 0" } };
+    ProcFile without = proc;
+    StaticModelStats stats;
+    StaticModelStats withoutStats;
+    bool passed = scanned && PlaceEntityModels(proc, entities, materials, stats, error, nullptr, nullptr, &defs) &&
+                  PlaceEntityModels(without, entities, materials, withoutStats, error, nullptr, nullptr);
+
+    // The can's model is its own class's, not its parent's; the second ammo keeps the map's model.
+    passed = passed && stats.drawnEntities == 3 && stats.drawnClassEntities == 3 && proc.mergedEntities.size() == 3 &&
+             proc.mergedEntities[0].name == "can_1" && proc.mergedEntities[0].model == "can_model" && proc.mergedEntities[0].drawn &&
+             proc.mergedEntities[1].model == "ammo_model" && proc.mergedEntities[2].model == "ammo_override" &&
+             proc.models[0].surfaces.size() == 3 && withoutStats.drawnEntities == 0 && without.mergedEntities.empty();
+    return Check(passed, "moveables and items draw their class's model whole");
+}
+
 // Only whole merges that nothing names and whose keys place and draw their model fold; an inline
 // model's key naming its own entity does not count.
 static bool FoldedEntities()
@@ -873,6 +918,7 @@ int main()
     passed = StaticModels() && passed;
     passed = GuiAndSkinnedModels() && passed;
     passed = RigidEntityModels() && passed;
+    passed = ClassModelEntities() && passed;
     passed = FoldedEntities() && passed;
 
     if (!passed)

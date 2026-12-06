@@ -820,11 +820,13 @@ private:
             Extend(record.bounds, vertex.position, empty);
         }
 
-        // The mirror: positions merged once quantized, every source triangle kept.
+        // The mirror: positions merged once quantized, every source triangle kept. A drawn entity's
+        // surfaces have none: the game moves them, so the CPU's traces would find them at rest.
+        const bool mirrored = source.entity == 0;
         std::map<std::array<std::int16_t, 3>, std::uint16_t> mirrorLookup;
         std::vector<std::uint16_t> mirrorOf(surface.vertices.size());
 
-        for (std::size_t index = 0; index < surface.vertices.size(); ++index)
+        for (std::size_t index = 0; index < surface.vertices.size() && mirrored; ++index)
         {
             const std::array<float, 3> & position = surface.vertices[index].position;
             const std::array<std::int16_t, 3> quantized = { Quantize(position[0], area.mirrorOffset[0], area.mirrorScale),
@@ -863,9 +865,9 @@ private:
             triangles.push_back(triangle);
             trianglePages.push_back(pages.empty() ? kBatchNoLightmap : pages[index / 3]);
 
-            for (const std::uint32_t corner : triangle.corners)
+            for (std::size_t corner = 0; corner < triangle.corners.size() && mirrored; ++corner)
             {
-                m_world.mirrorIndices.push_back(mirrorOf[corner]);
+                m_world.mirrorIndices.push_back(mirrorOf[triangle.corners[corner]]);
             }
         }
 
