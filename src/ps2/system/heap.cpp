@@ -528,6 +528,12 @@ size_t LargeHeadroom()
     return s_allocator.LargeHeadroom();
 }
 
+size_t LargeGap()
+{
+    EnsureArena();
+    return s_allocator.LargeGap();
+}
+
 PS2_COLD_FUNC void ResetPeaks()
 {
     s_ledger.ResetPeaks();

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "scope": "Native offline PressStart, Root and Quit dialog candidates and the player's HUD; no runtime activation.",
+  "scope": "Native offline Root and Quit dialog candidates and the player's HUD; no runtime activation.",
   "roots": [
     "generated/swf/shell.bswf",
     "generated/swf/dialog.bswf",
@@ -19,10 +19,8 @@
     "#str_swf_campaign",
     "#str_swf_campaign_desc",
     "#str_swf_cancel",
-    "#str_swf_change_game",
     "#str_swf_credits",
     "#str_swf_multiplayer",
-    "#str_swf_press_start",
     "#str_swf_quit",
     "#str_swf_select",
     "#str_swf_settings"
@@ -36,9 +34,6 @@
     "generated/swf/hud.tga",
     "ui/assets/guicursor_arrow",
     "ui/assets/guicursor_hand",
-    "guis/assets/mainmenu/doom_cover.tga",
-    "guis/assets/mainmenu/doom2_cover.tga",
-    "guis/assets/mainmenu/doom3_cover.tga",
     "guis/assets/hud/controller/ps3/cross",
     "guis/assets/hud/controller/ps3/circle",
     "guis/assets/hud/controller/ps3/square",
@@ -60,9 +55,6 @@
   ],
   "path_contracts": {
     "shell": [
-      "menuStart/info/options",
-      "menuStart/info/btnStart",
-      "menuStart/backing",
       "menuMain/info/options",
       "menuMain/info/helpTooltip",
       "pcBar",
@@ -109,6 +101,9 @@
     ]
   },
   "strip_instances": {
+    "generated/swf/shell.bswf": [
+      "menuStart"
+    ],
     "generated/swf/hud.bswf": [
       "_top/mp_info",
       "_bottom/hitInfo",
@@ -129,7 +124,6 @@
     "src/neo/d3xp/menus/MenuHandler_Shell.cpp",
     "src/neo/d3xp/menus/MenuHandler_HUD.cpp",
     "src/neo/d3xp/menus/MenuScreen_HUD.cpp",
-    "src/neo/d3xp/menus/MenuScreen_Shell_PressStart.cpp",
     "src/neo/d3xp/menus/MenuScreen_Shell_Root.cpp",
     "src/neo/framework/Common_dialog.cpp"
   ],
@@ -138,7 +132,7 @@
     "Do not execute AVM1 during inspection or claim dynamic dependency closure.",
     "Do not change the theme or select demo-mode layout; downscaling and palettes follow the conversion policy.",
     "Intro movies, the menu's rotating Mars (a still frame stands in), sound playback and save-indicator startup require explicit later gating.",
-    "Campaign loading, online services, saves and Classic switching remain unavailable.",
+    "Campaign loading, online services, saves and Classic switching remain unavailable; the shell's start screen (menuStart), which chose the game, is stripped.",
     "Physical controller layout and device input remain later integration decisions."
   ],
   "conversion": {

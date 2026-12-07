@@ -194,11 +194,11 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   loaded and 7.07 MB left, against the headless gate's 22.85 and 6.24 MB (what the visible package
   holds from boot). Captures: `docs/images/game-loading-1-mars_city1-{ntsc,pal}.png`.
 - The menu session (2026-12-03) boots a menu package on the same data (`stage_retail` with the movies,
-  the menu policy, the retail data and the map): it waits 60 frames on the start screen, then presses
-  enter for each of sign-in (90 frames), Campaign, New Game and Doom 3 (60 frames each), logging
-  `ps2_uiRetail status` and an echo barrier after each; the shell must be on screen 0
-  (`PRESS_START`), then 1, 3, 6 and 23 (`IDLE`), `MenuHandler.h`'s start, root, Campaign, New
-  Game and Difficulty. New Game and Difficulty are captured for inspection. It then logs `ps2_memory
+  the menu policy, the retail data and the map): it waits 90 frames on the root screen, then presses
+  enter for each of Campaign, New Game and Doom 3 (60 frames each), logging
+  `ps2_uiRetail status` and an echo barrier after each; the shell must be on screens 1, 3, 6 and
+  23 (`IDLE`), `MenuHandler.h`'s root, Campaign, New Game and Difficulty (the menu opens on the
+  root since 2026-12-07; it waited on the start screen and signed in before). New Game and Difficulty are captured for inspection. It then logs `ps2_memory
   menu`, queues `ps2_capture menu_loading_<standard>.tga 500` and presses enter on Marine, and sends
   nothing more until `[D3BFG] MAP loaded` (the shell's map command runs after every queued line).
   Then 20 frames, `ps2_memory maploaded`, `ps2_world load game/mars_city1` (which must log `WORLD load
@@ -381,7 +381,7 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   hold the whole session (PAL's 1,572,864), screens evict and upload textures again when they
   change, and the step classifiers accept evictions and uploads across screens and reloads (the
   held dialog between its two captures still uploads nothing), and the session allows at most
-  `EVICTION_LIMIT` (48) evictions in all (PAL 23 at 640, 2026-11-06; 33 with the menu's Mars frame, 2026-12-07, all on screen changes); NTSC must evict nothing. A debug NTSC session
+  `EVICTION_LIMIT` (48) evictions in all (PAL 23 at 640, 2026-11-06; 33 with the menu's Mars frame, 2026-12-07, all on screen changes; none since the start screen's sprite and covers left the cook, the same day); NTSC must evict nothing. A debug NTSC session
   takes about 470 s: boot 93, console 5, fonts 15, inactive 11, execution 62, dialog 8,
   shell 40, menu 107, screens 63 and quit 53. `summary.json` records
   each step's verdict, captures and duration. Then `run_retail_ui.py` and
@@ -434,7 +434,7 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   preflight. Placement/opcode/branch/operand cases reach execution preflight; a valid
   infinite loop and an alias to a different native service reach their runtime guards.
   The minimal owner uses
-  the real carousel/Credits callbacks and only one Doom 3 option; shell navigation is
+  the real Credits callback (the start screen's carousel left with its sprite); shell navigation is
   covered by the `menu`, `screens` and `quit` steps below and New Game's path by
   `make test-map-retail`, while the other screens below Campaign and Settings and physical PS2
   acceptance remain pending.
@@ -459,37 +459,35 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   Common frame from the native activation time), so both warm reloads reach identical
   frames and their captures must match exactly. Each load needs a draw admission equal
   to the inventory (masks, outlines, screen placements, additive placements), the minimal
-  carousel/Credits owner, rising triangle, mask, depth-mask, line, screen and color-term
-  counters, textures equal to the fonts, glyph sets, charset, shell atlas and Doom 3 cover,
+  Credits owner, rising triangle, mask, depth-mask, line, screen and color-term
+  counters, textures equal to the fonts, glyph sets, charset and shell atlas,
   three channel CLUTs per atlas CLUT, zero evictions, fixed uploads and identical warm
   release ledgers. A debug PCSX2 frame takes 100–140 ms on the fixed clock. Every text size the
-  start screen draws is cooked, so its runs log no `UI glyph size` line. The owner does not run the native
+  shell draws is cooked, so its runs log no `UI glyph size` line. The owner does not run the native
   screens, so placeholder prompts and labels show: compare captures with the menu's
   expected state, not the PC's interactive one.
 - The `menu` step opens the menu through the native shell handler (`ps2_uiRetail menu`) on the fixed clock and drives
   it with key events (`ps2_uiRetail key NAME`): one 120-frame load and two 30-frame warm
-  reloads. Each load captures the start screen (a), presses accept and captures the root
-  screen 90 frames later (b), presses down twice and captures Credits focused 30 frames
-  later (c), then presses back and captures the start screen 90 frames later (d). The
+  reloads. Each load captures the root screen (a), presses down and captures Settings
+  focused 30 frames later (b), presses accept and captures the Settings screen 60 frames
+  later (c), then presses back and captures the root 60 frames later (d). The
   first load uses keyboard keys (enter, down, escape), the warm reloads pad buttons
   (cross, dpad_down, circle). Each capture needs the handler's screen, session and root
-  focus (0/PRESS_START/0, 1/IDLE/0, 1/IDLE/2, 0/PRESS_START/2), platform 1, five admitted
-  callbacks and exact menu event counts (0/0, 2/1, 6/5, 8/6 received/handled: a released
+  focus (1/IDLE/0, 1/IDLE/1, 13/IDLE/1, 1/IDLE/1), platform 1, four admitted
+  callbacks and exact menu event counts (0/0, 2/2, 4/3, 6/4 received/handled: a released
   button has no handler, a scroll handles both halves), plus the shell's draw admission,
   textures and channel CLUTs, rising draw counters, zero evictions and fixed uploads. No
   `UI glyph size` line may appear. Warm releases must match and both warm reloads'
   captures must match pixel for pixel. A key issued in the frame of a `ps2_capture` runs
-  before that frame draws, so `wait 1` separates each capture from the next key. The
-  retail carousel items lack a `sel_up` frame, so native code warns on each load and focus
-  change; the warnings are expected. The last step, `quit`, is one load that ends the
-  session through the native quit dialog: accept (cross) signs in, dpad_up wraps the
-  root's focus to Quit, cross opens Common's confirmation (d), dpad_right focuses
-  Cancel (e) and cross closes it (f), cross reopens it (g) and a final cross accepts,
+  before that frame draws, so `wait 1` separates each capture from the next key. The last step, `quit`, is one load that ends the
+  session through the native quit dialog: on the root (a), dpad_up wraps its focus to Quit
+  (b), cross opens Common's confirmation (c, Accept and Cancel), dpad_right focuses
+  Cancel (d) and cross closes it (e), cross reopens it (f) and a final cross accepts,
   quitting the game right after the queued final capture; the runner sends no `quit`.
   Each capture needs the screen, session and focus plus the event counts and dialog
   state (`dialog=1 quit=2` while shown); a dialog takes both halves of every key until a
   choice closes it. Require one shell and one dialog draw admission, the shell, dialog
-  atlas, fonts, glyph sets, charset and cover resident with the channel CLUTs, the
+  atlas, fonts, glyph sets and charset resident with the channel CLUTs, the
   dialog's layout services after it opens, one copied choice call each for Cancel and
   Accept and one release after the final capture. The dynamic
   dialog binds neither Escape nor circle to cancel; its options take focus left to
@@ -497,18 +495,18 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   appear; the dialog and shell steps require none either, and their textures
   include the eight prompt images a drawn movie loads. The first step, `boot`, drives the
   menu the package's `menu` policy opened at startup on real time, with no load or menu
-  command sent: it captures the start screen 120 frames after the startup echo, the root
-  90 frames after enter and the start screen 90 frames after escape, then unloads. It
+  command sent: it captures the root screen 120 frames after the startup echo, Campaign
+  60 frames after enter and the root 60 frames after escape, then unloads. It
   requires `BOOT presentation=<std> menu=1`, both draw admissions before the startup
   echo, the startup status with the console closed, `clock=real`, the handler's screen,
   session, focus and event counts, the resident textures, no unrendered size and one
   release after its last capture. The `screens` step opens the menu on the fixed clock
-  and, from the root, enters Campaign (c),
-  moves its focus (d), returns (e), moves the root's focus to Settings (f), enters it (g),
-  moves its focus (h) and returns (i), capturing each: it requires screens 3 and 13 with the
+  and, from the root (a), enters Campaign (b),
+  moves its focus (c), returns (d), moves the root's focus to Settings (e), enters it (f),
+  moves its focus (g) and returns (h), capturing each: it requires screens 3 and 13 with the
   expected focus and event counts, no `shell capability unavailable` line, no unrendered
   size, rising draw counters, the resident textures and one release. The menu is warm by
-  the `screens` and `quit` steps, so their start screens wait 30 frames, not 120.
+  the `screens` and `quit` steps, so their roots wait 30 frames, not 120.
 - The `fonts` step (after `make ui-cook`) and five fresh-process resource failures
   check the retail fonts. Seven phases draw five native English fonts, return to the first and reload it, each for
   at least 120 frames. Check all three legacy metric pairs, glyph ink/hole probes bounded
@@ -800,23 +798,23 @@ Summary of the production packages, their controls and the UI screens `make test
   dictionary shutdown releases retained localization keys/pools after movies/fonts.
   `ps2_uiRetail execute shell|dialog` separately admits placement/AVM1 operands and
   executes native timelines before presentation, without full movie drawing or event routing.
-  The shell borrows a minimal native widget owner: the original carousel has five slots
-  with only the admitted Doom 3 cover, and the original Credits screen owns its callback.
+  The shell borrows a minimal native widget owner: the original Credits screen owns its
+  callback.
   Assertion builds check callback identity, signatures, destructive ancestor seeks and the
   script work budgets; release builds trust the load-time preflight and only count work.
   The session's execution step checks executable movies. `ps2_uiRetail dialog quit` draws the
   original dialog in full through native `Render`, showing Common's quit message, and
-  `ps2_uiRetail draw shell` draws the original shell's start screen; full drawing is a
+  `ps2_uiRetail draw shell` draws the original shell; full drawing is a
   third admission, refusing only additive alpha terms. `ps2_uiRetail logo on|off` plays the
   native shell's logo transition and `ps2_uiRetail clock fixed` advances executing movies
   1/60 s per Common frame. The session's dialog and shell steps check them.
   `ps2_uiRetail menu` opens the menu through the native `idMenuHandler_Shell`
-  (start, root and credits screens bound; PS3 platform layout). Common routes events the
+  (root, Campaign, New Game, Difficulty, Settings and credits screens bound, opening on the root; PS3 platform layout). Common routes events the
   console leaves to it, as `MenuEvent` does; key events are a fourth
   admission, and each native handler a key reaches must be a widget event of the menu's
   own live widgets. `ps2_uiRetail key NAME` posts a keyboard key (enter, escape, arrows)
-  or pad button (cross, circle, dpad_*) through the event loop: accept signs in and shows
-  the root screen, the arrows move its focus and back returns to press-start. The
+  or pad button (cross, circle, dpad_*) through the event loop: the arrows move the root's
+  focus, accept opens the focused screen and back returns to the root (the root has no back). The
   Campaign (New Game, Load Game; no save to continue) and Settings (Controls, Game
   Options, System) screens open from the root and return to it. Campaign's New Game and its
   Difficulty screen are bound too (`make test-map-retail` walks them to the map); a move into any

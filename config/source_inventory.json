@@ -82,7 +82,6 @@
         "neo/d3xp/menus/MenuScreen_Shell_Credits.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Difficulty.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_NewGame.cpp",
-        "neo/d3xp/menus/MenuScreen_Shell_PressStart.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Root.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Settings.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Singleplayer.cpp",
@@ -283,7 +282,7 @@
       ]
     },
     "deferred_runtime": {
-      "reason": "Multiplayer, online achievements/leaderboards, BFG shell, demos or expansion launcher screens; shared callers require explicit adapters.",
+      "reason": "Multiplayer, online achievements/leaderboards, BFG shell, demos or expansion launcher screens, and the start screen's game chooser (the PS2 runs only Doom 3 and opens the menu on its root); shared callers require explicit adapters.",
       "sources": [
         "neo/d3xp/Leaderboards.cpp",
         "neo/d3xp/MultiplayerGame.cpp",
@@ -305,6 +304,7 @@
         "neo/d3xp/menus/MenuScreen_Shell_PartyLobby.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Pause.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Playstation.cpp",
+        "neo/d3xp/menus/MenuScreen_Shell_PressStart.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Resolution.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Save.cpp",
         "neo/d3xp/menus/MenuScreen_Shell_Stereoscopics.cpp",

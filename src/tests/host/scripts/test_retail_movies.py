@@ -68,14 +68,12 @@ class MovieResourcesTests(unittest.TestCase):
         textures = {"font": gstx_fixture.alpha_texture(width, height, gstx_fixture.rgba_alpha(rgba)),
                     "shell": gstx_fixture.solid_texture(256, 128, (40, 60, 80, 255)),
                     "dialog": gstx_fixture.solid_texture(128, 64, (80, 60, 40, 255)),
-                    "cover": gstx_fixture.solid_texture(384, 192, (10, 20, 30, 255)),
                     "cross": gstx_fixture.solid_texture(128, 64, (30, 90, 200, 255))}
         self.manifest["cooked"]["runtime_images"] = {name: gstx_fixture.write_asset(self.source, raw)
                                                      for name, raw in textures.items()}
         self.manifest["image_resolutions"] = [{"logical_image": "newfonts/ps2_ascii/48.tga", "selected": "font", "status": "resolved"},
             {"logical_image": "generated/swf/shell.tga", "selected": "shell"},
             {"logical_image": "generated/swf/dialog.tga", "selected": "dialog"},
-            {"logical_image": "guis/assets/mainmenu/doom3_cover.tga", "selected": "cover"},
             {"logical_image": "guis/assets/hud/controller/ps3/cross", "selected": "cross"}]
         return self.manifest
 
@@ -117,11 +115,8 @@ class MovieResourcesTests(unittest.TestCase):
                 log += (f"RETAIL execution movie={movie} ticks=120 root=1 sprites=2 texts=3 "
                         "instructions=1000 calls=5 commands=7 depth=2 native_steps=20\n")
                 if movie == 0:
-                    log += "RETAIL owner screen=0 next=0 carousel_items=1 carousel_slots=5 carousel_view=0 credits=1 callbacks=2\n"
-                    log += ("SWF dependency movie=swf/shell.swf kind=function name=refreshCarousel\n"
-                            "SWF dependency movie=swf/shell.swf kind=native-callback name=refreshCarousel\n"
-                            "SWF dependency movie=swf/shell.swf kind=owner-caller name=options\n"
-                            "SWF dependency movie=swf/shell.swf kind=function name=updateCredits\n"
+                    log += "RETAIL owner screen=-1 next=-1 credits=1 callbacks=1\n"
+                    log += ("SWF dependency movie=swf/shell.swf kind=function name=updateCredits\n"
                             "SWF dependency movie=swf/shell.swf kind=native-callback name=updateCredits\n")
                 else:
                     log += ("SWF dependency movie=swf/dialog.swf kind=function name=getLocalString\n"
@@ -134,9 +129,6 @@ class MovieResourcesTests(unittest.TestCase):
                 log += f"RETAIL label={index} id={key} width={width}.00 font={font} height={height}\n"
             open_images.add(next(row["selected"] for row in manifest["image_resolutions"]
                                  if row["logical_image"] == "generated/swf/" + movie_name + ".tga"))
-            if execution and movie == 0:
-                open_images.add(next(row["selected"] for row in manifest["image_resolutions"]
-                                     if row["logical_image"] == "guis/assets/mainmenu/doom3_cover.tga"))
             images = len(open_images)
             counters = runner.texture_counters(runner.resident_textures(manifest, self.source, open_images))
             log += ("[D3BFG] RETAIL textures images={} pages={} cluts={} pixels={} metadata={} ".format(*counters) +
@@ -180,20 +172,21 @@ class MovieResourcesTests(unittest.TestCase):
 
     def test_images_earlier_steps_opened_stay_in_the_counters(self):
         manifest = self.label_manifest()
-        # The session opened the cover at boot; this inactive step keeps it in its counters.
-        warm = {"cover"}
+        # The session opened the pad's prompt art at boot; this inactive step keeps it in its counters.
+        warm = {"cross"}
         plain = self.acceptance_log(manifest)
         self.assertTrue(runner.classify(plain, manifest, self.source)[0])
         self.assertFalse(runner.classify(plain, manifest, self.source, warm=warm)[0])
         fonts = {next(row["selected"] for row in manifest["image_resolutions"] if row["logical_image"] == font[:-4] + ".tga")
                  for font in manifest["fonts"]}
-        with_cover = plain
-        for images in (fonts | {"shell"}, fonts | {"shell", "dialog"}):
+        with_warm = plain
+        # Larger sets first: the fixture's prompt art and dialog atlas have equal counters.
+        for images in (fonts | {"shell", "dialog"}, fonts | {"shell"}):
             before = runner.texture_counters(runner.resident_textures(manifest, self.source, images))
             after = runner.texture_counters(runner.resident_textures(manifest, self.source, images | warm))
-            with_cover = with_cover.replace("images={} pages={} cluts={} pixels={} metadata={} ".format(*before),
+            with_warm = with_warm.replace("images={} pages={} cluts={} pixels={} metadata={} ".format(*before),
                                             "images={} pages={} cluts={} pixels={} metadata={} ".format(*after))
-        self.assertTrue(runner.classify(with_cover, manifest, self.source, warm=warm)[0])
+        self.assertTrue(runner.classify(with_warm, manifest, self.source, warm=warm)[0])
 
     def render_log(self, manifest):
         swf = manifest["swfs"]["generated/swf/dialog.bswf"]
@@ -220,7 +213,7 @@ class MovieResourcesTests(unittest.TestCase):
                         f"RETAIL draw movie=1 full=1 triangles={triangles} flushes=10 masks={triangles // 100} "
                         "peak_masks=2 peak_vertices=300 peak_indexes=600 peak_draws=40\n"
                         "RETAIL dialog owner message=66 type=8 title=#str_01975 text=#str_dlg_confirm_quit "
-                        f"options={options} choices=3\n"
+                        f"options={options} choices=2\n"
                         f"{textures} triangles={triangles} uploads=5 evictions=0\n"
                         f"CONSOLE capture=movie-{name}-{suffix}.tga frame={frame} presents={frame} redraws=0\n")
             log += f"RETAIL released movie=1 images={len(images)} heap=80/100/4\n"
@@ -228,7 +221,7 @@ class MovieResourcesTests(unittest.TestCase):
 
     def test_dialog_render_requires_resident_textures_masks_owner_and_scripts(self):
         manifest = self.label_manifest()
-        self.language += b' { "#str_swf_accept" "Accept" "#str_swf_cancel" "Cancel" "#str_swf_change_game" "Change Game" }'
+        self.language += b' { "#str_swf_accept" "Accept" "#str_swf_cancel" "Cancel" }'
         self.language = self.language.replace(b' } {', b'')
         self.add_asset("strings/english.lang", self.language)
         manifest["language"] = inspect_language(self.language)
@@ -244,7 +237,7 @@ class MovieResourcesTests(unittest.TestCase):
                         log.replace("uploads=5", "uploads=0"), replace_last(log, "uploads=5", "uploads=6"),
                         replace_last(log, "evictions=0", "evictions=1"), stalled,
                         log.replace("masks=10 strokes=0", "masks=9 strokes=0"),
-                        log.replace("options=Accept|Cancel|Change Game", "options=Accept|Cancel|Quit"),
+                        log.replace("options=Accept|Cancel", "options=Accept|Quit"),
                         replace_last(log, "SWF dependency movie=swf/dialog.swf kind=frame name=rollOn\n", ""),
                         replace_last(log, " heap=80/100/4", " heap=81/100/4")):
             with self.subTest(changed=changed):
@@ -252,7 +245,7 @@ class MovieResourcesTests(unittest.TestCase):
 
     def test_dialog_render_with_evictions_bounds_uploads_to_screen_changes(self):
         manifest = self.label_manifest()
-        self.language += b' { "#str_swf_accept" "Accept" "#str_swf_cancel" "Cancel" "#str_swf_change_game" "Change Game" }'
+        self.language += b' { "#str_swf_accept" "Accept" "#str_swf_cancel" "Cancel" }'
         self.language = self.language.replace(b' } {', b'')
         self.add_asset("strings/english.lang", self.language)
         manifest["language"] = inspect_language(self.language)
@@ -297,13 +290,12 @@ class MovieResourcesTests(unittest.TestCase):
                 commands = 7 + 2 * index
                 frame += frames if suffix == "a" else gap
                 work += 1000
-                # Outlines and the screen glow draw only once the logo has rolled on.
-                rolled += 1000 if suffix != "a" else 0
+                # Outlines and the screen glow draw only once the logo has rolled on; the menu's root shows it.
+                rolled += 1000 if suffix != "a" or menu else 0
                 owner = (("RETAIL menu screen={} next={} session={} platform={} callbacks={} root_focus={}\n"
                           .format(*runner.MENU_SCREENS[suffix]) +
                           "RETAIL menu input events={} handled={} dialog={} quit={}\n".format(*runner.MENU_INPUTS[suffix])) if menu else
-                         "RETAIL owner screen=0 next=0 carousel_items=1 carousel_slots=5 carousel_view=0 credits=1 "
-                         f"callbacks=2 logo={1 if suffix == 'b' else 0}\n")
+                         f"RETAIL owner screen=-1 next=-1 credits=1 callbacks=1 logo={1 if suffix == 'b' else 0}\n")
                 log += (f"RETAIL movie=0 state=loaded frames={waited} dictionary={len(swf['dictionary'])} "
                         f"texts={swf['dictionary_counts']['edittext']} preview=10 "
                         f"english={manifest['language']['entry_count']} scripts=active heap=100/120/8\n"
@@ -327,7 +319,7 @@ class MovieResourcesTests(unittest.TestCase):
         log = self.shell_render_log(manifest)
         accepted = lambda text: runner.classify_shell_render(text, manifest, self.source)[0]
         self.assertTrue(accepted(log), runner.classify_shell_render(log, manifest, self.source)[1])
-        # The channel CLUTs upload at the first screen pass, after the start screen's capture.
+        # The channel CLUTs upload at the first screen pass, after the background's capture.
         self.assertTrue(accepted(log.replace("uploads=5 evictions=0 channel", "uploads=2 evictions=0 channel", 1)))
         channel_cluts, channel_pixels = runner.channel_counters(manifest, self.source)
         draw_rows = [match.group(0) for match in runner.SHELL_DRAW.finditer(log)]
@@ -336,13 +328,13 @@ class MovieResourcesTests(unittest.TestCase):
                         log.replace("additive_colors=2", "additive_colors=3"), log.replace("masks=10 strokes", "masks=9 strokes"),
                         log.replace("depth_masks=5 ", "depth_masks=0 "), log.replace("lines=100 ", "lines=0 "),
                         log.replace("screen=20 ", "screen=0 "), log.replace("color_terms=50", "color_terms=0"),
-                        log.replace("callbacks=2 logo=1", "callbacks=2 logo=0"), replace_last(log, "logo=0", "logo=1"),
+                        log.replace("callbacks=1 logo=1", "callbacks=1 logo=0"), replace_last(log, "logo=0", "logo=1"),
                         log.replace(f"channel_cluts={channel_cluts} ", f"channel_cluts={channel_cluts + 1} "),
                         log.replace(f"channel_pixels={channel_pixels}", f"channel_pixels={channel_pixels - 1}"),
                         log.replace("clock=fixed", "clock=real"), stalled, replace_last(log, "uploads=5", "uploads=6"),
                         log.replace("uploads=5 evictions=0 channel", "uploads=6 evictions=0 channel", 1),
                         replace_last(log, "evictions=0", "evictions=1"), log.replace("peak_masks=1", "peak_masks=5"),
-                        log.replace("carousel_items=1", "carousel_items=2"),
+                        log.replace("credits=1 callbacks=1", "credits=1 callbacks=2", 1),
                         replace_last(log, "RETAIL released movie=0 images=", "RETAIL released movie=0 images=1"),
                         replace_last(log, "heap=80/100/4", "heap=81/100/4")):
             with self.subTest(changed=changed):
@@ -352,16 +344,17 @@ class MovieResourcesTests(unittest.TestCase):
         manifest = self.label_manifest()
         log = self.shell_render_log(manifest, menu=True)
         verdict = lambda text: runner.classify_shell_render(text, manifest, self.source, menu=True)
-        self.assertEqual(verdict(log), (True, "native shell handler drew its start and root screens, driven by keyboard and pad keys"))
+        self.assertEqual(verdict(log), (True, "native shell handler drew its root and Settings screens, driven by keyboard and pad keys"))
         # The scaffold owner's rows cannot stand in for the native handler's, and the reverse.
         self.assertFalse(runner.classify_shell_render(log, manifest, self.source)[0])
         self.assertFalse(verdict(self.shell_render_log(manifest))[0])
-        for changed in (log.replace("screen=0 next=0 session=PRESS_START", "screen=1 next=1 session=PRESS_START", 1),
+        for changed in (log.replace("screen=1 next=1 session=IDLE", "screen=0 next=0 session=PRESS_START", 1),
                         replace_last(log, "session=IDLE", "session=PRESS_START"),
-                        log.replace("platform=1", "platform=2", 1), log.replace("callbacks=5", "callbacks=4", 1),
-                        log.replace("root_focus=2", "root_focus=1", 1), replace_last(log, "root_focus=0", "root_focus=3"),
-                        log.replace("events=2 handled=1", "events=2 handled=2", 1),
-                        replace_last(log, "events=8 handled=6", "events=10 handled=7"),
+                        log.replace("screen=13 next=13", "screen=1 next=1", 1),
+                        log.replace("platform=1", "platform=2", 1), log.replace("callbacks=4", "callbacks=5", 1),
+                        log.replace("root_focus=1", "root_focus=2", 1), replace_last(log, "root_focus=1", "root_focus=3"),
+                        log.replace("events=2 handled=2", "events=2 handled=1", 1),
+                        replace_last(log, "events=6 handled=4", "events=8 handled=5"),
                         log + "[D3BFG] UI glyph size font=sarasori_rg scale=0.30000,0.35000 stroke=2.000 "
                                     "prerendered=no\n",
                         replace_last(log, "RETAIL drawable movie=0", "RETAIL undrawable movie=0"),
@@ -381,10 +374,10 @@ class MovieResourcesTests(unittest.TestCase):
         frame = 0
         for suffix, _, gap in runner.MENU_QUIT_STEPS:
             frame += gap + 1
-            if suffix == "d":
+            if suffix == "c":
                 log += "".join(f"SWF dependency movie=dialog kind={kind} name={name}\n" for kind, name in runner.DIALOG_DEPENDENCIES
                                if kind != "frame")
-            if suffix == "f":
+            if suffix == "e":
                 log += "SWF dependency movie=dialog kind=native-callback name=func1\n"
             log += ("RETAIL menu screen={} next={} session={} platform={} callbacks={} root_focus={}\n"
                     .format(*runner.MENU_QUIT_SCREENS[suffix]) +
@@ -405,7 +398,7 @@ class MovieResourcesTests(unittest.TestCase):
         verdict = lambda text: runner.classify_menu_quit(text, manifest, self.source)
         self.assertEqual(verdict(log), (True, "native quit dialog opened from the root, cancelled, then accepted, quitting through Common"))
         for changed in (log.replace("root_focus=3", "root_focus=2", 1),
-                        log.replace("events=10 handled=7 dialog=0 quit=0", "events=10 handled=8 dialog=1 quit=2"),
+                        log.replace("events=8 handled=6 dialog=0 quit=0", "events=8 handled=7 dialog=1 quit=2"),
                         log.replace("SWF dependency movie=dialog kind=native-callback name=func1\n", ""),
                         log.replace("name=func0", "name=func1"),
                         log.replace("SWF dependency movie=dialog kind=method name=showMessage\n", ""),
@@ -457,7 +450,8 @@ class MovieResourcesTests(unittest.TestCase):
                         log.replace("clock=real", "clock=fixed"),
                         log.replace("root_focus=0", "root_focus=1", 1),
                         replace_last(log, "events=4 handled=2", "events=4 handled=3"),
-                        replace_last(log, "session=PRESS_START", "session=IDLE"),
+                        replace_last(log, "session=IDLE", "session=PRESS_START"),
+                        log.replace("screen=3 next=3", "screen=1 next=1", 1),
                         log + "[D3BFG] UI glyph size font=sarasori_rg scale=0.30000,0.35000 stroke=2.000 "
                                     "prerendered=no\n",
                         log.replace("evictions=0", "evictions=1", 1),
@@ -503,12 +497,12 @@ class MovieResourcesTests(unittest.TestCase):
         for changed in (log.replace("screen=3 next=3", "screen=1 next=1", 1),
                         log.replace("screen=13 next=13", "screen=1 next=1", 1),
                         replace_last(log, "root_focus=1", "root_focus=0"),
-                        log.replace("events=6 handled=4", "events=6 handled=3"),
+                        log.replace("events=4 handled=3", "events=4 handled=2"),
                         log.replace("clock=fixed", "clock=real", 1),
                         log + "shell capability unavailable: screen 5\n",
                         log + "[D3BFG] UI glyph size font=sarasori_rg scale=0.35000,0.40833 stroke=1.750 "
                                     "prerendered=no\n",
-                        replace_last(log, "triangles=9000 flushes", "triangles=8000 flushes"),
+                        replace_last(log, "triangles=8000 flushes", "triangles=7000 flushes"),
                         log.replace("evictions=0", "evictions=1", 1),
                         log.replace("RETAIL released movie=0 images=19 heap=80/100/4\n", ""),
                         log.replace("RETAIL drawable movie=0", "RETAIL undrawable movie=0")):
@@ -578,9 +572,8 @@ class MovieResourcesTests(unittest.TestCase):
                               ("instructions=1000", "instructions=0"), ("calls=5", "calls=0"),
                               ("commands=7", "commands=0"), ("native_steps=20", "native_steps=0"),
                               ("native_steps=20", "native_steps=1"),
-                              ("carousel_items=1", "carousel_items=0"), ("carousel_slots=5", "carousel_slots=3"),
-                              ("credits=1", "credits=0"), ("callbacks=2", "callbacks=1"),
-                              ("owner screen=0", "owner screen=1"), ("heap=100/120/8", "heap=121/120/8"),
+                              ("credits=1", "credits=0"), ("callbacks=1\n", "callbacks=2\n"),
+                              ("owner screen=-1", "owner screen=1"), ("heap=100/120/8", "heap=121/120/8"),
                               ("heap=100/120/8", "heap=100/16777217/8"), ("heap=100/120/8", "heap=100/120/0")):
             with self.subTest(before=before, after=after):
                 self.assertFalse(runner.classify(log.replace(before, after), manifest,
@@ -624,9 +617,7 @@ class MovieResourcesTests(unittest.TestCase):
         manifest = self.label_manifest()
         log = self.acceptance_log(manifest, execution=True)
         accepted = lambda text: runner.classify(text, manifest, self.source, execution=True)[0]
-        for movie, kind, name in (("shell", "native-callback", "refreshCarousel"),
-                                  ("shell", "native-callback", "updateCredits"),
-                                  ("shell", "owner-caller", "options"),
+        for movie, kind, name in (("shell", "native-callback", "updateCredits"),
                                   ("dialog", "native-callback", "getLocalString"),
                                   ("dialog", "native-callback", "calcNumLines"),
                                   ("dialog", "native-callback", "getPlatform")):
@@ -659,7 +650,7 @@ class MovieResourcesTests(unittest.TestCase):
         final = list(runner.RELEASED.finditer(log))[-1].group(0)
         prefix, suffix = log.rsplit(final, 1)
         for changed in ("", final + "\n" + final, final.replace("movie=0", "movie=1"),
-                        final.replace("images=4", "images=3"), final.replace("heap=80", "heap=81"),
+                        final.replace("images=3", "images=2"), final.replace("heap=80", "heap=81"),
                         final.replace("/100/", "/101/"), final.replace("/4", "/5"),
                         final.replace("heap=80/100/4", "heap=101/100/4"),
                         final.replace("heap=80/100/4", "heap=80/16777217/4"),

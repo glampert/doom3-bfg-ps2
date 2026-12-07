@@ -60,19 +60,16 @@ PS2_COLD_FUNC void EnableMovieScreenBlending(int index, const char * atlasMateri
 namespace ps2::ui
 {
 
-PS2_COLD_FUNC idSWF * OpenMenu(bool pressStart)
+PS2_COLD_FUNC idSWF * OpenMenu()
 {
     if (s_movie != nullptr || s_opening || renderer::FrameStarted() || ::game == nullptr) [[unlikely]]
     {
         FatalError("native menu requires an idle presentation without a menu");
     }
 
-    // idCommonLocal::PerformGameSwitch returns Doom 3 to press-start before the menu appears at boot;
-    // CreateMainMenu, after a map, keeps the signed-in session and the menu shows its root.
-    if (pressStart && ::session->GetState() <= idSession::IDLE)
-    {
-        ::session->MoveToPressStart();
-    }
+    // idCommonLocal::PerformGameSwitch returns Doom 3 to press-start, whose screen chose between Doom 3
+    // and the Classic games. The PS2 runs only Doom 3: the offline session signs its user in at
+    // initialization, and the menu opens on the root at boot as after a map.
 
     swf::ResetStats();
     s_events = 0;

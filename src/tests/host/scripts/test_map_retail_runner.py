@@ -196,7 +196,7 @@ class MapLog(unittest.TestCase):
 def menu_completed(standard="ntsc"):
     log = f"{IDENTITY}_ready\n"
     for step, _, _, screen, session in runner.MENU_STEPS:
-        log += f"[D3BFG] RETAIL menu screen={screen} next={screen} session={session} platform=1 callbacks=5 root_focus=0\n"
+        log += f"[D3BFG] RETAIL menu screen={screen} next={screen} session={session} platform=1 callbacks=4 root_focus=0\n"
         log += f"{IDENTITY}_{step} \n"
     log += ("[D3BFG] MEMORY menu requested=14087709 backing=14172656 allocations=37456\n"
             "--------- Execute Map Change ---------\n"
@@ -208,7 +208,7 @@ def menu_completed(standard="ntsc"):
             f"{runner.WORLD_REFUSED}\n"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=15830607 backing=15954252 allocations=49122\n"
-            "[D3BFG] RETAIL menu screen=1 next=1 session=IDLE platform=1 callbacks=5 root_focus=0\n"
+            "[D3BFG] RETAIL menu screen=1 next=1 session=IDLE platform=1 callbacks=4 root_focus=0\n"
             f"{IDENTITY}_back \n"
             "[D3BFG] MEMORY menuback requested=15848879 backing=15972764 allocations=49168\n"
             "Memory baseline=0/0/0 final=0/0/0 peak=10/20 arena=30\n")
@@ -237,9 +237,9 @@ class MenuLog(unittest.TestCase):
             "no player": menu_completed().replace("player=1", "player=0"),
             "not left": menu_completed().replace("game_nomap=1", "game_nomap=0"),
             "viewer loaded": menu_completed().replace(runner.WORLD_REFUSED + "\n", ""),
-            "menu signed out": menu_completed().replace("screen=1 next=1 session=IDLE platform=1 callbacks=5 root_focus=0\n"
+            "menu signed out": menu_completed().replace("screen=1 next=1 session=IDLE platform=1 callbacks=4 root_focus=0\n"
                                                         f"{IDENTITY}_back", "screen=0 next=0 session=PRESS_START platform=1 "
-                                                        f"callbacks=5 root_focus=0\n{IDENTITY}_back"),
+                                                        f"callbacks=4 root_focus=0\n{IDENTITY}_back"),
             "ledger missing": menu_completed().replace("MEMORY menuback", "MEMORY elsewhere"),
             "leak": menu_completed().replace("final=0/0/0", "final=0/0/1"),
         }

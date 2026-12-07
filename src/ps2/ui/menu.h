@@ -20,9 +20,9 @@ namespace ps2::ui
 static constexpr int kMenuPlatform = 1;
 
 // idCommonLocal::CreateMainMenu: the game's shell handler opens the movie, shows the menu and syncs
-// with the session. Returns the executing, drawable movie, which the handler owns. pressStart: the
-// session moves to press-start first (boot); otherwise a signed-in session shows the root.
-PS2_COLD_FUNC idSWF * OpenMenu(bool pressStart);
+// with the session, whose signed-in user sees the root screen. Returns the executing, drawable
+// movie, which the handler owns.
+PS2_COLD_FUNC idSWF * OpenMenu();
 
 // Once per Common frame, inside the movie's execution scope and before its timeline advances.
 void UpdateMenu();

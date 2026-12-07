@@ -1148,7 +1148,8 @@ spawn (memory-budget reference, "Hash, list and pool sizing"). On the PS2 (tagge
   `CreateMainMenu` calls `ReturnToFrontEnd` after its level-load bracket, so the menu's implicit
   materials are made outside a load as at boot: the released pages load again (in every visible
   package, since a resource screen opened later draws them too), then a menu the load closed opens
-  without `MoveToPressStart`, so the offline session's signed-in user sees the root screen. The
+  on the root screen, the offline session's user still signed in (at boot too since 2026-12-07: the
+  PS2 has no start screen). The
   fonts stay registered throughout, and the English dictionary the menu opened stays for the game
   (read on demand since 2026-12-03, below).
 

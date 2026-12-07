@@ -33,6 +33,11 @@ inline bool StreamCopyFits(u32 bytes)
     return system::heap::LargeHeadroom() >= static_cast<size_t>(bytes) + kStreamHeapReserveBytes;
 }
 
+// A streamed copy of 'bytes' (TAG_RENDER, 64-byte aligned), or null. The headroom counts free blocks
+// fragmentation can leave too small for anything else, so a copy that is not a 'must' and took the
+// gap between the heap's tiers below the reserve goes back: the reserve then stays one block.
+void * TryAllocStreamCopy(u32 bytes, bool must);
+
 // Every area's packets of a world read whole: 'packets' is its packet section (Validate), never
 // freed here.
 PS2_COLD_FUNC Packets * HoldPackets(const Sections & sections, const u8 * packets, const char * name);

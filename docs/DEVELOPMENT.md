@@ -150,7 +150,7 @@ Retail UI commands and staging are described in the
 `ps2_uiRetail execute shell|dialog` runs admitted native timelines and the minimal
 widget owners while retaining the separate text inspection screen.
 `ps2_uiRetail dialog quit` draws the original dialog in full with Common's quit
-message. `ps2_uiRetail draw shell` draws the original shell's start screen, and
+message. `ps2_uiRetail draw shell` draws the original shell, and
 `ps2_uiRetail menu` / `key NAME` open and drive the native menu (`make stage-ui-menu`);
 screens below Campaign and Settings remain pending. To inspect the current
 original-game resources:
@@ -177,7 +177,7 @@ labels. `dialog quit` instead draws the complete dialog through native `idSWF::R
 from its resident converted textures and pre-rendered glyphs, at about 60 ms per debug
 PCSX2 frame; the earlier RGBA page slice took about 1.6 seconds per frame while its
 pages streamed from HostFs.
-`execute shell` selects the minimal carousel/Credits owner; `movie shell|dialog|none`
+`execute shell` selects the minimal Credits owner; `movie shell|dialog|none`
 selects inactive inspection. `make test-ui` checks both and the rest of the UI (console,
 fonts, drawn dialog and shell, menu, Campaign and Settings, quit dialog) in one session per
 standard (`run_ui_session.py`), plus the invalid-resource cases in fresh processes

@@ -93,6 +93,21 @@ struct Packets
     char name[64];
 };
 
+void * TryAllocStreamCopy(u32 bytes, bool must)
+{
+    const size_t gap = system::heap::LargeGap();
+    void * const copy = system::heap::TryAlloc(bytes, TAG_RENDER, 64);
+
+    // Freeing the large tier's top block gives it back to the gap, so the refusal leaves it as it was.
+    if (copy != nullptr && !must && system::heap::LargeGap() < gap && system::heap::LargeGap() < kStreamHeapReserveBytes)
+    {
+        system::heap::Free(copy);
+        return nullptr;
+    }
+
+    return copy;
+}
+
 namespace
 {
 
@@ -221,12 +236,12 @@ static bool Submit(Packets & packets, const Sections & sections, u32 index, syst
         }
     }
 
-    void * copy = system::heap::TryAlloc(bytes, TAG_RENDER, 64);
+    void * copy = TryAllocStreamCopy(bytes, must);
 
     if (copy == nullptr)
     {
         MakeRoom(packets, bytes, true, kept);
-        copy = system::heap::TryAlloc(bytes, TAG_RENDER, 64);
+        copy = TryAllocStreamCopy(bytes, must);
     }
 
     if (copy == nullptr)

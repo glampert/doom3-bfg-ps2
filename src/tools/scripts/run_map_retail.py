@@ -37,7 +37,7 @@ it (moved along the stick, turned and pitched at id's joystick speeds, in the ai
 while crouched).
 
 A second session per standard starts the same map from the native menu, which the package opens at
-boot on the retail data: it signs in, enters Campaign, New Game and Doom 3's Difficulty, and selects
+boot on the retail data: from the root it enters Campaign, New Game and Doom 3's Difficulty, and selects
 Marine, which starts the map without the intro (the PS2 admits neither its text crawl nor its
 cinematic). Each screen must be the shell's own when its step ends. The map load releases the menu,
 draws the loading screen, captured and checked as above, and loads the section; leaving the map
@@ -764,8 +764,9 @@ def verify_capture(path: Path, picture: ui_gstx.Texture, standard: str, permille
 
 
 # The menu session's steps: keys pressed, frames waited, then the shell's active screen and session
-# state (MenuHandler.h's shellAreas_t: 0 start, 1 root, 3 Campaign, 6 New Game, 23 Difficulty).
-MENU_STEPS = (("start", (), 60, 0, "PRESS_START"), ("root", ("enter",), 90, 1, "IDLE"), ("campaign", ("enter",), 60, 3, "IDLE"),
+# state (MenuHandler.h's shellAreas_t: 1 root, 3 Campaign, 6 New Game, 23 Difficulty). The menu opens
+# on the root, its user signed in.
+MENU_STEPS = (("root", (), 90, 1, "IDLE"), ("campaign", ("enter",), 60, 3, "IDLE"),
               ("newgame", ("enter",), 60, 6, "IDLE"), ("difficulty", ("enter",), 60, 23, "IDLE"))
 # Captured on these steps, for inspection; the loading screen's capture is checked.
 MENU_CAPTURES = ("newgame", "difficulty")

@@ -1721,12 +1721,12 @@ static u8 * AllocateCopy(Textures & textures, u32 index)
         }
     }
 
-    void * copy = system::heap::TryAlloc(bytes, TAG_RENDER, 64);
+    void * copy = TryAllocStreamCopy(bytes, false);
 
     if (copy == nullptr)
     {
         MakeRoom(textures, bytes, true);
-        copy = system::heap::TryAlloc(bytes, TAG_RENDER, 64);
+        copy = TryAllocStreamCopy(bytes, false);
     }
 
     return static_cast<u8 *>(copy);

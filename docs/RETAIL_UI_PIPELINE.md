@@ -4,10 +4,11 @@ This records the **2D-5** host pipeline and its scoped native resource/timeline
 profiles. Documentation reviewed **2026-11-02**, with runtime evidence through
 **2026-10-24**. Original shell/dialog dictionaries, English text and checked native
 timelines can load and execute through separate admission profiles. The original dialog
-and the shell's start screen draw in full through a third one, their text from
+and the shell draw in full through a third one, their text from
 [pre-rendered glyphs](#pre-rendered-glyphs), and the native shell handler drives the
-[start and root screens](#native-shell-menu) from key events, with Common's quit
-confirmation. The Campaign and Settings screens are bound too, and below Campaign the New Game and
+[root screen](#native-shell-menu) from key events, with Common's quit confirmation. The
+shell's start screen, which chose between Doom 3 and the Classic games, is stripped from the
+cooked movie (2026-12-07): the menu opens on the root. The Campaign and Settings screens are bound too, and below Campaign the New Game and
 Difficulty screens, which start the campaign; the other screens below them are not admitted.
 
 Retail artwork and fonts are converted to paletted, RLE-compressed **GSTX** textures by
@@ -102,11 +103,10 @@ possible dynamically generated name, callback or localized string has been found
 | Material declarations | Inspect stage/map references and dynamic expressions; preserve native canonical identities. Conflicting requested definitions or unresolved resource expressions refuse cooking. This is not semantic native shader validation. |
 | BIMAGE v10 | Validate all mip/face records and payload sizes. Decode selected 2D DXT1/DXT5 level zero; green-alpha font swizzle produces white RGB with green as alpha. Unsupported decoding formats fail explicitly. |
 
-The profile hashes five native source files describing menu/dialog contracts and
-records thirteen shell paths. Twelve appear in static timeline expansion;
-`menuStart/backing` is absent and is optional in native PressStart code. These hashes
-and path observations support later integration review; they do not replace runtime
-callback/state validation.
+The profile hashes the native source files describing menu/dialog contracts and records
+the shell paths they name, each with whether static timeline expansion finds it (the start
+screen's `menuStart` paths left with its sprite). These hashes and path observations
+support later integration review; they do not replace runtime callback/state validation.
 
 The local snapshot resolves two SWFs, five font families, twelve images and all
 **31 required localization IDs**, using 128 material files. Font coverage includes
@@ -124,10 +124,10 @@ exact array/string/descriptor offsets and an English-only flag. Records bind ima
 to the complete header and tables of their GSTX texture, fonts to immutable modern
 `.dat` snapshots, three legacy width/height pairs and an optional
 [glyph table](#pre-rendered-glyphs), aliases to canonical families, and material names
-to images. The current index (2026-12-07, with the menu's Mars frame) is **96,636 bytes**: 36
-images (25,632 descriptor bytes, 42 pages; each glyph set's descriptor is 128 bytes), five fonts,
-three glyph tables (62,448 bytes, 3,090 entries), twenty aliases and 32 material bindings (31
-implicit, one a video frame). Catalog bounds are 128 KiB, 48 images, eight fonts, 128 aliases, 64
+to images. The current index (2026-12-07, with the menu's Mars frame and without the start
+screen's three game covers) is **95,532 bytes**: 33 images, five fonts, three glyph tables
+(62,448 bytes, 3,090 entries), twenty aliases and 29 material bindings (28 implicit, one a
+video frame). Catalog bounds are 128 KiB, 48 images, eight fonts, 128 aliases, 64
 materials, 64 KiB of descriptors and 256 total pages; a glyph table holds at most 32
 sizes and 4,096 entries, over an image of at most 16 band placements. Native validation rejects
 overlapping/inconsistent ranges, traversal or token-injection paths, duplicate
@@ -318,12 +318,13 @@ font page was RGBA or the halved PSMT4 conversion.
 Fonts listed under `conversion.glyph_sets` in the profile draw such text from bitmaps
 rendered at the exact on-screen size. Each entry names a font and its sizes: `scale`
 is GS pixels per atlas texel (x, y) and `stroke_weight` the outline weight in atlas
-texels, zero for none. The dialog and the shell's start, root, Campaign and Settings screens are covered, each size in
+texels, zero for none. The dialog and the shell's root, Campaign and Settings screens are covered, each size in
 NTSC and PAL, for the 640-wide default (2026-11-06; the scales were 0.8 times as wide for 512, which now
 draws menu text with native quads). Sarasori has the dialog's heights 21 and 22 with weight 1.75 and 34 with
 weight 2.0, plus the start screen's prompts and carousel labels at heights 10 and 13
 without an outline, the root screen's options and help line at heights 18 and 10 with a 2.0 outline, and the Campaign and Settings headings (0.35 per texel, 1.75 outline) and options (0.2, 2.0 outline): 18 sizes. Arial Narrow has the start screen's small background text
-at heights 2.5 and 3: four sizes. The runtime supplies the values: a retail font drawn at
+at heights 2.5 and 3: four sizes. The start screen's sizes date from before its sprite was stripped
+(2026-12-07); which of them other screens still draw has not been measured. The runtime supplies the values: a retail font drawn at
 a size its set lacks logs
 `[D3BFG] UI glyph size font=NAME scale=X,Y stroke=W prerendered=no` once per size.
 
@@ -538,10 +539,10 @@ families reviewed for the selected retail movies (and the former authored demo) 
 Unused interpreter APIs, including construction/inheritance, are not enabled by this
 profile. Source checksums do not replace structural and runtime checks.
 
-The shell receives a minimal owner built from the original carousel and Credits
-implementations. The carousel retains five visible slots with **one Doom 3 option** and
-an admitted Doom 3 cover material. The original native callbacks are installed before
-frame one, pinned by their owner and checked by resolved function identity and signature.
+The shell receives a minimal owner built from the original Credits implementation (the
+start screen's carousel and its Doom 3 cover left with the stripped sprite, 2026-12-07). The
+original native callback is installed before frame one, pinned by its owner and checked by
+resolved function identity and signature.
 They cannot be replaced by an alias to another native service. The Credits callback
 uses the original screen's active-state gate; this slice does not enter a Credits page.
 Widgets detach from their borrowed movie before its destruction. An unprovided callback
@@ -579,7 +580,7 @@ These checks cover the selected initial states and owners. They do not establish
 general AVM1 lifetime safety: copied text aliases and raw function/default-sprite
 references retain upstream limitations. General dynamic path closure, active artwork
 residency remain later gates; the native shell menu below now
-drives PressStart → Root → Campaign/Settings and Quit.
+drives Root → Campaign/Settings and Quit.
 
 ## Full original dialog drawing
 
@@ -623,18 +624,16 @@ upload count to stay fixed from the first status line through both warm reloads.
 ## Full original shell drawing
 
 `ps2_uiRetail draw shell` loads the original shell with execution and full drawing,
-attached to the same minimal owner as `execute shell` (the five-slot carousel holding
-only the Doom 3 cover, and the Credits screen's callback). Before its first frame the
+attached to the same minimal owner as `execute shell` (the Credits screen's callback). Before its first frame the
 loader gives the shell atlas three channel CLUT textures, since five placements screen
 blend over colored art; fonts and the white image need none.
 
-The owner does not run the native screens, so the frame is the shell's start screen in
-its authored state: the DOOM 3 BFG Edition logo over the animated background, with
-placeholder prompts (`PROMPT` beside the button icons) and carousel labels that the
-native start screen would fill in. `ps2_uiRetail logo on|off` plays what
-`idMenuHandler_Shell::ShowLogo` plays on leaving the start screen (the logo's `rollOn`,
-the background's `rollOff`); that transition draws the logo's twelve outlined shapes and
-its screen-blended glow. `ps2_uiRetail clock fixed` advances an executing movie 1/60 s
+The owner does not run the native screens, so the frame is the shell in its authored
+state: the animated background, with placeholder prompts (`PROMPT` beside the button
+icons) that the native screens would fill in. `ps2_uiRetail logo on|off` plays what
+`idMenuHandler_Shell::ShowLogo` plays as the root shows (the logo's `rollOn`, the
+background's `rollOff`); that transition draws the logo's twelve outlined shapes and its
+screen-blended glow. `ps2_uiRetail clock fixed` advances an executing movie 1/60 s
 per Common frame from its activation time, so captures at a frame count repeat whatever
 the frame time.
 
@@ -647,23 +646,25 @@ A debug PCSX2 frame takes 100–140 ms with one timeline step per frame (the fix
 the real-time clock, which runs up to ten timeline steps per frame to keep up, takes about
 330 ms. The EE builds about 1,070 triangles and a dozen masks per frame, plus the outlines
 during the logo transition. The `shell` step of `make test-ui` draws it; see [PORT_STATUS](PORT_STATUS.md) for its acceptance record. The
-start screen's text draws from pre-rendered glyphs; a later screen's sizes without them
-draw as native quads, each size logged once.
+shell's text draws from pre-rendered glyphs; a size without them draws as native quads,
+logged once.
 
 ## Native shell menu
 
 `ps2_uiRetail menu` opens the menu the way `idCommonLocal::CreateMainMenu` does: the
-game's `Shell_CreateMenu(false)`, `Shell_Show(true)` and `Shell_SyncWithSession()`,
-after native `PerformGameSwitch`'s move to press-start. A package whose
+game's `Shell_CreateMenu(false)`, `Shell_Show(true)` and `Shell_SyncWithSession()`.
+Native `PerformGameSwitch` first moves the session to press-start, whose screen chose the
+game; the PS2 runs only Doom 3, so its offline session keeps the user it signed in at
+initialization and the menu opens on the root (2026-12-07). A package whose
 `presentation.cfg` reads `ntsc menu` or `pal menu` (`make stage-ui-menu`) opens it the
 same way at startup, before the first frame and the startup commands, on real time. The real `idMenuHandler_Shell`
 owns the movie, its widgets and its screens; the harness only advances and draws it,
 on the fixed clock when `ps2_uiRetail clock fixed` came first. Each frame syncs the
 handler with the session and runs its update before the timeline advances.
 
-- **Screens.** The handler binds the start, root, campaign, new game, difficulty, settings and
-  credits screens.
-  The start screen's carousel holds the Doom 3 cover alone; the root screen lists
+- **Screens.** The handler binds the root, campaign, new game, difficulty, settings and
+  credits screens; the cook strips the start screen's sprite (`menuStart`, with three of
+  the shell atlas's images) and leaves out its game covers. The root screen lists
   Campaign, Settings, Credits and Quit (no development map list or multiplayer). Campaign
   offers New Game and Load Game (the offline session has no save game manager, so
   nothing can be continued) and Settings offers Controls, Game Options and System (the
@@ -677,15 +678,15 @@ handler with the session and runs its update before the timeline advances.
 - **Input.** Common routes each event the console leaves to the menu,
   as `MenuEvent` does, inside the shell's execution scope. `ps2_uiRetail key NAME` posts a
   press and release through the event loop: keyboard `enter`, `escape`, arrows, or pad
-  `cross`, `circle`, `dpad_*`. Accept on the start screen signs in the first local user and
-  the next session sync shows the root screen; the arrows move its focus (the help line
-  follows) and back returns to press-start, signing out. Campaign and Settings open from the root; the screens below them fail by
+  `cross`, `circle`, `dpad_*`. On the root the arrows move its focus (the help line
+  follows); back does nothing there, and its prompt is not shown, since the root is the first
+  screen. Campaign and Settings open from the root; the screens below them fail by
   name, but for New Game and Difficulty.
 - **Quit.** The menu initializes Common's dialog manager, which opens the admitted dialog
   movie inactive beside the shell. The root's Quit shows the native confirmation over the
   menu; while shown, the dialog takes every event first. Its options take focus left to
-  right (dpad or arrows) and accept selects the focused one: Cancel closes the dialog,
-  Change Game returns to press-start and Accept quits the game through Common. The
+  right (dpad or arrows) and accept selects the focused one: Cancel closes the dialog and
+  Accept quits the game through Common (the PS2 leaves out Change Game). The
   manager's update runs before the GS frame; the presentation advances and draws the
   dialog after the shell. Its `<JOY1>` prompt draws as the PS3 cross art.
 - **Prompt art.** The profile admits the eight PS3 pad prompt images
@@ -693,7 +694,7 @@ handler with the session and runs its update before the timeline advances.
   button tags with them; a drawn movie loads all eight when admitted, before any frame.
 - **Admission.** The movie is the admitted shell with execution and drawing, as for
   `draw shell`, plus key events, a fourth admission. Its native callbacks
-  (`updateMenuDisplay`, `activateMenus`, `closeMenu`, `refreshCarousel`, `updateCredits`)
+  (`updateMenuDisplay`, `activateMenus`, `closeMenu`, `updateCredits`)
   are pinned by identity before execution starts. Events admit keyboard and pad keys only,
   and every native handler a key reaches must be a widget event of one of the handler's
   live widgets. Admission is per movie, so the dialog's runs alongside: execution, drawing
@@ -709,9 +710,9 @@ handler with the session and runs its update before the timeline advances.
   every placement. The paletted lookup then takes the nearest placement within one
   texel, whose region clamp samples that edge row anyway.
 
-The `menu` step of `make test-ui` opens the menu three times: a 120-frame load and two 30-frame warm reloads, each captured on the start screen,
-on the root screen 90 frames after accept, with Credits focused 30 frames after two downs
-and on the start screen 90 frames after back. Keyboard keys drive the first load and pad
+The `menu` step of `make test-ui` opens the menu three times: a 120-frame load and two 30-frame warm reloads, each captured on the root screen,
+with Settings focused 30 frames after a down, on the Settings screen 60 frames after accept
+and on the root 60 frames after back. Keyboard keys drive the first load and pad
 buttons the warm reloads. It requires the handler's screen, session, root focus,
 platform, callbacks and event counts at each capture, no unrendered text size, the
 shell's draw admission, textures and channel CLUTs, exact warm releases, full shutdown

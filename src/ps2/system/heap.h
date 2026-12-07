@@ -98,6 +98,9 @@ ArenaStats GetArenaStats();
 // tier's free blocks (fragmentation can refuse a block this counts). Streaming copies keep a reserve
 // of it for every other allocation.
 size_t LargeHeadroom();
+
+// The gap between the tiers alone, in constant time: one free block, unlike LargeHeadroom's total.
+size_t LargeGap();
 PS2_COLD_FUNC void ResetPeaks();
 
 } // namespace ps2::system::heap

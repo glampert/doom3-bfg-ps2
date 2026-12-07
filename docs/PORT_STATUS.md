@@ -7813,3 +7813,40 @@ The in-world GUIs draw their text: the arrival console reads "TRAFFIC MONITORING
 | `make test-ui` (debug) | `20261207T040700Z_session_571ab9d9437c` (NTSC), `20261207T041651Z_session_cadc93eeda6f` (PAL), and the invalid-resource cases |
 | `make test-host` | 455 tests, with the font aliases and the font materials |
 | Release | Builds; gates not run |
+
+## The menu opens on its root: the start screen left the cook (2026-12-07)
+
+The shell's first screen, a carousel choosing between Doom 3 and the two Classic Dooms, had only Doom 3
+left on the PS2 and nothing to choose. The menu now opens on the root screen, over Mars.
+
+- **The boot:** id's `PerformGameSwitch` moves the session to press-start, where accept signs a user in.
+  The offline session signs its user in at initialization, and `ui::OpenMenu` no longer moves it back:
+  the menu opens on the root at boot as after a map. The shell handler binds no start screen
+  (`MenuScreen_Shell_PressStart.cpp` is deferred runtime, not built); the root's back does nothing and
+  shows no prompt, and the quit confirmation offers Accept and Cancel (no Change Game).
+- **The cook:** `config/ui_retail.json` strips the shell's `menuStart` sprite (`strip_instances`: 23
+  dictionary entries, 9,197 bytes of the movie, three of the atlas's images) and leaves out the three
+  game covers and the two strings. The shell atlas is 745,472 bytes of VRAM (835,584), the catalog 95,532
+  bytes with 33 images (96,636 with 36), the package 138,756 bytes smaller.
+- **What it frees:** the menu's EE heap is 286,958 bytes smaller (`menu` checkpoint of the map gate's menu
+  session, debug: 12,454,942 requested, 12,741,900 before), and PAL's UI session evicts no texture (33
+  on screen changes before): the cover's 80 KB and the atlas's 88 KB were what PAL's menus lacked.
+- **The harness:** `ps2_uiRetail execute|draw shell`'s minimal owner keeps the Credits callback alone;
+  the `menu`, `boot`, `screens` and `quit` steps start on the root (the `menu` step now enters
+  Settings and backs out, with four callbacks), and the map gate's menu session goes from the root to
+  Campaign. The dialog harness shows Accept and Cancel.
+- **The heap's reserve:** the map gate's console session then failed its `hud_weapon_textured`
+  capture (no 80 KB block for its strip) on both runs, with the same ledgers as G3's passing run: the
+  ELF's 9 KB shift had moved the streamed copies' holes. The copies' 256 KB reserve counted every free
+  block; a copy that is not a planned area's now goes back if it took the gap between the heap's tiers
+  below the reserve (`TryAllocStreamCopy`, `heap::LargeGap`), so the reserve stays one block.
+
+![The menu at boot: the root over Mars, NTSC](images/menu-boot-root-ntsc.png)
+
+| Gate | Result |
+| --- | --- |
+| `make test-ui` (debug) | `20261207T105517Z_session_45680ddc210d` (NTSC), `20261207T111103Z_session_b20fcf8299a4` (PAL, after `20261207T110409Z_session_f9aef041d623` hit the known `_request_end` HostFs flake), and the invalid-resource cases; before the heap's reserve change |
+| `make test-map-retail` (debug) | `20261207T113307Z_map_retail_250375de0ca5` (NTSC), `20261207T114221Z_map_retail_c47b4f1676ad` (PAL), menu sessions `20261207T113758Z_map_menu_39dd5f4587d5` (NTSC), `20261207T114711Z_map_menu_5e02c2341a47` (PAL) |
+| `make test-world-retail` (debug) | `20261207T115207Z_world_retail_849f755ae847` (NTSC), `20261207T115310Z_world_retail_3c9638e9ca99` (PAL) |
+| `make test-host` | 455 tests, with the root-first menu sequences |
+| Release | Builds; gates not run |

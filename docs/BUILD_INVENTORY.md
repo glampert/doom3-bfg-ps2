@@ -46,9 +46,9 @@ is linked; compressed resource packs will import miniz.
 
 | Disposition | Units | EE policy |
 | --- | ---: | --- |
-| Campaign runtime | 271 | Includes the native shell handler with its press-start, root, Campaign, Settings and credits screens; M3 runtime adaptation remains required |
+| Campaign runtime | 271 | Includes the native shell handler with its root, Campaign, Settings and credits screens (the start screen is deferred runtime since 2026-12-07); M3 runtime adaptation remains required |
 | PS2 replacement | 71 | Desktop platform, GPU/device, input and BFG service implementations need adapters; the replaced renderer frontend units (RENDERING_ARCHITECTURE.md 5.2) |
-| Deferred runtime | 31 | Other BFG shell screens, multiplayer, online services and demo paths; callers still need explicit adapters |
+| Deferred runtime | 31 | Other BFG shell screens (the start screen's game chooser among them), multiplayer, online services and demo paths; callers still need explicit adapters |
 | Compression deferred | 3 | `Zip.cpp`, `Unzip.cpp` and `File_SaveGame.cpp` need zlib; `filesystem.cpp` stubs the pipelined save file until miniz |
 | Host conversion | 5 | Desktop model import and texture encoding candidates |
 | PCH excluded | 3 | Visual Studio precompiled-header translation units |
@@ -74,7 +74,7 @@ The [pipeline guide](RETAIL_UI_PIPELINE.md) describes bounds and the candidate m
 The page splitter, GSTX reader and paletted image bind the converted retail textures.
 The English resource catalog, inactive retail dictionaries and opt-in bounded timeline
 execution now build on that layer. Production retains **346 direct inputs** (344 objects
-and the two VU objects) and the compile database has **370 entries**. The native shell handler, its press-start, root, Campaign and Settings
+and the two VU objects) and the compile database has **370 entries**. The native shell handler, its root, Campaign and Settings
 screens and the original Credits unit drive the shell menu; the minimal retail owner
 remains for the timeline and full-draw test modes. The original dialog and the shell's
 start and root screens draw in full, key events drive the menu and its Quit opens

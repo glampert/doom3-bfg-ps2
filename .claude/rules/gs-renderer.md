@@ -124,7 +124,10 @@ coordinates; CLUTs; VRAM and mipmaps.
 - **Streamed copies leave the heap 256 KB** (2026-12-06, `kStreamHeapReserveBytes`,
   `heap::LargeHeadroom`): texture copies and packet read-aheads refuse to cut into it (after freeing
   the copies no pass keeps); a planned area's packets ignore it. Without it a debug textured view's
-  copies took the heap's last bytes and the next ordinary allocation failed.
+  copies took the heap's last bytes and the next ordinary allocation failed. The headroom counts
+  fragmented free blocks too, so a copy that is not a planned area's also goes back if it took the gap
+  between the heap's tiers below the reserve (`TryAllocStreamCopy`, 2026-12-07): the reserve stays one
+  block. Counted alone, a layout shift of 9 KB left no 80 KB block for a capture's strip.
 - **Streamed world packets (2026-11-30):** a map's D3WD (v8, packets its last section) keeps everything
   before the packets resident (`world::Open`); each area's packets stream into a copy of their own
   (`world_packets.cpp`), checked against the area's checksum and batch headers as they land. A pass waits

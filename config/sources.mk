@@ -56,7 +56,6 @@ ENGINE_SIZE_OPT_CXX_SRC = \
 	neo/d3xp/menus/MenuScreen_Shell_Credits.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Difficulty.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_NewGame.cpp \
-	neo/d3xp/menus/MenuScreen_Shell_PressStart.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Root.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Settings.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Singleplayer.cpp \
@@ -346,7 +345,6 @@ CAMPAIGN_CXX_SRC = \
 	neo/d3xp/menus/MenuScreen_PDA_UserData.cpp \
 	neo/d3xp/menus/MenuScreen_PDA_UserEmails.cpp \
 	neo/d3xp/menus/MenuScreen_PDA_VideoDisks.cpp \
-	neo/d3xp/menus/MenuScreen_Shell_PressStart.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Root.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Settings.cpp \
 	neo/d3xp/menus/MenuScreen_Shell_Singleplayer.cpp \

@@ -234,6 +234,12 @@ public:
         return static_cast<size_t>(m_smallLow - m_largeTop) + m_large.freeBytes;
     }
 
+    // The gap between the tiers alone: one block, which either tier can still take whole.
+    size_t LargeGap() const
+    {
+        return static_cast<size_t>(m_smallLow - m_largeTop);
+    }
+
 #if PS2_D3BFG_ASSERTS
     // The tag and requested size of a live allocation; fatal for any other pointer.
     void GetTracking(const void * pointer, std::uint8_t & tag, size_t & requested) const;

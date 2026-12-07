@@ -18,15 +18,12 @@
 namespace
 {
 
-static constexpr int kVisibleCarouselItems = 5;
-
 // The shell handler's widgets and bound screens hold about thirty widgets, two levels deep.
 static constexpr unsigned kMaxWidgetDepth = 8;
 static constexpr unsigned kMaxWidgets = 1024;
-static constexpr char kDoom3Cover[] = "guis/assets/mainmenu/doom3_cover";
 
-// The native callbacks the shell handler and its start, root and credits screens install.
-static constexpr const char * kMenuCallbacks[] = { "updateMenuDisplay", "activateMenus", "closeMenu", "refreshCarousel", "updateCredits" };
+// The native callbacks the shell handler and its root and credits screens install.
+static constexpr const char * kMenuCallbacks[] = { "updateMenuDisplay", "activateMenus", "closeMenu", "updateCredits" };
 
 // The choices idCommonDialog::ShowDialog installs for the shown dialog.
 static constexpr const char * kDialogChoices[] = { "acceptCallBack", "cancelCallBack", "altCBOne", "altCBTwo" };
@@ -75,42 +72,18 @@ bool ContainsWidget(const idMenuWidget * widget, const idMenuWidget * target, un
     return false;
 }
 
-// A carousel refresh rebinds its item sprites, and seeks the options sprite while it moves; a
-// credits refresh rewrites the credits screen. None may retire an executing script's ancestor,
-// even when the current function runs from a different sprite.
-void CheckRefreshTargets(idSWF & movie, const char * name, idSWFSpriteInstance * executing, idMenuWidget_Carousel * carousel,
-                         bool credits)
+// A credits refresh rewrites the credits screen, which may not retire an executing script's
+// ancestor, even when the current function runs from a different sprite.
+void CheckRefreshTargets(idSWF & movie, idSWFSpriteInstance * executing, bool credits)
 {
     ps2::ui::swf::Require(executing != nullptr && executing->sprite->GetSWF() == &movie, "widget callback movie ownership");
     ps2::ui::swf::Trace("owner-caller", executing->GetName());
 
-    idSWFSpriteInstance * targets[kVisibleCarouselItems + 1] = {};
+    idSWFSpriteInstance * const target = credits ? movie.GetRootObject().GetNestedSprite("menuCredits") : nullptr;
 
-    if (idStr::Cmp(name, "refreshCarousel") == 0)
+    if (target != nullptr)
     {
-        ps2::ui::swf::Require(carousel != nullptr, "carousel refresh owner");
-
-        for (int index = 0; index < kVisibleCarouselItems; ++index)
-        {
-            targets[index] = movie.GetRootObject().GetNestedSprite("menuStart", "info", "options", va("item%d", index));
-        }
-
-        if (carousel->GetMoveDiff() != 0)
-        {
-            targets[kVisibleCarouselItems] = movie.GetRootObject().GetNestedSprite("menuStart", "info", "options");
-        }
-    }
-    else if (credits)
-    {
-        targets[0] = movie.GetRootObject().GetNestedSprite("menuCredits");
-    }
-
-    for (auto * const target : targets)
-    {
-        if (target != nullptr)
-        {
-            ps2::ui::swf::CheckSeek(target, "ancestor widget refresh unavailable");
-        }
+        ps2::ui::swf::CheckSeek(target, "ancestor widget refresh unavailable");
     }
 }
 #endif // PS2_D3BFG_ASSERTS
@@ -122,41 +95,6 @@ public:
     {
         gui = &movie;
         platform = ps2::ui::kMenuPlatform;
-        activeScreen = nextScreen = SHELL_AREA_START;
-
-        m_carousel = new (TAG_SWF) idMenuWidget_Carousel;
-        m_carousel->SetSpritePath("menuStart", "info", "options");
-        m_carousel->SetNumVisibleOptions(kVisibleCarouselItems);
-
-        for (int index = 0; index < kVisibleCarouselItems; ++index)
-        {
-            auto * const button = new (TAG_SWF) idMenuWidget_Button;
-            button->Initialize(this);
-            m_carousel->AddChild(button);
-        }
-
-        // Preserve the original five-slot layout, with Doom 3 as the only carousel entry.
-        char admittedDefinition[1024];
-
-        if (!ps2::ui::MaterialText(kDoom3Cover, admittedDefinition, sizeof(admittedDefinition))) [[unlikely]]
-        {
-            ps2::FatalError("retail Shell cover is outside the admitted material catalog");
-        }
-
-        // Catalog definitions are generated lazily when native DeclManager first creates the material.
-        const idMaterial * const cover = declManager->FindMaterial(kDoom3Cover);
-
-        if (cover == nullptr || cover->GetState() == DS_DEFAULTED) [[unlikely]]
-        {
-            ps2::FatalError("retail Shell owner requires its admitted Doom 3 cover material");
-        }
-
-        idList<const idMaterial *> images;
-        images.Append(cover);
-        m_carousel->SetListImages(images);
-        m_carousel->Initialize(this);
-        AddChild(m_carousel);
-        m_refreshCarousel = PinCallback("refreshCarousel");
 
         // The complete native credit list and screen state own updateCredits, including its idle gate.
         auto * const credits = new (TAG_SWF) idMenuScreen_Shell_Credits;
@@ -169,9 +107,7 @@ public:
     ~Owner() override
     {
         // Globals can alias callbacks, so keep the real functions pinned until timeline execution ends.
-        gui->SetGlobal("refreshCarousel", idSWFScriptVar());
         gui->SetGlobal("updateCredits", idSWFScriptVar());
-        m_refreshCarousel = idSWFScriptVar();
         m_updateCredits = idSWFScriptVar();
 
         // The caller owns the movie. Base cleanup releases widgets and screens before returning to it.
@@ -186,21 +122,19 @@ public:
             return false;
         }
 
-        return (idStr::Cmp(name, "refreshCarousel") == 0 && function == m_refreshCarousel.GetFunction()) ||
-               (idStr::Cmp(name, "updateCredits") == 0 && function == m_updateCredits.GetFunction());
+        return idStr::Cmp(name, "updateCredits") == 0 && function == m_updateCredits.GetFunction();
     }
 #endif // PS2_D3BFG_ASSERTS
 
     void PrintStatus() const
     {
         ps2::Log(ps2::LogLevel::Info,
-                 "[D3BFG] RETAIL owner screen=%d next=%d carousel_items=%d carousel_slots=%d carousel_view=%d credits=1 callbacks=2 logo=%d\n",
-                 activeScreen, nextScreen, m_carousel->GetTotalNumberOfOptions(),
-                 m_carousel->GetNumVisibleOptions(), m_carousel->GetViewIndex(), m_logoShowing ? 1 : 0);
+                 "[D3BFG] RETAIL owner screen=%d next=%d credits=1 callbacks=1 logo=%d\n", activeScreen, nextScreen,
+                 m_logoShowing ? 1 : 0);
     }
 
-    // idMenuHandler_Shell::ShowLogo, which the native shell's background update calls on leaving
-    // the start screen: the logo rolls on as the background rolls off, and back.
+    // idMenuHandler_Shell::ShowLogo, which the native shell's background update calls as it shows
+    // the root: the logo rolls on as the background rolls off, and back.
     void ShowLogo(bool show)
     {
         if (show == m_logoShowing)
@@ -223,9 +157,9 @@ public:
     }
 
 #if PS2_D3BFG_ASSERTS
-    void CheckCallbackOrigin(const char * name, idSWFSpriteInstance * executing)
+    void CheckCallbackOrigin(idSWFSpriteInstance * executing)
     {
-        CheckRefreshTargets(*gui, name, executing, m_carousel, activeScreen == SHELL_AREA_CREDITS || nextScreen == SHELL_AREA_CREDITS);
+        CheckRefreshTargets(*gui, executing, activeScreen == SHELL_AREA_CREDITS || nextScreen == SHELL_AREA_CREDITS);
     }
 #endif // PS2_D3BFG_ASSERTS
 
@@ -235,8 +169,6 @@ private:
         return ::PinCallback(*gui, name);
     }
 
-    idMenuWidget_Carousel * m_carousel = nullptr;
-    idSWFScriptVar m_refreshCarousel;
     idSWFScriptVar m_updateCredits;
     bool m_logoShowing = false;
 };
@@ -313,11 +245,11 @@ public:
         return false;
     }
 
-    void CheckCallbackOrigin(const char * name, idSWFSpriteInstance * executing)
+    void CheckCallbackOrigin(idSWFSpriteInstance * executing)
     {
         const int active = m_handler.ActiveScreen();
         const int next = m_handler.NextScreen();
-        CheckRefreshTargets(m_movie, name, executing, StartCarousel(), active == SHELL_AREA_CREDITS || next == SHELL_AREA_CREDITS);
+        CheckRefreshTargets(m_movie, executing, active == SHELL_AREA_CREDITS || next == SHELL_AREA_CREDITS);
     }
 #endif // PS2_D3BFG_ASSERTS
 
@@ -330,25 +262,6 @@ public:
     }
 
 private:
-    // The start screen's carousel, found among its widgets.
-    idMenuWidget_Carousel * StartCarousel()
-    {
-        idMenuScreen * const screen = m_handler.GetMenuScreen(SHELL_AREA_START);
-
-        if (screen != nullptr)
-        {
-            for (int index = 0; index < screen->GetChildren().Num(); ++index)
-            {
-                if (auto * const carousel = ps2::DynCast<idMenuWidget_Carousel *>(screen->GetChildren()[index]))
-                {
-                    return carousel;
-                }
-            }
-        }
-
-        return nullptr;
-    }
-
     idMenuHandler & m_handler;
     idSWF & m_movie;
     idSWFScriptVar m_callbacks[static_cast<std::size_t>(ps2::ArrayLength(kMenuCallbacks))];
@@ -465,17 +378,18 @@ public:
         }
 
         // The root menu's quit request: idMenuScreen_Shell_Root::HandleExitGameBtn adds a dynamic
-        // dialog with accept, cancel and change-game choices; ShowDialog publishes it to the movie.
+        // dialog with accept and cancel choices (the PS2 has no game to change to); ShowDialog
+        // publishes it to the movie.
         // Common's dialog manager stays uninitialized here, and the message table reads none of its
         // state, so a zero-initialized local manager supplies the native title and text keys.
         idCommonDialog messages{};
         messages.GetDialogMsg(GDM_QUIT_GAME, m_message, m_title);
         m_options[0] = idStrId("#STR_SWF_ACCEPT").GetLocalizedString();
         m_options[1] = idStrId("#STR_SWF_CANCEL").GetLocalizedString();
-        m_options[2] = idStrId("#str_swf_change_game").GetLocalizedString();
+        m_options[2] = idStrId().GetLocalizedString();
         m_options[3] = idStrId().GetLocalizedString();
 
-        for (int option = 0; option < 3; ++option)
+        for (int option = 0; option < 2; ++option)
         {
             if (m_options[option].IsEmpty()) [[unlikely]]
             {
@@ -485,13 +399,12 @@ public:
 
         m_accept = new (TAG_SWF) DialogChoice("accept");
         m_cancel = new (TAG_SWF) DialogChoice("cancel");
-        m_alternate = new (TAG_SWF) DialogChoice("change game");
         m_movie.SetGlobal("titleVal", m_title);
         m_movie.SetGlobal("messageInfo", m_message);
         m_movie.SetGlobal("Infotype", static_cast<int>(DIALOG_DYNAMIC));
         m_movie.SetGlobal("acceptCallBack", m_accept);
         m_movie.SetGlobal("cancelCallBack", m_cancel);
-        m_movie.SetGlobal("altCBOne", m_alternate);
+        m_movie.SetGlobal("altCBOne", static_cast<idSWFScriptFunction *>(nullptr));
         m_movie.SetGlobal("altCBTwo", static_cast<idSWFScriptFunction *>(nullptr));
         m_movie.SetGlobal("opt1Txt", m_options[0]);
         m_movie.SetGlobal("opt2Txt", m_options[1]);
@@ -502,7 +415,7 @@ public:
     ~DialogOwner()
     {
         // Script objects may still reference the choices; the movie releases those references itself.
-        for (const char * name : { "acceptCallBack", "cancelCallBack", "altCBOne" })
+        for (const char * name : { "acceptCallBack", "cancelCallBack" })
         {
             m_movie.SetGlobal(name, idSWFScriptVar());
         }
@@ -522,17 +435,16 @@ public:
         }
 
         return (idStr::Cmp(name, "acceptCallBack") == 0 && function == m_accept.GetFunction()) ||
-               (idStr::Cmp(name, "cancelCallBack") == 0 && function == m_cancel.GetFunction()) ||
-               (idStr::Cmp(name, "altCBOne") == 0 && function == m_alternate.GetFunction());
+               (idStr::Cmp(name, "cancelCallBack") == 0 && function == m_cancel.GetFunction());
     }
 #endif // PS2_D3BFG_ASSERTS
 
     void PrintStatus() const
     {
         ps2::Log(ps2::LogLevel::Info,
-                 "[D3BFG] RETAIL dialog owner message=%d type=%d title=%s text=%s options=%s|%s|%s choices=3\n",
+                 "[D3BFG] RETAIL dialog owner message=%d type=%d title=%s text=%s options=%s|%s choices=2\n",
                  static_cast<int>(GDM_QUIT_GAME), static_cast<int>(DIALOG_DYNAMIC), m_title.c_str(), m_message.c_str(),
-                 m_options[0].c_str(), m_options[1].c_str(), m_options[2].c_str());
+                 m_options[0].c_str(), m_options[1].c_str());
     }
 
 private:
@@ -542,7 +454,6 @@ private:
     idStr m_options[4];
     idSWFScriptVar m_accept;
     idSWFScriptVar m_cancel;
-    idSWFScriptVar m_alternate;
 };
 
 static DialogOwner * s_dialog = nullptr;
@@ -682,14 +593,14 @@ bool IsEventHandler(const idSWFScriptFunction * function, const idSWF * movie)
 
 void CheckCallbackOrigin(const char * name, idSWFSpriteInstance * executing, idSWF * movie)
 {
-    if (idStr::Cmp(name, "refreshCarousel") != 0 && idStr::Cmp(name, "updateCredits") != 0)
+    if (idStr::Cmp(name, "updateCredits") != 0)
     {
         return;
     }
 
     if (s_menu != nullptr && &s_menu->Movie() == movie)
     {
-        s_menu->CheckCallbackOrigin(name, executing);
+        s_menu->CheckCallbackOrigin(executing);
         return;
     }
 
@@ -698,7 +609,7 @@ void CheckCallbackOrigin(const char * name, idSWFSpriteInstance * executing, idS
         FatalError("retail widget callback owner missing");
     }
 
-    s_owner->CheckCallbackOrigin(name, executing);
+    s_owner->CheckCallbackOrigin(executing);
 }
 #endif // PS2_D3BFG_ASSERTS
 

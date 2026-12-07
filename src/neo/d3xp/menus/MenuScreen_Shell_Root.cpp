@@ -98,6 +98,8 @@ void idMenuScreen_Shell_Root::Update() {
 			cmdBar->ClearAllButtons();
 			idMenuWidget_CommandBar::buttonInfo_t * buttonInfo;
 			
+			// [PS2_D3BFG]: The PS2 boots into the root screen: there is no start screen to go back to.
+#if !defined( ID_PS2 )
 			if ( !g_demoMode.GetBool() ) {				
 				buttonInfo = cmdBar->GetButton( idMenuWidget_CommandBar::BUTTON_JOY2 );
 				if ( menuData->GetPlatform() != 2 ) {
@@ -105,6 +107,7 @@ void idMenuScreen_Shell_Root::Update() {
 				}
 				buttonInfo->action.Set( WIDGET_ACTION_GO_BACK );
 			}
+#endif
 
 			buttonInfo = cmdBar->GetButton( idMenuWidget_CommandBar::BUTTON_JOY1 );
 			if ( menuData->GetPlatform() != 2 ) {
@@ -310,9 +313,13 @@ void idMenuScreen_Shell_Root::HandleExitGameBtn() {
 			common->Dialog().ClearDialog( msg );
 			if ( accept == 1 ) {
 				common->Quit();
-			} else if ( accept == -1 ) {
+			}
+			// [PS2_D3BFG]: The console runs only Doom 3: there is no game to change to.
+#if !defined( ID_PS2 )
+			else if ( accept == -1 ) {
 				session->MoveToPressStart();
 			}
+#endif
 			return idSWFScriptVar();
 		}
 	private:
@@ -324,10 +331,14 @@ void idMenuScreen_Shell_Root::HandleExitGameBtn() {
 	idStaticList< idStrId, 4 > optionText;
 	callbacks.Append( new (TAG_SWF) idSWFScriptFunction_QuitDialog( GDM_QUIT_GAME, 1 ) );
 	callbacks.Append( new (TAG_SWF) idSWFScriptFunction_QuitDialog( GDM_QUIT_GAME, 0 ) );
+#if !defined( ID_PS2 )
 	callbacks.Append( new (TAG_SWF) idSWFScriptFunction_QuitDialog( GDM_QUIT_GAME, -1 ) );
+#endif
 	optionText.Append( idStrId( "#STR_SWF_ACCEPT" ) );
 	optionText.Append( idStrId( "#STR_SWF_CANCEL" ) );
+#if !defined( ID_PS2 )
 	optionText.Append( idStrId( "#str_swf_change_game" ) );
+#endif
 
 	common->Dialog().AddDynamicDialog( GDM_QUIT_GAME, callbacks, optionText, true, "" );
 }
@@ -376,7 +387,10 @@ bool idMenuScreen_Shell_Root::HandleAction( idWidgetAction & action, const idWid
 
 	switch ( actionType ) {
 		case WIDGET_ACTION_GO_BACK: {
+			// [PS2_D3BFG]: The root screen is the PS2's first: back has nowhere to go.
+#if !defined( ID_PS2 )
 			session->MoveToPressStart();
+#endif
 			return true;
 		}
 		case WIDGET_ACTION_PRESS_FOCUSED: {

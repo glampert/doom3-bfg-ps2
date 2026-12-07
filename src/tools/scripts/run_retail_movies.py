@@ -35,14 +35,14 @@ from run_retail_ui import TEXTURES_RE, resident_images, resident_textures, textu
 LABELS = ("#str_swf_campaign", "#str_swf_settings", "#str_swf_quit")
 STATE = re.compile(r"RETAIL movie=(\d) state=loaded frames=(\d+) dictionary=(\d+) texts=(\d+) preview=(\d+) english=(\d+) scripts=(inactive|active) heap=(\d+)/(\d+)/(\d+)")
 EXECUTION = re.compile(r"RETAIL execution movie=(\d) ticks=(\d+) root=(\d+) sprites=(\d+) texts=(\d+) instructions=(\d+) calls=(\d+) commands=(\d+) depth=(\d+) native_steps=(\d+)")
-OWNER = re.compile(r"RETAIL owner screen=(-?\d+) next=(-?\d+) carousel_items=(\d+) carousel_slots=(\d+) carousel_view=(\d+) credits=(\d+) callbacks=(\d+)")
+OWNER = re.compile(r"RETAIL owner screen=(-?\d+) next=(-?\d+) credits=(\d+) callbacks=(\d+)")
 DEPENDENCY = re.compile(r"SWF dependency movie=(\S+) kind=(\S+) name=([^\r\n]+)")
 RELEASED = re.compile(r"RETAIL released movie=(\d) images=(\d+) heap=(\d+)/(\d+)/(\d+)")
 LABEL = re.compile(r"RETAIL label=(\d) id=(\S+) width=([\d.]+) font=(\d+) height=(\d+)")
 CAPTURE = re.compile(r"CONSOLE capture=(movie-[\w-]+\.tga) frame=(\d+) presents=(\d+) redraws=(\d+)")
 DRAWABLE = re.compile(r"RETAIL drawable movie=1 masks=(\d+) strokes=(\d+) screen_blends=(\d+) additive_colors=(\d+)")
 DIALOG_OWNER = re.compile(r"RETAIL dialog owner message=(\d+) type=(\d+) title=(\S+) text=(\S+) "
-                          r"options=([^|\r\n]*)\|([^|\r\n]*)\|([^\r\n]*?) choices=(\d+)")
+                          r"options=([^|\r\n]*)\|([^\r\n]*?) choices=(\d+)")
 DRAW = re.compile(r"RETAIL draw movie=1 full=1 triangles=(\d+) flushes=(\d+) masks=(\d+) peak_masks=(\d+) "
                   r"peak_vertices=(\d+) peak_indexes=(\d+) peak_draws=(\d+)")
 SHELL_DRAWABLE = re.compile(r"RETAIL drawable movie=0 masks=(\d+) strokes=(\d+) screen_blends=(\d+) additive_colors=(\d+)")
@@ -52,8 +52,7 @@ SHELL_DRAW = re.compile(r"RETAIL draw movie=0 full=1 triangles=(\d+) flushes=(\d
 SHELL_EXECUTION = re.compile(r"RETAIL execution movie=0 ticks=(\d+) root=(\d+) sprites=(\d+) texts=(\d+) instructions=(\d+) "
                              r"calls=(\d+) commands=(\d+) depth=(\d+) native_steps=(\d+) clock=(fixed|real)")
 CHANNELS = re.compile(r"RETAIL textures images=\d+ .* channel_cluts=(\d+) channel_pixels=(\d+)")
-SHELL_OWNER = re.compile(r"RETAIL owner screen=(-?\d+) next=(-?\d+) carousel_items=(\d+) carousel_slots=(\d+) "
-                         r"carousel_view=(\d+) credits=(\d+) callbacks=(\d+) logo=([01])")
+SHELL_OWNER = re.compile(r"RETAIL owner screen=(-?\d+) next=(-?\d+) credits=(\d+) callbacks=(\d+) logo=([01])")
 MENU = re.compile(r"RETAIL menu screen=(-?\d+) next=(-?\d+) session=(\w+) platform=(\d+) callbacks=(\d+) root_focus=(-?\d+)")
 MENU_INPUT = re.compile(r"RETAIL menu input events=(\d+) handled=(\d+) dialog=([01]) quit=([0-2])")
 UNRENDERED = re.compile(r"UI glyph size font=(\S+) scale=\S+ stroke=(\S+) prerendered=no")
@@ -69,68 +68,66 @@ RENDER_PHASES = (("render1", 120), ("render2", 30), ("render3", 30))
 # A second capture this many frames later locates the looping focus highlight, the only animation at rest.
 RENDER_GAP = 10
 # The shell draws on a fixed-step clock: its two warm reloads reach identical frames. Each load
-# captures the start screen, then rolls the logo on as the native shell does on leaving it; this many
-# frames later the logo's outlines and its screen-blended glow are drawing.
+# captures the shell's background at rest, then rolls the logo on as the native shell does showing its
+# root; this many frames later the logo's outlines and its screen-blended glow are drawing.
 SHELL_RENDER_PHASES = (("shell1", 120), ("shell2", 30), ("shell3", 30))
 SHELL_LOGO_GAP = 30
-# The native shell handler drives the menu on the same clock, through key events. Each load captures
-# its start screen, then presses accept, which signs in the first local user (b: the root screen has
-# rolled on, with the logo's outlines and screen-blended glow), moves the root's focus two rows down
-# (c: Credits) and presses back (d: the start screen again). A frame separates each capture from the
-# next key, whose effects would otherwise reach the captured frame.
+# The native shell handler drives the menu on the same clock, through key events. The session's user
+# is signed in from its start, so each load captures the root screen (a: the logo rolled on, with its
+# outlines and screen-blended glow), moves its focus a row down (b: Settings), presses accept (c: the
+# Settings screen) and back (d: the root again). A frame separates each capture from the next key,
+# whose effects would otherwise reach the captured frame.
 MENU_RENDER_PHASES = (("menu1", 120), ("menu2", 30), ("menu3", 30))
-MENU_STEPS = (("b", ("accept",), 90), ("c", ("down", "down"), 30), ("d", ("back",), 90))
+MENU_STEPS = (("b", ("down",), 30), ("c", ("accept",), 60), ("d", ("back",), 60))
 # Keyboard keys drive the first load and the pad's buttons the warm reloads, which must match.
 MENU_KEYS = ({"accept": "enter", "down": "down", "back": "escape"},
              {"accept": "cross", "down": "dpad_down", "back": "circle"})
-# Handler screens, session state, PS3 platform, admitted callbacks and the root's focus at each capture.
-MENU_SCREENS = {"a": ("0", "0", "PRESS_START", "1", "5", "0"), "b": ("1", "1", "IDLE", "1", "5", "0"),
-                "c": ("1", "1", "IDLE", "1", "5", "2"), "d": ("0", "0", "PRESS_START", "1", "5", "2")}
-# Events reaching the menu and those it handled: accept's press only, both halves of each scroll, and
-# back's press only (a released button has no release handler); no dialog is queued.
-MENU_INPUTS = {"a": ("0", "0", "0", "0"), "b": ("2", "1", "0", "0"), "c": ("6", "5", "0", "0"), "d": ("8", "6", "0", "0")}
-# The native quit confirmation, on one load: sign in, wrap the root's focus up to Quit and open the
-# dialog (d). Its three options take focus left to right and accept selects the focused one: move to
-# Cancel (e) and select it (f), open the dialog again (g), then accept it, which quits the game through
-# Common right after the final capture. The session opened the menu at boot, so its start screen is
-# warm: 30 frames, as the warm reloads of the drawn movies.
-MENU_QUIT_STEPS = (("a", (), 30), ("b", ("cross",), 90), ("c", ("dpad_up",), 30), ("d", ("cross",), 60),
-                   ("e", ("dpad_right",), 30), ("f", ("cross",), 60), ("g", ("cross",), 60))
-MENU_QUIT_SCREENS = {"a": ("0", "0", "PRESS_START", "1", "5", "0"), "b": ("1", "1", "IDLE", "1", "5", "0"),
-                     **{name: ("1", "1", "IDLE", "1", "5", "3") for name in "cdefg"}}
+# Handler screens (MenuHandler.h's shellAreas_t: 1 root, 13 Settings), session state, PS3 platform,
+# admitted callbacks and the root's focus at each capture.
+MENU_SCREENS = {"a": ("1", "1", "IDLE", "1", "4", "0"), "b": ("1", "1", "IDLE", "1", "4", "1"),
+                "c": ("13", "13", "IDLE", "1", "4", "1"), "d": ("1", "1", "IDLE", "1", "4", "1")}
+# Events reaching the menu and those it handled: both halves of a scroll, and accept's and back's
+# press only (a released button has no release handler); no dialog is queued.
+MENU_INPUTS = {"a": ("0", "0", "0", "0"), "b": ("2", "2", "0", "0"), "c": ("4", "3", "0", "0"), "d": ("6", "4", "0", "0")}
+# The native quit confirmation, on one load: the root (a), its focus wrapped up to Quit (b) and the
+# dialog opened (c). Its two options, Accept and Cancel (the PS2 has no game to change to), take focus
+# left to right and accept selects the focused one: move to Cancel (d) and select it (e), open the
+# dialog again (f), then accept it, which quits the game through Common right after the final capture.
+# The session opened the menu at boot, so its root is warm: 30 frames, as the warm reloads of the
+# drawn movies.
+MENU_QUIT_STEPS = (("a", (), 30), ("b", ("dpad_up",), 30), ("c", ("cross",), 60), ("d", ("dpad_right",), 30),
+                   ("e", ("cross",), 60), ("f", ("cross",), 60))
+MENU_QUIT_SCREENS = {"a": ("1", "1", "IDLE", "1", "4", "0"), **{name: ("1", "1", "IDLE", "1", "4", "3") for name in "bcdef"}}
 # A shown dialog takes both halves of every key, until a choice closes it: the release of the key that
 # selected Cancel then reaches the root, which has no handler for it. Dialog 1 is active, quit 2 shown.
-MENU_QUIT_INPUTS = {"a": ("0", "0", "0", "0"), "b": ("2", "1", "0", "0"), "c": ("4", "3", "0", "0"),
-                    "d": ("6", "4", "1", "2"), "e": ("8", "6", "1", "2"), "f": ("10", "7", "0", "0"),
-                    "g": ("12", "8", "1", "2")}
+MENU_QUIT_INPUTS = {"a": ("0", "0", "0", "0"), "b": ("2", "2", "0", "0"), "c": ("4", "3", "1", "2"),
+                    "d": ("6", "5", "1", "2"), "e": ("8", "6", "0", "0"), "f": ("10", "7", "1", "2")}
 # A package whose startup policy opens the menu boots into it on real time, before the startup commands:
-# the start screen after 120 frames (a), the root screen 90 frames after accept (b) and the start screen
-# 90 frames after back (c), from keyboard keys, with no load or menu command sent.
-MENU_BOOT_STEPS = (("a", (), 120), ("b", ("enter",), 90), ("c", ("escape",), 90))
-MENU_BOOT_SCREENS = {"a": ("0", "0", "PRESS_START", "1", "5", "0"), "b": ("1", "1", "IDLE", "1", "5", "0"),
-                     "c": ("0", "0", "PRESS_START", "1", "5", "0")}
+# the root screen after 120 frames (a), Campaign 60 frames after accept (b) and the root 60 frames after
+# back (c), from keyboard keys, with no load or menu command sent.
+MENU_BOOT_STEPS = (("a", (), 120), ("b", ("enter",), 60), ("c", ("escape",), 60))
+MENU_BOOT_SCREENS = {"a": ("1", "1", "IDLE", "1", "4", "0"), "b": ("3", "3", "IDLE", "1", "4", "0"),
+                     "c": ("1", "1", "IDLE", "1", "4", "0")}
 MENU_BOOT_INPUTS = {"a": ("0", "0", "0", "0"), "b": ("2", "1", "0", "0"), "c": ("4", "2", "0", "0")}
-# The Campaign and Settings screens, on one load: sign in (b), enter Campaign (c), move its focus
-# down (d), back to the root (e), move the root's focus to Settings (f), enter it (g), move its focus
-# down (h) and back to the root (i). Accept and back handle their press only; a scroll handles both
+# The Campaign and Settings screens, on one load: the root (a), enter Campaign (b), move its focus
+# down (c), back to the root (d), move the root's focus to Settings (e), enter it (f), move its focus
+# down (g) and back to the root (h). Accept and back handle their press only; a scroll handles both
 # halves. Campaign is screen 3 and Settings 13; the root keeps the focus the move left it with. The
-# start screen is warm, as for the quit steps above.
-MENU_SCREENS_STEPS = (("a", (), 30), ("b", ("enter",), 90), ("c", ("enter",), 60), ("d", ("down",), 10),
-                      ("e", ("escape",), 60), ("f", ("down",), 10), ("g", ("enter",), 60), ("h", ("down",), 10),
-                      ("i", ("escape",), 60))
-MENU_SCREENS_SCREENS = {"a": ("0", "0", "PRESS_START", "1", "5", "0"), "b": ("1", "1", "IDLE", "1", "5", "0"),
-                        "c": ("3", "3", "IDLE", "1", "5", "0"), "d": ("3", "3", "IDLE", "1", "5", "0"),
-                        "e": ("1", "1", "IDLE", "1", "5", "0"), "f": ("1", "1", "IDLE", "1", "5", "1"),
-                        "g": ("13", "13", "IDLE", "1", "5", "1"), "h": ("13", "13", "IDLE", "1", "5", "1"),
-                        "i": ("1", "1", "IDLE", "1", "5", "1")}
-MENU_SCREENS_INPUTS = {"a": ("0", "0", "0", "0"), "b": ("2", "1", "0", "0"), "c": ("4", "2", "0", "0"),
-                       "d": ("6", "4", "0", "0"), "e": ("8", "5", "0", "0"), "f": ("10", "7", "0", "0"),
-                       "g": ("12", "8", "0", "0"), "h": ("14", "10", "0", "0"), "i": ("16", "11", "0", "0")}
+# root is warm, as for the quit steps above.
+MENU_SCREENS_STEPS = (("a", (), 30), ("b", ("enter",), 60), ("c", ("down",), 10), ("d", ("escape",), 60),
+                      ("e", ("down",), 10), ("f", ("enter",), 60), ("g", ("down",), 10), ("h", ("escape",), 60))
+MENU_SCREENS_SCREENS = {"a": ("1", "1", "IDLE", "1", "4", "0"), "b": ("3", "3", "IDLE", "1", "4", "0"),
+                        "c": ("3", "3", "IDLE", "1", "4", "0"), "d": ("1", "1", "IDLE", "1", "4", "0"),
+                        "e": ("1", "1", "IDLE", "1", "4", "1"), "f": ("13", "13", "IDLE", "1", "4", "1"),
+                        "g": ("13", "13", "IDLE", "1", "4", "1"), "h": ("1", "1", "IDLE", "1", "4", "1")}
+MENU_SCREENS_INPUTS = {"a": ("0", "0", "0", "0"), "b": ("2", "1", "0", "0"), "c": ("4", "3", "0", "0"),
+                       "d": ("6", "4", "0", "0"), "e": ("8", "6", "0", "0"), "f": ("10", "7", "0", "0"),
+                       "g": ("12", "9", "0", "0"), "h": ("14", "10", "0", "0")}
 EXECUTION_HEAP_CEILING = 16 * 1024 * 1024
 PROMPT_ART = "guis/assets/hud/controller/ps3/"
 # The native quit dialog's identity from Common_dialog.h (GDM_QUIT_GAME, DIALOG_DYNAMIC) and GetDialogMsg.
 QUIT_DIALOG = ("66", "8", "#str_01975", "#str_dlg_confirm_quit")
-QUIT_OPTIONS = ("#str_swf_accept", "#str_swf_cancel", "#str_swf_change_game")
+QUIT_OPTIONS = ("#str_swf_accept", "#str_swf_cancel")
 DIALOG_DEPENDENCIES = (("method", "showMessage"), ("method", "updatePrompts"), ("method", "updateCmds"),
                        ("native-callback", "getLocalString"), ("native-callback", "getPlatform"),
                        ("native-callback", "swapPS3Buttons"), ("native-callback", "calcNumLines"),
@@ -360,12 +357,10 @@ def classify(log: str, manifest: dict, source: Path, execution: bool = False, ph
                 return False, "native movie execution heap exceeds its bounded profile"
             dependencies = set(DEPENDENCY.findall(phase_log))
             if movie == 0:
-                if not owner_rows or tuple(map(int, owner_rows[-1])) != (0, 0, 1, 5, 0, 1, 2):
-                    return False, "native shell carousel or credits owner state differs"
+                if not owner_rows or tuple(map(int, owner_rows[-1])) != (-1, -1, 1, 1):
+                    return False, "native shell credits owner state differs"
                 required = {("swf/shell.swf", kind, name) for kind, name in
-                            (("function", "refreshCarousel"), ("native-callback", "refreshCarousel"),
-                             ("owner-caller", "options"), ("function", "updateCredits"),
-                             ("native-callback", "updateCredits"))}
+                            (("function", "updateCredits"), ("native-callback", "updateCredits"))}
             elif owner_rows:
                 return False, "native shell widgets remained active in the dialog movie"
             else:
@@ -389,9 +384,6 @@ def classify(log: str, manifest: dict, source: Path, execution: bool = False, ph
         previous_capture = capture.end()
         logical = "generated/swf/" + ("shell" if movie == 0 else "dialog") + ".tga"
         open_images.add(next(row["selected"] for row in manifest["image_resolutions"] if row["logical_image"] == logical))
-        if execution and movie == 0:
-            open_images.add(next(row["selected"] for row in manifest["image_resolutions"]
-                                 if row["logical_image"] == "guis/assets/mainmenu/doom3_cover.tga"))
         texture_rows = TEXTURES_RE.findall(phase_log)
         if not texture_rows:
             return False, "native movie texture accounting missing"
@@ -478,11 +470,9 @@ def prompt_images(manifest: dict) -> set:
 
 
 def shell_images(manifest: dict) -> set:
-    """Every retail screen's resident images, the shell atlas, the carousel's Doom 3 cover and the
-    pad prompt art of the drawn shell."""
+    """Every retail screen's resident images, the shell atlas and the pad prompt art of the drawn shell."""
     images = resident_images(manifest) | prompt_images(manifest)
-    for logical in ("generated/swf/shell.tga", "guis/assets/mainmenu/doom3_cover.tga"):
-        images.add(next(row["selected"] for row in manifest["image_resolutions"] if row["logical_image"] == logical))
+    images.add(next(row["selected"] for row in manifest["image_resolutions"] if row["logical_image"] == "generated/swf/shell.tga"))
     return images
 
 
@@ -677,8 +667,8 @@ def classify_shell_render(log: str, manifest: dict, source: Path, menu: bool = F
     """Check the fully drawn native shell: admission, outlines, depth masks, screen, color terms and ownership.
 
     With menu set, the native shell handler owns the movie and key events drive it: each load must
-    show the start screen, the root screen after accept, the root's focus moved and the start screen
-    after back, with every text size drawn from pre-rendered glyphs."""
+    show the root screen, its focus moved, the Settings screen after accept and the root after back,
+    with every text size drawn from pre-rendered glyphs."""
     phases = MENU_RENDER_PHASES if menu else SHELL_RENDER_PHASES
     gaps = capture_gaps(phases)
     names = tuple(gaps)
@@ -732,23 +722,25 @@ def classify_shell_render(log: str, manifest: dict, source: Path, menu: bool = F
                 return False, "native shell timeline, fixed clock or live hierarchy differs"
             if menu and (tuple(owner) != MENU_SCREENS[name] or tuple(inputs[-1]) != MENU_INPUTS[name]):
                 return False, "native menu screen, session, platform, callbacks, focus or key events differ"
-            if not menu and tuple(map(int, owner)) != (0, 0, 1, 5, 0, 1, 2, 1 if name == "b" else 0):
-                return False, "native shell owner state differs from the minimal carousel, Credits owners or logo state"
+            if not menu and tuple(map(int, owner)) != (-1, -1, 1, 1, 1 if name == "b" else 0):
+                return False, "native shell owner state differs from the Credits owner or logo state"
             (triangles, flushes, masks, peak_masks, vertices, indexes, draws_peak, depth_masks, lines, screen,
              color_terms) = draw
-            # The first start screen draws no outline or screen blend; the rolled-on logo draws both.
-            rolled = (lines, screen) if name != "a" or phase > 0 else (1, 1)
+            # The shell's first background draws no outline or screen blend; the rolled-on logo draws both.
+            rolled = (lines, screen) if name != "a" or phase > 0 or menu else (1, 1)
             if (min(triangles, flushes, masks, depth_masks, color_terms, *rolled) == 0 or not 1 <= peak_masks <= 4 or
                     not 0 < vertices <= 4096 or not 0 < indexes <= 6144 or not 0 < draws_peak <= 128):
                 return False, "native shell drawing, masks, outlines, screen, color terms or geometry bounds differ"
             if texture[:5] != resident or min(texture[5], texture[6]) == 0 or (texture[7] != 0 and not evictions) or channel != channels:
                 return False, "native shell textures differ from its converted images and channel CLUTs, or were evicted"
-        before, after = rows["a"][0], rows["b"][0]
+        # The shell's logo transition runs between its two captures; the menu opens on the root at
+        # rest, whose outlines and glow draw again only as its screens change, by its last capture.
+        before, after = rows["a"][0], rows[names[-1] if menu else "b"][0]
         if not all(after[index] > before[index] for index in (0, 2, 7, 8, 9, 10)):
             return False, "native shell stopped drawing masks, outlines, screen blends or color terms"
         if any(rows[later][0][index] <= rows[earlier][0][index] for earlier, later in zip(names[1:], names[2:]) for index in (0, 2, 7)):
             return False, "native menu stopped drawing between its captures"
-        # The channel CLUTs upload at the first screen pass, after the start screen's capture;
+        # The channel CLUTs upload at the first screen pass, after the background's capture;
         # from then on, reloads included, nothing uploads again unless textures may be evicted.
         if phase == 0:
             if rows["b"][1][6] < rows["a"][1][6]:
@@ -778,7 +770,7 @@ def classify_shell_render(log: str, manifest: dict, source: Path, menu: bool = F
     if ledgers[-1] != ledgers[-2]:
         return False, "native shell release changed the warm allocation ledger"
     if menu:
-        return True, "native shell handler drew its start and root screens, driven by keyboard and pad keys"
+        return True, "native shell handler drew its root and Settings screens, driven by keyboard and pad keys"
     return True, "native retail shell drew in full through outlines, depth masks, screen blends, color terms and resident textures"
 
 
@@ -851,7 +843,7 @@ def classify_menu_quit(log: str, manifest: dict, source: Path, warm: set = froze
         start = capture.end()
     # The shown dialog reaches its native layout services, and its buttons call the pinned choices.
     # Traces are recorded once per kind and name, and the shell plays rollOn frames first.
-    dependencies = set(DEPENDENCY.findall(log[captures[2].end():captures[3].start()]))
+    dependencies = set(DEPENDENCY.findall(log[captures[1].end():captures[2].start()]))
     services = {dependency for dependency in DIALOG_DEPENDENCIES if dependency[0] != "frame"}
     if traces and not services.issubset({(kind, name) for movie, kind, name in dependencies if movie == "dialog"}):
         return False, "native quit dialog services missing"
@@ -860,7 +852,7 @@ def classify_menu_quit(log: str, manifest: dict, source: Path, warm: set = froze
     choices = [match for match in DEPENDENCY.finditer(log) if match[1] == "dialog" and match[2] == "native-callback" and
                re.fullmatch(r"func\d*", match[3])]
     if traces and (len(choices) != 2 or choices[0][3] == choices[1][3] or
-                   not captures[4].end() < choices[0].start() < captures[5].start() or not captures[6].end() < choices[1].start()):
+                   not captures[3].end() < choices[0].start() < captures[4].start() or not captures[5].end() < choices[1].start()):
         return False, "native dialog choices were not called once to cancel and once to accept"
     released = list(RELEASED.finditer(log))
     if len(released) != 1 or released[0].start() < captures[-1].end() or int(released[0][1]) != 0:
@@ -899,7 +891,7 @@ def classify_dialog_render(log: str, manifest: dict, source: Path, warm: set = f
     swf = manifest["swfs"]["generated/swf/dialog.bswf"]
     language = inspect_language((source / manifest["cooked"]["assets"]["strings/english.lang"]["path"]).read_bytes())
     options = tuple(language["entries"][key] for key in QUIT_OPTIONS)
-    expected_owner = QUIT_DIALOG + options + ("3",)
+    expected_owner = QUIT_DIALOG + options + ("2",)
     images = set(warm) | resident_images(manifest) | prompt_images(manifest)
     images.add(next(row["selected"] for row in manifest["image_resolutions"]
                     if row["logical_image"] == "generated/swf/dialog.tga"))

@@ -40,7 +40,8 @@ CAPTURE_RE = re.compile(r"\[D3BFG\] CONSOLE capture=(\S+\.tga) frame=(\d+) prese
 GS_READY_RE = re.compile(r"\[D3BFG\] GS ready (NTSC|PAL) \d+x\d+ (?:FIELD|FRAME) \S+ fixed_vram=(\d+)")
 # Where screens may evict textures, the whole session's evictions stay below this: each comes from
 # a screen change (11 in the PAL session at 512x512 32-bit, 2026-11-05; 33 at 640 with the menu's
-# Mars frame resident, 2026-12-07), while per-frame churn would reach hundreds.
+# Mars frame resident, 2026-12-07; none with the start screen stripped, the same day), while
+# per-frame churn would reach hundreds.
 EVICTION_LIMIT = 48
 # The smallest texture range measured to hold the whole retail UI session without an eviction
 # (NTSC 512x448 at 32 bits, 2026-11-05). Below it, screens may evict on changes.

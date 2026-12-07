@@ -43,7 +43,7 @@ _BLOCKERS = [
     "Retail SWF/English text binding and measured active-menu page working sets remain pending.",
     "Scoped English font/image/constant-material resource admission is implemented; general retail BSWF/resource profiles remain unadmitted.",
     "Static AVM1 inventory cannot close dynamic names, callbacks or runtime-generated strings/resources.",
-    "Native offline PressStart/Root/Quit-dialog startup, input policy and optional media gating remain pending.",
+    "Native offline Root/Quit-dialog startup, input policy and optional media gating remain pending.",
 ]
 
 

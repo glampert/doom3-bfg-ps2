@@ -404,10 +404,12 @@ void idMenuHandler_Shell::Initialize( const char * swfFile, idSoundWorld * sw ) 
 		menuScreens[ i ] = NULL;
 	}
 
-	// [PS2_D3BFG]: The reviewed console shell binds the start, root, campaign, new game, difficulty,
-	// settings and credits screens. The intro movies (build touches), the other screens, the in-game
-	// menu, intro cinematics and menu sounds remain unavailable. Mars draws the cooked UI catalog's
-	// still frame of its video under the video's material name.
+	// [PS2_D3BFG]: The reviewed console shell binds the root, campaign, new game, difficulty, settings
+	// and credits screens. The start screen chose between Doom 3 and the Classic games, which the
+	// console does not run: the menu opens on the root signed in, and the UI cook strips its sprite.
+	// The intro movies (build touches), the other screens, the in-game menu, intro cinematics and
+	// menu sounds remain unavailable. Mars draws the cooked UI catalog's still frame of its video
+	// under the video's material name.
 #if defined( ID_PS2 )
 	if ( inGame ) {
 		idLib::FatalError( "shell capability unavailable: in-game menu" );
@@ -415,7 +417,6 @@ void idMenuHandler_Shell::Initialize( const char * swfFile, idSoundWorld * sw ) 
 
 	marsRotation = declManager->FindMaterial( "gui/shell/mars_rotation" );
 
-	BIND_SHELL_SCREEN( SHELL_AREA_START, idMenuScreen_Shell_PressStart, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_ROOT, idMenuScreen_Shell_Root, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_CAMPAIGN, idMenuScreen_Shell_Singleplayer, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_NEW_GAME, idMenuScreen_Shell_NewGame, this );

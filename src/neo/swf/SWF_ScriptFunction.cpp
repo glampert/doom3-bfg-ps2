@@ -290,7 +290,7 @@ namespace {
 
 		ps2::ui::swf::Require( identity, "native callback identity unavailable" );
 		// [PS2_D3BFG]: Native widget updates can seek too; they cannot retire an executing descendant.
-		if ( !method && ( name == "refreshCarousel" || name == "updateCredits" ) )
+		if ( !method && name == "updateCredits" )
 		{
 			ps2::ui::CheckCallbackOrigin( name, executing, owner );
 		}
@@ -331,7 +331,7 @@ namespace {
 			ps2::ui::swf::Require( parms.Num() == 1 && parms[0].IsNumeric(), "control callback signature" );
 		}
 		else if ( name == "deactivate" || name == "getPlatform" || name == "getTruePlatform" || name == "swapPS3Buttons" ||
-			name == "refreshCarousel" || name == "updateCredits" || name == "activateMenus" || name == "closeMenu" )
+			name == "updateCredits" || name == "activateMenus" || name == "closeMenu" )
 		{
 			expected = 0;
 		}
