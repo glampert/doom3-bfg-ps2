@@ -190,12 +190,18 @@ def build_job(policy: dict, textures: list) -> dict:
             "textures": textures}
 
 
-def convert(job: dict, data_root: Path, work: Path, previews: Path | None = None, tool: Path = TOOL) -> dict:
-    """Run the converter in a private directory; return {output: (bytes, Texture)} plus the report."""
+def convert(job: dict, data_root: Path, work: Path, previews: Path | None = None, tool: Path = TOOL,
+            inputs: dict | None = None) -> dict:
+    """Run the converter in a private directory; return {output: (bytes, Texture)} plus the report.
+    'inputs' are files the job names beside it (a texture's decoded "rgba" source), by plain name."""
     tool = Path(tool)
     if not tool.is_file():
         raise ValueError("asset_reexport is not built; run `make tools` first")
     work.mkdir(parents=True, exist_ok=False)
+    for name, data in sorted((inputs or {}).items()):
+        if not _OUTPUT.fullmatch(name) or name == "job.json":
+            raise ValueError("retail UI conversion input name is not portable: " + name)
+        (work / name).write_bytes(data)
     job_path = work / "job.json"
     job_path.write_text(json.dumps(job, indent=1, sort_keys=True) + "\n")
     output = work / "output"

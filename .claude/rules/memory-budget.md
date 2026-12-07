@@ -173,7 +173,8 @@ have not been re-measured.
   packets, plus the packet copies of the areas near the view.
 - Glyph sets and charset: Sarasori's pre-rendered set is 18 sizes on two PSMT4 pages,
   cooked for 640 wide (176 KiB VRAM; 136 KiB at 512's sizes); the console charset is one 256x256 PSMT4 page (32 KiB). The UICT4
-  catalog is 92,509 bytes (2026-12-05, with the HUD's weapon icons and BankGothic's glyph set) and every visible package pays it. Eight prompt icons add about
+  catalog is 96,636 bytes (2026-12-07, with the menu's Mars frame) and every visible package pays it;
+  the Mars frame itself is 64 KB of VRAM while the shell draws. Eight prompt icons add about
   98 KB of pixels, kept warm after a drawn movie releases.
 - Hot PS2 structure: sound voice pool is 48 slots in one 7,296-byte AUDIO allocation
   (logical, not SPU2); the 256 KiB per-sample cap is a fixture limit, not a sound budget.

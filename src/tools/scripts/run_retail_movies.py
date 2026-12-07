@@ -487,9 +487,11 @@ def shell_images(manifest: dict) -> set:
 
 
 def menu_images(manifest: dict) -> set:
-    """The shell's images plus the dialog atlas, which Common's dialog manager opens with the menu."""
+    """The shell's images plus the dialog atlas, which Common's dialog manager opens with the menu, and
+    the video frames the native shell sets on its sprites (Mars)."""
     images = shell_images(manifest)
     images.add(next(row["selected"] for row in manifest["image_resolutions"] if row["logical_image"] == "generated/swf/dialog.tga"))
+    images.update(frame["image"] for frame in manifest.get("video_frames", {}).values())
     return images
 
 

@@ -310,6 +310,15 @@ def build_catalog(manifest, directory):
         if name in materials and materials[name] != index:
             raise ValueError("UICT conflicting canonical material binding")
         materials[name] = index
+    # A video's still frame draws as its material's image (the cook's video_frames).
+    for requested, frame in sorted(manifest.get("video_frames", {}).items()):
+        name = _path(canonical_material_name(requested))
+        index = image_indices.get(frame.get("image"))
+        if index is None:
+            raise ValueError("UICT video frame image missing")
+        if name in materials and materials[name] != index:
+            raise ValueError("UICT conflicting canonical material binding")
+        materials[name] = index
     if len(materials) > MAX_MATERIALS:
         raise ValueError("UICT material count exceeds bound")
     strings = bytearray()

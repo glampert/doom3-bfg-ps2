@@ -124,10 +124,10 @@ exact array/string/descriptor offsets and an English-only flag. Records bind ima
 to the complete header and tables of their GSTX texture, fonts to immutable modern
 `.dat` snapshots, three legacy width/height pairs and an optional
 [glyph table](#pre-rendered-glyphs), aliases to canonical families, and material names
-to images. The current index (2026-12-05, with the HUD's weapon icons and BankGothic's glyph set)
-is **92,509 bytes**: 35 images (25,840 descriptor bytes, 41 pages; each glyph set's descriptor is
-128 bytes), five fonts, three glyph tables (58,288 bytes, 2,884 entries), twenty aliases and 31
-implicit material bindings. Catalog bounds are 128 KiB, 48 images, eight fonts, 128 aliases, 64
+to images. The current index (2026-12-07, with the menu's Mars frame) is **96,636 bytes**: 36
+images (25,632 descriptor bytes, 42 pages; each glyph set's descriptor is 128 bytes), five fonts,
+three glyph tables (62,448 bytes, 3,090 entries), twenty aliases and 32 material bindings (31
+implicit, one a video frame). Catalog bounds are 128 KiB, 48 images, eight fonts, 128 aliases, 64
 materials, 64 KiB of descriptors and 256 total pages; a glyph table holds at most 32
 sizes and 4,096 entries, over an image of at most 16 band placements. Native validation rejects
 overlapping/inconsistent ranges, traversal or token-injection paths, duplicate
@@ -140,7 +140,7 @@ valid signed-byte ASCII lookup indices and checked atlas rectangles. Duplicate i
 remain intact; native lookup chooses the last duplicate. The inspected old 12/24/48
 metrics are retained as bounded summaries; Sarasori uses the native modern-extrema
 fallback. Checksums provide integrity, not authentication or unchecked parser admission.
-Only implicit image-default materials enter this catalog. Native material creation
+Only implicit image-default materials enter this catalog, and the materials of [video frames](#video-frames). Native material creation
 generates their known constant blend/map/linear/clamp/vertexColor stages; original
 retail shader text is not loaded. Explicit unsupported definitions are reported as
 omitted bindings, and cannot silently become supported target shaders.
@@ -155,6 +155,22 @@ dictionary entries that only those instances reached into null entries. The cook
 it reads it, before the inventory: the manifest's `swfs`, the atlas placements, the cooked asset and
 the movie profile all describe the stripped movie, and `swf_strips` records what went. Code that
 looks a stripped name up gets nothing, which id's HUD code checks for.
+
+## Video frames
+
+A material that plays a Bink video can draw one of its frames as a still image instead.
+`config/ui_retail.json`'s `video_frames` maps the material to its loose video and a frame: the
+shell's Mars (`gui/shell/mars_rotation`, `video/mars_rotation.bik`, 1567x406, 3,000 frames), whose
+sprite (`mars/planet`) otherwise draws the movie's 16x16 black placeholder. The cook reads the
+video's Bink header, records its hash among the inputs, decodes the frame with `ffmpeg` (a host
+tool only this step needs; the engine's Bink playback is not in the released source) and hands the
+RGBA bytes to `asset_reexport` (the job's `rgba` source), as `video/mars_rotation.bik#frame0000`.
+The catalog binds the material to that image, so the EE's material takes the catalog's constant
+stage (`blend blend`, as the video's `translucent` stage), and the PS2 shell sets it on the sprite
+as id's does. A `texture_policies` entry may name the material: Mars keeps an 8-bit palette (RMSE
+0.82 against 2.5 in 16 colours) at scale 0.31, 486x126 on one 512x128 PSMT8 page: 64 KB of VRAM
+(512x133 took a 512x192 page, 96 KB, and raised PAL's UI session from 23 to 33 evictions), 35 KB
+in the package. The rotation (100 s at 30 fps) is not played (2026-12-07).
 
 ## Converted textures (GSTX)
 

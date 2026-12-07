@@ -61,6 +61,9 @@ struct TextureJob
     std::string name;
     std::string source;
     std::string output;
+    // A decoded frame (a video's) beside the job file, width x height RGBA bytes, in place of a
+    // BIMAGE from the containers; 'source' then only names it.
+    std::string rgba;
     int width = 0;
     int height = 0;
     ConvertPolicy policy;
@@ -386,6 +389,16 @@ static bool ParseJob(const JsonValue & root, std::vector<std::string> & containe
         texture.width = width != nullptr ? static_cast<int>(width->number) : 0;
         texture.height = height != nullptr ? static_cast<int>(height->number) : 0;
 
+        if (const JsonValue * rgba = item.Find("rgba"))
+        {
+            if (rgba->type != JsonValue::Type::String || !SafeFileName(rgba->text) || texture.width == 0 || texture.height == 0)
+            {
+                return Fail("an rgba source needs a plain file name and the texture's dimensions: " + texture.name);
+            }
+
+            texture.rgba = rgba->text;
+        }
+
         if (const JsonValue * placements = item.Find("placements"))
         {
             if (placements->type != JsonValue::Type::Array || placements->items.size() > static_cast<std::size_t>(kGstxMaxPlacements))
@@ -419,7 +432,8 @@ static bool ParseJob(const JsonValue & root, std::vector<std::string> & containe
 
         if (const JsonValue * glyphs = item.Find("glyphs"))
         {
-            if (!texture.placements.empty() || texture.width != 0 || texture.height != 0 || !ParseGlyphSet(*glyphs, texture))
+            if (!texture.placements.empty() || texture.width != 0 || texture.height != 0 || !texture.rgba.empty() ||
+                !ParseGlyphSet(*glyphs, texture))
             {
                 return Fail("a glyph set takes no placements or dimensions: " + texture.name);
             }
@@ -521,7 +535,20 @@ static bool ConvertUi(const fs::path & data, const fs::path & jobPath, const fs:
         GstxSizes sizes;
         GstxTexture check;
 
-        if (!catalog.Read(job.source, bytes, error) || !DecodeBimage(bytes, 0, image, error))
+        if (!job.rgba.empty())
+        {
+            const std::size_t expected = static_cast<std::size_t>(job.width) * static_cast<std::size_t>(job.height) * 4U;
+            std::string pixels;
+
+            if (!ReadFile(jobPath.parent_path() / job.rgba, expected, pixels) || pixels.size() != expected)
+            {
+                return Fail(job.name + ": the rgba source is not " + std::to_string(expected) + " bytes");
+            }
+
+            image.Allocate(job.width, job.height);
+            std::copy(pixels.begin(), pixels.end(), image.pixels.begin());
+        }
+        else if (!catalog.Read(job.source, bytes, error) || !DecodeBimage(bytes, 0, image, error))
         {
             return Fail(job.name + ": " + error);
         }

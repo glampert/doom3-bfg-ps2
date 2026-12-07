@@ -19,7 +19,9 @@ Current implementation and acceptance details live in:
 ## Build prerequisites and policy
 
 The native build uses the ps2dev EE compiler and PS2SDK, with GCC 15.2 used for current
-verification. Python 3.10 or later runs the build/report/cook scripts. Host tools and
+verification. Python 3.10 or later runs the build/report/cook scripts; `make ui-cook` also
+needs `ffmpeg` on `PATH` (`brew install ffmpeg`) to decode the menu's Mars from its Bink video
+(the [video frames](RETAIL_UI_PIPELINE.md#video-frames)). Host tools and
 sanitizer tests use a C++20 host compiler (`HOST_CXX`, default `clang++`). The C++ host
 tools are a CMake 3.24+ project, `src/tools/CMakeLists.txt`: `make resource-unpack` and
 `make asset-reexport` configure it into `build/tools/cmake/` with `HOST_CXX`, and other

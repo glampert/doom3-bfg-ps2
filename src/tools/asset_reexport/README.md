@@ -55,6 +55,8 @@ C++20 compiler, Windows/MSVC included, can build it from
   overrides that again. Unknown fields are refused.
 - `source` names a BIMAGE resource; level zero is decoded (DXT1, DXT5, green-alpha font
   swizzle). `width`/`height`, when given, must match it.
+- `rgba`, instead, names a plain file beside the job file holding `width` x `height` RGBA
+  bytes (both then required), and `source` only names it: the UI cook's video frames.
 - `output` is a plain file name in `--output`.
 - `placements` are optional: without them the whole image is one placement. A `match`
   rectangle owns the triangles whose UV centroid falls inside it, and matches may not

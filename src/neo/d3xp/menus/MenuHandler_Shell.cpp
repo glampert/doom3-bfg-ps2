@@ -406,11 +406,14 @@ void idMenuHandler_Shell::Initialize( const char * swfFile, idSoundWorld * sw ) 
 
 	// [PS2_D3BFG]: The reviewed console shell binds the start, root, campaign, new game, difficulty,
 	// settings and credits screens. The intro movies (build touches), the other screens, the in-game
-	// menu, intro and Mars cinematics and menu sounds remain unavailable.
+	// menu, intro cinematics and menu sounds remain unavailable. Mars draws the cooked UI catalog's
+	// still frame of its video under the video's material name.
 #if defined( ID_PS2 )
 	if ( inGame ) {
 		idLib::FatalError( "shell capability unavailable: in-game menu" );
 	}
+
+	marsRotation = declManager->FindMaterial( "gui/shell/mars_rotation" );
 
 	BIND_SHELL_SCREEN( SHELL_AREA_START, idMenuScreen_Shell_PressStart, this );
 	BIND_SHELL_SCREEN( SHELL_AREA_ROOT, idMenuScreen_Shell_Root, this );

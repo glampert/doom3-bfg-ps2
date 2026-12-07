@@ -17,6 +17,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
+import subprocess
 import tempfile
 
 from ui_bimage import inspect_bimage
@@ -32,6 +34,9 @@ MAX_CONFIG_BYTES = 128 * 1024
 MAX_INSPECTED_RESOURCE_BYTES = 256 * 1024 * 1024
 MAX_IMAGE_CANDIDATES = 4096
 MAX_CONVERSION_ONLY = 16
+MAX_VIDEO_FRAMES = 8
+MAX_VIDEO_BYTES = 64 * 1024 * 1024
+MAX_VIDEO_SECONDS = 120
 _BLOCKERS = [
     "Two simultaneous non-convex masks remain unsupported: convex masks clip on the CPU and one other mask uses the GS depth buffer.",
     "Additive alpha terms and special blend modes other than add (8) and screen (4) remain unadmitted.",
@@ -141,6 +146,15 @@ def _configuration(path):
                 any(not isinstance(path, str) or not path or len(path) > 256 for path in paths)
                 for name, paths in strips.items())):
         raise ValueError("retail UI strip_instances must map root movies to instance paths")
+    frames = config.get("video_frames", {})
+    if (not isinstance(frames, dict) or len(frames) > MAX_VIDEO_FRAMES or
+            any(not isinstance(name, str) or not name or len(name) > 256 or not isinstance(entry, dict) or
+                set(entry) != {"video", "frame"} or not isinstance(entry["video"], str) or
+                not entry["video"].lower().endswith(".bik") or type(entry["frame"]) is not int or
+                not 0 <= entry["frame"] < 65536 for name, entry in frames.items())):
+        raise ValueError("retail UI video_frames must map materials to a Bink video and a frame")
+    for entry in frames.values():
+        logical_name(entry["video"])
     return config, digest(raw)
 
 
@@ -240,8 +254,33 @@ def _publish(stage, output, manifest, protected_inputs):
     os.replace(stage / "manifest.json", output / "manifest.json")
 
 
+def bink_header(data):
+    """A Bink 1 video's (width, height, frames), from its header."""
+    if len(data) < 44 or data[:3] != b"BIK":
+        raise ValueError("retail UI video is not a Bink file")
+    frames, width, height = struct.unpack_from("<I", data, 8)[0], *struct.unpack_from("<II", data, 20)
+    if not 1 <= frames <= 1_000_000 or not 1 <= width <= 4096 or not 1 <= height <= 4096:
+        raise ValueError("retail UI video header out of range")
+    return width, height, frames
+
+
+def decode_video_frame(path, frame, width, height):
+    """One frame of a video as width x height RGBA bytes, decoded by ffmpeg (a host tool the cook
+    needs only for video frames; the engine's Bink playback is not in the released source)."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise ValueError("decoding a retail UI video frame needs ffmpeg on PATH (brew install ffmpeg)")
+    command = [ffmpeg, "-v", "error", "-nostdin", "-i", str(path), "-vf", "select=eq(n\\," + str(frame) + ")",
+               "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]
+    result = subprocess.run(command, capture_output=True, timeout=MAX_VIDEO_SECONDS)
+    if result.returncode != 0 or len(result.stdout) != width * height * 4:
+        raise ValueError("ffmpeg could not decode frame " + str(frame) + " of " + str(path) + ": " +
+                         result.stderr.decode("utf-8", "replace").strip())
+    return result.stdout
+
+
 def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROOT, previews=None,
-                    tool=ui_reexport.TOOL):
+                    tool=ui_reexport.TOOL, video_decoder=decode_video_frame):
     """Inspect all inputs before staging; publish manifest only after complete cooking."""
     data_root, repo_root = Path(data_root).resolve(), Path(repo_root).resolve()
     output = _validate_output(repo_root, Path(output), data_root)
@@ -359,9 +398,13 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
     # applies to the converted texture that resolves it.
     texture_policies = ui_reexport.validate_texture_policies(config["conversion"].get("texture_policies", {}))
     selected_policies = {}
+    # A video frame's image is named for its video and frame (below).
+    frame_images = {logical_name(name): logical_name(entry["video"]) + "#frame" + format(entry["frame"], "04d")
+                    for name, entry in config.get("video_frames", {}).items()}
     for policy_name, override in texture_policies.items():
         selected = {entry["selected"] for entry in image_resolutions if entry["status"] == "resolved" and
                     policy_name in (logical_name(entry["logical_image"]), entry["selected"])}
+        selected.update(image for name, image in frame_images.items() if policy_name in (name, image))
         if len(selected) != 1:
             raise ValueError("retail UI texture policy names an image outside the profile: " + policy_name)
         texture_name = selected.pop()
@@ -376,6 +419,17 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
         name = record["selected"]
         if name not in image_details:
             image_details[name] = inspect_bimage(resource(name))
+    # A material that plays a video (the shell's Mars) draws one of its frames as a still image.
+    video_frames = {}
+    for material, entry in sorted(config.get("video_frames", {}).items()):
+        video = logical_name(entry["video"])
+        data = _bytes(_contained(data_root, video), MAX_VIDEO_BYTES)
+        width, height, frames = bink_header(data)
+        if entry["frame"] >= frames:
+            raise ValueError("retail UI video frame past the video's end: " + video)
+        inputs[video] = {"name": video, "source": "loose", "bytes": len(data), "sha256": digest(data)}
+        video_frames[material] = {"video": video, "frame": entry["frame"], "width": width, "height": height,
+                                  "image": frame_images[logical_name(material)]}
     for name, details in font_details.items():
         expected = _image_resolution(name[:-4] + ".tga", names, True)["selected"]
         if expected in image_details:
@@ -414,7 +468,8 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
                 "swfs": swfs, "swf_strips": strips, "fonts": font_details, "font_resolutions": resolutions,
                 "language": {"name": language_name, **safe_language, "selected_coverage": coverage,
                              "cook_policy": "Full validated source dictionary retained; no incomplete subset or proven dynamic coverage claim."},
-                "image_resolutions": image_resolutions, "images": image_details, "path_contracts": path_contracts,
+                "image_resolutions": image_resolutions, "images": image_details, "video_frames": video_frames,
+                "path_contracts": path_contracts,
                 "materials": {"requested": materials, "intrinsics": ["_white", "guiSolid"],
                               "declaration_files": material_files,
                               "lookup_policy": "Conflicting requested definitions are unresolved; equal hashes coalesce. Editor images are not runtime dependencies.",
@@ -458,6 +513,19 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
                     texture["policy"] = selected_policies[name]
                 textures.append(texture)
                 runtime_outputs[texture["output"]] = name
+            video_inputs = {}
+            for material, frame in sorted(video_frames.items()):
+                pixels = video_decoder(_contained(data_root, frame["video"]), frame["frame"], frame["width"], frame["height"])
+                if len(pixels) != frame["width"] * frame["height"] * 4:
+                    raise ValueError("retail UI video frame decode size mismatch: " + frame["video"])
+                stem = ui_reexport.output_name(frame["video"][:-len(".bik")] + "_frame" + format(frame["frame"], "04d"))[:-len(".gstx")]
+                texture = {"name": frame["image"], "source": frame["image"], "output": stem + ".gstx", "rgba": stem + ".rgba",
+                           "width": frame["width"], "height": frame["height"]}
+                if frame["image"] in selected_policies:
+                    texture["policy"] = selected_policies[frame["image"]]
+                textures.append(texture)
+                runtime_outputs[texture["output"]] = frame["image"]
+                video_inputs[texture["rgba"]] = pixels
             for swf_name in sorted(map(logical_name, config["conversion"]["conversion_only"])):
                 swf = inspect_swf(resource(swf_name))
                 image = "generated/images/" + swf_name[:-5] + "#__0200.bimage"
@@ -478,7 +546,7 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
                 textures.append(texture)
                 glyph_outputs[texture["output"]] = (font, font[:-len("/48.dat")] + "/ps2_glyphs", entry["sizes"])
             job = ui_reexport.build_job(config["conversion"]["policy"], textures)
-            converted = ui_reexport.convert(job, data_root, stage / "reexport", previews, tool)
+            converted = ui_reexport.convert(job, data_root, stage / "reexport", previews, tool, video_inputs)
             reports = {entry["output"]: entry for entry in converted["report"]["textures"]}
             for output_file, (data, texture) in sorted(converted["files"].items()):
                 record = {**_asset(stage, data, ".gstx"), **ui_reexport.summary(reports[output_file], texture)}

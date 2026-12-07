@@ -541,7 +541,8 @@ production link free of test inputs. Section numbers in parentheses point into t
       over the `idDrawVert` mirror with the skinned layout (13.2).
 - [ ] In-world GUIs through the 2D collector with the surface matrix; one bounded subview;
       `_currentRender` heat haze; portal sky as the cooked skybox; `videomap` still frames
-      (13.3, 10.1).
+      (13.3, 10.1). The UI cook decodes a video's frame with ffmpeg for the menu's Mars since
+      2026-12-07 (RETAIL_UI_PIPELINE "Video frames"); the world cook can reuse that decode.
       mars_city1 opens on one (2026-12-06): its arrival camera holds 38 s on the security console's
       `transport_intro.gui`, which the cook leaves off the console's drawn record (`entitygui`).
       The user's direction (2026-12-06): investigate drawing GUIs through the surface matrix with a

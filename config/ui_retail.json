@@ -118,6 +118,12 @@
       "_center/respawnMessage"
     ]
   },
+  "video_frames": {
+    "gui/shell/mars_rotation": {
+      "video": "video/mars_rotation.bik",
+      "frame": 0
+    }
+  },
   "source_contracts": [
     "src/neo/d3xp/menus/MenuHandler.cpp",
     "src/neo/d3xp/menus/MenuHandler_Shell.cpp",
@@ -131,7 +137,7 @@
     "No target menu, renderer or asset-provider activation in this host pipeline.",
     "Do not execute AVM1 during inspection or claim dynamic dependency closure.",
     "Do not change the theme or select demo-mode layout; downscaling and palettes follow the conversion policy.",
-    "Intro movies, Mars cinematics, sound playback and save-indicator startup require explicit later gating.",
+    "Intro movies, the menu's rotating Mars (a still frame stands in), sound playback and save-indicator startup require explicit later gating.",
     "Campaign loading, online services, saves and Classic switching remain unavailable.",
     "Physical controller layout and device input remain later integration decisions."
   ],
@@ -152,6 +158,11 @@
     "texture_policies": {
       "textures/bigchars": {
         "scale": 1.0
+      },
+      "gui/shell/mars_rotation": {
+        "scale": 0.31,
+        "t4_max_rmse": 0.0,
+        "t4_max_error": 0
       }
     },
     "conversion_only": [

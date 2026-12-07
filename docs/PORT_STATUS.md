@@ -7754,3 +7754,29 @@ floor's plane, which the BSP walk puts in the solid below it. Such a triangle no
 off its face, on the side its vertex normals face (`kAreaProbeOffset`, `static_models.cpp`): mars_city1
 drops 851 merged triangles as solid instead of 961, and the 851 are faces nobody sees (backs flush
 against walls, parts below the floor). The gates are the in-world GUIs' runs above.
+
+## The menu's Mars as a still frame (2026-12-07)
+
+The shell's background planet is no 3D object: on the PC the shell sets `gui/shell/mars_rotation`, a
+`videomap` of `video/mars_rotation.bik` (1567x406, 3,000 frames at 30 fps), on its `mars/planet`
+sprite, whose own fill is a 16x16 near-black placeholder; the PS2 shell never looked the material up,
+so the menu showed the placeholder's black silhouette.
+
+- **The cook:** `config/ui_retail.json`'s `video_frames` names the material, the video and a frame;
+  the UI cook decodes the frame with `ffmpeg` (now a host tool `make ui-cook` needs) and converts it
+  through `asset_reexport` (a job texture's `rgba` source), and the catalog binds the material to
+  the image (RETAIL_UI_PIPELINE "Video frames"). Mars is frame 0, the one the PC shows first, 486x126
+  on one 512x128 PSMT8 page: 64 KB of VRAM, 35 KB in the package; the catalog is 96,636 bytes.
+- **The shell:** the PS2 branch of `idMenuHandler_Shell::Initialize` looks the material up, and id's
+  `ActivateMenu` sets it on the sprite, where the catalog's constant stage stands in for the video's.
+- **PAL's UI session** evicts 33 textures (23 before), all on screen changes; 96 KB or 64 KB made no
+  difference, so its limit is 48 now (`EVICTION_LIMIT`). NTSC evicts nothing.
+
+![The root menu with Mars, NTSC](images/menu-mars-still-ntsc.png)
+
+| Gate | Result |
+| --- | --- |
+| `make test-ui` (debug) | `20261207T010742Z_session_e7797913b213` (NTSC), `20261207T012815Z_session_dd248e3ca58e` (PAL) |
+| `make test-map-retail` (debug) | `20261206T133930Z_map_retail_74ae81984440` (NTSC), `20261206T134904Z_map_retail_f0417839b603` (PAL), menu sessions `20261206T134415Z_map_menu_dfb01a6d1e8c` (NTSC), `20261206T135348Z_map_menu_dc6b34465593` (PAL), with the 96 KB frame |
+| `make test-host` | 455 tests, with the video frame's cook |
+| Release | Builds; gates not run |

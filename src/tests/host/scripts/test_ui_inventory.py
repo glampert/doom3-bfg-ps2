@@ -145,6 +145,48 @@ class InventoryPipelineTests(unittest.TestCase):
         self.assertNotIn("generated/images/generated/swf/extra#__0200.bimage", manifest["cooked"]["runtime_images"])
         self.assertNotIn(b"extra", (self.output / manifest["cooked"]["runtime_catalog"]["path"]).read_bytes())
 
+    def test_video_frames_cook_a_still_image_bound_to_their_material(self):
+        # A Bink 1 header for a 48x20 video of 3 frames; the fake decoder stands in for ffmpeg.
+        (self.data / "video").mkdir()
+        header = b"BIKi" + struct.pack("<10I", 40, 3, 0, 3, 48, 20, 30, 1, 0, 0)
+        (self.data / "video/planet.bik").write_bytes(header)
+        decoded = []
+
+        def decoder(path, frame, width, height):
+            decoded.append((Path(path).name, frame, width, height))
+            return bytes([255, 0, 0, 255]) * (width * height)
+
+        self.config["video_frames"] = {"gui/shell/planet": {"video": "video/planet.bik", "frame": 2}}
+        self.config["conversion"]["texture_policies"] = {"gui/shell/planet": {"t4_max_rmse": 0.0, "t4_max_error": 0}}
+        self.config_path.write_text(json.dumps(self.config))
+        manifest = pipeline.build_inventory(self.data, self.output, self.config_path, True, repo_root=self.root,
+                                            video_decoder=decoder)
+        self.assertEqual(decoded, [("planet.bik", 2, 48, 20)])
+        image = "video/planet.bik#frame0002"
+        self.assertEqual(manifest["video_frames"]["gui/shell/planet"]["image"], image)
+        self.assertIn("video/planet.bik", [entry["name"] for entry in manifest["inputs"]])
+        record = manifest["cooked"]["runtime_images"][image]
+        texture = ui_gstx.Texture((self.output / record["path"]).read_bytes())
+        self.assertEqual((texture.width, texture.height), (48, 20))
+        self.assertEqual(texture.sample(24.0, 10.0), (255, 0, 0, 255))
+        # The texture policy names the frame by its material.
+        job = json.loads((self.output / manifest["cooked"]["reexport"]["job"]["path"]).read_text())
+        frames = [texture for texture in job["textures"] if texture["name"] == image]
+        self.assertEqual(len(frames), 1)
+        self.assertEqual((frames[0]["rgba"], frames[0]["policy"]), ("video_planet_frame0002.rgba", {"t4_max_rmse": 0.0, "t4_max_error": 0}))
+        catalog = (self.output / manifest["cooked"]["runtime_catalog"]["path"]).read_bytes()
+        self.assertIn(b"gui/shell/planet\0", catalog)
+        self.assertIn(image.encode() + b"\0", catalog)
+        # A frame past the video's end, and a profile entry that is not a Bink video, are refused.
+        self.config["video_frames"]["gui/shell/planet"]["frame"] = 3
+        self.config_path.write_text(json.dumps(self.config))
+        with self.assertRaisesRegex(ValueError, "past the video's end"):
+            pipeline.build_inventory(self.data, self.output, self.config_path, True, repo_root=self.root, video_decoder=decoder)
+        self.config["video_frames"]["gui/shell/planet"] = {"video": "video/planet.roq", "frame": 0}
+        self.config_path.write_text(json.dumps(self.config))
+        with self.assertRaisesRegex(ValueError, "video_frames"):
+            self.run_inventory()
+
     def test_texture_policies_override_the_conversion_of_one_image(self):
         self.config["conversion"]["texture_policies"] = {"generated/swf/fixture.tga": {"scale": 1.0}}
         self.config_path.write_text(json.dumps(self.config))
