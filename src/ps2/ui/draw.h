@@ -26,6 +26,9 @@ bool IsInitialized();
 static constexpr int kMaxVertices = 4096;
 static constexpr int kMaxIndexes = 6144;
 static constexpr int kMaxDraws = 128;
+// An in-world GUI's consecutive draws of one material merge into one up to this many vertices (a
+// world GUI batch's): text arrives a glyph a draw.
+static constexpr int kWorldGuiMergeVertices = 64;
 
 struct GeometryStats
 {

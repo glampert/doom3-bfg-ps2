@@ -598,7 +598,20 @@ production link free of test inputs. Section numbers in parentheses point into t
           more than G1's. The arrival view draws `transport_intro.gui` in 21 batches, 12 KB of packets;
           `ps2_world guis on|off`.)
     - [ ] G3, fonts and material stages: GUI text through the cooked font atlases (id's glyph quads),
-          scrolling and rotating stages, additive and filtered blends.
+          scrolling and rotating stages, additive and filtered blends. Text done (2026-12-07): the
+          world cook follows each `fonts/...` string of the GUI files, and the default font, through
+          `english.lang`'s `#font_` aliases as `idFont::RemapFont` does (`GuiFontMaterial`) and cooks
+          `newfonts/<family>/48` over the font's atlas (usage 4): four fonts, 256x256 PSMT4 with mips,
+          44 KB of VRAM each. The game's glyph quads reach the collector already; it merges a string's
+          consecutive draws of one material into one of up to 64 vertices (the 128 draws ran out on a
+          line of text), which the packer shares. A view weighs up to 32 GUIs in reach and draws the
+          nearest 8, and leaves out a font draw whose glyphs would be under 3 pixels tall
+          (`kMinTextPixels`). The packets are 64 KB a drawing context: the arrival cinematic's pan
+          across the control room's screens peaks at 66,688 bytes with that cut (17 passes drop the
+          farthest GUI's last batches), past 128 KB without it. A visible load opens the English
+          dictionary (`ui::OpenEnglish`) before the map's GUIs parse, since id localizes their text
+          then: the console's `map` showed keys, the menu's New Game already had it open. `maploaded`
+          holds 120 KB more (64 KB of it the packets).
     - [ ] G4, gate: the arrival console's `transport_intro.gui` and a corridor screen drawn (the
           GUI's projected rectangle changes against the GUI-less capture, nothing outside it), and the
           ledgers of a walk past every screen in section 0.
@@ -636,6 +649,21 @@ production link free of test inputs. Section numbers in parentheses point into t
       the next frame's world pass clears depth; and a texture there must never be bound across that
       clear. Measure what the menus' evictions (11 in PAL's UI session) and the HUD's working set
       would gain first.
+- [ ] Idea (recorded 2026-12-07, the user's): a texture LOD system for VRAM. A texture whose
+      batches all draw far from the eye samples only its coarser levels, yet the arena holds its
+      whole chain (a level 0 is three quarters of it). Per pass, give each planned texture a base
+      level from the nearest distance its batches draw at (the area's or batch's bounds against
+      the eye, and the K the pass already computes) and keep only levels from that base resident:
+      TEX0 points at the base level's blocks and size, MIPTBP1/2 at the next ones, TEX1's MXL
+      drops by the base and K by the base times 16, so the GS's LOD clamps at what is resident and
+      draws exactly what it would have chosen past that distance. Upload a finer level when the
+      eye nears (one level a texture a frame, coarse first);
+      give levels back when it leaves, under the arena's LRU. Questions before relying on it:
+      GSTX v2 stores the levels as one GS memory image, so a partial upload needs per-level
+      rectangles in the file (and the streamed EE copy could skip the fine levels too, a RAM
+      saving); a batch spanning near and far takes the nearest; magnified textures (`TEX1.MMAG`)
+      at the base level may look softer than the PC up close. Measure first what the views'
+      evictions and mid-pass uploads (PAL's in particular) would gain with mars_city1's census.
 - [ ] Devirtualise the hot renderer interfaces: the PS2 links exactly one renderer backend, so
       id's `virtual` on per-frame `idRenderSystem`/`idRenderWorld` methods (2D draws such as
       `DrawStretchPic`/`SetColor`/`AllocTris`, entity and light updates, `RenderScene`) only

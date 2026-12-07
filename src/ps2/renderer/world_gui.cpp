@@ -8,6 +8,7 @@
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
+#include "ps2/renderer/gs.h"
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/vif.h"
 #include "ps2/renderer/world.h"
@@ -30,8 +31,14 @@ namespace ps2::renderer::world
 namespace
 {
 
-// How far a GUI still draws (world units from the eye to its centre).
+// How far a GUI still draws (world units from the eye to its centre), and how many GUIs in reach a
+// view weighs before drawing the nearest kMaxGuiViews.
 static constexpr float kMaxGuiDistance = 1024.0f;
+static constexpr u32 kMaxGuiCandidates = 32;
+
+// A GUI's text whose glyphs would be shorter than this on screen (GS pixels) is left out: it cannot
+// be read, and a wall of screens would spend the packets on it.
+static constexpr float kMinTextPixels = 3.0f;
 
 // A GUI batch: at most this many vertices and stream entries (2 header qwords, the entries four a
 // qword and kVertexQwords a vertex fit the input half's kBatchQwords).
@@ -58,6 +65,8 @@ struct Packer
     Textures * textures;
     const Sections * sections;
     float time;
+    // The GUI-space height under which the GUI's text is left out (kMinTextPixels on screen).
+    float minTextHeight;
     u8 view;
     // The open run's material and pass (kNoMaterial: none), and whether the next draw of that
     // material may join it: its material draws one pass.
@@ -212,10 +221,12 @@ void OpenRun(Packer & packer, u16 material, u8 pass, const u32 (&color)[4], bool
 }
 
 // Adds a draw's triangles to the open run: id's vertex colours (255 = 1.0) times the pass's (0x80 =
-// 1.0). A draw of a few vertices shares them between its triangles.
+// 1.0). A draw of up to a batch's vertices (the collector merges a string's glyphs that far) shares
+// them between its triangles.
 void AddTriangles(Packer & packer, const ui::WorldGuiDraw & draw)
 {
-    static constexpr u32 kShared = 16;
+    static constexpr u32 kShared = kBatchVertices;
+    static_assert(ui::kWorldGuiMergeVertices <= static_cast<int>(kShared), "merged GUI draws would not share their vertices");
     u8 batchIndex[kShared];
     const bool share = draw.vertexCount <= static_cast<int>(kShared);
     std::fill_n(batchIndex, kShared, static_cast<u8>(0xFF));
@@ -325,6 +336,25 @@ void PackDraw(void * context, const ui::WorldGuiDraw & draw)
     if (packer.full || draw.material == nullptr)
     {
         return;
+    }
+
+    // A font's glyphs too small to read on screen: their GUI-space height against the GUI's.
+    if (idStr::Cmpn(draw.material->GetName(), "newfonts/", 9) == 0)
+    {
+        float top = draw.vertices[0].xyz.y;
+        float bottom = top;
+
+        for (int index = 1; index < draw.vertexCount; ++index)
+        {
+            top = draw.vertices[index].xyz.y < top ? draw.vertices[index].xyz.y : top;
+            bottom = draw.vertices[index].xyz.y > bottom ? draw.vertices[index].xyz.y : bottom;
+        }
+
+        if (bottom - top < packer.minTextHeight)
+        {
+            ++guis.textSkipped;
+            return;
+        }
     }
 
     const Sections & sections = *packer.sections;
@@ -569,7 +599,25 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
     // The depth buffer's 16 bits: a depth step at distance d spans d^2 / (near x 65535) units.
     const float zNear = r_znear.GetFloat() > vu::kClipMinNear ? r_znear.GetFloat() : vu::kClipMinNear;
 
-    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && !packer.full; entity = entity->next)
+    // GS pixels per world unit at distance 1, across the view's horizontal field of view.
+    const float pixelsPerUnit = static_cast<float>(gs::Width()) * 0.5f / idMath::Tan(DEG2RAD(view.renderView.fov_x * 0.5f));
+    guis->textSkipped = 0;
+
+    // The GUIs in reach, nearest first: when the packets run out of room, the farthest go.
+    struct Candidate
+    {
+        idUserInterface * gui;
+        idVec3 x;
+        idVec3 y;
+        idVec3 normal;
+        idVec3 origin;
+        float distanceSquared;
+    };
+
+    Candidate candidates[kMaxGuiCandidates];
+    u32 candidateCount = 0;
+
+    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr; entity = entity->next)
     {
         if (entity->scissorRect.IsEmpty())
         {
@@ -585,7 +633,7 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
 
         const GuiBinding * const binding = FindBinding(*guis, parms.entityNum);
 
-        for (u32 entry = 0; binding != nullptr && entry < binding->count && guis->viewCount < kMaxGuiViews && !packer.full; ++entry)
+        for (u32 entry = 0; binding != nullptr && entry < binding->count; ++entry)
         {
             const GuiRecord & record = sections.guis[guis->byName[binding->first + entry]];
             idUserInterface * const gui = parms.gui[record.gui - 1U];
@@ -596,44 +644,85 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
             }
 
             // GUI space to the model (the record's rows), then to the world (the entity's pose).
-            const idVec3 x = idVec3(record.rows[0][0], record.rows[0][1], record.rows[0][2]) * parms.axis;
-            const idVec3 y = idVec3(record.rows[1][0], record.rows[1][1], record.rows[1][2]) * parms.axis;
-            const idVec3 normal = idVec3(record.rows[2][0], record.rows[2][1], record.rows[2][2]) * parms.axis;
-            const idVec3 origin = idVec3(record.rows[3][0], record.rows[3][1], record.rows[3][2]) * parms.axis + parms.origin;
-            const idVec3 toEye = eye - (origin + x * 320.0f + y * 240.0f);
-            const float distanceSquared = toEye.LengthSqr();
+            Candidate candidate;
+            candidate.gui = gui;
+            candidate.x = idVec3(record.rows[0][0], record.rows[0][1], record.rows[0][2]) * parms.axis;
+            candidate.y = idVec3(record.rows[1][0], record.rows[1][1], record.rows[1][2]) * parms.axis;
+            candidate.normal = idVec3(record.rows[2][0], record.rows[2][1], record.rows[2][2]) * parms.axis;
+            candidate.origin = idVec3(record.rows[3][0], record.rows[3][1], record.rows[3][2]) * parms.axis + parms.origin;
+            const idVec3 toEye = eye - (candidate.origin + candidate.x * 320.0f + candidate.y * 240.0f);
+            candidate.distanceSquared = toEye.LengthSqr();
 
-            if (toEye * normal <= 0.0f || distanceSquared > kMaxGuiDistance * kMaxGuiDistance)
+            if (toEye * candidate.normal <= 0.0f || candidate.distanceSquared > kMaxGuiDistance * kMaxGuiDistance)
             {
                 continue;
             }
 
-            const idVec3 corners[4] = { origin, origin + x * 640.0f, origin + y * 480.0f, origin + x * 640.0f + y * 480.0f };
+            const idVec3 corners[4] = { candidate.origin, candidate.origin + candidate.x * 640.0f, candidate.origin + candidate.y * 480.0f,
+                                        candidate.origin + candidate.x * 640.0f + candidate.y * 480.0f };
 
             if (Outside(viewProjection, corners))
             {
                 continue;
             }
 
-            // The GUI floats two depth steps (and a fiftieth of a unit) off its surface, towards the eye.
-            const float lift = 0.02f + distanceSquared * 2.0f / (zNear * 65535.0f);
-            const idVec3 lifted = origin + normal * lift;
-            const u32 index = guis->viewCount++;
-            guis->transforms[index] = {{ { x.x, x.y, x.z, 0.0f }, { y.x, y.y, y.z, 0.0f }, { normal.x, normal.y, normal.z, 0.0f },
-                                         { lifted.x, lifted.y, lifted.z, 1.0f } }};
+            // Past the candidates' room, a nearer GUI replaces the farthest.
+            u32 slot = candidateCount;
 
-            packer.view = static_cast<u8>(index);
-            packer.material = kNoMaterial;
-            packer.vertexCount = packer.entryCount = 0;
+            if (candidateCount == kMaxGuiCandidates)
+            {
+                slot = 0;
 
-            u32 dropped = 0;
-            ui::BeginWorldGui();
-            gui->Redraw(view.renderView.time[0]);
-            ui::EndWorldGui(PackDraw, &packer, dropped);
-            CloseRun(packer);
-            guis->dropped += dropped;
-            ++guis->drawn;
+                for (u32 index = 1; index < candidateCount; ++index)
+                {
+                    slot = candidates[index].distanceSquared > candidates[slot].distanceSquared ? index : slot;
+                }
+
+                if (candidates[slot].distanceSquared <= candidate.distanceSquared)
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                ++candidateCount;
+            }
+
+            candidates[slot] = candidate;
         }
+    }
+
+    std::sort(candidates, candidates + candidateCount, [](const Candidate & left, const Candidate & right)
+    {
+        return left.distanceSquared < right.distanceSquared;
+    });
+
+    for (u32 index = 0; index < candidateCount && guis->viewCount < kMaxGuiViews && !packer.full; ++index)
+    {
+        const Candidate & candidate = candidates[index];
+
+        // The GUI floats two depth steps (and a fiftieth of a unit) off its surface, towards the eye.
+        const float lift = 0.02f + candidate.distanceSquared * 2.0f / (zNear * 65535.0f);
+        const idVec3 lifted = candidate.origin + candidate.normal * lift;
+        const u32 transform = guis->viewCount++;
+        const idVec3 & x = candidate.x;
+        const idVec3 & y = candidate.y;
+        const idVec3 & normal = candidate.normal;
+        guis->transforms[transform] = {{ { x.x, x.y, x.z, 0.0f }, { y.x, y.y, y.z, 0.0f }, { normal.x, normal.y, normal.z, 0.0f },
+                                    { lifted.x, lifted.y, lifted.z, 1.0f } }};
+
+        packer.view = static_cast<u8>(transform);
+        packer.minTextHeight = kMinTextPixels * idMath::Sqrt(candidate.distanceSquared) / (x.Length() * pixelsPerUnit);
+        packer.material = kNoMaterial;
+        packer.vertexCount = packer.entryCount = 0;
+
+        u32 dropped = 0;
+        ui::BeginWorldGui();
+        candidate.gui->Redraw(view.renderView.time[0]);
+        ui::EndWorldGui(PackDraw, &packer, dropped);
+        CloseRun(packer);
+        guis->dropped += dropped;
+        ++guis->drawn;
     }
 
     // The DMA reads the packets: written back from the data cache.
@@ -644,6 +733,7 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
     }
 
     guis->peakPacketBytes = guis->packetBytes > guis->peakPacketBytes ? guis->packetBytes : guis->peakPacketBytes;
+    guis->fullPasses += packer.full ? 1U : 0U;
 }
 
 } // namespace ps2::renderer::world

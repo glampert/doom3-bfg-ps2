@@ -287,7 +287,8 @@ file keeps only what most engine edits need.
   `idLocalization::GetString`/`FindString` and `idStrId` read the UI's cooked dictionary through an
   8-page cache, so a returned string stays valid only until eight other pages have been read. Copy
   it (an `idStr`) before looking up more; never keep the pointer. Only a movie package opens the
-  dictionary; without it a key comes back unchanged. No text dictionary loads (`LoadDictionary`,
+  dictionary (a movie as it prepares, or a visible map load before its window GUIs parse: id
+  localizes their text then, `ui::OpenEnglish`); without it a key comes back unchanged. No text dictionary loads (`LoadDictionary`,
   `InitLanguageDict` are compiled out); id's `idLangDict` class remains for the localize tools.
 
 ## Reference index

@@ -147,7 +147,8 @@ have not been re-measured.
   textures, 6,278,144 bytes of VRAM over the map, streamed); section 0's resident part 1,158,528. The
   per-material state blocks are only for materials with a base pass's texture since then (a slot
   table). Drawing the GUIs (G2): their passes' blocks come from a 64-slot pool instead of 131 KB per
-  package, with 64 KB of GUI packets (32 KB per drawing context); `maploaded` holds 11 KB more than G1's.
+  package; `maploaded` held 11 KB more than G1's. With their text (G3, 2026-12-07): 128 KB of GUI packets
+  (64 KB per drawing context) and four font atlases, `maploaded` 26,372,910 bytes (debug), 120 KB more.
 - Measured map baseline (authored map, 2026-10-11): fixed `PT_LOAD` 10.9 MB, three 60-frame
   reloads about 2.22 MB requested; no retail map transition peak is established. mars_city1
   `.map` is 5.48 MB (4.85 MB brush/patch text), its container holds 5.4 MB of binary

@@ -922,6 +922,25 @@ static bool GuiReferenceScan()
     return Check(passed, "GUI files' strings and includes are scanned for their materials");
 }
 
+// A GUI font's atlas material, through the language file's aliases as idFont::RemapFont follows them.
+static bool GuiFontMaterials()
+{
+    std::map<std::string, std::string> aliases;
+    std::string error;
+    const char * const text = "// fonts\n{\n\t\"#font_\"\t\"Chainlink_Semi-Bold\"\n\t\"#Font_Micro\" \"MicrogrammaDBolExt\"\n"
+                              "\t\"#font_an\" \"Arial_Narrow\"\n\t\"#str_1\" \"say \\\"hi\\\"\"\n\t\"#font_loop\" \"loop\"\n}\n";
+    bool passed = ReadFontAliases(text, aliases, error) && aliases.size() == 4 && aliases.at("micro") == "MicrogrammaDBolExt" &&
+                  aliases.at("") == "Chainlink_Semi-Bold";
+    // The default font's dash becomes an underscore; Arial_Narrow, id's default, maps nowhere; a name
+    // the dictionary does not alias loads itself; a cycle stops.
+    passed = passed && GuiFontMaterial("", aliases) == "newfonts/chainlink_semi_bold/48" &&
+             GuiFontMaterial("fonts/micro", aliases) == "newfonts/microgrammadbolext/48" &&
+             GuiFontMaterial("fonts/an", aliases) == "newfonts/arial_narrow/48" && GuiFontMaterial("fonts/Other", aliases) == "newfonts/other/48" &&
+             GuiFontMaterial("fonts/loop", aliases) == "newfonts/loop/48";
+    passed = passed && !ReadFontAliases("{ \"#font_x\" \"open", aliases, error) && !ReadFontAliases("/* open", aliases, error);
+    return Check(passed, "GUI fonts resolve to their atlases' materials through the language file");
+}
+
 // The rigid entities the merge leaves draw whole at their rest pose, in the area holding their origin,
 // in surfaces of their own; a trigger and a hidden mover do not.
 static bool RigidEntityModels()
@@ -1070,6 +1089,7 @@ int main()
     passed = StaticModels() && passed;
     passed = GuiAndSkinnedModels() && passed;
     passed = GuiReferenceScan() && passed;
+    passed = GuiFontMaterials() && passed;
     passed = RigidEntityModels() && passed;
     passed = ClassModelEntities() && passed;
     passed = FoldedEntities() && passed;

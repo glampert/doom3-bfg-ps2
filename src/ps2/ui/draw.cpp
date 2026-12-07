@@ -506,14 +506,41 @@ idDrawVert * AllocateWorldGui(int vertexCount, const triIndex_t * indexes, int i
     }
 #endif // PS2_D3BFG_ASSERTS
 
-    if (vertexCount > ps2::ui::kMaxVertices - s_vertexCount || indexCount > ps2::ui::kMaxIndexes - s_indexCount ||
-        s_batchCount == ps2::ui::kMaxDraws)
+    if (vertexCount > ps2::ui::kMaxVertices - s_vertexCount || indexCount > ps2::ui::kMaxIndexes - s_indexCount)
     {
         ++s_worldGuiDropped;
         return nullptr;
     }
 
     idDrawVert * const output = s_vertices + s_vertexCount;
+
+    // A draw of the previous one's material continues it (a string's glyphs), its indexes moved past
+    // the earlier vertices.
+    if (s_batchCount != 0)
+    {
+        Batch & previous = s_batches[s_batchCount - 1];
+
+        if (previous.material == material && previous.vertexCount + vertexCount <= ps2::ui::kWorldGuiMergeVertices)
+        {
+            for (int index = 0; index < indexCount; ++index)
+            {
+                s_indexes[s_indexCount + index] = static_cast<triIndex_t>(indexes[index] + previous.vertexCount);
+            }
+
+            previous.vertexCount += vertexCount;
+            previous.indexCount += indexCount;
+            s_vertexCount += vertexCount;
+            s_indexCount += indexCount;
+            return output;
+        }
+    }
+
+    if (s_batchCount == ps2::ui::kMaxDraws)
+    {
+        ++s_worldGuiDropped;
+        return nullptr;
+    }
+
     Batch & batch = s_batches[s_batchCount++];
     batch = {};
     batch.firstVertex = s_vertexCount;

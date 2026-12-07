@@ -155,8 +155,10 @@ into Common's, `InitFromNewMap`, the frames, `MapShutdown`, with the ledgers aft
 - [x] The map's window GUIs load (2026-11-28): from the retail `generated/guis/<map>.bgui`, id's
       tokenized GUIs (65 files the entities name, 73 in the file), which `uiManager->Preload` reads
       (432 KB, 72 ms); production now runs `uiManager->Init` and `Shutdown`. Their fonts (`an`,
-      `micro`, the default) are logical: a name and no glyphs. The renderer draws in-world GUIs since
-      2026-12-06 (RENDERING_TODO R7 G2), their text not until G3 cooks the fonts' atlases.
+      `micro`, the default) are the UI catalog's in visible packages and logical (a name and no glyphs)
+      headless. The renderer draws in-world GUIs since
+      2026-12-06 (RENDERING_TODO R7 G2), their text since 2026-12-07 with the fonts' atlases the world
+      cook adds.
 - [x] Material stage images load as game images (name and sampler, no pixels), headless too
       (M3.1, 2026-11-27: the collision load parses 558 materials).
 - [x] Cinematic materials load a stand-in instead of failing (2026-11-28): `idCinematic::Alloc`

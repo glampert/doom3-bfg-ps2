@@ -84,6 +84,152 @@ bool ScanGuiReferences(std::string_view text, GuiReferences & output, std::strin
     return true;
 }
 
+bool ReadFontAliases(std::string_view text, std::map<std::string, std::string> & aliases, std::string & error)
+{
+    static constexpr std::string_view kPrefix = "#font_";
+    std::vector<std::string> strings;
+    std::size_t at = 0;
+
+    while (at < text.size())
+    {
+        if (text.compare(at, 2, "//") == 0)
+        {
+            at = text.find('\n', at);
+            at = at == std::string_view::npos ? text.size() : at;
+            continue;
+        }
+
+        if (text.compare(at, 2, "/*") == 0)
+        {
+            const std::size_t close = text.find("*/", at + 2);
+
+            if (close == std::string_view::npos)
+            {
+                error = "unterminated comment";
+                return false;
+            }
+
+            at = close + 2;
+            continue;
+        }
+
+        if (text[at] != '"')
+        {
+            ++at;
+            continue;
+        }
+
+        // A string ends at the first quote no backslash escapes (the dictionary's text has \" and \\).
+        std::string value;
+        std::size_t end = at + 1;
+
+        while (end < text.size() && text[end] != '"')
+        {
+            if (text[end] == '\\' && end + 1 < text.size())
+            {
+                ++end;
+            }
+
+            value.push_back(text[end]);
+            ++end;
+        }
+
+        if (end >= text.size())
+        {
+            error = "unterminated string";
+            return false;
+        }
+
+        strings.push_back(std::move(value));
+        at = end + 1;
+    }
+
+    for (std::size_t index = 0; index + 1 < strings.size(); index += 2)
+    {
+        std::string key = strings[index];
+
+        for (char & character : key)
+        {
+            character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+        }
+
+        if (key.compare(0, kPrefix.size(), kPrefix) == 0)
+        {
+            aliases[key.substr(kPrefix.size())] = strings[index + 1];
+        }
+    }
+
+    return true;
+}
+
+std::string GuiFontMaterial(std::string_view font, const std::map<std::string, std::string> & aliases)
+{
+    // idFont.cpp's DEFAULT_FONT loads itself.
+    static constexpr std::string_view kDefaultFont = "Arial_Narrow";
+    std::string name(font);
+
+    // RegisterFont's Replace( "fonts/", "" ), then each alias registers its target the same way.
+    const auto StripFonts = [](std::string & value)
+    {
+        for (std::size_t found = value.find("fonts/"); found != std::string::npos; found = value.find("fonts/"))
+        {
+            value.erase(found, 6);
+        }
+    };
+
+    const auto Lower = [](std::string value)
+    {
+        for (char & character : value)
+        {
+            character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+        }
+
+        return value;
+    };
+
+    StripFonts(name);
+
+    // A chain longer than the dictionary's few aliases would be a cycle, which id stops on.
+    for (int depth = 0; depth < 16 && name != kDefaultFont; ++depth)
+    {
+        const auto remapped = aliases.find(Lower(name));
+
+        if (remapped != aliases.end())
+        {
+            name = remapped->second;
+            StripFonts(name);
+            continue;
+        }
+
+        const auto wildcard = aliases.find("*");
+
+        if (wildcard != aliases.end() && Lower(name) != Lower(wildcard->second))
+        {
+            name = wildcard->second;
+            StripFonts(name);
+            continue;
+        }
+
+        bool changed = false;
+
+        for (char & character : name)
+        {
+            if (character == ' ' || character == '-')
+            {
+                character = '_';
+                changed = true;
+            }
+        }
+
+        if (!changed)
+        {
+            break;
+        }
+    }
+
+    return "newfonts/" + Lower(name) + "/48";
+}
+
 std::string GuiMaterialName(std::string_view name)
 {
     std::string canonical;

@@ -202,7 +202,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   drawing (no flush while it is open). `world_gui.cpp` packs them into world batch packets of the
   cooked format, drawn by `world_lm` after the glows under the GUI's matrix (lifted off its surface by
   a depth-sized step), each run with its pass's blend, depth tested and unwritten. Passes of materials
-  no area draws take state blocks from a 64-slot pool that never hands out one this frame used.
+  no area draws take state blocks from a 64-slot pool that never hands out one this frame used. Text
+  (G3, 2026-12-07) draws with the fonts' atlases the world cook adds (`newfonts/<family>/48`); a view
+  draws the nearest 8 GUIs and leaves out glyphs under 3 pixels tall, and when the 64 KB of a context's
+  packets run out the farthest GUI loses its last batches (`full_passes` on the `GUIS` line).
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

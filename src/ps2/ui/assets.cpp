@@ -241,18 +241,12 @@ PS2_COLD_FUNC idFile * OpenFont(const FontRecord & font)
     return snapshot;
 }
 
-PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
+PS2_COLD_FUNC void OpenEnglish()
 {
-    if (!IsCatalogInitialized() || renderer::FrameStarted() || index >= kMovieCount || (render && !execute)) [[unlikely]]
+    if (!IsCatalogInitialized()) [[unlikely]]
     {
-        FatalError("invalid retail movie preparation ownership");
+        FatalError("the retail English dictionary needs the UI catalog");
     }
-
-    auto & admission = s_movies[index];
-    admission = {};
-    admission.prepared = true;
-    admission.executionRequested = execute;
-    admission.renderRequested = render;
 
     if (s_profile[0] == 0)
     {
@@ -307,6 +301,22 @@ PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
         Log(LogLevel::Info, "[D3BFG] RETAIL English ready entries=%lu bytes=%lu\n",
             static_cast<unsigned long>(s_profile[7]), static_cast<unsigned long>(s_profile[5]));
     }
+}
+
+PS2_COLD_FUNC void PrepareMovie(unsigned index, bool execute, bool render)
+{
+    if (!IsCatalogInitialized() || renderer::FrameStarted() || index >= kMovieCount || (render && !execute)) [[unlikely]]
+    {
+        FatalError("invalid retail movie preparation ownership");
+    }
+
+    auto & admission = s_movies[index];
+    admission = {};
+    admission.prepared = true;
+    admission.executionRequested = execute;
+    admission.renderRequested = render;
+
+    OpenEnglish();
 }
 
 PS2_COLD_FUNC idFile * OpenMovie(const char * logicalPath)

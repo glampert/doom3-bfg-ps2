@@ -71,7 +71,7 @@ struct GameLights
 // not written.
 static constexpr u32 kMaxGuiViews = 8;              // GUIs a pass draws at most
 static constexpr u32 kMaxGuiDraws = 384;            // their batches
-static constexpr u32 kGuiPacketBytes = 32U * 1024U; // a frame's GUI packets, per drawing context
+static constexpr u32 kGuiPacketBytes = 64U * 1024U;  // a frame's GUI packets, per drawing context
 static constexpr u32 kGuiMaterialCache = 64;        // materials found by their idMaterial, direct mapped
 
 // A game entity with GUI records: 'count' of them from 'first' in GameGuis::byName.
@@ -110,10 +110,14 @@ struct GameGuis
     u32 packetContext;
     u32 packetBytes;
     // The last pass's: GUIs redrawn, the draws the 2D collector or the packets had no room for, and
-    // the packet bytes written this frame at most.
+    // the packet bytes written this frame at most; and the passes since the map loaded that ran out
+    // of room for a GUI's batches.
     u32 drawn;
     u32 dropped;
     u32 peakPacketBytes;
+    u32 fullPasses;
+    // The last pass's font draws left out as too small to read.
+    u32 textSkipped;
     // The world material each recently drawn idMaterial is (kGuiMaterialCache entries).
     const void * cachedMaterials[kGuiMaterialCache];
     u16 cachedIndices[kGuiMaterialCache];

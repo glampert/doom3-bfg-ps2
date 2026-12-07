@@ -30,6 +30,10 @@ idFile * OpenFont(const FontRecord & font);
 static constexpr unsigned kHudMovie = 2;
 void PrepareMovie(unsigned index, bool execute = false, bool render = false);
 
+// Reads the movie profile and opens the English dictionary, once; movies do it as they prepare, and
+// a visible map load before its window GUIs localize their text as they parse.
+PS2_COLD_FUNC void OpenEnglish();
+
 // The profile index of a native idSWF name ("swf/shell.swf"), or -1.
 int MovieIndex(const char * name);
 bool MovieExecutionAdmitted(int index);

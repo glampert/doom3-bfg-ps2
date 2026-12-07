@@ -52,6 +52,8 @@ namespace fs = std::filesystem;
 using namespace assets;
 
 static constexpr std::size_t kMaxJobBytes = 16U * 1024U * 1024U;
+// id's language files (english.lang is 551 KB).
+static constexpr std::size_t kMaxLanguageBytes = 16U * 1024U * 1024U;
 static constexpr std::size_t kMaxTextures = 256;
 static constexpr std::size_t kMaxGlyphs = 1024;
 static constexpr std::size_t kMaxGlyphSizes = 32;
@@ -1424,8 +1426,8 @@ static std::vector<std::uint32_t> StreamingOrder(const TexturePack & pack, const
 // draw idDeviceContext's own white material, which no GUI file names. 'files' counts the GUI files
 // read, 'missing' those the catalog lacks.
 static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const ProcFile & proc,
-                               std::map<std::string, MaterialInfo> & declared, std::vector<std::string> & materials, std::size_t & files,
-                               std::size_t & missing)
+                               const std::map<std::string, std::string> & fontAliases, std::map<std::string, MaterialInfo> & declared,
+                               std::vector<std::string> & materials, std::size_t & files, std::size_t & missing, std::size_t & fonts)
 {
     std::map<std::string, const MapEntity *> byName;
 
@@ -1485,6 +1487,32 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
         return true;
     };
 
+    // A font the GUIs name ("fonts/micro", or the default font a window without one draws with):
+    // its glyphs draw with its atlas's material, which no file declares, over the font image.
+    const auto AddFont = [&](const std::string & font)
+    {
+        const std::string name = GuiFontMaterial(font, fontAliases);
+
+        if (names.count(name) != 0 || catalog.Find(GeneratedImageName(name, kTextureUsageFont)) == nullptr)
+        {
+            return true;
+        }
+
+        std::string error;
+        const std::string implicit = name + " { { blend blend\ncolored\nmap \"" + name + "\"\nclamp\n} }\n";
+
+        if (!ScanMaterials(implicit, declared, error))
+        {
+            return Fail(name + ": " + error);
+        }
+
+        names.insert(name);
+        ++fonts;
+        return true;
+    };
+
+    fonts = 0;
+
     for (std::size_t head = 0; head < queue.size(); ++head)
     {
         std::vector<std::uint8_t> bytes;
@@ -1516,15 +1544,16 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
 
         for (const std::string & text : references.strings)
         {
-            if (!AddName(GuiMaterialName(text)))
+            if (!AddName(GuiMaterialName(text)) || (text.find("fonts/") != std::string::npos && !AddFont(text)))
             {
                 return false;
             }
         }
     }
 
-    // idDeviceContext::Init's whiteImage ("guis/assets/white.tga").
-    if (files != 0 && !AddName("guis/assets/white"))
+    // idDeviceContext::Init's whiteImage ("guis/assets/white.tga"), and the default font every
+    // window starts with (idWindow::CommonInit's RegisterFont( "" )).
+    if (files != 0 && (!AddName("guis/assets/white") || !AddFont("")))
     {
         return false;
     }
@@ -1849,7 +1878,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
 
             // id loads a blend stage's image as TD_DEFAULT (some ship only as diffuse), a diffuse
             // stage's as TD_DIFFUSE.
-            for (const int usage : { kTextureUsageDefault, kTextureUsageDiffuse })
+            for (const int usage : { kTextureUsageDefault, kTextureUsageDiffuse, kTextureUsageFont })
             {
                 const std::string image = GeneratedImageName(planned.image, usage);
                 const bool skip = planned.source == PassImage::Diffuse && usage != kTextureUsageDiffuse;
@@ -2616,14 +2645,29 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         MarkFoldedEntities(proc, entities, context, staticModels);
     }
 
-    // What the in-world GUIs draw, named by the world so its D3TX cooks them.
+    // What the in-world GUIs draw, named by the world so its D3TX cooks them; their fonts follow
+    // the language file's aliases (a loose file, like the game's).
     std::size_t guiFiles = 0;
     std::size_t guiFilesMissing = 0;
+    std::size_t guiFonts = 0;
+    std::map<std::string, std::string> fontAliases;
 
-    if (textures.enabled && lightingJob.staticModels &&
-        !GatherGuiMaterials(materialCatalog, entities, proc, declared, policy.extraMaterials, guiFiles, guiFilesMissing))
+    if (textures.enabled && lightingJob.staticModels)
     {
-        return false;
+        std::string language;
+        const fs::path languagePath = data / "strings/english.lang";
+
+        if (fs::exists(languagePath) &&
+            (!ReadFile(languagePath, kMaxLanguageBytes, language) || !ReadFontAliases(language, fontAliases, error)))
+        {
+            return Fail("strings/english.lang: " + error);
+        }
+
+        if (!GatherGuiMaterials(materialCatalog, entities, proc, fontAliases, declared, policy.extraMaterials, guiFiles, guiFilesMissing,
+                                guiFonts))
+        {
+            return false;
+        }
     }
 
     if (lightingJob.enabled &&
@@ -2724,7 +2768,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) + ", \"gui_surfaces\": " +
                   std::to_string(staticModels.guiSurfaces) + ", \"gui_surfaces_left_out\": " + std::to_string(staticModels.guiSurfacesLeftOut) +
                   ", \"gui_files\": " + std::to_string(guiFiles) + ", \"gui_files_missing\": " + std::to_string(guiFilesMissing) +
-                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size()) +
+                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size()) + ", \"gui_fonts\": " + std::to_string(guiFonts) +
                   ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) +
                   ", \"folded_entities\": " + std::to_string(staticModels.foldedEntities) + ", \"fold_kept\": { " + foldKept + " } },\n";
 

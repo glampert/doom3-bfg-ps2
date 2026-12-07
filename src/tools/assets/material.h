@@ -24,6 +24,7 @@ namespace assets
 // textureUsage_t (Image.h): the two digits after "#__" in a generated image name.
 static constexpr int kTextureUsageDiffuse = 1;
 static constexpr int kTextureUsageDefault = 2;
+static constexpr int kTextureUsageFont = 4;
 static constexpr int kTextureUsageLight = 5;
 static constexpr int kTextureUsageCoverage = 10;
 

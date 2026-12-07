@@ -1665,6 +1665,12 @@ PS2_COLD_FUNC void BeginLoadingScreen(const char * map)
         ui::UnloadScreen();
         ui::OpenLoadingScreen(map);
         PresentLoading();
+
+        // The map's window GUIs localize their text as they parse, before the HUD opens the dictionary.
+        if (ui::HudAvailable())
+        {
+            ui::OpenEnglish();
+        }
     }
 }
 

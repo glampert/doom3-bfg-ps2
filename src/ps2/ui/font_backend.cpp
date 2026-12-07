@@ -56,7 +56,7 @@ static constexpr int kMaxLogicalFonts = 32;
 static idList<idFont *, TAG_FONT> s_logicalFonts;
 
 // A family outside the cooked profile, or any family before the font owner exists, as a name with
-// no glyphs: window GUIs load for the game's logic, and nothing draws them yet.
+// no glyphs: headless window GUIs load for the game's logic alone.
 PS2_COLD_FUNC idFont * LogicalFont(const char * family)
 {
     for (int index = 0; index < s_logicalFonts.Num(); ++index)
@@ -368,8 +368,8 @@ PS2_COLD_FUNC idFont * idRenderSystemLocal::RegisterFont(const char * fontName)
         ps2::FatalError("native UI font registration outside the render system");
     }
 
-    // The menus' fonts are the cooked profile's, which the UI gates draw; the window GUIs' (doors,
-    // screens) are logical until something draws them.
+    // The cooked profile's fonts: the menus', and the window GUIs' (doors, screens), whose text the
+    // world draws with its own copy of their atlases. Without the profile a font is logical.
     ps2::ui::FontRecord record{};
     idStr request(fontName);
     request.Replace("fonts/", "");

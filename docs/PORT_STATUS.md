@@ -7780,3 +7780,36 @@ so the menu showed the placeholder's black silhouette.
 | `make test-map-retail` (debug) | `20261206T133930Z_map_retail_74ae81984440` (NTSC), `20261206T134904Z_map_retail_f0417839b603` (PAL), menu sessions `20261206T134415Z_map_menu_dfb01a6d1e8c` (NTSC), `20261206T135348Z_map_menu_dc6b34465593` (PAL), with the 96 KB frame |
 | `make test-host` | 455 tests, with the video frame's cook |
 | Release | Builds; gates not run |
+
+## In-world GUI text (R7, G3's text, 2026-12-07)
+
+The in-world GUIs draw their text: the arrival console reads "TRAFFIC MONITORING STATION" and
+"INCOMING TRANSPORT DETECTED" where G2 drew the screen without words.
+
+- **The fonts:** window GUIs name fonts as `"fonts/micro"` strings. The world cook follows each, and the
+  default font every window starts with, through `english.lang`'s `#font_` aliases as
+  `idFont::RemapFont` does (`GuiFontMaterial`), and cooks `newfonts/<family>/48` over the font's atlas
+  BIMAGE (usage 4) as a translucent material: Arial Narrow, BankGothic, Chainlink and Microgramma,
+  256x256 PSMT4 with mips, 44 KB of VRAM each; the D3TX is 7,441,984 bytes (769 textures).
+- **The game:** the glyph quads reach the world-GUI collector as G2 left it. A string arrives one glyph a
+  draw, and the collector's 128 draws ran out on the arrival screen's last line, so it merges
+  consecutive draws of one material into one of up to 64 vertices, which the packer shares.
+- **Bounds:** a view weighs up to 32 GUIs in reach and draws the nearest 8, and leaves out a font draw
+  whose glyphs would be under 3 pixels tall. The packets are 64 KB a drawing context: the arrival
+  cinematic's pan across the control room's wall of screens peaks at 66,688 bytes with that cut (17
+  passes drop the farthest GUI's last batches; past 128 KB without it). `GUIS` lines log
+  `full_passes` and `text_skipped`.
+- **English:** id localizes a window's text as it parses, and a console `map` parsed the map's GUIs
+  before the HUD opened the dictionary (keys on screen); a visible load now opens it first
+  (`ui::OpenEnglish`). The menu's New Game already had it open.
+- **Memory:** `maploaded` (debug) is 26,372,910 bytes, 120 KB more than G2's, 64 KB of it the packets.
+
+![The arrival console's GUI with its text, NTSC](images/gui-text-arrival-ntsc.png)
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261207T034417Z_map_retail_c78fabe366f2` (NTSC), `20261207T035438Z_map_retail_23157e3f5650` (PAL), menu sessions `20261207T034919Z_map_menu_c50eb45378dd` (NTSC), `20261207T035929Z_map_menu_47ca6d7408b2` (PAL) |
+| `make test-world-retail` (debug) | `20261207T040438Z_world_retail_76cffece69ba` (NTSC), `20261207T040542Z_world_retail_ed32e99ddb29` (PAL) |
+| `make test-ui` (debug) | `20261207T040700Z_session_571ab9d9437c` (NTSC), `20261207T041651Z_session_cadc93eeda6f` (PAL), and the invalid-resource cases |
+| `make test-host` | 455 tests, with the font aliases and the font materials |
+| Release | Builds; gates not run |

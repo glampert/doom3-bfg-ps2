@@ -391,8 +391,9 @@ PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture)
     }
 
     const world::GameGuis & guis = *level->guis;
-    Log(LogLevel::Info, "[D3BFG] GUIS capture=%s drawn=%u batches=%u dropped=%u packet_bytes=%u peak=%u bound=%u\n", capture, guis.drawn, guis.drawCount,
-        guis.dropped, guis.packetBytes, guis.peakPacketBytes, guis.bindingCount);
+    Log(LogLevel::Info, "[D3BFG] GUIS capture=%s drawn=%u batches=%u dropped=%u packet_bytes=%u peak=%u full_passes=%u text_skipped=%u bound=%u\n",
+        capture, guis.drawn, guis.drawCount, guis.dropped, guis.packetBytes, guis.peakPacketBytes, guis.fullPasses, guis.textSkipped,
+        guis.bindingCount);
 }
 
 PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world)
