@@ -1916,7 +1916,8 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
             const char * blend = pass.blend == kD3txBlendMultiply ? "multiply" : pass.blend == kD3txBlendAlpha ? "alpha" : (pass.flags & kD3txPassVertexColor) != 0 ? "lit" : "add";
             passes += std::string(passes.empty() ? "" : ", ") + "{ \"stage\": " + std::to_string(planned.stage) + ", \"blend\": \"" + blend + "\", \"image\": " +
                       JsonString(planned.image) + ", \"color\": [" + std::to_string(pass.color[0]) + ", " + std::to_string(pass.color[1]) + ", " +
-                      std::to_string(pass.color[2]) + ", " + std::to_string(pass.color[3]) + "], \"nodes\": " + std::to_string(pass.nodeCount) + " }";
+                      std::to_string(pass.color[2]) + ", " + std::to_string(pass.color[3]) + "], \"nodes\": " + std::to_string(pass.nodeCount) +
+                      ((pass.flags & kD3txPassMatrix) != 0 ? ", \"matrix\": true" : "") + " }";
         }
 
         pack.materialPassCount.push_back(static_cast<std::uint8_t>(pack.passes.size() - pack.materialFirstPass.back()));

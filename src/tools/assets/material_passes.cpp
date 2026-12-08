@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <vector>
 
 namespace assets
 {
@@ -66,8 +67,48 @@ public:
     {
     }
 
-    // False when the pass would take more nodes than the target evaluates.
+    // False when the pass would take more nodes than the target evaluates. A node folds once: the
+    // expressions a texture matrix's entries share (its sine, cosine, time) take their nodes once.
     bool Fold(int index, Folded & output)
+    {
+        if (m_folded.size() != m_expression.nodes.size())
+        {
+            m_folded.assign(m_expression.nodes.size(), std::nullopt);
+        }
+
+        std::optional<Folded> & cached = m_folded[static_cast<std::size_t>(index)];
+
+        if (cached)
+        {
+            output = *cached;
+            return true;
+        }
+
+        if (!FoldNode(index, output))
+        {
+            return false;
+        }
+
+        cached = output;
+        return true;
+    }
+
+    // A folded operand as a node index, a constant becoming a node.
+    std::uint16_t Materialize(const Folded & folded)
+    {
+        if (!folded.constant)
+        {
+            return folded.node;
+        }
+
+        D3txNode node;
+        node.value = *folded.constant;
+        Folded output;
+        return Emit(node, "", output) ? output.node : kD3txNoNode;
+    }
+
+private:
+    bool FoldNode(int index, Folded & output)
     {
         const ExpressionNode & entry = m_expression.nodes[static_cast<std::size_t>(index)];
 
@@ -139,6 +180,31 @@ public:
             return true;
         }
 
+        // Identities (the EE has no infinity or NaN for them to change): x * 0, x * 1, x + 0, x - 0.
+        const auto Is = [](const Folded & value, float constant)
+        {
+            return value.constant && *value.constant == constant;
+        };
+
+        if (entry.op == ExpressionOp::Multiply && (Is(a, 0.0f) || Is(b, 0.0f)))
+        {
+            output = {};
+            output.constant = 0.0f;
+            return true;
+        }
+
+        if ((entry.op == ExpressionOp::Multiply && Is(a, 1.0f)) || (entry.op == ExpressionOp::Add && Is(a, 0.0f)))
+        {
+            output = b;
+            return true;
+        }
+
+        if (((entry.op == ExpressionOp::Multiply && Is(b, 1.0f)) || ((entry.op == ExpressionOp::Add || entry.op == ExpressionOp::Subtract) && Is(b, 0.0f))))
+        {
+            output = a;
+            return true;
+        }
+
         const std::uint16_t left = Materialize(a);
         const std::uint16_t right = Materialize(b);
 
@@ -154,21 +220,6 @@ public:
         return Emit(node, "", output);
     }
 
-    // A folded operand as a node index, a constant becoming a node.
-    std::uint16_t Materialize(const Folded & folded)
-    {
-        if (!folded.constant)
-        {
-            return folded.node;
-        }
-
-        D3txNode node;
-        node.value = *folded.constant;
-        Folded output;
-        return Emit(node, "", output) ? output.node : kD3txNoNode;
-    }
-
-private:
     bool Emit(const D3txNode & node, const std::string & table, Folded & output)
     {
         if (m_pass.nodes.size() >= kD3txMaxNodesPerPass)
@@ -187,6 +238,7 @@ private:
     const ShaderParms & m_parms;
     const MaterialTables & m_tables;
     PlannedPass & m_pass;
+    std::vector<std::optional<Folded> > m_folded;
 };
 
 static bool SameExpression(const MaterialExpression & a, const MaterialExpression & b)
@@ -282,17 +334,57 @@ static const char * PassRefusal(const MaterialStage & stage, bool translucent, P
         return "no image, or an intrinsic one";
     }
 
-    if (stage.transformed)
-    {
-        return "a texture matrix";
-    }
-
     if (stage.alphaTest)
     {
         return "an alpha test";
     }
 
     return nullptr;
+}
+
+// Folds a stage's texture matrix into its pass's nodes (kD3txPassMatrix); false when they would be
+// too many. One that folds to the identity draws as none.
+static bool FoldMatrix(const MaterialStage & stage, const ShaderParms & parms, const MaterialTables & tables, PlannedPass & planned)
+{
+    if (!stage.transformed)
+    {
+        return true;
+    }
+
+    static constexpr float kIdentity[6] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+    Folder folder(stage.matrix, parms, tables, planned);
+    std::array<Folded, 6> entries;
+    bool identity = true;
+
+    for (std::size_t entry = 0; entry < entries.size(); ++entry)
+    {
+        if (!folder.Fold(stage.matrixRoots[entry], entries[entry]))
+        {
+            return false;
+        }
+
+        identity = identity && entries[entry].constant && *entries[entry].constant == kIdentity[entry];
+    }
+
+    if (identity)
+    {
+        return true;
+    }
+
+    for (std::size_t entry = 0; entry < entries.size(); ++entry)
+    {
+        const std::uint16_t node = folder.Materialize(entries[entry]);
+
+        if (node == kD3txNoNode)
+        {
+            return false;
+        }
+
+        planned.pass.matrixNodes[entry] = node;
+    }
+
+    planned.pass.flags = static_cast<std::uint8_t>(planned.pass.flags | kD3txPassMatrix);
+    return true;
 }
 
 } // namespace
@@ -371,6 +463,12 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
             }
 
             planned.pass.condition = fits && !condition.constant ? condition.node : kD3txNoNode;
+        }
+
+        if (fits && !FoldMatrix(stage, parms, tables, planned))
+        {
+            plan.skipped.push_back("stage " + std::to_string(index) + " (" + stage.map + "): its texture matrix needs too many nodes");
+            continue;
         }
 
         // A lit diffuse's colour is in the vertex colours with the light (the base pass's diffuse
@@ -470,6 +568,11 @@ void AddPlannedPass(TexturePack & pack, const PlannedPass & planned, std::uint32
     pass.condition = pass.condition == kD3txNoNode ? kD3txNoNode : static_cast<std::uint16_t>(pass.condition + base);
 
     for (std::uint16_t & node : pass.colorNodes)
+    {
+        node = node == kD3txNoNode ? kD3txNoNode : static_cast<std::uint16_t>(node + base);
+    }
+
+    for (std::uint16_t & node : pass.matrixNodes)
     {
         node = node == kD3txNoNode ? kD3txNoNode : static_cast<std::uint16_t>(node + base);
     }

@@ -208,7 +208,12 @@ coordinates; CLUTs; VRAM and mipmaps.
   no area draws take state blocks from a 64-slot pool that never hands out one this frame used. Text
   (G3, 2026-12-07) draws with the fonts' atlases the world cook adds (`newfonts/<family>/48`); a view
   draws the nearest 8 GUIs and leaves out glyphs under 3 pixels tall, and when the 64 KB of a context's
-  packets run out the farthest GUI loses its last batches (`full_passes` on the `GUIS` line).
+  packets run out the farthest GUI loses its last batches (`full_passes` on the `GUIS` line). Texture
+  matrices (G3, 2026-12-08, D3TX v6): the cook composes a stage's `scroll`/`scale`/`rotate`/`centerScale`/
+  `shear` into six expression nodes of its pass (`kPackPassMatrix`); the GUI packer evaluates them per
+  frame, drops whole periods from the offset (the textures repeat) and transforms each vertex's UVs,
+  a batch's UV units shrinking when they would pass s16. Area batches never plan or draw a matrix
+  pass (`AreaPass`): their UVs are in their packets.
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

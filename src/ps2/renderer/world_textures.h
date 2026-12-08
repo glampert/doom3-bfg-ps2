@@ -141,6 +141,10 @@ u32 PassCount(const Textures * textures, u32 material);
 // The phase pass 'pass' of 'material' (below PassCount) draws in.
 PassPhase PassPhaseOf(const Textures * textures, u32 material, u32 pass);
 
+// Whether area batches draw pass 'pass' of 'material' (below PassCount): not one with a texture
+// matrix, which only the in-world GUIs apply (their UVs are the EE's; an area's are in its packets).
+bool AreaPass(const Textures * textures, u32 material, u32 pass);
+
 // Pass 'pass' of 'material' (below PassCount): its state, in BatchState's form, and its colour
 // block, in PageState's place (the unlit page block for a pass that takes the batch's vertex
 // colours), with its texture made resident first. False when it does not draw this frame (its
@@ -160,6 +164,10 @@ bool HasBasePass(const Textures * textures, u32 material);
 // The colour pass 'pass' of 'material' draws with at 'time' (0x80 = 1.0, as BeginTextures evaluates
 // it), and whether it draws then.
 bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4]);
+
+// The texture matrix pass 'pass' of 'material' draws with at 'time' (s' = m0 s + m1 t + m2,
+// t' = m3 s + m4 t + m5); false for a pass without one.
+bool PassMatrixAt(const Textures * textures, u32 material, u32 pass, float time, float (&matrix)[6]);
 
 // Plans a GUI batch run's pass 'pass' (kGuiBasePass: the base pass) of 'material', after the glow
 // passes' plan: one AdvanceBatch each, before its GuiState. Its texture is read with the drawn areas'.

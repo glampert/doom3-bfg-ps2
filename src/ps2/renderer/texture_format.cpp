@@ -357,9 +357,10 @@ static bool NodeInPass(const PackPass & pass, std::uint32_t node)
 PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass & pass)
 {
     const bool blend = pass.blend == kPackBlendAdd || pass.blend == kPackBlendMultiply || pass.blend == kPackBlendAlpha;
-    const bool flags = pass.flags == 0 || (pass.flags == kPackPassVertexColor && pass.blend == kPackBlendAdd);
+    const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix)) == 0 &&
+                       ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd);
 
-    if (pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagLightmap) != 0 || !blend || !flags ||
+    if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagLightmap) != 0 || !blend || !flags ||
         pass.nodeCount > kPackMaxNodesPerPass || static_cast<std::uint32_t>(pass.firstNode) + pass.nodeCount > pack.nodeCount) [[unlikely]]
     {
         return "D3TX pass record out of range";
@@ -370,6 +371,14 @@ PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass
     for (const std::uint16_t node : pass.colorNodes)
     {
         valid = valid && (node == kPackNoNode || NodeInPass(pass, node));
+    }
+
+    // A matrix pass names a node for every entry; any other names none.
+    const bool matrix = (pass.flags & kPackPassMatrix) != 0;
+
+    for (const std::uint16_t node : pass.matrixNodes)
+    {
+        valid = valid && (matrix ? NodeInPass(pass, node) : node == kPackNoNode);
     }
 
     for (std::uint32_t index = pass.firstNode; valid && index < static_cast<std::uint32_t>(pass.firstNode) + pass.nodeCount; ++index)
@@ -545,7 +554,7 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         // An opaque material's passes add over its base pass; only a translucent one's blend otherwise.
         for (std::uint32_t pass = material.firstPass; textured && pass < static_cast<std::uint32_t>(material.firstPass) + material.passCount; ++pass)
         {
-            if (pass < pack.passCount && (pack.passes[pass].blend != kPackBlendAdd || pack.passes[pass].flags != 0)) [[unlikely]]
+            if (pass < pack.passCount && (pack.passes[pass].blend != kPackBlendAdd || (pack.passes[pass].flags & ~kPackPassMatrix) != 0)) [[unlikely]]
             {
                 return "D3TX material record out of range";
             }

@@ -725,6 +725,176 @@ static void ParseStageExpression(const std::vector<Token> & tokens, std::size_t 
     }
 }
 
+// ------------------------------------------------------------------------------------------------
+// Texture matrices
+// ------------------------------------------------------------------------------------------------
+
+// Builds a stage's texture matrix as idMaterial::ParseStage does, its entries' expressions in one
+// pool of nodes (MaterialStage::matrix): each keyword's matrix multiplied onto the stage's.
+class MatrixBuilder
+{
+public:
+    explicit MatrixBuilder(MaterialStage & stage)
+        : m_pool(stage.matrix)
+        , m_roots(stage.matrixRoots)
+    {
+    }
+
+    // The pool's copy of 'expression', a constant 0 for an empty one (a parse error, reported).
+    int Graft(const MaterialExpression & expression)
+    {
+        if (expression.Empty())
+        {
+            return Constant(0.0f);
+        }
+
+        const int offset = static_cast<int>(m_pool.nodes.size());
+
+        for (ExpressionNode node : expression.nodes)
+        {
+            node.a = node.a >= 0 ? node.a + offset : node.a;
+            node.b = node.b >= 0 ? node.b + offset : node.b;
+            m_pool.nodes.push_back(std::move(node));
+        }
+
+        return expression.root + offset;
+    }
+
+    int Constant(float value)
+    {
+        ExpressionNode node;
+        node.value = value;
+        return Push(std::move(node));
+    }
+
+    int Op(ExpressionOp op, int a, int b)
+    {
+        ExpressionNode node;
+        node.op = op;
+        node.a = a;
+        node.b = b;
+        return Push(std::move(node));
+    }
+
+    int Table(const char * name, int index)
+    {
+        ExpressionNode node;
+        node.op = ExpressionOp::Table;
+        node.a = index;
+        node.table = name;
+        return Push(std::move(node));
+    }
+
+    // idMaterial::MultiplyTextureMatrix: the first matrix is the stage's, later ones multiply it.
+    void Multiply(const std::array<int, 6> & registers)
+    {
+        if (m_roots[0] < 0)
+        {
+            m_roots = registers;
+            return;
+        }
+
+        const std::array<int, 6> old = m_roots;
+
+        for (int row = 0; row < 2; ++row)
+        {
+            const int x = old[static_cast<std::size_t>(3 * row)];
+            const int y = old[static_cast<std::size_t>(3 * row + 1)];
+            const int offset = old[static_cast<std::size_t>(3 * row + 2)];
+            const auto Dot = [&](int column)
+            {
+                return Op(ExpressionOp::Add, Op(ExpressionOp::Multiply, x, registers[static_cast<std::size_t>(column)]),
+                          Op(ExpressionOp::Multiply, y, registers[static_cast<std::size_t>(3 + column)]));
+            };
+
+            m_roots[static_cast<std::size_t>(3 * row)] = Dot(0);
+            m_roots[static_cast<std::size_t>(3 * row + 1)] = Dot(1);
+            m_roots[static_cast<std::size_t>(3 * row + 2)] = Op(ExpressionOp::Add, Dot(2), offset);
+        }
+    }
+
+private:
+    int Push(ExpressionNode node)
+    {
+        m_pool.nodes.push_back(std::move(node));
+        return static_cast<int>(m_pool.nodes.size()) - 1;
+    }
+
+    MaterialExpression & m_pool;
+    std::array<int, 6> & m_roots;
+};
+
+// 'translate'/'scroll', 'scale', 'centerScale', 'shear' (two arguments) or 'rotate' (one, in cycles)
+// at 'at', just past the keyword.
+static void ParseTextureMatrix(const std::vector<Token> & tokens, std::size_t & at, const std::string & word, MaterialStage & stage,
+                               MaterialInfo & info)
+{
+    MatrixBuilder builder(stage);
+    MaterialExpression first;
+    ParseStageExpression(tokens, at, first, info);
+    const int a = builder.Graft(first);
+    int b = -1;
+
+    if (word != "rotate")
+    {
+        if (at >= tokens.size() || !Is(tokens[at], ","))
+        {
+            info.expressionError = info.expressionError.empty() ? "'" + word + "' lacks a ','" : info.expressionError;
+            return;
+        }
+
+        ++at;
+        MaterialExpression second;
+        ParseStageExpression(tokens, at, second, info);
+        b = builder.Graft(second);
+    }
+
+    const int zero = builder.Constant(0.0f);
+    const int one = builder.Constant(1.0f);
+    const int half = builder.Constant(0.5f);
+    const int minusHalf = builder.Constant(-0.5f);
+    std::array<int, 6> matrix = {};
+
+    if (word == "translate" || word == "scroll")
+    {
+        matrix = { one, zero, a, zero, one, b };
+    }
+    else if (word == "scale")
+    {
+        // Without centring.
+        matrix = { a, zero, zero, zero, b, zero };
+    }
+    else if (word == "centerscale")
+    {
+        // Subtracts 0.5, scales, adds 0.5.
+        matrix = { a, zero, builder.Op(ExpressionOp::Subtract, half, builder.Op(ExpressionOp::Multiply, half, a)),
+                   zero, b, builder.Op(ExpressionOp::Subtract, half, builder.Op(ExpressionOp::Multiply, half, b)) };
+    }
+    else if (word == "shear")
+    {
+        matrix = { one, a, builder.Op(ExpressionOp::Multiply, minusHalf, a), b, one, builder.Op(ExpressionOp::Multiply, minusHalf, b) };
+    }
+    else
+    {
+        // About the centre, through id's sinTable and cosTable.
+        const int sine = builder.Table("sintable", a);
+        const int cosine = builder.Table("costable", a);
+        matrix = { cosine,
+                   builder.Op(ExpressionOp::Subtract, zero, sine),
+                   builder.Op(ExpressionOp::Add,
+                              builder.Op(ExpressionOp::Add, builder.Op(ExpressionOp::Multiply, minusHalf, cosine), builder.Op(ExpressionOp::Multiply, half, sine)),
+                              half),
+                   sine,
+                   cosine,
+                   builder.Op(ExpressionOp::Add,
+                              builder.Op(ExpressionOp::Add, builder.Op(ExpressionOp::Multiply, minusHalf, sine), builder.Op(ExpressionOp::Multiply, minusHalf, cosine)),
+                              half) };
+    }
+
+    builder.Multiply(matrix);
+    stage.transformed = true;
+}
+
 // 'table name { [snap] [clamp] { v, v, ... } }'.
 static bool ParseTable(const std::vector<Token> & tokens, std::size_t & at, const std::string & name, MaterialTables & tables, std::string & error)
 {
@@ -1023,8 +1193,8 @@ bool ScanMaterials(std::string_view text, std::map<std::string, MaterialInfo> & 
             else if (depth == 2 && (word == "translate" || word == "scroll" || word == "scale" || word == "centerscale" || word == "shear" ||
                                     word == "rotate"))
             {
-                scan.stage.transformed = true;
                 ++at;
+                ParseTextureMatrix(tokens, at, word, scan.stage, scan.info);
             }
             else if (depth == 2 && word == "colored")
             {

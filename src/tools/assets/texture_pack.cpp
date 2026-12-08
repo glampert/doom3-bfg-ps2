@@ -2,7 +2,7 @@
 // File: texture_pack.cpp
 // Brief: Cook a level's world textures into GSTX v2 images (power-of-two levels, box-filtered mips,
 // PSMT4 where its palette is good enough, PSMT8 otherwise), bake bump maps into them as cavity
-// shading, and pack them with the materials' passes and the sky's faces into D3TX v4, indexed by
+// shading, and pack them with the materials' passes and the sky's faces into D3TX v6, indexed by
 // the D3WD's material order.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -254,7 +254,8 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
     }
 
     const bool blend = pass.blend == kD3txBlendAdd || pass.blend == kD3txBlendMultiply || pass.blend == kD3txBlendAlpha;
-    const bool flags = pass.flags == 0 || (pass.flags == kD3txPassVertexColor && pass.blend == kD3txBlendAdd);
+    const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix)) == 0 &&
+                       ((pass.flags & kD3txPassVertexColor) == 0 || pass.blend == kD3txBlendAdd);
 
     if (!blend || !flags || pass.nodeCount > kD3txMaxNodesPerPass || static_cast<std::size_t>(pass.firstNode) + pass.nodeCount > pack.nodes.size())
     {
@@ -272,6 +273,14 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
     for (const std::uint16_t node : pass.colorNodes)
     {
         valid = valid && inRange(node);
+    }
+
+    // A matrix pass names a node for every entry; any other names none.
+    const bool matrix = (pass.flags & kD3txPassMatrix) != 0;
+
+    for (const std::uint16_t node : pass.matrixNodes)
+    {
+        valid = valid && (matrix ? node != kD3txNoNode && inRange(node) : node == kD3txNoNode);
     }
 
     for (std::size_t index = pass.firstNode; valid && index < static_cast<std::size_t>(pass.firstNode) + pass.nodeCount; ++index)
@@ -457,7 +466,7 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
 
         for (std::size_t pass = pack.materialFirstPass[index]; texture < kD3txSky && pass < passEnd; ++pass)
         {
-            if (pack.passes[pass].blend != kD3txBlendAdd || pack.passes[pass].flags != 0)
+            if (pack.passes[pass].blend != kD3txBlendAdd || (pack.passes[pass].flags & ~kD3txPassMatrix) != 0)
             {
                 return Fail(error, "D3TX material " + std::to_string(index) + " blends a pass over its base pass other than by adding");
             }
@@ -594,6 +603,13 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
         {
             WriteLe16(record + 16 + 2 * channel, pass.colorNodes[channel]);
         }
+
+        for (std::size_t entry = 0; entry < 6; ++entry)
+        {
+            WriteLe16(record + 24 + 2 * entry, pass.matrixNodes[entry]);
+        }
+
+        WriteLe32(record + 36, 0);
     }
 
     for (std::size_t index = 0; index < pack.textures.size(); ++index)
@@ -649,7 +665,7 @@ bool ReadD3tx(std::span<const std::uint8_t> bytes, TexturePack & output, std::st
     if (bytes.size() < kD3txHeaderBytes || ReadLe32(bytes.data()) != kD3txMagic || ReadLe16(bytes.data() + 4) != kD3txVersion ||
         ReadLe16(bytes.data() + 6) != kD3txHeaderBytes || ReadLe32(bytes.data() + 28) != kD3txConverterVersion)
     {
-        return Fail(error, "not a D3TX v4 file of this converter");
+        return Fail(error, "not a D3TX v6 file of this converter");
     }
 
     D3txCounts counts;
@@ -712,6 +728,16 @@ bool ReadD3tx(std::span<const std::uint8_t> bytes, TexturePack & output, std::st
         for (std::size_t channel = 0; channel < 4; ++channel)
         {
             pass.colorNodes[channel] = ReadLe16(record + 16 + 2 * channel);
+        }
+
+        for (std::size_t entry = 0; entry < 6; ++entry)
+        {
+            pass.matrixNodes[entry] = ReadLe16(record + 24 + 2 * entry);
+        }
+
+        if (ReadLe32(record + 36) != 0)
+        {
+            return Fail(error, "D3TX pass " + std::to_string(index) + " has a nonzero reserved word");
         }
 
         pack.passes.push_back(pass);

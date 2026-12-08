@@ -322,8 +322,9 @@ production link free of test inputs. Section numbers in parentheses point into t
       image's luminance cooked into the alpha, or one minus it for `gl_zero,
       gl_one_minus_src_color`), its add stages, and its alpha blends. mars_city1 draws 31 of its 49
       hidden materials this way: 16 multiply, 7 lit, 7 add, 1 alpha blend.
-- [ ] Material stages still to come: texture matrices (constant ones foldable into the UVs; mars_city1
-      has two diffuse stages with `scale`, `chiglass1blue` among them), cube-map and texgen stages (the
+- [ ] Material stages still to come: texture matrices on area surfaces (the in-world GUIs apply theirs
+      since 2026-12-08, R7 G3; constant ones foldable into the UVs; mars_city1 has two diffuse stages
+      with `scale`, `chiglass1blue` among them), cube-map and texgen stages (the
       gloss and environment pass, 10.3: glass reflections), stage `clamp`, deform materials (sprites
       and flares, R7), heat-haze programs and mirrors (R7).
 - [x] Runtime: textured world pass (2026-11-08): `world_lm.vcl`/`world_strips.vcl` send STQ, each
@@ -597,7 +598,7 @@ production link free of test inputs. Section numbers in parentheses point into t
           (LRU, never one this frame used): the 131 KB of blocks G1 kept went, and `maploaded` holds 11 KB
           more than G1's. The arrival view draws `transport_intro.gui` in 21 batches, 12 KB of packets;
           `ps2_world guis on|off`.)
-    - [ ] G3, fonts and material stages: GUI text through the cooked font atlases (id's glyph quads),
+    - [x] G3, fonts and material stages: GUI text through the cooked font atlases (id's glyph quads),
           scrolling and rotating stages, additive and filtered blends. Text done (2026-12-07): the
           world cook follows each `fonts/...` string of the GUI files, and the default font, through
           `english.lang`'s `#font_` aliases as `idFont::RemapFont` does (`GuiFontMaterial`) and cooks
@@ -612,6 +613,22 @@ production link free of test inputs. Section numbers in parentheses point into t
           dictionary (`ui::OpenEnglish`) before the map's GUIs parse, since id localizes their text
           then: the console's `map` showed keys, the menu's New Game already had it open. `maploaded`
           holds 120 KB more (64 KB of it the packets).
+          Texture matrices done (2026-12-08): section 0's 35 GUI files reach 162 cooked materials, 42
+          with a texture matrix, none of which drew (the cook refused the stage, leaving the translucent
+          material none); 32 of the files use one (scan lines, spinners, scrollers, arrows). The
+          material parser composes a stage's `translate`/`scroll`, `scale`, `centerScale`, `shear` and
+          `rotate` (id's `sinTable`/`cosTable`) as `idMaterial::MultiplyTextureMatrix` does, and the
+          planner folds the six entries into the pass's nodes (shared subexpressions once, x*1, x*0,
+          x+0 and x-0 simplified; an identity cooks as none). D3TX v6's 40-byte passes carry the flag
+          and the six nodes. The GUI packer evaluates them per frame, drops whole periods from the
+          offset and transforms each vertex's UVs; a batch takes coarser UV units when its UVs pass
+          16. Area batches never plan or draw a matrix pass (`AreaPass`), so areas draw as before.
+          mars_city1: 61 matrix passes (up to 21 nodes), GUI materials drawing nothing 56 to 5, D3TX
+          180 KB and 146 KB of VRAM more over the map (streamed), `maploaded` 29 KB more. The blends
+          were already passes (add, alpha, filter as multiply); left out: the five GUIs that play a
+          video (`gui/marscity/dropship` and the like, a still frame as the menu's Mars would stand in)
+          and two that mask through destination alpha (`gui/static`, `gui/mainmenu/star3`), which the
+          GS cannot do as id does.
     - [ ] G4, gate: the arrival console's `transport_intro.gui` and a corridor screen drawn (the
           GUI's projected rectangle changes against the GUI-less capture, nothing outside it), and the
           ledgers of a walk past every screen in section 0.

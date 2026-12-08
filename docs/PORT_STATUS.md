@@ -7884,3 +7884,39 @@ line one texel wide came out at half its brightness.
 | `make test-map-retail` (debug) | `20261208T042225Z_map_retail_4306eafdc8ce` (NTSC), `20261208T043158Z_map_retail_a781039fd2bf` (PAL), menu sessions `20261208T042733Z_map_menu_42f1d6d479bc` (NTSC), `20261208T043647Z_map_menu_57ea1774f292` (PAL) |
 | `make test-host` | 458 tests |
 | Release | Not built for this change; cook and tools only, the ELF is unchanged |
+
+## In-world GUIs' texture matrices (R7, G3, 2026-12-08)
+
+Section 0's 35 GUI files reach 162 cooked materials; 42 have a texture matrix (scan lines, spinners,
+scrollers, warning arrows) and none of them drew: the cook refused a stage with a matrix, which left
+those translucent materials no stage. 32 of the 35 files use one.
+
+- **Cook:** the material parser composes a stage's `translate`/`scroll`, `scale`, `centerScale`, `shear`
+  and `rotate` (through id's `sinTable` and `cosTable`, in cycles) as `idMaterial::MultiplyTextureMatrix`
+  does, into six expressions. The pass planner folds them into the pass's nodes, a shared subexpression
+  once, with x*1, x*0, x+0 and x-0 simplified; a matrix that folds to the identity cooks as none.
+- **D3TX v6:** a pass is 40 bytes: bit 1 of its flags (`kPackPassMatrix`) and six nodes,
+  s' = m0 s + m1 t + m2, t' = m3 s + m4 t + m5. The cook and the target validate them.
+- **EE:** the GUI packer evaluates a pass's matrix once a run (`PassMatrixAt`), drops whole periods from
+  its offset (the textures repeat, so a scroll stays small) and transforms each vertex's UVs; a batch
+  whose UVs pass 16 takes coarser units than 1/2048 (its packet header carries them). Area batches,
+  whose UVs are in their packets, never plan, stream or draw a matrix pass (`AreaPass`): areas draw as
+  before.
+- **mars_city1:** 61 matrix passes (up to 21 nodes each); GUI materials drawing nothing 56 to 5 (the
+  five that play a video); the D3TX 7,621,568 bytes (7,441,984), 808 textures (769), 6,602,240 bytes of
+  VRAM over the map (6,455,808), streamed; `maploaded` 29,216 bytes more (debug).
+- **On screen:** the player start's traffic monitoring screen draws its turning target ring; NTSC's and
+  PAL's captures, at different game times, show it at different angles. Every other capture of the map
+  gate is unchanged.
+- **Left out:** the five GUIs that play a video (a still frame, as the menu's Mars, would stand in) and
+  the two that mask through destination alpha (`gui/static`, `gui/mainmenu/star3`). G3's blends were
+  already passes (add, alpha, filter as multiply).
+
+![The player start's traffic screen before and after: its target ring turns](images/gui-texture-matrix-ntsc.png)
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261208T100429Z_map_retail_cf1dbc6d307d` (NTSC), `20261208T101521Z_map_retail_7465c17818a5` (PAL), menu sessions `20261208T101027Z_map_menu_692080aa3aad` (NTSC), `20261208T102047Z_map_menu_48a531d0bed4` (PAL) |
+| `make test-world-retail` (debug) | `20261208T100107Z_world_retail_7680d5ed7c99` (NTSC), `20261208T100234Z_world_retail_0c75377a72cc` (PAL) |
+| `make test-host` | 458 tests; `texture_format_tests` composes rotate, scroll times scale and centerScale times shear against id's composition on the target, and refuses a broken matrix record in the cook and on the target |
+| Release | Builds; gates not run |

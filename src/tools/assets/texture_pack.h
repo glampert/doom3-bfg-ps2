@@ -3,7 +3,7 @@
 // Brief: Cook a level's world textures into GSTX v2 images (power-of-two levels, box-filtered mips,
 // PSMT4 where its palette is good enough, PSMT8 otherwise, the bump map baked in as cavity shading)
 // and pack them with the map's Light8 lightmap pages, each material's passes and its sky's six faces
-// into D3TX v4, the map's texture package, indexed by the D3WD's material order and its batches'
+// into D3TX v6, the map's texture package, indexed by the D3WD's material order and its batches'
 // lightmap pages.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -29,7 +29,7 @@ namespace assets
 // DMA arena's alignment), in the order a streaming target reads them (TexturePack::fileOrder), which
 // need not be their index order. Canonical like D3WD.
 //
-// Header:    u32 magic 'D3TX', u16 version 5, u16 header bytes 52, u32 material count, u32 texture
+// Header:    u32 magic 'D3TX', u16 version 6, u16 header bytes 52, u32 material count, u32 texture
 //            count, u32 FNV-1a of the world's material names (each with its NUL, the D3WD Strings
 //            section), u32 file bytes, u32 FNV-1a of header and tables with this field read as zero,
 //            u32 converter version, u32 lightmap page count, u32 pass count, u32 expression node
@@ -40,16 +40,19 @@ namespace assets
 //            surfaces (0 without area), from which the target sets the mip LOD (TEX1.K); u16 the
 //            first of its passes, u8 their count (drawn after the batches, in order), u8 the alpha
 //            test's reference on the GS scale (0x80 = 1.0; 0 without a test); u32 0.
-// Passes:    24 bytes each, a stage drawn with the batch's UVs and depth after the batches: an
+// Passes:    40 bytes each, a stage drawn with the batch's UVs and depth after the batches: an
 //            opaque material's additive stage over its base pass, or a translucent material's stage
 //            over the frame. u32 its texture, u8 x 4 its RGBA colour (0x80 = 1.0) when no expression
 //            drives it, u8 the blend (1: its colour times its texture added to the frame; 2, a
 //            translucent material's only: the frame times the texture's alpha times the colour's; 3,
 //            likewise: the two mixed by that alpha), u8 flags (bit 0, an add of a translucent
-//            material only: the batch's vertex colours instead of its colour),
+//            material only: the batch's vertex colours instead of its colour; bit 1: a texture
+//            matrix, which only the in-world GUIs apply: area batches never draw the pass),
 //            u16 the first of its expression nodes, u16 their count, u16 the node whose value is
 //            its condition (the pass draws while it is non-zero) or 0xFFFF for always, u16 x 4 the
-//            nodes of its colour channels or 0xFFFF for the constant.
+//            nodes of its colour channels or 0xFFFF for the constant, u16 x 6 the nodes of its
+//            texture matrix (s' = m0 s + m1 t + m2, t' = m3 s + m4 t + m5; all 0xFFFF without one),
+//            u32 0.
 // Textures:  16 bytes each: u32 offset, u32 bytes, u32 flags (bit 0 alpha-tested, bit 1 a lightmap
 //            page: GSTX usage Lightmap, which no material names), u32 0.
 // Pages:     4 bytes each: u32 the lightmap texture of D3WD batch page N.
@@ -64,11 +67,11 @@ namespace assets
 //            -Y, +Z, -Z in id's world axes, each face's S and T as GL's cube map lookup takes them),
 //            u8 x 4 the RGBA colour they draw with (0x80 = 1.0), u32 0.
 static constexpr std::uint32_t kD3txMagic = 0x58543344;
-static constexpr std::uint16_t kD3txVersion = 5;
+static constexpr std::uint16_t kD3txVersion = 6;
 static constexpr std::uint32_t kD3txConverterVersion = 6;
 static constexpr std::size_t kD3txHeaderBytes = 52;
 static constexpr std::size_t kD3txMaterialRecordBytes = 16;
-static constexpr std::size_t kD3txPassRecordBytes = 24;
+static constexpr std::size_t kD3txPassRecordBytes = 40;
 static constexpr std::size_t kD3txTextureRecordBytes = 16;
 static constexpr std::size_t kD3txPageRecordBytes = 4;
 static constexpr std::size_t kD3txNodeRecordBytes = 12;
@@ -95,6 +98,7 @@ static constexpr std::uint8_t kD3txBlendAdd = 1;
 static constexpr std::uint8_t kD3txBlendMultiply = 2;
 static constexpr std::uint8_t kD3txBlendAlpha = 3;
 static constexpr std::uint8_t kD3txPassVertexColor = 1;
+static constexpr std::uint8_t kD3txPassMatrix = 2;
 static constexpr std::uint16_t kD3txNoNode = 0xFFFF;
 static constexpr std::uint8_t kD3txTableSnap = 1;
 static constexpr std::uint8_t kD3txTableClamp = 2;
@@ -121,6 +125,7 @@ struct D3txPass
     std::uint16_t nodeCount = 0;
     std::uint16_t condition = kD3txNoNode;
     std::array<std::uint16_t, 4> colorNodes = { kD3txNoNode, kD3txNoNode, kD3txNoNode, kD3txNoNode };
+    std::array<std::uint16_t, 6> matrixNodes = { kD3txNoNode, kD3txNoNode, kD3txNoNode, kD3txNoNode, kD3txNoNode, kD3txNoNode };
 
     bool operator==(const D3txPass &) const = default;
 };

@@ -667,7 +667,9 @@ the unlit page block). Then multiply stages (decals sort before the rest): `Cd x
 luminance cooked into the texture's alpha over white and the stage colour's luminance in the vertex
 alpha (`gl_zero, gl_one_minus_src_color` takes one minus the luminance), which loses a coloured
 filter's hue. Then add stages, then alpha blends (`(Cs - Cd) x As + Cd`). The pass plan for mid-pass
-eviction walks the same phases. Still to come: texture matrices, cube-map and texgen stages, clamp,
+eviction walks the same phases. Still to come: texture matrices on area surfaces (the in-world GUIs
+apply theirs since 2026-12-08: D3TX v6 passes carry the matrix as six expression nodes the EE
+evaluates per frame), cube-map and texgen stages, clamp,
 deform materials (R7) and mirrors, heat haze (R7).
 
 ---

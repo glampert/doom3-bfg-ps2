@@ -8,6 +8,7 @@
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
+#include "ps2/math/math.h"
 #include "ps2/renderer/gs.h"
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/vif.h"
@@ -52,9 +53,11 @@ static constexpr u32 kMaxPacketWords = 10U + 1U + kBatchEntries / 2U + 2U + 2U *
                                        kBatchVertices + 1U + 3U;
 static constexpr u32 kMaxPacketBytes = 4U * kMaxPacketWords;
 
-// GUI positions in 1/16 units and UVs in 1/2048 (s16: UVs reach +-16).
+// GUI positions in 1/16 units and UVs in 1/2048 (s16: UVs reach +-16); a batch whose UVs reach
+// further (a texture matrix's scale) takes coarser units, as many as fit.
 static constexpr float kPositionUnits = 16.0f;
 static constexpr float kUvUnits = 2048.0f;
+static constexpr float kMaxUnitsValue = 32767.0f;
 
 static constexpr u16 kNoMaterial = 0xFFFFU;
 
@@ -75,11 +78,14 @@ struct Packer
     bool joinable;
     bool first;
     bool full;
+    // The open run's texture matrix (its pass's, at this frame's time), when it has one.
+    bool transformed;
+    float matrix[6];
     u32 color[4];
     u32 vertexCount;
     u32 entryCount;
     s16 positions[kBatchVertices][2];
-    s16 uvs[kBatchVertices][2];
+    float uvs[kBatchVertices][2];
     u8 colors[kBatchVertices][4];
     u16 entries[kBatchEntries]; // a vertex index, kEntryAdc on the two that open a triangle
 };
@@ -119,6 +125,14 @@ void CloseBatch(Packer & packer)
     const u32 count = packer.vertexCount;
     const u32 indexQwords = (packer.entryCount + 3U) / 4U;
     const u32 vertexBase = 2U + indexQwords;
+    float uvReach = 0.0f;
+
+    for (u32 vertex = 0; vertex < count; ++vertex)
+    {
+        uvReach = math::Maxf(uvReach, math::Maxf(math::Fabsf(packer.uvs[vertex][0]), math::Fabsf(packer.uvs[vertex][1])));
+    }
+
+    const float uvUnits = uvReach * kUvUnits > kMaxUnitsValue ? kMaxUnitsValue / uvReach : kUvUnits;
     const auto Float = [](float value)
     {
         u32 bits = 0;
@@ -133,7 +147,7 @@ void CloseBatch(Packer & packer)
     *words++ = 0;
     *words++ = indexQwords;
     *words++ = Float(1.0f / kPositionUnits);
-    *words++ = Float(1.0f / kUvUnits);
+    *words++ = Float(1.0f / uvUnits);
     *words++ = 0;
     *words++ = 0;
 
@@ -167,7 +181,9 @@ void CloseBatch(Packer & packer)
 
     for (u32 vertex = 0; vertex < count; ++vertex)
     {
-        *words++ = static_cast<u16>(packer.uvs[vertex][0]) | (static_cast<u32>(static_cast<u16>(packer.uvs[vertex][1])) << 16);
+        const s16 s = ToS16(packer.uvs[vertex][0] * uvUnits);
+        const s16 t = ToS16(packer.uvs[vertex][1] * uvUnits);
+        *words++ = static_cast<u16>(s) | (static_cast<u32>(static_cast<u16>(t)) << 16);
         *words++ = 0;
     }
 
@@ -200,8 +216,9 @@ void CloseRun(Packer & packer)
     packer.material = kNoMaterial;
 }
 
-// Opens a run of 'pass' of 'material' with the pass's colour, unless the open one is the same.
-void OpenRun(Packer & packer, u16 material, u8 pass, const u32 (&color)[4], bool joinable)
+// Opens a run of 'pass' of 'material' with the pass's colour and texture matrix (null: none), unless
+// the open one is the same.
+void OpenRun(Packer & packer, u16 material, u8 pass, const u32 (&color)[4], const float * matrix, bool joinable)
 {
     if (packer.material == material && packer.pass == pass && packer.joinable && joinable)
     {
@@ -217,6 +234,13 @@ void OpenRun(Packer & packer, u16 material, u8 pass, const u32 (&color)[4], bool
     for (u32 channel = 0; channel < 4; ++channel)
     {
         packer.color[channel] = color[channel];
+    }
+
+    packer.transformed = matrix != nullptr;
+
+    for (u32 entry = 0; packer.transformed && entry < 6; ++entry)
+    {
+        packer.matrix[entry] = matrix[entry];
     }
 }
 
@@ -264,8 +288,9 @@ void AddTriangles(Packer & packer, const ui::WorldGuiDraw & draw)
                 const idVec2 st = vertex.GetTexCoord();
                 packer.positions[local][0] = ToS16(vertex.xyz.x * kPositionUnits);
                 packer.positions[local][1] = ToS16(vertex.xyz.y * kPositionUnits);
-                packer.uvs[local][0] = ToS16(st.x * kUvUnits);
-                packer.uvs[local][1] = ToS16(st.y * kUvUnits);
+                const float * const m = packer.matrix;
+                packer.uvs[local][0] = packer.transformed ? m[0] * st.x + m[1] * st.y + m[2] : st.x;
+                packer.uvs[local][1] = packer.transformed ? m[3] * st.x + m[4] * st.y + m[5] : st.y;
 
                 for (u32 channel = 0; channel < 4; ++channel)
                 {
@@ -372,7 +397,7 @@ void PackDraw(void * context, const ui::WorldGuiDraw & draw)
 
     if (base)
     {
-        OpenRun(packer, material, kGuiBasePass, kWhite, joinable);
+        OpenRun(packer, material, kGuiBasePass, kWhite, nullptr, joinable);
         AddTriangles(packer, draw);
     }
 
@@ -385,7 +410,17 @@ void PackDraw(void * context, const ui::WorldGuiDraw & draw)
             continue;
         }
 
-        OpenRun(packer, material, static_cast<u8>(pass), color, joinable);
+        // A matrix's offset loses its whole periods (the textures repeat), so a scroll stays small.
+        float matrix[6];
+        const bool transformed = PassMatrixAt(packer.textures, material, pass, packer.time, matrix);
+
+        if (transformed)
+        {
+            matrix[2] -= math::Floorf(matrix[2]);
+            matrix[5] -= math::Floorf(matrix[5]);
+        }
+
+        OpenRun(packer, material, static_cast<u8>(pass), color, transformed ? matrix : nullptr, joinable);
         AddTriangles(packer, draw);
     }
 }

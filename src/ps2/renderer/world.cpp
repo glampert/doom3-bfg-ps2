@@ -1016,7 +1016,7 @@ void EndPass()
 
                 for (u32 pass = 0; pass < passes; ++pass)
                 {
-                    if (PassPhaseOf(s_passTextures, batch.material, pass) != current)
+                    if (PassPhaseOf(s_passTextures, batch.material, pass) != current || !AreaPass(s_passTextures, batch.material, pass))
                     {
                         continue;
                     }

@@ -133,6 +133,11 @@ struct MaterialStage
     bool zeroClamp = false;
     // A texture matrix (translate, scroll, scale, centerScale, shear, rotate).
     bool transformed = false;
+    // Its entries as id composes them (idMaterial::MultiplyTextureMatrix): s' = m0 s + m1 t + m2,
+    // t' = m3 s + m4 t + m5, each the root of its expression among 'matrix''s nodes, which the six
+    // share (its 'root' is unused). Set only when 'transformed'.
+    MaterialExpression matrix;
+    std::array<int, 6> matrixRoots = { -1, -1, -1, -1, -1, -1 };
     // An image no cooked texture stands for: a cube map, texgen, a video, sound or render map, or a
     // vertex or fragment program.
     bool special = false;

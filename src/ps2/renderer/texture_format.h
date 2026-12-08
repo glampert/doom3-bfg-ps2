@@ -64,15 +64,15 @@ struct Image
 // checked only in assertion builds (corrupt texels cannot hang the GIF; every tag is checked).
 PS2_COLD_FUNC const char * ValidateImage(const std::uint8_t * file, std::uint32_t bytes, Image & output);
 
-// A map's texture package (D3TX v5, src/tools/assets/texture_pack.h), validated in place: the
+// A map's texture package (D3TX v6, src/tools/assets/texture_pack.h), validated in place: the
 // material, pass, texture, lightmap page, expression node, table value and sky tables, then each
 // texture validated as an Image. 64-byte aligned like the D3WD.
 static constexpr std::uint32_t kPackMagic = 0x58543344;
-static constexpr std::uint32_t kPackVersion = 5;
+static constexpr std::uint32_t kPackVersion = 6;
 static constexpr std::uint32_t kPackConverterVersion = 6;
 static constexpr std::uint32_t kPackHeaderBytes = 52;
 static constexpr std::uint32_t kPackMaterialBytes = 16;
-static constexpr std::uint32_t kPackPassBytes = 24;
+static constexpr std::uint32_t kPackPassBytes = 40;
 static constexpr std::uint32_t kPackTextureBytes = 16;
 static constexpr std::uint32_t kPackPageBytes = 4;
 static constexpr std::uint32_t kPackNodeBytes = 12;
@@ -108,6 +108,9 @@ static constexpr std::uint8_t kPackBlendAlpha = 3;
 // The pass draws with the batch's vertex colours (the cook's light per vertex), not its colour: a
 // translucent material's diffuse stage, which id lights over the surface below.
 static constexpr std::uint8_t kPackPassVertexColor = 1;
+// The pass's UVs go through its texture matrix, which only the in-world GUIs apply: area batches,
+// whose UVs are cooked into their packets, never draw it.
+static constexpr std::uint8_t kPackPassMatrix = 2;
 static constexpr std::uint16_t kPackNoNode = 0xFFFF;
 static constexpr std::uint8_t kPackTableSnap = 1;
 static constexpr std::uint8_t kPackTableClamp = 2;
@@ -154,11 +157,13 @@ struct PackPass
     std::uint32_t texture;
     std::uint8_t color[4];  // 0x80 = 1.0, for channels no node drives
     std::uint8_t blend;     // kPackBlendAdd, kPackBlendMultiply or kPackBlendAlpha
-    std::uint8_t flags;     // kPackPassVertexColor
+    std::uint8_t flags;     // kPackPassVertexColor, kPackPassMatrix
     std::uint16_t firstNode;
     std::uint16_t nodeCount;
     std::uint16_t condition; // kPackNoNode: always
     std::uint16_t colorNodes[4];
+    std::uint16_t matrixNodes[6]; // kPackPassMatrix: s' = m0 s + m1 t + m2, t' = m3 s + m4 t + m5; else kPackNoNode
+    std::uint32_t reserved;
 };
 
 struct PackTexture
@@ -216,7 +221,7 @@ struct Pack
 void EvaluatePassNodes(const Pack & pack, const PackPass & pass, float time, float * registers);
 
 // Where a package's tables end (the bytes to read before ValidatePackTables), from its first
-// kPackHeaderBytes, in a file of 'fileBytes'; 0 when they are not a D3TX v4 header of this converter.
+// kPackHeaderBytes, in a file of 'fileBytes'; 0 when they are not a D3TX header of this version and converter.
 PS2_COLD_FUNC std::uint32_t PackTablesBytes(const std::uint8_t * header, std::uint32_t fileBytes);
 
 // Null when the header and tables in 'file' (64-byte aligned, at least 'tablesBytes' of the package's

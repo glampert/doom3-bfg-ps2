@@ -607,7 +607,10 @@ PS2_COLD_FUNC static bool BuildAreaLists(Textures & textures, const Sections & s
 
                 for (u32 pass = 0; pass < material.passCount; ++pass)
                 {
-                    Add(pack.passes[material.firstPass + pass].texture);
+                    if ((pack.passes[material.firstPass + pass].flags & tex::kPackPassMatrix) == 0)
+                    {
+                        Add(pack.passes[material.firstPass + pass].texture);
+                    }
                 }
 
                 if (batchRecord.lightmapPage != kNoLightmap)
@@ -837,7 +840,8 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
 
                 for (u32 pass = record.firstPass; pass < static_cast<u32>(record.firstPass) + record.passCount; ++pass)
                 {
-                    textures->passSlots[pass] = drawn[material] != 0 ? static_cast<u16>(textures->fixedPassSlots++) : kNoBlockSlot;
+                    const bool area = drawn[material] != 0 && (pack.passes[pass].flags & tex::kPackPassMatrix) == 0;
+                    textures->passSlots[pass] = area ? static_cast<u16>(textures->fixedPassSlots++) : kNoBlockSlot;
                 }
             }
         }
@@ -2115,7 +2119,7 @@ void PlanMaterialPasses(Textures * textures, u32 material, PassPhase phase)
 
     for (u32 pass = 0; pass < record.passCount && textures->useCount + 2U <= textures->useCapacity; ++pass)
     {
-        if (textures->passes[record.firstPass + pass].phase == phase)
+        if (textures->passes[record.firstPass + pass].phase == phase && (textures->pack.passes[record.firstPass + pass].flags & tex::kPackPassMatrix) == 0)
         {
             textures->uses[textures->useCount++] = textures->pack.passes[record.firstPass + pass].texture;
             textures->uses[textures->useCount++] = kNoUse;
@@ -2392,6 +2396,13 @@ PassPhase PassPhaseOf(const Textures * textures, u32 material, u32 pass)
     return textures->passes[textures->pack.materials[material].firstPass + pass].phase;
 }
 
+bool AreaPass(const Textures * textures, u32 material, u32 pass)
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "material pass outside the texture package");
+    return (textures->pack.passes[textures->pack.materials[material].firstPass + pass].flags & tex::kPackPassMatrix) == 0;
+}
+
 u32 PassCount(const Textures * textures, u32 material)
 {
     if (textures == nullptr || !s_textured)
@@ -2518,6 +2529,28 @@ bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, 
     }
 
     return record.condition == tex::kPackNoNode || registers[record.condition - record.firstNode] != 0.0f;
+}
+
+bool PassMatrixAt(const Textures * textures, u32 material, u32 pass, float time, float (&matrix)[6])
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "material pass outside the texture package");
+    const tex::PackPass & record = textures->pack.passes[textures->pack.materials[material].firstPass + pass];
+
+    if ((record.flags & tex::kPackPassMatrix) == 0)
+    {
+        return false;
+    }
+
+    float registers[tex::kPackMaxNodesPerPass];
+    tex::EvaluatePassNodes(textures->pack, record, time, registers);
+
+    for (u32 entry = 0; entry < 6; ++entry)
+    {
+        matrix[entry] = registers[record.matrixNodes[entry] - record.firstNode];
+    }
+
+    return true;
 }
 
 void PlanGuiPass(Textures * textures, u32 material, u32 pass)

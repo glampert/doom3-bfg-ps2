@@ -16,6 +16,8 @@
 #include "ps2/renderer/texture_format.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -697,7 +699,7 @@ static bool TexturePacks()
     TexturePack unknownBlend = translucent;
     unknownBlend.passes[3].blend = 4;
     TexturePack unknownFlag = translucent;
-    unknownFlag.passes[2].flags = 2;
+    unknownFlag.passes[2].flags = 4;
     passed = passed && !WriteD3tx(opaqueMultiply, file, error) && !WriteD3tx(litMultiply, file, error) && !WriteD3tx(unknownBlend, file, error) &&
              !WriteD3tx(unknownFlag, file, error);
 
@@ -942,6 +944,144 @@ textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x tex
     return Check(passed, "material passes fold parms, keep time, and evaluate on the target as id's registers do");
 }
 
+// id's texture matrices: the cook composes them (idMaterial::MultiplyTextureMatrix) into the pass's
+// nodes, which the target evaluates; an identity draws as no matrix; a broken record is refused.
+static bool TextureMatrices()
+{
+    static const char * const kText = R"(
+table sintable { { 0, 1, 0, -1 } }
+table costable { { 1, 0, -1, 0 } }
+textures/m/spin { translucent { blend add map textures/m/spin rotate time * 0.25 } }
+textures/m/scroll { translucent { blend blend map textures/m/scroll scroll time * -0.4, 0 scale 4, 1 } }
+textures/m/warp { translucent { blend add map textures/m/warp centerScale 2, 0.5 shear 0.25, time } }
+textures/m/still { translucent { blend add map textures/m/still scale 1, 1 } }
+)";
+    using Matrix = std::array<float, 6>;
+    std::map<std::string, MaterialInfo> materials;
+    MaterialTables tables;
+    std::string error;
+    bool passed = ScanMaterials(kText, materials, error, &tables);
+    const char * const names[] = { "textures/m/spin", "textures/m/scroll", "textures/m/warp", "textures/m/still" };
+    std::vector<MaterialPassPlan> plans;
+
+    for (const char * name : names)
+    {
+        plans.push_back(PlanMaterialPasses(materials[name], WorldShaderParms(), tables));
+        passed = passed && plans.back().passes.size() == 1 && plans.back().skipped.empty();
+    }
+
+    passed = passed && (plans[0].passes[0].pass.flags & kD3txPassMatrix) != 0 && (plans[1].passes[0].pass.flags & kD3txPassMatrix) != 0 &&
+             (plans[2].passes[0].pass.flags & kD3txPassMatrix) != 0 && plans[3].passes[0].pass.flags == 0 && plans[3].passes[0].nodes.empty() &&
+             plans[3].passes[0].pass.matrixNodes[0] == kD3txNoNode;
+
+    TexturePolicy policy;
+    CookedTexture texture;
+    std::vector<std::uint8_t> textureFile;
+    passed = passed && CookTexture(Noise(16, 16, true), policy, GstxUsage::Diffuse, texture, error) && WriteGstxV2(texture.image, textureFile, error);
+    TexturePack pack;
+    pack.materialsHash = MaterialNamesHash({ names[0], names[1], names[2], names[3] });
+    pack.materialTextures = { kD3txHidden, kD3txHidden, kD3txHidden, kD3txHidden };
+    pack.materialUvDensity = { 0.0f, 0.0f, 0.0f, 0.0f };
+    pack.materialAlphaRef = { 0, 0, 0, 0 };
+    pack.textureFlags = { 0 };
+    pack.textures = { textureFile };
+    std::map<std::string, std::uint16_t> offsets;
+
+    for (const MaterialPassPlan & plan : plans)
+    {
+        pack.materialFirstPass.push_back(static_cast<std::uint16_t>(pack.passes.size()));
+        pack.materialPassCount.push_back(1);
+        AddPlannedPass(pack, plan.passes[0], 0, tables, offsets);
+    }
+
+    std::vector<std::uint8_t> file;
+    TexturePack read;
+    ps2::renderer::tex::Pack target{};
+    ps2::renderer::tex::Image images[1]{};
+    passed = passed && WriteD3tx(pack, file, error) && ReadD3tx(file, read, error) && read.passes == pack.passes;
+    std::memcpy(s_aligned, file.data(), file.size());
+    passed = passed && ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(file.size()), target, images, 1) == nullptr &&
+             target.passCount == 4 && target.passes[3].flags == 0;
+
+    // id's composition, computed directly: each keyword's matrix multiplied onto the stage's.
+    const auto Multiply = [](const Matrix & old, const Matrix & next)
+    {
+        Matrix product = {};
+
+        for (std::size_t row = 0; row < 2; ++row)
+        {
+            const float x = old[3 * row];
+            const float y = old[3 * row + 1];
+            product[3 * row] = x * next[0] + y * next[3];
+            product[3 * row + 1] = x * next[1] + y * next[4];
+            product[3 * row + 2] = x * next[2] + y * next[5] + old[3 * row + 2];
+        }
+
+        return product;
+    };
+    const auto Lookup = [&tables](const char * text, float time)
+    {
+        MaterialExpression expression;
+        std::string parseError;
+        ExpressionInputs inputs;
+        inputs.time = time;
+        inputs.tables = &tables;
+        return ParseMaterialExpression(text, expression, parseError) ? EvaluateExpression(expression, inputs) : -1000.0f;
+    };
+
+    for (const float time : { 0.0f, 0.3f, 1.7f, 2.5f, 5.0f, 123.4f })
+    {
+        const float sine = Lookup("sintable[ time * 0.25 ]", time);
+        const float cosine = Lookup("costable[ time * 0.25 ]", time);
+        const Matrix expected[3] = {
+            { cosine, -sine, -0.5f * cosine + 0.5f * sine + 0.5f, sine, cosine, -0.5f * sine - 0.5f * cosine + 0.5f },
+            Multiply({ 1.0f, 0.0f, time * -0.4f, 0.0f, 1.0f, 0.0f }, { 4.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f }),
+            Multiply({ 2.0f, 0.0f, 0.5f - 0.5f * 2.0f, 0.0f, 0.5f, 0.5f - 0.5f * 0.5f }, { 1.0f, 0.25f, -0.5f * 0.25f, time, 1.0f, -0.5f * time }),
+        };
+
+        for (std::size_t index = 0; index < 3; ++index)
+        {
+            const ps2::renderer::tex::PackPass & record = target.passes[index];
+            float registers[ps2::renderer::tex::kPackMaxNodesPerPass] = {};
+            ps2::renderer::tex::EvaluatePassNodes(target, record, time, registers);
+
+            for (std::size_t entry = 0; entry < 6; ++entry)
+            {
+                const float value = registers[record.matrixNodes[entry] - record.firstNode];
+                passed = passed && std::fabs(value - expected[index][entry]) <= 1e-4f * (1.0f + std::fabs(expected[index][entry]));
+            }
+        }
+    }
+
+    // A matrix pass missing an entry's node, or a pass without one naming a node, is refused by the cook.
+    TexturePack missing = pack;
+    missing.passes[0].matrixNodes[4] = kD3txNoNode;
+    TexturePack stray = pack;
+    stray.passes[3].matrixNodes[0] = 0;
+    passed = passed && !WriteD3tx(missing, file, error) && !WriteD3tx(stray, file, error);
+
+    // And by the target when the cook's checks are bypassed: an entry's node out of its pass, the flag
+    // cleared, the reserved word set.
+    if (WriteD3tx(pack, file, error))
+    {
+        const std::size_t passesAt = kD3txHeaderBytes + 4 * kD3txMaterialRecordBytes;
+        const std::uint32_t tablesEnd = ps2::renderer::tex::PackTablesBytes(file.data(), static_cast<std::uint32_t>(file.size()));
+        const auto Patched = [&](std::size_t offset, std::uint8_t value)
+        {
+            std::vector<std::uint8_t> bad = file;
+            bad[offset] = value;
+            WriteLe32(bad.data() + 24, 0);
+            WriteLe32(bad.data() + 24, Fnv1a32({ bad.data(), tablesEnd }));
+            std::memcpy(s_aligned, bad.data(), bad.size());
+            return ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(bad.size()), target, images, 1) != nullptr;
+        };
+
+        passed = passed && tablesEnd != 0 && Patched(passesAt + 24 + 1, 0xFF) && Patched(passesAt + 9, 0) && Patched(passesAt + 36, 1);
+    }
+
+    return Check(passed, "texture matrices compose as id's, evaluate on the target, and a broken one is refused");
+}
+
 static bool Cavity()
 {
     RgbaImage diffuse;
@@ -1014,6 +1154,7 @@ int main()
     passed = TextureCook() && passed;
     passed = TexturePacks() && passed;
     passed = MaterialPasses() && passed;
+    passed = TextureMatrices() && passed;
     passed = Cavity() && passed;
 
     if (!passed)
