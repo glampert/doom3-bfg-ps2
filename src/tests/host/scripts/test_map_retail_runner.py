@@ -90,7 +90,26 @@ def controls() -> str:
             state(impulse=16, sequence=1, eye=(-3568.25, -3430.61, 260.25), pitch=33.3, view_yaw=-120.0))
 
 
-def completed(standard="ntsc", permille=516):
+def screens(standard="ntsc") -> str:
+    """The walk past two GUIs: their places, a stop each (its GUIS line and ledger), the corridor's captures."""
+    places = (("tim_gui_1/1", (-3700.0, -2900.0, 260.0), (0.0, -1.0, 0.0)), ("tim_gui_2/2", (-3500.0, -3500.0, 250.0), (1.0, 0.0, 0.0)))
+    text = ""
+    for entity, centre, normal in places:
+        text += (f"[D3BFG] GUIPLACE entity={entity} centre={centre[0]:.2f},{centre[1]:.2f},{centre[2]:.2f} "
+                 f"normal={normal[0]:.4f},{normal[1]:.4f},{normal[2]:.4f} width=24.00\n")
+    text += f"{IDENTITY}_places \n"
+    for index, (entity, _, _) in enumerate(places):
+        text += (f"[  1.0] screen {entity} \n"
+                 f"[D3BFG] GUIS capture=status drawn=1 batches=12 dropped=0 packet_bytes=4096 peak=8192 full_passes=0 text_skipped=0 "
+                 f"bound=36 entities={entity}\n"
+                 f"[D3BFG] MEMORY guiwalk requested={26400000 + index} backing=26600000 allocations=78740\n")
+        if index == 0:
+            text += (player_view(f"gui_corridor_{standard}.tga", "64.3664,50.5340") +
+                     player_view(f"gui_corridor_noguis_{standard}.tga", "64.3664,50.5340"))
+    return text
+
+
+def completed(standard="ntsc", permille=516, walked=False):
     return (f'{IDENTITY}_ready\n'
             f"[D3BFG] LOADSCREEN capture=loading_{standard}.tga permille={permille} picture=1\n"
             "[D3BFG] LOADSCREEN map=game/mars_city1 picture=1 presents=58 present_ms=569 ms=10248 begin=143 world=598 game=1773 "
@@ -101,6 +120,7 @@ def completed(standard="ntsc", permille=516):
             f"{player_view(f'player_{standard}.tga', draws=0)}"
             f"{player_view(f'player_light_{standard}.tga', draws=0)}"
             f"{player_view(f'player_textured_{standard}.tga', draws=0)}"
+            f"{player_view(f'player_textured_noguis_{standard}.tga', draws=0)}"
             f"{player_view(f'hud_textured_{standard}.tga', '64.3664,50.5340', 196)}"
             f"{player_view(f'hud_{standard}.tga', '64.3664,50.5340', 198)}"
             f"{player_view(f'player_start_{standard}.tga', '64.3664,50.5340')}"
@@ -113,6 +133,7 @@ def completed(standard="ntsc", permille=516):
             "[D3BFG] SWF material left out name=maps/game/mars_city1/textures/objective2\n"
             f"{player_view(f'hud_weapon_{standard}.tga', '64.3664,50.5340', 250)}"
             f"{player_view(f'hud_weapon_textured_{standard}.tga', '64.3664,50.5340', 260)}"
+            f"{screens(standard) if walked else ''}"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=7071714 backing=7119232 allocations=35108\n"
             "Memory baseline=0/0/0 final=0/0/0 peak=10/20 arena=30\n")
@@ -120,9 +141,10 @@ def completed(standard="ntsc", permille=516):
 
 class MapLog(unittest.TestCase):
     def test_completed(self):
-        passed, reason, details = runner.classify(completed(), IDENTITY, "ntsc")
+        passed, reason, details = runner.classify(completed(), IDENTITY, "ntsc", False)
         self.assertTrue(passed, reason)
         self.assertEqual(details["capture_permille"], 516)
+        self.assertIsNone(details["screen_walk"])
         self.assertEqual(details["loading"]["stages"]["spawn"], 5390)
         self.assertEqual(details["player_views"]["player_ntsc.tga"]["fov"], [53.13, 41.112])
 
@@ -190,7 +212,74 @@ class MapLog(unittest.TestCase):
         }
         for name, log in cases.items():
             with self.subTest(case=name):
-                self.assertFalse(runner.classify(log, IDENTITY, "ntsc")[0])
+                self.assertFalse(runner.classify(log, IDENTITY, "ntsc", False)[0])
+
+    def test_screen_walk(self):
+        passed, reason, details = runner.classify(completed(walked=True), IDENTITY, "ntsc", True)
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["screen_walk"]["guis"], 2)
+        self.assertEqual(details["screen_walk"]["corridor"], "tim_gui_1/1")
+        self.assertEqual(details["screen_walk"]["requested"], {"min": 26400000, "max": 26400001})
+        # A debug build must walk; a stop that drew another GUI, left draws out or logged no ledger fails.
+        cases = {
+            "no walk": completed(),
+            "no GUI-less arrival capture": completed(walked=True).replace(player_view("player_textured_noguis_ntsc.tga", draws=0), ""),
+            "stop drew another GUI": completed(walked=True).replace("bound=36 entities=tim_gui_2/2", "bound=36 entities=tim_gui_3/1"),
+            "stop dropped draws": completed(walked=True).replace("dropped=0 packet_bytes=4096", "dropped=2 packet_bytes=4096", 1),
+            "stop without a ledger": completed(walked=True).replace("MEMORY guiwalk requested=26400001", "MEMORY other requested=26400001"),
+            "corridor capture missing": completed(walked=True).replace(player_view("gui_corridor_noguis_ntsc.tga", "64.3664,50.5340"), ""),
+        }
+        for name, log in cases.items():
+            with self.subTest(case=name):
+                self.assertFalse(runner.classify(log, IDENTITY, "ntsc", True)[0])
+
+    def test_screen_walk_commands_face_each_gui(self):
+        places = runner.gui_places(screens())
+        commands = runner.screen_walk_commands("ntsc", places)
+        self.assertEqual([place["entity"] for place in places], ["tim_gui_1/1", "tim_gui_2/2"])
+        # 24 units in front of each centre along its normal, facing back along it; the corridor's stop
+        # (the first, nearest the corridor) captured with and without its GUI.
+        self.assertIn("setviewpos -3700.00 -2924.00 260.00 90.00", commands)
+        self.assertIn("setviewpos -3476.00 -3500.00 250.00 -180.00", commands)
+        self.assertLess(commands.index("ps2_capture gui_corridor_ntsc.tga"), commands.index("setviewpos -3476.00 -3500.00 250.00 -180.00"))
+        self.assertEqual(commands.count("ps2_world guis status"), 2)
+        self.assertEqual(commands[:2], ["g_showHud 0", "noclip"])
+
+    def test_gui_change_stays_in_its_rectangle(self):
+        # A GUI 100 units ahead spanning 20 units square: the eye at the origin looking down +x.
+        width, height = 64, 48
+        log = ("[D3BFG] PLAYERVIEW capture=player_textured_ntsc.tga eye=0.0000,0.0000,0.0000 forward=1.000000,0.000000,0.000000 "
+               "fov=53.1300,41.1120 area=2 areas=1 batches=1\n"
+               "[D3BFG] GUIVIEW capture=player_textured_ntsc.tga entity=tim_gui_1/1 "
+               "corners=100.00,10.00,10.00;100.00,-10.00,10.00;100.00,10.00,-10.00;100.00,-10.00,-10.00\n")
+        background = bytearray(bytes((20, 20, 20)) * (width * height))
+
+        def write(path, pixels):
+            header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, width, height, 24, 0x20)
+            bgr = bytearray(len(pixels))
+            bgr[0::3], bgr[1::3], bgr[2::3] = pixels[2::3], pixels[1::3], pixels[0::3]
+            path.write_bytes(header + bgr)
+
+        def painted(points):
+            pixels = bytearray(background)
+            for x, y in points:
+                pixels[(y * width + x) * 3:(y * width + x) * 3 + 3] = bytes((200, 200, 200))
+            return pixels
+
+        centre = [(x, y) for x in range(26, 38) for y in range(18, 30)]
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            write(output / "player_textured_noguis_ntsc.tga", background)
+            write(output / "player_textured_ntsc.tga", painted(centre))
+            result = runner.verify_gui_views(output, "ntsc", log, False)
+            self.assertEqual(result["player_textured_ntsc"]["changed_inside"], len(centre))
+            # A change outside the projected rectangle, or too little inside it, fails.
+            write(output / "player_textured_ntsc.tga", painted(centre + [(2, 2)]))
+            with self.assertRaisesRegex(ValueError, "outside"):
+                runner.verify_gui_views(output, "ntsc", log, False)
+            write(output / "player_textured_ntsc.tga", painted(centre[:10]))
+            with self.assertRaisesRegex(ValueError, "inside"):
+                runner.verify_gui_views(output, "ntsc", log, False)
 
 
 def menu_completed(standard="ntsc"):

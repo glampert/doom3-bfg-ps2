@@ -1777,7 +1777,13 @@ CLASS_DECLARATION( idTarget, idTarget_Checkpoint )
 EVENT( EV_Activate,	idTarget_Checkpoint::Event_Activate )
 END_CLASS
 
+// [PS2_D3BFG]: no saves until M3.6: a checkpoint's autosave would open the save indicator's dialog,
+// which the game's package does not load (a fatal error), so checkpoints start off.
+#if defined( ID_PS2 )
+idCVar g_checkpoints( "g_checkpoints", "0", CVAR_BOOL | CVAR_ARCHIVE, "Enable/Disable checkpoints" );
+#else
 idCVar g_checkpoints( "g_checkpoints", "1", CVAR_BOOL | CVAR_ARCHIVE, "Enable/Disable checkpoints" );
+#endif
 
 /*
 ================

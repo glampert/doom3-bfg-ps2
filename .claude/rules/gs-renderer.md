@@ -213,7 +213,9 @@ coordinates; CLUTs; VRAM and mipmaps.
   `shear` into six expression nodes of its pass (`kPackPassMatrix`); the GUI packer evaluates them per
   frame, drops whole periods from the offset (the textures repeat) and transforms each vertex's UVs,
   a batch's UV units shrinking when they would pass s16. Area batches never plan or draw a matrix
-  pass (`AreaPass`): their UVs are in their packets.
+  pass (`AreaPass`): their UVs are in their packets. A capture's `GUIS` line names the GUIs drawn and
+  `GUIVIEW` gives each one's world corners; `ps2_world guis list` logs every bound GUI's place and
+  `ps2_world guis status` the last pass's line with `GUISKIPS` (candidates left out by reason).
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

@@ -80,4 +80,10 @@ PS2_COLD_FUNC void LogLayers(const idRenderWorld & world, const char * capture);
 // with the GUIs redrawn, their batches, the draws left out and the frame's packet bytes.
 PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture);
 
+// Logs the last pass's GUI candidates left out by reason (GUISKIPS); nothing without the game's GUIs.
+PS2_COLD_FUNC void LogGuiSkips(const idRenderWorld & world);
+
+// Logs where every bound GUI of 'world' lies (world::LogGuiPlaces); nothing without the game's GUIs.
+PS2_COLD_FUNC void LogGuiPlaces(const idRenderWorld & world);
+
 } // namespace ps2::renderer::scene

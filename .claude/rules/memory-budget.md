@@ -150,7 +150,9 @@ have not been re-measured.
   package; `maploaded` held 11 KB more than G1's. With their text (G3, 2026-12-07): 128 KB of GUI packets
   (64 KB per drawing context) and four font atlases, `maploaded` 26,372,910 bytes (debug), 120 KB more. With their texture matrices (G3, 2026-12-08, D3TX v6):
   D3TX 7,621,568 (808 textures, 6,602,240 bytes of VRAM over the map, streamed; 61 matrix passes), `maploaded`
-  29 KB more (the 40-byte pass records and 839 more expression nodes).
+  29 KB more (the 40-byte pass records and 839 more expression nodes). A walk past section 0's 57 GUIs
+  (G4, 2026-12-08) holds 27.28-27.87 MB requested (debug) with 0-100 KB of the 32 MB heap's gap left, which
+  their page-outs overrun: it is measured on the 128 MB build (`make test-map-retail-guis`).
 - Measured map baseline (authored map, 2026-10-11): fixed `PT_LOAD` 10.9 MB, three 60-frame
   reloads about 2.22 MB requested; no retail map transition peak is established. mars_city1
   `.map` is 5.48 MB (4.85 MB brush/patch text), its container holds 5.4 MB of binary

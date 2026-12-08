@@ -7920,3 +7920,36 @@ those translucent materials no stage. 32 of the 35 files use one.
 | `make test-world-retail` (debug) | `20261208T100107Z_world_retail_7680d5ed7c99` (NTSC), `20261208T100234Z_world_retail_0c75377a72cc` (PAL) |
 | `make test-host` | 458 tests; `texture_format_tests` composes rotate, scroll times scale and centerScale times shear against id's composition on the target, and refuses a broken matrix record in the cook and on the target |
 | Release | Builds; gates not run |
+
+## R7 G4 begun: the in-world GUIs checked against GUI-less views, a walk past every screen (2026-12-08)
+
+- **Arrival view (every build):** `make test-map-retail` captures the arrival camera's textured view and,
+  after `ps2_world guis off`, the same without GUIs. A capture's `GUIS` line names the GUIs drawn and a
+  `GUIVIEW` line gives each one's world corners; projected through the logged pose, every changed pixel
+  lies within 3 pixels of their rectangles. The traffic console's screen (`tim_func_static_2337`)
+  changes 99,555 pixels NTSC and 114,370 PAL, none outside.
+- **Walk past the screens (`make test-map-retail-guis`):** `ps2_world guis list` logs the 57 bound GUIs
+  of section 0; with `noclip`, `setviewpos` stands the player in front of each, nearest stop first, and
+  `ps2_world guis status` logs what drew (`GUIS`, `GUISTATUS`, `GUISKIPS`) with `ps2_memory guiwalk`.
+  The 32 MB debug heap cannot hold it: 0-100 KB of gap along the whole walk, the GUIs' page-outs (each
+  writing a save image before freeing its windows) tipping it over at varying stops, so the target
+  builds the 128 MB debug heap (`HEAP_ARENA_MB=128`) and sets PCSX2's `ExtraMemory` for the run.
+  Requested 27.28-27.87 MB (debug). 44 of the 57 GUIs draw at their stop; 12 of the others are inline
+  brush `func_static`s carrying only a GUI, with no D3WD entity record, whose render entity enters no
+  view (the next step, RENDERING_TODO R7 G4).
+- **Checkpoints off:** the walk met a `target_checkpoint` in section 0; its `savegame autosave` opened
+  the save indicator's dialog, which the game's package does not load (a fatal error any player would
+  hit). `g_checkpoints` defaults to 0 on the PS2 until M3.6 (tagged in `Target.cpp`).
+- **Release gates:** the map gate switched the start room's lights with `trigger`, which release lacks;
+  release now sends none and holds the layer dark. The UI gate's quit dialog check measured its
+  highlight's sweep from capture pairs, which release's pacing outran by 5 pixels; the region extends 8
+  pixels along its row.
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail` (debug) | `20261208T122159Z_map_retail_aed28d315bd2` (NTSC), `20261208T123114Z_map_retail_327ddbcfad37` (PAL), menu sessions `20261208T122650Z_map_menu_745c7036531d` (NTSC), `20261208T123603Z_map_menu_ee9faf897409` (PAL) |
+| `make BUILD=release test-map-retail` | `20261208T112311Z_map_retail_410b3818f391` (NTSC), `20261208T112908Z_map_retail_649d9e7ebaff` (PAL), menu sessions `20261208T112701Z_map_menu_7efc1ab61547`, `20261208T113313Z_map_menu_39d611b8830e` (before the GUISKIPS logging) |
+| `make BUILD=release test-ui` | `20261208T124037Z_session_e2d530df27be` (NTSC), `20261208T124337Z_session_d0ffd36932f2` (PAL), the invalid-resource cases |
+| `make BUILD=release test-headless-retail`, `test-world-retail` | `20261208T110131Z_headless_e4d9eabb1ccb`; `20261208T110212Z_world_retail_f640b55c1944` (NTSC), `20261208T110308Z_world_retail_1278b9741a0d` (PAL) |
+| `make test-map-retail-guis` (debug, 128 MB) | Fails as recorded: 44 of 57 GUIs drawn (`20261208T120731Z_map_retail_947823b712e6`) |
+| `make test-host` | 461 tests (runner tests for the GUI checks and the walk) |

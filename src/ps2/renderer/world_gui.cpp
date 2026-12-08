@@ -22,6 +22,7 @@
 
 #include <idlib/precompiled.h>
 #include <renderer/tr_local.h>
+#include <renderer/RenderWorld_local.h>
 #include <ui/UserInterface.h>
 
 #include <algorithm>
@@ -647,18 +648,16 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
         idVec3 normal;
         idVec3 origin;
         float distanceSquared;
+        u16 record;
     };
 
     Candidate candidates[kMaxGuiCandidates];
     u32 candidateCount = 0;
 
+    guis->skippedScissor = guis->skippedUnbound = guis->skippedFacing = guis->skippedFar = guis->skippedOutside = 0;
+
     for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr; entity = entity->next)
     {
-        if (entity->scissorRect.IsEmpty())
-        {
-            continue;
-        }
-
         const renderEntity_t & parms = entity->entityDef->parms;
 
         if (parms.gui[0] == nullptr && parms.gui[1] == nullptr && parms.gui[2] == nullptr)
@@ -666,11 +665,19 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
             continue;
         }
 
+        if (entity->scissorRect.IsEmpty())
+        {
+            ++guis->skippedScissor;
+            continue;
+        }
+
         const GuiBinding * const binding = FindBinding(*guis, parms.entityNum);
+        guis->skippedUnbound += binding == nullptr ? 1U : 0U;
 
         for (u32 entry = 0; binding != nullptr && entry < binding->count; ++entry)
         {
-            const GuiRecord & record = sections.guis[guis->byName[binding->first + entry]];
+            const u16 recordIndex = guis->byName[binding->first + entry];
+            const GuiRecord & record = sections.guis[recordIndex];
             idUserInterface * const gui = parms.gui[record.gui - 1U];
 
             if (gui == nullptr)
@@ -681,6 +688,7 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
             // GUI space to the model (the record's rows), then to the world (the entity's pose).
             Candidate candidate;
             candidate.gui = gui;
+            candidate.record = recordIndex;
             candidate.x = idVec3(record.rows[0][0], record.rows[0][1], record.rows[0][2]) * parms.axis;
             candidate.y = idVec3(record.rows[1][0], record.rows[1][1], record.rows[1][2]) * parms.axis;
             candidate.normal = idVec3(record.rows[2][0], record.rows[2][1], record.rows[2][2]) * parms.axis;
@@ -690,6 +698,8 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
 
             if (toEye * candidate.normal <= 0.0f || candidate.distanceSquared > kMaxGuiDistance * kMaxGuiDistance)
             {
+                guis->skippedFacing += toEye * candidate.normal <= 0.0f ? 1U : 0U;
+                guis->skippedFar += toEye * candidate.normal > 0.0f ? 1U : 0U;
                 continue;
             }
 
@@ -698,6 +708,7 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
 
             if (Outside(viewProjection, corners))
             {
+                ++guis->skippedOutside;
                 continue;
             }
 
@@ -740,6 +751,7 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
         const float lift = 0.02f + candidate.distanceSquared * 2.0f / (zNear * 65535.0f);
         const idVec3 lifted = candidate.origin + candidate.normal * lift;
         const u32 transform = guis->viewCount++;
+        guis->viewRecords[transform] = candidate.record;
         const idVec3 & x = candidate.x;
         const idVec3 & y = candidate.y;
         const idVec3 & normal = candidate.normal;
@@ -769,6 +781,53 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
 
     guis->peakPacketBytes = guis->packetBytes > guis->peakPacketBytes ? guis->packetBytes : guis->peakPacketBytes;
     guis->fullPasses += packer.full ? 1U : 0U;
+}
+
+PS2_COLD_FUNC void LogGuiPlaces(const Level & level, const idRenderWorld & world)
+{
+    const GameGuis * const guis = level.guis;
+
+    if (guis == nullptr)
+    {
+        return;
+    }
+
+    const Sections & sections = level.sections;
+    const idRenderWorldLocal & local = static_cast<const idRenderWorldLocal &>(world);
+
+    for (int index = 0; index < local.entityDefs.Num(); ++index)
+    {
+        const idRenderEntityLocal * const def = local.entityDefs[index];
+
+        if (def == nullptr)
+        {
+            continue;
+        }
+
+        const renderEntity_t & parms = def->parms;
+        const GuiBinding * const binding = FindBinding(*guis, parms.entityNum);
+
+        for (u32 entry = 0; binding != nullptr && entry < binding->count; ++entry)
+        {
+            const GuiRecord & record = sections.guis[guis->byName[binding->first + entry]];
+
+            if (parms.gui[record.gui - 1U] == nullptr)
+            {
+                continue;
+            }
+
+            // As CollectGuis places it: the record's rows to the model, the entity's pose to the world.
+            const idVec3 x = idVec3(record.rows[0][0], record.rows[0][1], record.rows[0][2]) * parms.axis;
+            const idVec3 y = idVec3(record.rows[1][0], record.rows[1][1], record.rows[1][2]) * parms.axis;
+            idVec3 normal = idVec3(record.rows[2][0], record.rows[2][1], record.rows[2][2]) * parms.axis;
+            const idVec3 centre = idVec3(record.rows[3][0], record.rows[3][1], record.rows[3][2]) * parms.axis + parms.origin + x * 320.0f + y * 240.0f;
+            normal.Normalize();
+            Log(LogLevel::Info, "[D3BFG] GUIPLACE entity=%s/%u centre=%.2f,%.2f,%.2f normal=%.4f,%.4f,%.4f width=%.2f\n",
+                sections.guiNames + record.nameOffset, static_cast<u32>(record.gui), static_cast<double>(centre.x), static_cast<double>(centre.y),
+                static_cast<double>(centre.z), static_cast<double>(normal.x), static_cast<double>(normal.y), static_cast<double>(normal.z),
+                static_cast<double>(x.Length() * 640.0f));
+        }
+    }
 }
 
 } // namespace ps2::renderer::world

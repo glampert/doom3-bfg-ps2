@@ -1033,14 +1033,35 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         return;
     }
 
-    // The in-world GUIs, drawn by default: off, a pass collects none (the gate's GUI-less captures).
+    // The in-world GUIs, drawn by default: off, a pass collects none (the gate's GUI-less captures);
+    // status logs the last pass's GUIS line (the gate's walk past the screens).
     if (strcmp(verb, "guis") == 0 && args.Argc() == 3)
     {
+        if (strcmp(args.Argv(2), "status") == 0 || strcmp(args.Argv(2), "list") == 0)
+        {
+            const idRenderWorld * const gameWorld = common->RW();
+
+            if (gameWorld != nullptr && strcmp(args.Argv(2), "list") == 0)
+            {
+                ps2::renderer::scene::LogGuiPlaces(*gameWorld);
+            }
+            else if (gameWorld != nullptr)
+            {
+                ps2::renderer::scene::LogGuis(*gameWorld, "status");
+                const ps2::renderer::scene::Stats & stats = ps2::renderer::scene::GetStats();
+                ps2::Log(ps2::LogLevel::Info, "[D3BFG] GUISTATUS eye=%.2f,%.2f,%.2f area=%d areas=%u\n", static_cast<double>(stats.eye[0]),
+                         static_cast<double>(stats.eye[1]), static_cast<double>(stats.eye[2]), stats.area, static_cast<u32>(stats.areas));
+                ps2::renderer::scene::LogGuiSkips(*gameWorld);
+            }
+
+            return;
+        }
+
         const bool on = strcmp(args.Argv(2), "on") == 0;
 
         if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
         {
-            ps2::FatalError("ps2_world guis needs on or off");
+            ps2::FatalError("ps2_world guis needs on, off, status or list");
         }
 
         ps2::renderer::world::SetGuisEnabled(on);

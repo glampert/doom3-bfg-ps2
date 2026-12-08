@@ -972,6 +972,9 @@ def classify_dialog_render(log: str, manifest: dict, source: Path, warm: set = f
     return True, "native retail quit dialog drew in full through admitted masks, blends, resident textures and text"
 
 
+DIALOG_SWEEP_MARGIN = 8
+
+
 def verify_dialog_render_captures(output: Path, standard: str) -> dict:
     """Locate the looping focus highlight within each load, then require reloads to match everywhere else."""
     frame_width, height = renderer_capture.production_size(standard)
@@ -985,11 +988,13 @@ def verify_dialog_render_captures(output: Path, standard: str) -> dict:
     for name, _ in RENDER_PHASES:
         first, second = images[f"movie-{name}-a.tga"], images[f"movie-{name}-b.tga"]
         animated.update(offset // 3 for offset in range(0, len(first), 3) if first[offset:offset + 3] != second[offset:offset + 3])
-    # The dialog's only animation at rest is the selected option's pulse: a small bounded region.
+    # The dialog's only animation at rest is the selected option's pulse: a small bounded region. The
+    # pairs sample its sweep, which can reach further along its row at another load's phase (release's
+    # pacing caught it 5 pixels past every pair, 2026-12-08): the region extends 8 pixels sideways.
     region = None
     if animated:
         xs, ys = [pixel % frame_width for pixel in animated], [pixel // frame_width for pixel in animated]
-        region = (min(xs) - 2, min(ys) - 2, max(xs) + 2, max(ys) + 2)
+        region = (min(xs) - DIALOG_SWEEP_MARGIN, min(ys) - 2, max(xs) + DIALOG_SWEEP_MARGIN, max(ys) + 2)
         if (region[2] - region[0]) * (region[3] - region[1]) > frame_width * height // 100:
             raise ValueError("native dialog animation exceeds the selected-option highlight bound")
     reference = images["movie-" + RENDER_PHASES[0][0] + "-a.tga"]

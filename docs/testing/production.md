@@ -90,8 +90,13 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   forward axis and vertical field of view (99 % of pixels, the world viewer's threshold;
   `references/` holds the references and the differences): the unlit one its vertex colours, the
   other the lightmap pass's model with the whole map's pages (`build/world/mars_city1.lightmaps.raw`;
-  the section shares the map's D3TX). No textured capture: this camera looks at the security
-  console's screen, an in-world GUI the PS2 does not draw yet (M3_TODO, RENDERING_TODO R7).
+  the section shares the map's D3TX). Then textured with the in-world GUIs
+  (`player_textured_<standard>.tga`) and, after `ps2_world guis off`, without them
+  (`player_textured_noguis_<standard>.tga`; RENDERING_TODO R7 G4, 2026-12-08): the camera looks at the
+  traffic monitoring console's screen. Each player-view capture logs `[D3BFG] GUIS` (with the drawn
+  GUIs' `entities=`) and a `[D3BFG] GUIVIEW` per drawn GUI with its four world corners; projected through
+  the capture's pose, every pixel the GUIs change (by more than 24 in a channel) lies within 3 pixels of
+  their rectangles, 100 or more of them (`verify_gui_views`).
 - The player start and the pad (M3.4, 2026-12-04): the cinematics hand the player control 5,500
   game frames into the map (the window camera's 40 s, then the hangar's 51.5 s). After 5,560 more
   frames, `player_start_<standard>.tga` (unlit) must log the player's own field of view (fov_y
@@ -116,7 +121,22 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   after, with more layer batches drawn, and both captures match `world_reference.py`'s model with
   those layers (`load_cooked_layers`) at 99 % or more, as does the cinematic's lightmap-only capture,
   where two layers that start on draw (2026-12-06: 99.97 / 99.70 % NTSC, 99.97 / 99.73 % PAL). Release builds lack
-  `trigger`, so the session needs a debug build.
+  `trigger`: there the session sends none, and the start room's layer must stay dark in both captures
+  (2026-12-08; before, release failed here).
+- The walk past the screens (`make test-map-retail-guis`, RENDERING_TODO R7 G4, 2026-12-08): the console
+  session alone, on the 128 MB debug heap (`make HEAP_ARENA_MB=128`; `run_map_retail.py --heap 128` sets
+  PCSX2's `ExtraMemory` for the run and restores it), since through the walk the 32 MB debug heap keeps
+  0-100 KB of gap and the GUIs' page-outs tip it over at varying stops. After the pistol, `ps2_world guis
+  list` logs every bound GUI's place (`[D3BFG] GUIPLACE entity=NAME/N centre= normal= width=`); with the
+  HUD hidden and `noclip`, `setviewpos` stands the player level with each GUI's centre in front of it
+  (0.9 of its width away, at least 24 units), facing it, nearest stop first from the corridor
+  (`walk_order`); after 20 frames `ps2_world guis status` logs its `GUIS` line, `GUISTATUS` (eye and
+  area) and `GUISKIPS` (candidates left out by reason), and `ps2_memory guiwalk` its ledger. Every stop
+  must draw its GUI with no draw left out; the stop nearest the corridor north of the office is captured
+  with and without its GUI and checked as the arrival view's. First run (2026-12-08): 44 of section 0's
+  57 GUIs draw at their stop; 12 of the 13 others carry inline brush models the world cook writes no
+  entity record for, so their render entity enters no view (RENDERING_TODO R7 G4, the next step).
+  Requested bytes ran 27.28-27.87 MB (debug) along the walk.
 - The vertical slice (2026-12-06), the menu session: after New Game loads the map, cinematics skipped
   (`ps2_skipCinematics`, on by default; the console session sets it to 0 to follow the arrival
   camera), the player plays within `SLICE_START_FRAMES` (240) and walks the console session's route

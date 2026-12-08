@@ -747,7 +747,10 @@ The same load through Common, from the console and from the menu's New Game.
       `InhibitUsercmd`, `BuildCurrentUsercmd` and `GetCurrentUsercmd` work; no button, key or mouse
       state is ever down.
 - [x] The autosave is off until M3.6 (2026-12-02): `ExecuteMapChange`'s `SaveGame( "autosave" )`
-      is tagged out in every build.
+      is tagged out in every build. So are checkpoints (2026-12-08): `g_checkpoints` defaults to 0 on
+      the PS2, since a `target_checkpoint`'s `savegame autosave` opened the save indicator's dialog,
+      which the game's package does not load, a fatal error (the gate's walk past the screens met one
+      in section 0). M3.6 turns it back on.
 - [x] The `ps2_world` viewer and Common share Common's render world (2026-12-03): the viewer refuses
       `load` and `unload` while the game holds a map (it still views and queries the game's world), a
       map load takes the world from it (its view, path and flight end), and `Present` takes the

@@ -391,9 +391,66 @@ PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture)
     }
 
     const world::GameGuis & guis = *level->guis;
-    Log(LogLevel::Info, "[D3BFG] GUIS capture=%s drawn=%u batches=%u dropped=%u packet_bytes=%u peak=%u full_passes=%u text_skipped=%u bound=%u\n",
+    const world::Sections & sections = level->sections;
+    idStr drawn;
+
+    // The GUIs the last pass drew: each record's entity and which of its GUIs (1-3).
+    for (u32 view = 0; view < guis.viewCount; ++view)
+    {
+        const world::GuiRecord & record = sections.guis[guis.viewRecords[view]];
+        drawn += va(drawn.IsEmpty() ? "%s/%u" : ",%s/%u", sections.guiNames + record.nameOffset, static_cast<u32>(record.gui));
+    }
+
+    Log(LogLevel::Info, "[D3BFG] GUIS capture=%s drawn=%u batches=%u dropped=%u packet_bytes=%u peak=%u full_passes=%u text_skipped=%u bound=%u "
+        "entities=%s\n",
         capture, guis.drawn, guis.drawCount, guis.dropped, guis.packetBytes, guis.peakPacketBytes, guis.fullPasses, guis.textSkipped,
-        guis.bindingCount);
+        guis.bindingCount, drawn.IsEmpty() ? "-" : drawn.c_str());
+
+    // Each drawn GUI's corners in the world (its transform's rows: x, y, normal, origin), for the
+    // gate's projection of its rectangle.
+    for (u32 view = 0; view < guis.viewCount; ++view)
+    {
+        const math::Mat4 & rows = guis.transforms[view];
+        const world::GuiRecord & record = sections.guis[guis.viewRecords[view]];
+        idStr corners;
+
+        for (u32 corner = 0; corner < 4; ++corner)
+        {
+            const float u = (corner & 1U) != 0 ? 640.0f : 0.0f;
+            const float v = (corner & 2U) != 0 ? 480.0f : 0.0f;
+            const float point[3] = { rows.m[3][0] + rows.m[0][0] * u + rows.m[1][0] * v, rows.m[3][1] + rows.m[0][1] * u + rows.m[1][1] * v,
+                                     rows.m[3][2] + rows.m[0][2] * u + rows.m[1][2] * v };
+            corners += va(corner == 0 ? "%.2f,%.2f,%.2f" : ";%.2f,%.2f,%.2f", static_cast<double>(point[0]), static_cast<double>(point[1]),
+                          static_cast<double>(point[2]));
+        }
+
+        Log(LogLevel::Info, "[D3BFG] GUIVIEW capture=%s entity=%s/%u corners=%s\n", capture, sections.guiNames + record.nameOffset,
+            static_cast<u32>(record.gui), corners.c_str());
+    }
+}
+
+PS2_COLD_FUNC void LogGuiSkips(const idRenderWorld & world)
+{
+    const world::Level * const level = static_cast<const idRenderWorldLocal &>(world).cookedLevel;
+
+    if (level == nullptr || level->guis == nullptr)
+    {
+        return;
+    }
+
+    const world::GameGuis & guis = *level->guis;
+    Log(LogLevel::Info, "[D3BFG] GUISKIPS scissor=%u unbound=%u facing=%u far=%u outside=%u\n", guis.skippedScissor, guis.skippedUnbound,
+        guis.skippedFacing, guis.skippedFar, guis.skippedOutside);
+}
+
+PS2_COLD_FUNC void LogGuiPlaces(const idRenderWorld & world)
+{
+    const world::Level * const level = static_cast<const idRenderWorldLocal &>(world).cookedLevel;
+
+    if (level != nullptr)
+    {
+        world::LogGuiPlaces(*level, world);
+    }
 }
 
 PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world)

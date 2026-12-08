@@ -631,7 +631,19 @@ production link free of test inputs. Section numbers in parentheses point into t
           GS cannot do as id does.
     - [ ] G4, gate: the arrival console's `transport_intro.gui` and a corridor screen drawn (the
           GUI's projected rectangle changes against the GUI-less capture, nothing outside it), and the
-          ledgers of a walk past every screen in section 0.
+          ledgers of a walk past every screen in section 0. Begun (2026-12-08): `make test-map-retail`
+          checks the arrival view's GUI against its GUI-less capture in every build (the GUIs'
+          `GUIVIEW` corners projected through the pose); `make test-map-retail-guis` walks past all 57
+          bound GUIs of section 0 on the 128 MB debug heap (the 32 MB one runs out: 0-100 KB of gap
+          along the walk, page-outs tipping it over), ledgers 27.28-27.87 MB requested. 44 draw at
+          their stop. Next: 12 of the 13 others are inline brush `func_static`s carrying only a GUI
+          (`mal_func_static_2579`-`2582`, `tim_func_static_2456`/`2457`/`2429`/`2430`,
+          `func_static_5190`-`5192`, `func_static_52953`), for which the world cook writes no D3WD
+          entity record, so their render entity has no model bounds and enters no view; the cook must
+          record them and the renderer give them a model to cull by. `tim_func_static_2250`'s record
+          faced away from its stop, and two tilted screens (`func_static_5191`, `5192`) are rejected as
+          off screen once drawn: look at both after. The walk also found a `target_checkpoint` in
+          section 0 whose autosave was a fatal error: `g_checkpoints` is off on the PS2 until M3.6.
 - [ ] Gate: mars_city1 start sequence captures (monitors, particles, hallway heat haze)
       against PC references.
 

@@ -53,6 +53,7 @@ import re
 import d3wd
 import renderer_capture
 import run_headless
+import run_mapspawn
 import run_pcsx2_test as smoke
 import run_world
 import ui_gstx
@@ -201,6 +202,28 @@ HUD_WEAPON_REGIONS = {"crosshair": HUD_REGIONS["crosshair"], "icon": (0.40, 0.50
 HUD_WEAPON_REQUIRED = {"icon": 500, "pickup": 100, "weapon": 1500}
 GLYPH_FALLBACK_RE = re.compile(r"\[D3BFG\] UI glyph size font=(\S+) scale=(\S+) stroke=(\S+) prerendered=no")
 MATERIAL_LEFT_OUT_RE = re.compile(r"\[D3BFG\] SWF material left out name=(\S+)")
+# The in-world GUIs (RENDERING_TODO R7 G4): each pass's GUIS line, each drawn GUI's corners in the world,
+# and where every bound GUI lies (ps2_world guis list).
+GUIS_RE = re.compile(r"\[D3BFG\] GUIS capture=(\S+) drawn=(\d+) batches=(\d+) dropped=(\d+) packet_bytes=(\d+) peak=(\d+) "
+                     r"full_passes=(\d+) text_skipped=(\d+) bound=(\d+) entities=(\S+)")
+GUIVIEW_RE = re.compile(r"\[D3BFG\] GUIVIEW capture=(\S+) entity=(\S+) corners=(\S+)")
+GUIPLACE_RE = re.compile(r"\[D3BFG\] GUIPLACE entity=(\S+) centre=(\S+),(\S+),(\S+) normal=(\S+),(\S+),(\S+) width=(\S+)")
+GUI_WALK_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY guiwalk requested=(\d+) backing=(\d+) allocations=(\d+)")
+# A GUI and the same view without it: pixels changing by more than GUI_DIFFERENCE in a channel must lie
+# within GUI_MARGIN pixels of the drawn GUIs' projected rectangles (GUI_MAX_OUTSIDE at most outside,
+# time-driven glows), at least GUI_MIN_INSIDE of them inside.
+GUI_DIFFERENCE = 24
+GUI_MARGIN = 3
+GUI_MAX_OUTSIDE = 0
+GUI_MIN_INSIDE = 100
+# The walk past the screens (debug builds, setviewpos and noclip): each stop stands in front of a GUI's
+# centre along its normal, far enough for the player's 64-degree horizontal view to hold its width, and
+# waits for the streamed textures; the stop nearest the corridor north of the office is captured with
+# and without its GUI.
+GUI_STOP_MIN_DISTANCE = 24.0
+GUI_STOP_DISTANCE_PER_WIDTH = 0.9
+GUI_STOP_FRAMES = 20
+CORRIDOR_POINT = (-3770.0, -2900.0)
 
 
 def layout(picture_width: int, picture_height: int) -> dict:
@@ -237,7 +260,71 @@ def player_view_commands(standard: str) -> list:
     return [f"wait {PLAYER_VIEW_FRAMES}", "ps2_world textures off", "ps2_world lightmaps off", "wait 2",
             f"ps2_capture {player_capture_name(standard)}", "wait 2", "ps2_world lightmaps on", "wait 2",
             f"ps2_capture {player_capture_name(standard, True)}", "wait 2", "ps2_world textures on", f"wait {TEXTURED_SETTLE_FRAMES}",
-            f"ps2_capture {player_capture_name(standard, textured=True)}", "wait 2"]
+            f"ps2_capture {player_capture_name(standard, textured=True)}", "wait 2", "ps2_world guis off", "wait 2",
+            f"ps2_capture {player_noguis_capture_name(standard)}", "wait 2", "ps2_world guis on", "wait 2"]
+
+
+def player_noguis_capture_name(standard: str) -> str:
+    return f"player_textured_noguis_{standard}.tga"
+
+
+def gui_capture_name(standard: str, shown: bool) -> str:
+    return f"gui_corridor_{'' if shown else 'noguis_'}{standard}.tga"
+
+
+def gui_places(log: str) -> list:
+    """Every bound GUI (GUIPLACE) once, in the order logged: its entity/GUI, centre, normal and width."""
+    places = {}
+    for entity, *values in GUIPLACE_RE.findall(log):
+        numbers = list(map(float, values))
+        places.setdefault(entity, {"entity": entity, "centre": tuple(numbers[0:3]), "normal": tuple(numbers[3:6]), "width": numbers[6]})
+    return list(places.values())
+
+
+def gui_stop(place: dict) -> tuple:
+    """The eye and yaw (degrees) of the stop in front of a GUI, level with its centre (setviewpos sets
+    no pitch, and a tilted console's screen along its normal falls below the view), facing it."""
+    distance = max(GUI_STOP_MIN_DISTANCE, place["width"] * GUI_STOP_DISTANCE_PER_WIDTH)
+    across = math.hypot(place["normal"][0], place["normal"][1])
+    if across < 0.2:
+        raise ValueError(f"{place['entity']} faces straight up or down")
+    nx, ny = place["normal"][0] / across, place["normal"][1] / across
+    eye = (place["centre"][0] + nx * distance, place["centre"][1] + ny * distance, place["centre"][2])
+    return eye, math.degrees(math.atan2(-ny, -nx))
+
+
+def corridor_place(places: list) -> dict:
+    return min(places, key=lambda place: math.dist(place["centre"][:2], CORRIDOR_POINT))
+
+
+def walk_order(places: list) -> list:
+    """The GUIs in the order a walk past them takes: each the nearest stop to the last, from the
+    corridor where the player's walk ends (a teleport across the section pages a whole cluster of GUIs
+    out and in at once, which the debug heap cannot hold)."""
+    remaining = list(places)
+    ordered = []
+    here = (*CORRIDOR_POINT, gui_stop(corridor_place(places))[0][2])
+    while remaining:
+        nearest = min(remaining, key=lambda place: math.dist(gui_stop(place)[0], here))
+        remaining.remove(nearest)
+        ordered.append(nearest)
+        here = gui_stop(nearest)[0]
+    return ordered
+
+
+def screen_walk_commands(standard: str, places: list) -> list:
+    """The walk past every bound GUI in route order (walk_order): the HUD hidden and noclip on, a stop in
+    front of each with its GUIS line and ledger; the corridor's stop captured with and without its GUI."""
+    commands = ["g_showHud 0", "noclip", "wait 2"]
+    corridor = corridor_place(places)
+    for place in walk_order(places):
+        eye, yaw = gui_stop(place)
+        commands += [f'echo "screen {place["entity"]}"', f"setviewpos {eye[0]:.2f} {eye[1]:.2f} {eye[2]:.2f} {yaw:.2f}",
+                     f"wait {GUI_STOP_FRAMES}", "ps2_world guis status", "ps2_memory guiwalk"]
+        if place is corridor:
+            commands += [f"ps2_capture {gui_capture_name(standard, True)}", "wait 2", "ps2_world guis off", "wait 2",
+                         f"ps2_capture {gui_capture_name(standard, False)}", "wait 2", "ps2_world guis on", "wait 2"]
+    return commands + ["noclip", "g_showHud 1", "wait 2"]
 
 
 def hud_capture_name(standard: str, textured: bool = False) -> str:
@@ -269,7 +356,7 @@ def walk_commands(standard: str, sound: bool) -> list:
     return commands
 
 
-def control_commands(standard: str) -> list:
+def control_commands(standard: str, debug: bool) -> list:
     """After the cinematics: the player start with its HUD, textured (for inspection), then untextured
     and unlit with the HUD and without it; with the HUD hidden (g_showHud), the walk through the door
     with its captures, then each control held and released; last, the HUD shown again before and
@@ -277,7 +364,7 @@ def control_commands(standard: str) -> list:
     hz = ENGINE_HZ[standard]
     commands = [f"wait {PLAYER_START_FRAMES}", f"ps2_capture {hud_capture_name(standard, True)}", "wait 2",
                 "ps2_world textures off", "ps2_world lightmaps off", "wait 2", f"ps2_capture {hud_capture_name(standard)}", "wait 2",
-                "g_showHud 0", "wait 2", f"ps2_capture {player_start_capture_name(standard)}", "wait 2", *layer_commands(standard),
+                "g_showHud 0", "wait 2", f"ps2_capture {player_start_capture_name(standard)}", "wait 2", *layer_commands(standard, debug),
                 "ps2_usercmd"]
     commands += walk_commands(standard, True)
     for name, state, frames, mid in CONTROLS:
@@ -306,11 +393,12 @@ def layer_capture_name(standard: str, switched: bool, textured: bool = False) ->
     return f"layers_{'on' if switched else 'off'}_{'textured_' if textured else ''}{standard}.tga"
 
 
-def layer_commands(standard: str) -> list:
-    """The start view lit by its lightmaps alone, the start room's lights switched on (LAYER_RELAY),
-    the view again, lit and textured; then untextured and unlit again for the walk."""
-    return ["ps2_world lightmaps on", "wait 2", f"ps2_capture {layer_capture_name(standard, False)}", "wait 2", f"trigger {LAYER_RELAY}",
-            "wait 4", f"ps2_capture {layer_capture_name(standard, True)}", "wait 2", "ps2_world textures on", "wait 2",
+def layer_commands(standard: str, switch: bool) -> list:
+    """The start view lit by its lightmaps alone, the start room's lights switched on (LAYER_RELAY, with
+    'switch': id's trigger command, which only debug builds keep), the view again, lit and textured; then
+    untextured and unlit again for the walk."""
+    return ["ps2_world lightmaps on", "wait 2", f"ps2_capture {layer_capture_name(standard, False)}", "wait 2",
+            *([f"trigger {LAYER_RELAY}"] if switch else []), "wait 4", f"ps2_capture {layer_capture_name(standard, True)}", "wait 2", "ps2_world textures on", "wait 2",
             f"ps2_capture {layer_capture_name(standard, True, True)}", "wait 2", "ps2_world textures off", "ps2_world lightmaps off", "wait 2"]
 
 
@@ -560,18 +648,51 @@ def rigid_views(log: str) -> dict:
     return views
 
 
-def driver(identity: str, standard: str):
-    """One map change under the loading screen's capture, then the quit."""
+def driver(identity: str, standard: str, screens: bool):
+    """One map change under the loading screen's capture, then the quit; with 'screens' (debug builds,
+    whose setviewpos and noclip it needs) the walk past every GUI before leaving."""
     # This session follows the cinematics (the arrival camera's view, then the player's at their end).
-    yield (["ps2_skipCinematics 0", f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}", "ps2_memory maploaded",
-            *player_view_commands(standard), *control_commands(standard), "disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"'],
-           lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
+    head = ["ps2_skipCinematics 0", f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}",
+            "ps2_memory maploaded", *player_view_commands(standard), *control_commands(standard, screens)]
+    tail = ["disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"']
+    left = lambda log: run_world.echoed(log, run_world.barrier(identity, "left"))
+    if screens:
+        # The stops come from the GUIs' places, logged once the game has spawned them.
+        seen = {}
+
+        def placed(log: str) -> bool:
+            if run_world.echoed(log, run_world.barrier(identity, "places")):
+                seen["log"] = log
+                return True
+            return False
+
+        yield head + ["ps2_world guis list", f'echo "{run_world.barrier(identity, "places")}"'], placed
+        yield screen_walk_commands(standard, gui_places(seen["log"])) + tail, left
+    else:
+        yield head + tail, left
     yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
 
-def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
+def check_screens(log: str, standard: str) -> tuple[str | None, dict]:
+    """The walk past the GUIs: a stop per bound GUI, each drawing it with nothing left out, and the
+    ledger at each."""
+    places = walk_order(gui_places(log))
+    statuses = [match for match in GUIS_RE.findall(log) if match[0] == "status"]
+    ledgers = [tuple(map(int, match)) for match in GUI_WALK_MEMORY_RE.findall(log)]
+    if not places or len(statuses) != len(places) or len(ledgers) != len(places):
+        return f"the walk past the screens logged {len(statuses)} stops and {len(ledgers)} ledgers for {len(places)} GUIs", {}
+    missed = [place["entity"] for place, status in zip(places, statuses) if place["entity"] not in status[9].split(",")]
+    dropped = [place["entity"] for place, status in zip(places, statuses) if int(status[3]) != 0]
+    if missed or dropped:
+        return f"the walk past the screens did not draw {missed} or left out draws of {dropped}", {}
+    requested = [ledger[0] for ledger in ledgers]
+    return None, {"guis": len(places), "corridor": corridor_place(places)["entity"], "peak_packet_bytes": max(int(status[5]) for status in statuses),
+                  "requested": {"min": min(requested), "max": max(requested)}, "backing_max": max(ledger[1] for ledger in ledgers)}
+
+
+def classify(log: str, identity: str, standard: str, screens: bool) -> tuple[bool, str, dict]:
     """The loading screen's capture and summary lines, the section played with its player and left,
-    and the startup ledger recovered at shutdown."""
+    and the startup ledger recovered at shutdown; with 'screens' the walk past the GUIs."""
     if f"{identity}_ready" not in log:
         return False, "stale or missing run identity", {}
     captures = LOADING_CAPTURE_RE.findall(log)
@@ -582,11 +703,12 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
         return False, f"the loading capture's bar is at {permille} permille, below {CAPTURE_PERMILLE}", {}
     views = player_views(log)
     expected = {player_capture_name(standard), player_capture_name(standard, True), player_capture_name(standard, textured=True),
-                player_start_capture_name(standard),
+                player_noguis_capture_name(standard), player_start_capture_name(standard),
                 hud_capture_name(standard), hud_capture_name(standard, True), hud_weapon_capture_name(standard, False),
                 hud_weapon_capture_name(standard, True), hud_weapon_capture_name(standard, True, True),
                 layer_capture_name(standard, False), layer_capture_name(standard, True), layer_capture_name(standard, True, True)} | \
-               {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]}
+               {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]} | \
+               ({gui_capture_name(standard, True), gui_capture_name(standard, False)} if screens else set())
     if set(views) != expected:
         return False, "the player's view was not captured unlit, lit by its lightmaps, textured, at the player start with and without " \
             "its HUD, along the walk and with the pistol's pickup", {}
@@ -606,6 +728,11 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     failure, controls = check_controls(log, standard)
     if failure is not None:
         return False, failure, {}
+    screen_walk = None
+    if screens:
+        failure, screen_walk = check_screens(log, standard)
+        if failure is not None:
+            return False, failure, {}
     loads = LOADING_RE.findall(log)
     if len(loads) != 1:
         return False, "the map load did not log its loading screen once", {}
@@ -630,7 +757,7 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
     return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, walked through the " \
         "office's door with the pad as the game opened it, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "hud": hud, "walk": walk, "door": door, "controls": controls,
                         "map": changes[0],
-                        "ledgers": ledgers}
+                        "ledgers": ledgers, "screen_walk": screen_walk}
 
 
 def pixel(pixels: bytes, width: int, x: int, y: int) -> tuple:
@@ -662,7 +789,7 @@ def verify_walk_views(output: Path, standard: str, log: str) -> dict:
     return results
 
 
-def verify_player_view(output: Path, standard: str, log: str) -> dict:
+def verify_player_view(output: Path, standard: str, log: str, switched: bool) -> dict:
     """The player view's captures against the section's cooked world drawn from the logged pose
     (world_reference.py, the world viewer's comparison): the unlit one with its vertex colours, the
     other with the lightmap pass's model. References and differences go under references/."""
@@ -680,13 +807,17 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
                 (True, layer_capture_name(standard, True))] + [(False, walk_capture_name(standard, leg[0])) for leg in WALK if leg[4]]
     pages = world_reference.load_lightmap_pages(LIGHTMAP_PAGES)
 
-    # The start room's layer: dark before the switch, at its full level after it, its batches drawn.
+    # The start room's layer: dark before the switch, at its full level after it, its batches drawn; dark
+    # in both without the switch (release builds).
     cooked = d3wd.load(world)
     room = next(index for index, layer in enumerate(cooked.layers) if LAYER_LIGHT in layer.lights)
     before, after = layers.get(layer_capture_name(standard, False)), layers.get(layer_capture_name(standard, True))
-    if before is None or after is None or before["levels"].get(room, 0) != 0 or after["levels"].get(room) != world_reference.LAYER_STEPS or \
-            after["batches"] <= before["batches"]:
-        raise ValueError(f"the start room's layer {room} was not dark before {LAYER_RELAY} and lit after it: {before} {after}")
+    lit = after is not None and after["levels"].get(room) == world_reference.LAYER_STEPS and before is not None and \
+        after["batches"] > before["batches"]
+    if before is None or after is None or before["levels"].get(room, 0) != 0 or (lit if not switched else not lit) or \
+            (not switched and after["levels"].get(room, 0) != 0):
+        raise ValueError(f"the start room's layer {room} was not dark before {LAYER_RELAY} and {'lit' if switched else 'dark'} after it: "
+                         f"{before} {after}")
     for lit, name in captures:
         view = views[name]
         bits = [int(capture[4]) for capture in run_world.CAPTURE_RE.findall(log) if capture[0] == name]
@@ -705,6 +836,52 @@ def verify_player_view(output: Path, standard: str, log: str) -> dict:
         results[name[:-4]] = {"capture": name, "bits": bits[0], "match_percent": round(share, 2), "layers": layers.get(name),
                                                 "minimum_percent": PLAYER_MIN_MATCH, "rigid": len(rigid.get(name, {}).get("records", ())),
                                                 "moved": moved, **view}
+    return results
+
+
+def verify_gui_views(output: Path, standard: str, log: str, screens: bool) -> dict:
+    """Each GUI capture against the same view without its GUIs: what changed lies within the drawn GUIs'
+    projected rectangles (GUIVIEW corners through the PLAYERVIEW pose), and inside them enough did."""
+    views = player_views(log)
+    pairs = [(player_capture_name(standard, textured=True), player_noguis_capture_name(standard))]
+    if screens:
+        pairs.append((gui_capture_name(standard, True), gui_capture_name(standard, False)))
+    results = {}
+    for shown, hidden in pairs:
+        width, height, with_gui = renderer_capture.read_tga(output / shown)
+        _, _, without = renderer_capture.read_tga(output / hidden)
+        view = views[shown]
+        eye = tuple(view["eye"])
+        target = tuple(e + 100.0 * f for e, f in zip(eye, view["forward"]))
+        rectangles = []
+        entities = []
+        for name, entity, corners in GUIVIEW_RE.findall(log):
+            if name != shown:
+                continue
+            points = [world_reference.project_point(tuple(map(float, corner.split(","))), eye, target, width, height, view["fov"][1])
+                      for corner in corners.split(";")]
+            entities.append(entity)
+            if any(point is None for point in points):
+                rectangles.append((0, 0, width, height))
+                continue
+            xs, ys = [point[0] for point in points], [point[1] for point in points]
+            rectangles.append((min(xs) - GUI_MARGIN, min(ys) - GUI_MARGIN, max(xs) + GUI_MARGIN, max(ys) + GUI_MARGIN))
+        if not entities:
+            raise ValueError(f"{shown} drew no GUI")
+        inside = outside = 0
+        for y in range(height):
+            for x in range(width):
+                if max(abs(a - b) for a, b in zip(pixel(with_gui, width, x, y), pixel(without, width, x, y))) <= GUI_DIFFERENCE:
+                    continue
+                if any(left <= x + 0.5 <= right and top <= y + 0.5 <= bottom for left, top, right, bottom in rectangles):
+                    inside += 1
+                else:
+                    outside += 1
+        if outside > GUI_MAX_OUTSIDE or inside < GUI_MIN_INSIDE:
+            raise ValueError(f"{shown}: {inside} pixels changed inside the GUIs' rectangles (at least {GUI_MIN_INSIDE}) and {outside} "
+                             f"outside them (at most {GUI_MAX_OUTSIDE})")
+        results[shown[:-4]] = {"entities": entities, "rectangles": [[round(value, 1) for value in rectangle] for rectangle in rectangles],
+                               "changed_inside": inside, "changed_outside": outside}
     return results
 
 
@@ -878,10 +1055,19 @@ def stage_menu_package(args: argparse.Namespace, output: Path, standard: str) ->
 def stage_package(args: argparse.Namespace, output: Path, standard: str) -> Path:
     if not PICTURE.is_file():
         raise ValueError(f"missing loading picture {PICTURE}; run make map-cook-retail")
-    return stage(args.build, output, standard, retail_data=args.data, catalog=args.catalog, maps=(MAP,))
+    return stage(build_directory(args), output, standard, retail_data=args.data, catalog=args.catalog, maps=(MAP,))
+
+
+def build_directory(args: argparse.Namespace) -> str:
+    """The build the session stages: build/debug-heapN for a heap above 32 MB (make HEAP_ARENA_MB=N)."""
+    return args.build if args.heap == 32 else f"debug-heap{args.heap}"
 
 
 def run(args: argparse.Namespace, standard: str, version: str) -> bool:
+    # The walk past the screens (G4) runs on a heap above 32 MB: the debug heap stays at its edge through
+    # it, and the GUIs' page-outs tip it over at varying stops. Its ledgers are measured against 32 MB.
+    screens = args.heap > 32
+
     def verify(name: str, player: bool = False, walk: bool = False):
         def check(output: Path) -> dict:
             log = run_headless.read_log(output)
@@ -889,8 +1075,9 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
             picture = ui_gstx.read_texture(output / "base/maps" / (MAP + ".loadscreen.gstx"))
             result = verify_capture(output / name, picture, standard, permille)
             if player:
-                result["player_view"] = verify_player_view(output, standard, log)
+                result["player_view"] = verify_player_view(output, standard, log, screens)
                 result["hud"] = verify_hud(output, standard)
+                result["guis"] = verify_gui_views(output, standard, log, screens)
             if walk:
                 result["walk_views"] = verify_walk_views(output, standard, log)
             return result
@@ -898,7 +1085,7 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
 
     if args.session in (None, "console") and not run_world.run_session(
             args, standard, version, "map_retail", lambda output: stage_package(args, output, standard),
-            lambda identity: driver(identity, standard), lambda log, identity: classify(log, identity, standard),
+            lambda identity: driver(identity, standard, screens), lambda log, identity: classify(log, identity, standard, screens),
             verify(capture_name(standard), True), PICTURE):
         return False
     return args.session == "console" or run_world.run_session(
@@ -915,24 +1102,38 @@ def main() -> int:
     parser.add_argument("--data", type=Path, default=REPO_ROOT / "gamedata/d3_bfg", help="the retail installation")
     parser.add_argument("--standard", choices=("ntsc", "pal"), help="default: both, one session each")
     parser.add_argument("--session", choices=("console", "menu"), help="default: both, the console's map command and the menu's New Game")
+    parser.add_argument("--heap", type=int, default=32,
+                        help="the build's HEAP_ARENA_MB; above 32 (build/debug-heapN, PCSX2's ExtraMemory for the run) the console "
+                             "session walks past every GUI of section 0 (setviewpos, noclip)")
     parser.add_argument("--emulator", type=Path, default=smoke.DEFAULT_EMULATOR)
     parser.add_argument("--config", type=Path, default=smoke.DEFAULT_CONFIG)
-    # The console session waits out the cinematics and the briefing: about 3 minutes past the ready line.
-    parser.add_argument("--timeout-scale", type=float, default=1.5, help="multiplies the watchdogs")
+    # The console session waits out the cinematics and the briefing, then walks past the screens (debug):
+    # about 5 minutes past the ready line.
+    parser.add_argument("--timeout-scale", type=float, default=2.5, help="multiplies the watchdogs")
     args = parser.parse_args()
     if not 0 < args.timeout_scale <= 10:
         parser.error("timeout scale must be positive and at most 10")
+    if not 32 <= args.heap <= 128 or (args.heap > 32 and (args.build != "debug" or args.session == "menu")):
+        parser.error("a heap above 32 MB is a debug measurement of the console session (make HEAP_ARENA_MB=N)")
+    if args.heap > 32:
+        args.session = "console"
+    original = None
     try:
         if smoke.emulator_is_running(args.emulator):
             raise ValueError("an emulator is already running; close it before starting the map session")
         smoke.check_config(args.config)
         version = smoke.emulator_version(args.emulator)
+        # PCSX2's 128 MB of EE memory for the run, its setting restored after (run_mapspawn.py's way).
+        original = run_mapspawn.set_extra_memory(args.config, True) if args.heap > 32 else None
         for standard in (args.standard,) if args.standard else ("ntsc", "pal"):
             if not run(args, standard, version):
                 return 1
     except (OSError, ValueError) as error:
         print(f"FAIL map-retail: {error}", flush=True)
         return 1
+    finally:
+        if original is not None:
+            args.config.write_text(original)
     return 0
 
 

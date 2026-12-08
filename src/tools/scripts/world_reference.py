@@ -466,6 +466,22 @@ DEPTH_LEVELS = 2.0
 DEPTH_TOLERANCE = DEPTH_LEVELS / (65535.0 * NEAR)
 
 
+def project_point(point: tuple, eye: tuple, target: tuple, width: int, height: int, fov_y: float = FOV_Y_DEGREES) -> tuple | None:
+    """Where 'point' lands on the screen of rasterize's camera (pixels, x right and y down), or None
+    behind the near plane."""
+    forward = _normalize(_sub(eye, target))
+    right = _normalize(_cross(UP, forward))
+    up = _cross(forward, right)
+    tan_y = math.tan(math.radians(fov_y / 2))
+    focal_y = (height / 2) / tan_y
+    focal_x = (width / 2) / (tan_y * DISPLAY_ASPECT[0] / DISPLAY_ASPECT[1])
+    offset = _sub(point, eye)
+    depth = -_dot(offset, forward)
+    if depth < NEAR:
+        return None
+    return width / 2 + focal_x * _dot(offset, right) / depth, height / 2 - focal_y * _dot(offset, up) / depth
+
+
 def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: int, background: tuple = (0, 0, 0),
               ties: list | None = None, pages: list | None = None, fov_y: float = FOV_Y_DEGREES, layers: list | None = None) -> tuple:
     """The view's pixels (rows of RGB tuples, 'background' where nothing draws) and, per pixel, the

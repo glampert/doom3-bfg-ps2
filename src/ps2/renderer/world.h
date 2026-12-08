@@ -103,6 +103,7 @@ struct GameGuis
     u8 * packets;          // kGuiPacketBytes per drawing context, 64-byte aligned
     GuiDraw * draws;
     math::Mat4 * transforms; // per GUI: GUI space (640x480) to world, row vectors
+    u16 viewRecords[kMaxGuiViews]; // per GUI: its record (Sections::guis), for the GUIS log line
     u32 viewCount;
     u32 drawCount;
     // The renderer frame and drawing context whose packets the buffer holds, and its bytes used.
@@ -118,6 +119,14 @@ struct GameGuis
     u32 fullPasses;
     // The last pass's font draws left out as too small to read.
     u32 textSkipped;
+    // The last pass's GUI candidates left out, by reason (ps2_world guis status): an entity with GUIs
+    // outside the view (empty scissor) or bound to no record, and a record facing away, out of reach or
+    // off screen.
+    u32 skippedScissor;
+    u32 skippedUnbound;
+    u32 skippedFacing;
+    u32 skippedFar;
+    u32 skippedOutside;
     // The world material each recently drawn idMaterial is (kGuiMaterialCache entries).
     const void * cachedMaterials[kGuiMaterialCache];
     u16 cachedIndices[kGuiMaterialCache];
@@ -297,5 +306,9 @@ PS2_COLD_FUNC void BindEntityGuis(Level & level, int entityNumber, const char * 
 // view's time) into its batches, which plan their textures with the pass. Nothing without the
 // game's GUIs or textures.
 void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 & viewProjection);
+
+// Logs where every bound GUI of 'world''s render entities lies (GUIPLACE: its centre and the normal it
+// faces along), for the gate's walk past the screens.
+PS2_COLD_FUNC void LogGuiPlaces(const Level & level, const idRenderWorld & world);
 
 } // namespace ps2::renderer::world
