@@ -299,7 +299,7 @@ bool RenderGlyphSet(const RgbaImage & atlas, const std::vector<GlyphMetrics> & g
                         const std::size_t index = static_cast<std::size_t>(top + y) * static_cast<std::size_t>(bitmap.width) + static_cast<std::size_t>(sourceX);
                         std::uint8_t * texel = pair.pixels.At(x, y);
                         texel[0] = texel[1] = texel[2] = 255;
-                        texel[3] = Alpha(outlineHalf ? bitmap.outline[index] : bitmap.glyph[index]);
+                        texel[3] = Alpha(outlineHalf ? bitmap.outline[index] : bitmap.glyph[index] * size.coverageGain);
                     }
                 }
 

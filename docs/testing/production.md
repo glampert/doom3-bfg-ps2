@@ -381,7 +381,7 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   hold the whole session (PAL's 1,572,864), screens evict and upload textures again when they
   change, and the step classifiers accept evictions and uploads across screens and reloads (the
   held dialog between its two captures still uploads nothing), and the session allows at most
-  `EVICTION_LIMIT` (48) evictions in all (PAL 23 at 640, 2026-11-06; 33 with the menu's Mars frame, 2026-12-07, all on screen changes; none since the start screen's sprite and covers left the cook, the same day); NTSC must evict nothing. A debug NTSC session
+  `EVICTION_LIMIT` (48) evictions in all (PAL 23 at 640, 2026-11-06; 33 with the menu's Mars frame, 2026-12-07, all on screen changes; none since the start screen's sprite and covers left the cook, the same day; 9 with the shell's logo at full resolution, 2026-12-08, all in the harness's movie reloads, none on the menu's screens); NTSC must evict nothing. A debug NTSC session
   takes about 470 s: boot 93, console 5, fonts 15, inactive 11, execution 62, dialog 8,
   shell 40, menu 107, screens 63 and quit 53. `summary.json` records
   each step's verdict, captures and duration. Then `run_retail_ui.py` and

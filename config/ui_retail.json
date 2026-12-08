@@ -159,6 +159,55 @@
         "t4_max_error": 0
       }
     },
+    "placement_policies": {
+      "generated/swf/shell.bswf": {
+        "15": {
+          "color_gain": 2.0
+        },
+        "22": {
+          "scale": 1.0
+        },
+        "24": {
+          "scale": 1.0
+        },
+        "26": {
+          "scale": 1.0
+        },
+        "28": {
+          "scale": 1.0
+        },
+        "30": {
+          "scale": 1.0
+        },
+        "32": {
+          "scale": 1.0
+        },
+        "34": {
+          "scale": 1.0
+        },
+        "36": {
+          "scale": 1.0
+        },
+        "38": {
+          "scale": 1.0
+        },
+        "40": {
+          "scale": 1.0
+        },
+        "42": {
+          "scale": 1.0
+        },
+        "44": {
+          "scale": 1.0
+        },
+        "130": {
+          "scale": 1.0
+        },
+        "134": {
+          "scale": 1.0
+        }
+      }
+    },
     "conversion_only": [
       "generated/swf/pda.bswf",
       "generated/swf/pause.bswf",
@@ -173,28 +222,32 @@
               0.21875,
               0.20416666666666666
             ],
-            "stroke_weight": 1.75
+            "stroke_weight": 1.75,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.21875,
               0.23333333333333334
             ],
-            "stroke_weight": 1.75
+            "stroke_weight": 1.75,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.22916666666666666,
               0.21388888888888888
             ],
-            "stroke_weight": 1.75
+            "stroke_weight": 1.75,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.22916666666666666,
               0.24444444444444444
             ],
-            "stroke_weight": 1.75
+            "stroke_weight": 1.75,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
@@ -215,28 +268,32 @@
               0.20833333333333331,
               0.19444444444444445
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.20833333333333331,
               0.2222222222222222
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.27083333333333337,
               0.25277777777777777
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.27083333333333337,
               0.28888888888888886
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
@@ -257,28 +314,32 @@
               0.20833333333333331,
               0.19444444444444445
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.20833333333333331,
               0.2222222222222222
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.25,
               0.23333333333333336
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.25,
               0.26666666666666666
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
@@ -304,42 +365,48 @@
               0.05208333333333333,
               0.04861111111111111
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.05208333333333333,
               0.05555555555555555
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.0625,
               0.058333333333333334
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.0625,
               0.06666666666666667
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.20833333333333331,
               0.19444444444444442
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.20833333333333331,
               0.2222222222222222
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           }
         ]
       },
@@ -351,42 +418,48 @@
               0.25,
               0.23333333333333334
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.25,
               0.26666666666666666
             ],
-            "stroke_weight": 0
+            "stroke_weight": 0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.25,
               0.23333333333333334
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.25,
               0.26666666666666666
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.22916666666666666,
               0.21388888888888888
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           },
           {
             "scale": [
               0.22916666666666666,
               0.24444444444444444
             ],
-            "stroke_weight": 2.0
+            "stroke_weight": 2.0,
+            "coverage_gain": 2.0
           }
         ]
       }

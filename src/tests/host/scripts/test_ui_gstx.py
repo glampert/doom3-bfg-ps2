@@ -212,6 +212,46 @@ class ConverterCommandTests(unittest.TestCase):
         self.assertEqual([[glyph["rect"] for glyph in size["glyphs"]] for size in record["sizes"]],
                          [[None, plain["rect"]], [None, outlined["rect"]]])
 
+    def test_glyph_size_coverage_gain_raises_partial_coverage(self):
+        glyphs = [{"codepoint": 65, "s": 4, "t": 4, "width": 8, "height": 16, "left": 0, "top": 16}]
+        sizes = [{"scale": [0.3, 0.3], "stroke_weight": 0}, {"scale": [0.3, 0.3], "stroke_weight": 0, "coverage_gain": 2.0}]
+        result = self.run_job(self.job(source="generated/images/font#__0400.bimage", glyphs={"glyphs": glyphs, "sizes": sizes}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        texture = ui_gstx.read_texture(self.root / "out/flat.gstx")
+        reported = json.loads((self.root / "out/report.json").read_text())["textures"][0]["glyph_set"]
+        plain, gained = (size["glyphs"][0]["rect"] for size in reported)
+        self.assertEqual(plain[2:], gained[2:])
+
+        def alphas(rect):
+            x, y, width, height = rect
+            return [texture.sample(x + column + 0.5, y + row + 0.5)[3] for row in range(height) for column in range(width)]
+
+        # The same pixels keep ink; partial ones rise (16 alpha levels), clear ones stay clear.
+        pairs = list(zip(alphas(plain), alphas(gained)))
+        self.assertTrue(all(after >= before and (before > 0) == (after > 0) for before, after in pairs))
+        self.assertTrue(any(0 < before < 128 and after > before for before, after in pairs))
+        sizes[1]["coverage_gain"] = 0.5
+        result = self.run_job(self.job(source="generated/images/font#__0400.bimage", glyphs={"glyphs": glyphs, "sizes": sizes}))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("coverage_gain", result.stderr)
+
+    def test_placement_color_gain_restores_lines_the_downscale_dimmed(self):
+        alphas = []
+        for gain in (None, 2.0):
+            placement = {"match": [1, 1, 30, 30], "source": [0, 0, 32, 32], "scale": 0.3}
+            if gain is not None:
+                placement["color_gain"] = gain
+            result = self.run_job(self.job(source="generated/images/font#__0400.bimage", placements=[placement]))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            texture = ui_gstx.read_texture(self.root / "out/flat.gstx")
+            alphas.append([texture.sample(x + 0.5, y + 0.5)[3] for x in range(1, 31) for y in range(1, 31)])
+        plain, gained = alphas
+        # White texels: color and alpha double together (16 alpha levels) up to opaque; clear stays clear.
+        self.assertTrue(all(after >= before for before, after in zip(plain, gained)))
+        self.assertTrue(any(0 < before < 128 and after >= 2 * before - 17 and after > before for before, after in zip(plain, gained)))
+        self.assertEqual({after for before, after in zip(plain, gained) if before == 0}, {0})
+        self.assertEqual(max(gained), 255)
+
     def test_invalid_policies_names_and_sources_are_refused(self):
         cases = (({"policy": {**POLICY, "alpha_levels": 1}}, "alpha_levels"),
                  ({"policy": {**POLICY, "t4_max_error": 2.5}}, "t4_max_error"),
@@ -219,7 +259,8 @@ class ConverterCommandTests(unittest.TestCase):
                  ({"policy": {**POLICY, "colors": 8}}, "unknown policy field"),
                  ({"output": "../flat.gstx"}, "output"), ({"source": "generated/images/missing.bimage"}, "missing"),
                  ({"width": 65}, "dimensions"),
-                 ({"placements": [{"match": [0, 0, 70, 8], "source": [0, 0, 70, 8]}]}, "placement"))
+                 ({"placements": [{"match": [0, 0, 70, 8], "source": [0, 0, 70, 8]}]}, "placement"),
+                 ({"placements": [{"match": [1, 1, 8, 8], "source": [0, 0, 12, 12], "color_gain": 0.5}]}, "color_gain"))
         for change, message in cases:
             job = self.job()
             texture = job["textures"][0]
@@ -259,6 +300,23 @@ class ReexportJobTests(unittest.TestCase):
         for size in range(1, 40):
             block = ui_reexport._allocation(size)
             self.assertTrue(block % 4 == 0 and block - size >= 2 and block - 4 - size < 2, size)
+        # A placement policy goes to its image by character id; an id naming no atlas image is refused.
+        swf["dictionary"][0]["id"], swf["dictionary"][1]["id"] = 3, 4
+        self.assertEqual(ui_reexport.swf_placements(swf, {3: {"scale": 1.0, "color_gain": 2.0}}),
+                         [{"match": [9, 1, 5, 8], "source": [8, 0, 8, 12], "scale": 1.0, "color_gain": 2.0}])
+        with self.assertRaisesRegex(ValueError, "names no atlas image"):
+            ui_reexport.swf_placements(swf, {4: {"scale": 1.0}})
+        self.assertEqual(ui_reexport.validate_placement_policies({"a.bswf": {"3": {"color_gain": 2}}}, ["a.bswf"]),
+                         {"a.bswf": {3: {"color_gain": 2}}})
+        for policies, pattern in (({"b.bswf": {"3": {"scale": 1.0}}}, "cooked movie"), ({"a.bswf": {}}, "cooked movie"),
+                                  ({"a.bswf": {"x": {"scale": 1.0}}}, "character id"),
+                                  ({"a.bswf": {"3": {"scale": 2}}}, "out of range"),
+                                  ({"a.bswf": {"3": {"color_gain": 0.5}}}, "out of range"),
+                                  ({"a.bswf": {"3": {"scale": True}}}, "out of range"),
+                                  ({"a.bswf": {"3": {"colors": 8}}}, "known fields"), ({"a.bswf": {"3": 1.0}}, "known fields"),
+                                  ([], "at most 64")):
+            with self.subTest(policies=policies), self.assertRaisesRegex(ValueError, pattern):
+                ui_reexport.validate_placement_policies(policies, ["a.bswf"])
         swf["dictionary"][0]["atlas_offset"] = [0, 1]
         with self.assertRaisesRegex(ValueError, "border"):
             ui_reexport.swf_placements(swf)

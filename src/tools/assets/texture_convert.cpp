@@ -37,6 +37,42 @@ static void DestinationSize(const Rect & source, double scale, int maxExtent, in
     height = std::clamp(static_cast<int>(std::lround(source.height * limited)), 1, maxExtent);
 }
 
+// Premultiplied color times the gain, capped at 1; alpha rises to the brightest channel if that
+// exceeds it, so the straight color stays within range.
+static void ApplyColorGain(RgbaImage & image, double gain)
+{
+    for (int y = 0; y < image.height; ++y)
+    {
+        for (int x = 0; x < image.width; ++x)
+        {
+            std::uint8_t * texel = image.At(x, y);
+            const double alpha = texel[3] / 255.0;
+            double color[3] = {};
+            double brightest = 0.0;
+
+            for (int channel = 0; channel < 3; ++channel)
+            {
+                color[channel] = std::min(1.0, texel[channel] / 255.0 * alpha * gain);
+                brightest = std::max(brightest, color[channel]);
+            }
+
+            const double raised = std::max(alpha, brightest);
+
+            if (raised <= 0.0)
+            {
+                continue;
+            }
+
+            for (int channel = 0; channel < 3; ++channel)
+            {
+                texel[channel] = static_cast<std::uint8_t>(std::lround(std::clamp(color[channel] / raised * 255.0, 0.0, 255.0)));
+            }
+
+            texel[3] = static_cast<std::uint8_t>(std::lround(raised * 255.0));
+        }
+    }
+}
+
 struct Work
 {
     PlacementRequest request;
@@ -101,6 +137,12 @@ bool ConvertTexture(const RgbaImage & image, const std::vector<PlacementRequest>
         DestinationSize(request.source, request.scale > 0.0 ? request.scale : policy.scale, policy.maxPageExtent, width, height);
         const RgbaImage cropped = Crop(image, request.source);
         entry.pixels = width == cropped.width && height == cropped.height ? cropped : ResampleArea(cropped, width, height);
+
+        if (request.colorGain != 1.0)
+        {
+            ApplyColorGain(entry.pixels, request.colorGain);
+        }
+
         entry.histogram.Add(entry.pixels);
     }
 

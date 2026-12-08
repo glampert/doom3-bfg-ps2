@@ -7850,3 +7850,37 @@ left on the PS2 and nothing to choose. The menu now opens on the root screen, ov
 | `make test-world-retail` (debug) | `20261207T115207Z_world_retail_849f755ae847` (NTSC), `20261207T115310Z_world_retail_3c9638e9ca99` (PAL) |
 | `make test-host` | 455 tests, with the root-first menu sequences |
 | Release | Builds; gates not run |
+
+## The menu's logo, background and small text sharpened (2026-12-08)
+
+The menu drew its logo soft, the "BFG EDITION" plate smeared, the background's circuit board and
+scrolling text faint, and its small text dim. The stage draws at half its width on the 640-wide screen
+(0.467 of its height on NTSC, 0.533 on PAL), and the cook halved every atlas image with an area filter:
+a halved image was resampled twice (the cook, then the GS's bilinear filter at fractional offsets), and a
+line one texel wide came out at half its brightness.
+
+- **Per-image conversion:** `config/ui_retail.json`'s `conversion.placement_policies` gives one SWF atlas
+  image, by movie and character id, its own `scale` or a `color_gain`. The shell's logo (image 134,
+  426x257), the plate (130, 195x37) and the background's twelve text snippets (22-44) keep full
+  resolution, so the GS reduces them once. The circuit board (15, 1108x738, 512x341 on its page) takes a
+  `color_gain` of 2: `asset_reexport` doubles each texel's premultiplied colour after the downscale and
+  raises alpha only as far as that colour needs. Doubling alpha instead darkened its lines over Mars:
+  282,275 dark texels around them carry alpha averaging 36.
+- **Small text:** a glyph set's size may take a `coverage_gain`, which multiplies the glyph's coverage
+  (not its outline's), capped at opaque. The 24 sizes under 0.3 pixels per texel take 2: on the root's
+  help line no ink pixel reached 90 % coverage (one-pixel stems fall between pixels). The six larger
+  sizes keep theirs; doubled, the root's options merged their legs.
+- **Cost:** the shell atlas is 819,200 bytes of VRAM (745,472) and 370,672 bytes in the package
+  (303,952); the menu's EE heap holds 73,760 bytes more (`menu` checkpoint of the map gate's menu
+  session, debug: 12,528,702 requested). Glyph pages, rectangles and the catalog (95,548 bytes) are
+  unchanged, and so are the draws. PAL's UI session evicts 9 textures, all in the harness's movie
+  reloads, none on the menu's screens.
+
+![The menu's root after the change, NTSC](images/menu-root-sharper-ntsc.png)
+
+| Gate | Result |
+| --- | --- |
+| `make test-ui` (debug) | `20261208T040341Z_session_0ee3a76606d6` (NTSC), `20261208T041237Z_session_ee63b8d5c4bb` (PAL), the invalid-resource cases; the retail movie cases passed on rerun after PCSX2 crashed on the host (SIGILL under Rosetta) once its `movie-missing` case had logged the expected fatal |
+| `make test-map-retail` (debug) | `20261208T042225Z_map_retail_4306eafdc8ce` (NTSC), `20261208T043158Z_map_retail_a781039fd2bf` (PAL), menu sessions `20261208T042733Z_map_menu_42f1d6d479bc` (NTSC), `20261208T043647Z_map_menu_57ea1774f292` (PAL) |
+| `make test-host` | 458 tests |
+| Release | Not built for this change; cook and tools only, the ELF is unchanged |

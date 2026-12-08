@@ -73,16 +73,52 @@ def _allocation(size: int) -> int:
     return blocks << 2
 
 
-def swf_placements(swf: dict) -> list:
+def swf_placements(swf: dict, policies: dict | None = None) -> list:
+    """Each atlas image's placement; 'policies' maps image character ids to their own placement fields."""
     placements = []
+    policies = dict(policies or {})
     for entry in swf["dictionary"]:
         if entry["type"] != "image" or not entry["atlas"]:
             continue
         (width, height), (x, y) = entry["size"], entry["atlas_offset"]
         if x < 1 or y < 1:
             raise ValueError("retail UI atlas image lacks its packing border")
-        placements.append({"match": [x, y, width, height], "source": [x - 1, y - 1, _allocation(width), _allocation(height)]})
+        placement = {"match": [x, y, width, height], "source": [x - 1, y - 1, _allocation(width), _allocation(height)]}
+        if entry.get("id") in policies:
+            placement.update(policies.pop(entry["id"]))
+        placements.append(placement)
+    if policies:
+        raise ValueError("retail UI placement policy names no atlas image: " + ", ".join(map(str, sorted(policies))))
     return placements
+
+
+MAX_PLACEMENT_POLICIES = 64
+# Placement fields as asset_reexport bounds them: its own scale, and a premultiplied color gain after the downscale.
+PLACEMENT_FIELDS = {"scale": POLICY_FIELDS["scale"], "color_gain": (1.0, 4.0)}
+
+
+def validate_placement_policies(policies, movies) -> dict:
+    """Per-image fields for SWF atlas placements: {movie: {image character id: {field: value}}}, the movie
+    one of 'movies'. Returns the ids as integers."""
+    if (not isinstance(policies, dict) or
+            sum(len(value) for value in policies.values() if isinstance(value, dict)) > MAX_PLACEMENT_POLICIES):
+        raise ValueError("retail UI placement_policies must map movies to at most 64 images")
+    validated = {}
+    for movie, images in policies.items():
+        if movie not in movies or not isinstance(images, dict) or not images:
+            raise ValueError("retail UI placement_policies must name a cooked movie: " + str(movie))
+        validated[movie] = {}
+        for key, fields in images.items():
+            if not isinstance(key, str) or not key.isdigit() or not 0 < int(key) < 65536:
+                raise ValueError("retail UI placement policy needs an image character id: " + str(key))
+            if not isinstance(fields, dict) or not fields or set(fields) - set(PLACEMENT_FIELDS):
+                raise ValueError("retail UI placement policy must set known fields: " + ", ".join(sorted(PLACEMENT_FIELDS)))
+            for field, value in fields.items():
+                low, high = PLACEMENT_FIELDS[field]
+                if type(value) not in (int, float) or not low <= value <= high:
+                    raise ValueError("retail UI placement policy out of range: " + movie + " " + key + " " + field)
+            validated[movie][int(key)] = dict(fields)
+    return validated
 
 
 def font_placements(font: dict, codepoints: set, width: int, height: int) -> list:
@@ -140,7 +176,8 @@ MAX_GLYPH_SIZES = 32
 
 
 def validate_glyph_sets(glyph_sets) -> list:
-    """Fonts to pre-render at exact on-screen sizes: GS pixels per atlas texel and stroke weight."""
+    """Fonts to pre-render at exact on-screen sizes: GS pixels per atlas texel, stroke weight and an
+    optional coverage gain for the glyph (small sizes)."""
     if not isinstance(glyph_sets, list) or len(glyph_sets) > MAX_GLYPH_SETS:
         raise ValueError("retail UI glyph_sets must be a list of at most 8 fonts")
     fonts = set()
@@ -156,10 +193,13 @@ def validate_glyph_sets(glyph_sets) -> list:
             raise ValueError("retail UI glyph set needs 1-32 sizes")
         for size in sizes:
             scale, weight = size.get("scale") if isinstance(size, dict) else None, size.get("stroke_weight") if isinstance(size, dict) else None
-            if (set(size) != {"scale", "stroke_weight"} or not isinstance(scale, list) or len(scale) != 2 or
+            gain = size.get("coverage_gain", 1.0) if isinstance(size, dict) else None
+            if (set(size) - {"coverage_gain"} != {"scale", "stroke_weight"} or not isinstance(scale, list) or len(scale) != 2 or
                     any(isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 4 for value in scale) or
-                    isinstance(weight, bool) or not isinstance(weight, (int, float)) or not 0 <= weight <= 16):
-                raise ValueError("retail UI glyph size needs a scale pair in (0, 4] and a stroke weight in [0, 16]")
+                    isinstance(weight, bool) or not isinstance(weight, (int, float)) or not 0 <= weight <= 16 or
+                    isinstance(gain, bool) or not isinstance(gain, (int, float)) or not 1 <= gain <= 4):
+                raise ValueError("retail UI glyph size needs a scale pair in (0, 4], a stroke weight in [0, 16] "
+                                 "and an optional coverage gain in [1, 4]")
     return glyph_sets
 
 
@@ -169,7 +209,9 @@ def glyph_set_texture(font: str, image: str, font_details: dict, codepoints: set
     metrics = [{key: glyphs[codepoint][key] for key in ("codepoint", "s", "t", "width", "height", "left", "top")}
                for codepoint in sorted(codepoints) if codepoint in glyphs]
     return {"name": font + "#glyphs", "source": image, "output": output_name(font[:-len("/48.dat")] + "/ps2_glyphs"),
-            "glyphs": {"glyphs": metrics, "sizes": [{"scale": list(size["scale"]), "stroke_weight": size["stroke_weight"]} for size in sizes]}}
+            "glyphs": {"glyphs": metrics, "sizes": [{"scale": list(size["scale"]), "stroke_weight": size["stroke_weight"],
+                                                     **({"coverage_gain": size["coverage_gain"]} if "coverage_gain" in size else {})}
+                                                    for size in sizes]}}
 
 
 def glyph_set_record(image_name: str, sizes: list, report_entry: dict) -> dict:

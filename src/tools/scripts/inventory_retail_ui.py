@@ -129,11 +129,13 @@ def _configuration(path):
     if logical_name(config["source_language"]) != "strings/english.lang":
         raise ValueError("retail UI pipeline supports English strings/english.lang only")
     conversion = config.get("conversion")
-    if not isinstance(conversion, dict) or set(conversion) - {"glyph_sets", "texture_policies"} != {"policy", "conversion_only"}:
-        raise ValueError("retail UI conversion needs a policy, a conversion_only list and optional glyph_sets/texture_policies")
+    if not isinstance(conversion, dict) or set(conversion) - {"glyph_sets", "texture_policies", "placement_policies"} != {"policy", "conversion_only"}:
+        raise ValueError("retail UI conversion needs a policy, a conversion_only list and optional "
+                         "glyph_sets/texture_policies/placement_policies")
     ui_reexport.validate_policy(conversion["policy"])
     ui_reexport.validate_glyph_sets(conversion.get("glyph_sets", []))
     ui_reexport.validate_texture_policies(conversion.get("texture_policies", {}))
+    ui_reexport.validate_placement_policies(conversion.get("placement_policies", {}), list(map(logical_name, config["roots"])))
     extra = conversion["conversion_only"]
     if (not isinstance(extra, list) or len(extra) > MAX_CONVERSION_ONLY or
             any(not isinstance(value, str) or not value.startswith("generated/swf/") or not value.endswith(".bswf") for value in extra)):
@@ -397,6 +399,10 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
     # A texture policy names a requested image or material, or the BIMAGE resource itself; it
     # applies to the converted texture that resolves it.
     texture_policies = ui_reexport.validate_texture_policies(config["conversion"].get("texture_policies", {}))
+    # A placement policy converts one atlas image of a movie its own way (the shell's logo at full
+    # resolution, its circuit board's thin lines kept bright).
+    placement_policies = ui_reexport.validate_placement_policies(config["conversion"].get("placement_policies", {}),
+                                                                 list(map(logical_name, config["roots"])))
     selected_policies = {}
     # A video frame's image is named for its video and frame (below).
     frame_images = {logical_name(name): logical_name(entry["video"]) + "#frame" + format(entry["frame"], "04d")
@@ -478,6 +484,7 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
                 "working_set": {"source_decoded_base_bytes": sum(value["decoded_bytes"] for value in image_details.values()),
                                 "conversion_policy": config["conversion"]["policy"],
                                 "texture_policies": {name: selected_policies[name] for name in sorted(selected_policies)},
+                                "placement_policies": config["conversion"].get("placement_policies", {}),
                                 "policy": "Paletted GSTX pages stay resident per loaded image; totals are package sizes, not a measured target budget."},
                 "cooked": {"assets": {}, "runtime_images": {}, "conversion_only": {}, "glyph_sets": {}, "storage_bytes": 0,
                            "file_count": 0}}
@@ -500,12 +507,13 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
                 details = image_details[name]
                 texture = {"name": name, "source": name, "output": ui_reexport.output_name(name),
                            "width": details["width"], "height": details["height"]}
-                atlas_swfs = [swf for swf_name, swf in swfs.items() if swf_name[:-5] + ".tga" in
+                atlas_swfs = [swf_name for swf_name in swfs if swf_name[:-5] + ".tga" in
                               {entry["logical_image"] for entry in image_resolutions if entry.get("selected") == name}]
                 font_paths = [font_name for font_name in font_details
                               if _image_resolution(font_name[:-4] + ".tga", names, True)["selected"] == name]
                 if atlas_swfs:
-                    texture["placements"] = ui_reexport.swf_placements(atlas_swfs[0])
+                    texture["placements"] = ui_reexport.swf_placements(swfs[atlas_swfs[0]],
+                                                                       placement_policies.get(atlas_swfs[0]))
                 elif font_paths:
                     texture["placements"] = ui_reexport.font_placements(font_details[font_paths[0]], codepoints,
                                                                         details["width"], details["height"])

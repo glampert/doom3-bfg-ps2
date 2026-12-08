@@ -24,6 +24,10 @@ struct PlacementRequest
     Rect source;
     // Overrides the policy scale for this placement when positive.
     double scale = 0.0;
+    // Multiplies premultiplied color after the downscale, raising alpha only as far as that color
+    // needs: thin bright lines the resample dimmed regain their brightness while dark, translucent
+    // texels keep what they let through (the shell's circuit board). 1 leaves the texels as resampled.
+    double colorGain = 1.0;
 };
 
 struct ConvertPolicy

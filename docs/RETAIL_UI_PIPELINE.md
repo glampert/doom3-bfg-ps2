@@ -124,8 +124,8 @@ exact array/string/descriptor offsets and an English-only flag. Records bind ima
 to the complete header and tables of their GSTX texture, fonts to immutable modern
 `.dat` snapshots, three legacy width/height pairs and an optional
 [glyph table](#pre-rendered-glyphs), aliases to canonical families, and material names
-to images. The current index (2026-12-07, with the menu's Mars frame and without the start
-screen's three game covers) is **95,532 bytes**: 33 images, five fonts, three glyph tables
+to images. The current index (2026-12-08, with the menu's Mars frame, without the start
+screen's three game covers and with the shell's logo at full resolution) is **95,548 bytes**: 33 images, five fonts, three glyph tables
 (62,448 bytes, 3,090 entries), twenty aliases and 29 material bindings (28 implicit, one a
 video frame). Catalog bounds are 128 KiB, 48 images, eight fonts, 128 aliases, 64
 materials, 64 KiB of descriptors and 256 total pages; a glyph table holds at most 32
@@ -172,6 +172,21 @@ as id's does. A `texture_policies` entry may name the material: Mars keeps an 8-
 (512x133 took a 512x192 page, 96 KB, and raised PAL's UI session from 23 to 33 evictions), 35 KB
 in the package. The rotation (100 s at 30 fps) is not played (2026-12-07).
 
+The shell's logo keeps its full resolution (2026-12-08, `placement_policies`): image 134, the DOOM 3
+logo (426x257), and image 130, the "BFG EDITION" plate (195x37), both in `logoInfo`. The menu draws
+the stage at half its width (0.467 of its height on NTSC, 0.533 on PAL), so a halved image is
+resampled twice, by the cook's area filter and the GS's bilinear one at fractional offsets: the
+plate's letters, about 6 pixels tall on screen, smeared. Drawn from full resolution the GS reduces
+them once. So do the background's twelve scrolling text snippets (images 22-44, 6 to 67 texels
+wide): 3 to 4 pixels tall on screen they stay decoration, with sharper strokes. The background's
+circuit board (image 15, 1108x738, 512x341 on its page) is lines one texel wide, which the area
+filter halves in brightness; its `color_gain` of 2 doubles each texel's premultiplied color after
+the downscale, raising alpha only as far as that color needs, which gives a line back its brightness.
+Its dark texels around the lines (282,275 with alpha averaging 36) keep their alpha: doubling alpha
+instead darkened the lines over Mars. Together the shell atlas takes
+819,200 bytes of VRAM (745,472 before) and 370,672 bytes in the package and in EE memory while the
+shell is loaded (303,952); the draws are unchanged.
+
 ## Converted textures (GSTX)
 
 `--cook` describes every texture as a job for the C++ converter
@@ -195,7 +210,8 @@ The converter decodes BIMAGE DXT1/DXT5 level zero (green-alpha fonts become whit
 with green as alpha), resamples each placement with premultiplied area filtering by the
 policy `scale` (0.5: the first pass halves everything, fonts included;
 `conversion.texture_policies` overrides policy fields per image, keyed by the requested
-image, material or BIMAGE name), then quantizes:
+image, material or BIMAGE name; `conversion.placement_policies` gives one SWF atlas image its own
+`scale` or `color_gain`, keyed by movie and image character id), then quantizes:
 
 - A placement gets its own palette first: variance-split boxes refined by weighted
   Lloyd iterations over a weighted color histogram. RGB weight is the squared maximum
@@ -339,6 +355,12 @@ font's full-resolution atlas, decoded from its BIMAGE, and its glyph records:
   squared coverage), so stems land on whole pixels.
 - The outline is baked as the four diagonal copies native draws, `1 − Π(1 − c)` over the
   coverage shifted by ±weight texels on each axis.
+- A size's optional `coverage_gain` (1–4) multiplies the glyph's coverage, not its outline's,
+  capped at opaque. Every size under 0.3 pixels per texel (24 of 30, all three fonts) takes 2
+  (2026-12-08): their one-pixel stems fall between pixels even at the sharpest phase, so on the
+  root's help line no ink pixel reached 90 % coverage and 70 % lay between 0.3 and 0.9, faint
+  under id's half-opaque colour. The larger sizes keep theirs: doubled, the root's options merged
+  their legs. Pages, rectangles and the catalog are unchanged.
 - Bitmaps are trimmed to their ink. A glyph and its outline share one rectangle, side
   by side in equal halves; a glyph without ink (the space and no-break space) gets none.
   The converter's page packer places the rectangles on PSMT4 pages sharing one 16-level

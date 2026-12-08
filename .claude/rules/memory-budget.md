@@ -162,8 +162,9 @@ have not been re-measured.
   1,900,544 / 1,572,864. Production's default is 640 wide (2026-11-06): NTSC at 32 bits takes
   2,867,200 and leaves 1,327,104, PAL 3,276,800 and 917,504; the front end's 32/16 profile takes
   2,293,760 / 2,621,440 and leaves 1,900,544 / 1,572,864, which hold the retail menus; FRAME mode's half-height buffers pad to whole page rows
-  (`renderer_capture.fixed_vram_bytes`). NTSC holds the whole retail UI, and so does PAL since the start screen left the cook
-  (2026-12-07: 33 evictions on screen changes in its UI session before, none after). UI collection owns 4,096
+  (`renderer_capture.fixed_vram_bytes`). NTSC holds the whole retail UI; PAL's menu screens change without evicting since the start
+  screen left the cook (2026-12-07: 33 evictions in its UI session before, none after; 9 with the logo at
+  full resolution, 2026-12-08, all in the harness's movie reloads). UI collection owns 4,096
   vertices, 6,144 indices and 128 runs (146,944 bytes); the depth-mask capture buffers add
   9,216 bytes; a drawn movie with screen placements adds three channel CLUT textures
   (72 KiB VRAM for the shell). Loading a texture briefly holds its largest page encoded
@@ -174,9 +175,10 @@ have not been re-measured.
   packets, plus the packet copies of the areas near the view.
 - Glyph sets and charset: Sarasori's pre-rendered set is 18 sizes on two PSMT4 pages,
   cooked for 640 wide (176 KiB VRAM; 136 KiB at 512's sizes); the console charset is one 256x256 PSMT4 page (32 KiB). The UICT4
-  catalog is 95,532 bytes (2026-12-07, with the menu's Mars frame, without the start screen's covers)
+  catalog is 95,548 bytes (2026-12-08, with the menu's Mars frame, without the start screen's covers)
   and every visible package pays it; the Mars frame itself is 64 KB of VRAM while the shell draws. The
-  shell atlas is 745,472 bytes of VRAM with the start screen stripped (835,584 before, 2026-12-07). Eight prompt icons add about
+  shell atlas is 819,200 bytes of VRAM with the start screen stripped and the logo and background text
+  at full resolution (745,472 halved, 2026-12-08; 835,584 with the start screen). Eight prompt icons add about
   98 KB of pixels, kept warm after a drawn movie releases.
 - Hot PS2 structure: sound voice pool is 48 slots in one 7,296-byte AUDIO allocation
   (logical, not SPU2); the 256 KiB per-sample cap is a fixture limit, not a sound budget.

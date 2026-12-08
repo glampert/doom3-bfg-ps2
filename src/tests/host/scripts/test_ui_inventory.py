@@ -209,6 +209,27 @@ class InventoryPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflict"):
             self.run_inventory()
 
+    def test_placement_policies_convert_one_atlas_image_its_own_way(self):
+        image_id = next(entry["id"] for entry in self.run_inventory()["swfs"]["generated/swf/fixture.bswf"]["dictionary"]
+                        if entry["type"] == "image" and entry["atlas"])
+        self.config["conversion"]["placement_policies"] = {"generated/swf/fixture.bswf": {str(image_id): {"scale": 1.0}}}
+        self.config_path.write_text(json.dumps(self.config))
+        manifest = self.run_inventory(cook=True)
+        self.assertEqual(manifest["working_set"]["placement_policies"],
+                         {"generated/swf/fixture.bswf": {str(image_id): {"scale": 1.0}}})
+        movie = ui_gstx.Texture((self.output / manifest["cooked"]["runtime_images"][self.records[2][0]]["path"]).read_bytes())
+        self.assertEqual(tuple(movie.placements[0]["dest"][2:]), (20, 20))
+        job = json.loads((self.output / manifest["cooked"]["reexport"]["job"]["path"]).read_text())
+        placements = next(texture["placements"] for texture in job["textures"] if texture["name"] == self.records[2][0])
+        self.assertEqual([placement.get("scale") for placement in placements], [1.0])
+        # An id that is no atlas image of the movie, and a movie outside the roots, are refused.
+        for policies, pattern in (({"generated/swf/fixture.bswf": {"999": {"scale": 1.0}}}, "names no atlas image"),
+                                  ({"generated/swf/other.bswf": {str(image_id): {"scale": 1.0}}}, "cooked movie")):
+            self.config["conversion"]["placement_policies"] = policies
+            self.config_path.write_text(json.dumps(self.config))
+            with self.subTest(policies=policies), self.assertRaisesRegex(ValueError, pattern):
+                self.run_inventory(cook=True)
+
     def test_ordered_duplicate_precedence_keeps_evidence(self):
         replacement = self.raw_swf
         self.save_containers([("generated/swf/fixture.bswf", replacement)])
@@ -331,6 +352,9 @@ class InventoryPipelineTests(unittest.TestCase):
                                     ({"policy": policy, "conversion_only": [],
                                       "glyph_sets": [{"font": "newfonts/an/48.dat",
                                                       "sizes": [{**glyph_size, "scale": [0, 0.2]}]}]}, "scale pair"),
+                                    ({"policy": policy, "conversion_only": [],
+                                      "glyph_sets": [{"font": "newfonts/an/48.dat",
+                                                      "sizes": [{**glyph_size, "coverage_gain": 0.5}]}]}, "coverage gain"),
                                     ({"policy": policy, "conversion_only": [],
                                       "glyph_sets": [{"font": "newfonts/an/48.dat",
                                                       "sizes": [{**glyph_size, "stroke_weight": True}]}]}, "stroke weight")):

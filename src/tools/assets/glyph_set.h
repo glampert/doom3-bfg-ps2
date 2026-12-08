@@ -39,6 +39,9 @@ struct GlyphSizeRequest
     double scaleY = 0.0;
     // The engine's stroke offset in atlas texels; zero renders no outline.
     double strokeWeight = 0.0;
+    // Multiplies the glyph's coverage (not its outline's), capped at opaque: small sizes' one-pixel
+    // stems fall between pixels and keep too little of it. 1 keeps the coverage as rendered.
+    double coverageGain = 1.0;
 };
 
 struct PrerenderedGlyphResult

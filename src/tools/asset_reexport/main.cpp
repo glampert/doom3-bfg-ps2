@@ -294,6 +294,11 @@ static bool ParseGlyphSet(const JsonValue & object, TextureJob & texture)
             return Fail("glyph size needs a scale pair and a stroke weight: " + texture.name);
         }
 
+        if (item.Find("coverage_gain") != nullptr && !GetNumber(item, "coverage_gain", 1.0, 4.0, request.coverageGain))
+        {
+            return Fail("glyph size coverage_gain out of range: " + texture.name);
+        }
+
         request.scaleX = scale->items[0].number;
         request.scaleY = scale->items[1].number;
         texture.glyphSizes.push_back(request);
@@ -426,6 +431,16 @@ static bool ParseJob(const JsonValue & root, std::vector<std::string> & containe
                     }
 
                     request.scale = scale->number;
+                }
+
+                if (const JsonValue * gain = entry.Find("color_gain"))
+                {
+                    if (gain->type != JsonValue::Type::Number || gain->number < 1.0 || gain->number > 4.0)
+                    {
+                        return Fail("placement color_gain out of range: " + texture.name);
+                    }
+
+                    request.colorGain = gain->number;
                 }
 
                 texture.placements.push_back(request);

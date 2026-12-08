@@ -62,7 +62,10 @@ C++20 compiler, Windows/MSVC included, can build it from
   rectangle owns the triangles whose UV centroid falls inside it, and matches may not
   overlap; `source` (containing `match`, inside the image) is what the placement maps
   onto its page, including the border bilinear filtering reads. A placement may give its
-  own `scale`.
+  own `scale`, and a `color_gain` (1–4) that multiplies its premultiplied color after the
+  downscale, capped at 1, raising alpha only as far as that color needs: thin bright lines
+  the downscale dimmed regain their brightness, and dark translucent texels let through
+  what they did.
 
 | Policy field | Default | Meaning |
 | --- | --- | --- |
