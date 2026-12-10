@@ -23,6 +23,7 @@
 #include "assets/material_passes.h"
 #include "assets/md5.h"
 #include "assets/model_census.h"
+#include "assets/skin.h"
 #include "assets/png.h"
 #include "assets/resources.h"
 #include "assets/sections.h"
@@ -3992,6 +3993,123 @@ static bool PlanMapSections(const fs::path & data, const fs::path & jobPath, con
     return WriteFile(output / (stem + ".sections.json"), report.data(), report.size());
 }
 
+// R4's skinned meshes (docs/plans/ENTITY_RENDERING.md, E2): every md5 mesh a model scene names
+// (config/models_scene.json: its containers, searched in order, and its entities' meshes), cooked into
+// <output>/<mesh path>.d3sk, with skins.report.json.
+static bool CookSkins(const fs::path & data, const fs::path & jobPath, const fs::path & output)
+{
+    std::string text;
+    JsonValue root;
+    std::string error;
+
+    if (!ReadFile(jobPath, kMaxJobBytes, text) || !ParseJson(text, root, error))
+    {
+        return Fail(jobPath.string() + ": " + error);
+    }
+
+    const JsonValue * containers = root.Find("containers");
+    const JsonValue * entities = root.Find("entities");
+
+    if (containers == nullptr || containers->type != JsonValue::Type::Array || entities == nullptr || entities->type != JsonValue::Type::Array)
+    {
+        return Fail("a model scene needs containers and entities");
+    }
+
+    std::vector<ResourceContainer> opened(containers->items.size());
+
+    for (std::size_t index = 0; index < containers->items.size(); ++index)
+    {
+        if (containers->items[index].type != JsonValue::Type::String || !opened[index].Open(data / containers->items[index].text, index, error))
+        {
+            return Fail("container " + std::to_string(index) + ": " + error);
+        }
+    }
+
+    std::vector<std::string> meshes;
+
+    for (const JsonValue & entity : entities->items)
+    {
+        const JsonValue * mesh = entity.Find("mesh");
+
+        if (mesh == nullptr || mesh->type != JsonValue::Type::String || !RelativeDataPath(mesh))
+        {
+            return Fail("every entity needs a relative mesh path");
+        }
+
+        if (std::find(meshes.begin(), meshes.end(), mesh->text) == meshes.end())
+        {
+            meshes.push_back(mesh->text);
+        }
+    }
+
+    std::string report = "{\n  \"version\": 1,\n  \"meshes\": [";
+    std::size_t totalVertices = 0;
+    std::size_t totalBatched = 0;
+    std::size_t totalBytes = 0;
+
+    for (std::size_t index = 0; index < meshes.size(); ++index)
+    {
+        const std::string name = Lowercase("generated/rendermodels/" + fs::path(meshes[index]).replace_extension(".bmd5mesh").generic_string());
+        std::vector<std::uint8_t> bytes;
+        bool found = false;
+
+        for (ResourceContainer & container : opened)
+        {
+            for (const ResourceEntry & entry : container.Entries())
+            {
+                if (entry.name == name)
+                {
+                    found = container.Read(entry, bytes, error);
+                }
+            }
+
+            if (found)
+            {
+                break;
+            }
+        }
+
+        Md5Model model;
+        std::vector<std::uint8_t> file;
+        SkinStats stats;
+
+        if (!found || !ParseMd5Mesh(bytes, model, error) || !CookSkin(model, file, stats, error))
+        {
+            return Fail(name + ": " + (found ? error : std::string("in no container")));
+        }
+
+        const fs::path target = output / fs::path(meshes[index]).replace_extension(".d3sk");
+        std::error_code status;
+        fs::create_directories(target.parent_path(), status);
+
+        if (status || !WriteFile(target, file.data(), file.size()))
+        {
+            return Fail("cannot write " + target.string());
+        }
+
+        const double duplication = static_cast<double>(stats.batchedVertices) / static_cast<double>(std::max<std::size_t>(stats.vertices, 1));
+        std::cout << "  " << meshes[index] << ": " << stats.surfaces << " surfaces, " << stats.batches << " batches, " << stats.vertices
+                  << " vertices (" << Number(duplication) << "x batched), " << stats.triangles << " triangles, " << stats.fileBytes
+                  << " bytes (" << Number(static_cast<double>(stats.packetBytes) / static_cast<double>(std::max<std::size_t>(stats.batchedVertices, 1)))
+                  << " packet bytes a batched vertex); errors: position " << Real(stats.positionError) << ", UV " << Real(stats.uvError)
+                  << ", weight " << Real(stats.weightError) << " of 255\n";
+        report += std::string(index == 0 ? "" : ",") + "\n    { \"mesh\": " + JsonString(meshes[index]) + ", \"surfaces\": " +
+                  std::to_string(stats.surfaces) + ", \"batches\": " + std::to_string(stats.batches) + ", \"vertices\": " +
+                  std::to_string(stats.vertices) + ", \"batched_vertices\": " + std::to_string(stats.batchedVertices) + ", \"triangles\": " +
+                  std::to_string(stats.triangles) + ", \"palette_joints\": " + std::to_string(stats.paletteJoints) + ", \"packet_bytes\": " +
+                  std::to_string(stats.packetBytes) + ", \"file_bytes\": " + std::to_string(stats.fileBytes) + ", \"position_error\": " +
+                  Real(stats.positionError) + ", \"uv_error\": " + Real(stats.uvError) + ", \"weight_error\": " + Real(stats.weightError) + " }";
+        totalVertices += stats.vertices;
+        totalBatched += stats.batchedVertices;
+        totalBytes += stats.fileBytes;
+    }
+
+    report += "\n  ],\n  \"vertices\": " + std::to_string(totalVertices) + ",\n  \"batched_vertices\": " + std::to_string(totalBatched) +
+              ",\n  \"file_bytes\": " + std::to_string(totalBytes) + "\n}\n";
+    std::cout << "skins: " << meshes.size() << " meshes, " << totalVertices << " vertices, " << totalBytes << " bytes\n";
+    return WriteFile(output / "skins.report.json", report.data(), report.size());
+}
+
 static void Usage()
 {
     std::cout << "Usage: asset_reexport ui --data DIR --job FILE.json --output DIR [--previews DIR]\n"
@@ -3999,6 +4117,7 @@ static void Usage()
                  "       asset_reexport map --data DIR --job FILE.json --output DIR\n"
                  "       asset_reexport sections --data DIR --job FILE.json --output DIR [--world FILE.d3wd]\n"
                  "       asset_reexport models --data DIR --output DIR\n"
+                 "       asset_reexport skins --data DIR --job SCENE.json --output DIR\n"
                  "ui converts the retail interface textures a job lists into paletted GSTX files.\n"
                  "--data names the retail installation holding the job's .resources containers.\n"
                  "--output receives one file per texture and report.json; existing files are replaced.\n"
@@ -4019,7 +4138,9 @@ static void Usage()
                  "(<output>/<name>.sectionN.aas48.d3as, ...).\n"
                  "models is the R4 census of the retail md5 meshes and animations (_common, _ordered and the\n"
                  "campaign maps): skinned batches, weights, and what quantizing their vertices and animations\n"
-                 "costs; it writes <output>/models.census.json and models.census.txt.\n";
+                 "costs; it writes <output>/models.census.json and models.census.txt.\n"
+                 "skins cooks every md5 mesh a model scene names (config/models_scene.json) into a D3SK skinned\n"
+                 "mesh, <output>/<mesh path>.d3sk, with <output>/skins.report.json.\n";
 }
 
 static int Run(int argc, char ** argv)
@@ -4032,7 +4153,7 @@ static int Run(int argc, char ** argv)
 
     const std::string command(argv[1]);
 
-    if (command != "ui" && command != "world" && command != "map" && command != "sections" && command != "models")
+    if (command != "ui" && command != "world" && command != "map" && command != "sections" && command != "models" && command != "skins")
     {
         Fail("unknown command: " + command);
         return 2;
@@ -4088,6 +4209,11 @@ static int Run(int argc, char ** argv)
     {
         Usage();
         return 2;
+    }
+
+    if (command == "skins")
+    {
+        return CookSkins(data, job, output) ? 0 : 1;
     }
 
     if (command == "world")

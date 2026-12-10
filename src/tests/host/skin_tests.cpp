@@ -1,0 +1,354 @@
+// ================================================================================================
+// File: skin_tests.cpp
+// Brief: Cook synthetic md5 meshes into D3SK skinned meshes and hold them to the original: every
+// triangle once, the caps of a VU1 input half, every vertex skinned by random joints within the
+// quantization of id's skin, and the target's reader refusing tampered files.
+// This source code is released under the GNU GPL-3.0-or-later license.
+// ================================================================================================
+
+#include "assets/bytes.h"
+#include "assets/md5.h"
+#include "assets/skin.h"
+#include "ps2/renderer/skin_format.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+using namespace assets;
+namespace skin = ps2::renderer::skin;
+
+bool Check(bool passed, const char * name)
+{
+    if (!passed)
+    {
+        std::fprintf(stderr, "Skin tests failed: %s\n", name);
+    }
+
+    return passed;
+}
+
+// A tube along x: 'rings' rings of 'segments' vertices, a joint every 'spacing' units, each vertex
+// weighted to the joints around its x (up to three), and UVs tiling 'tiles' times along it.
+Md5Model Tube(std::size_t rings, std::size_t segments, std::size_t joints, float spacing, float tiles)
+{
+    Md5Model model;
+
+    for (std::size_t joint = 0; joint < joints; ++joint)
+    {
+        model.jointNames.push_back("joint" + std::to_string(joint));
+        model.parents.push_back(static_cast<int>(joint) - 1);
+    }
+
+    Md5Mesh mesh;
+    mesh.material = "textures/test/tube";
+    const float length = spacing * static_cast<float>(joints - 1);
+
+    for (std::size_t ring = 0; ring < rings; ++ring)
+    {
+        const float x = length * static_cast<float>(ring) / static_cast<float>(rings - 1);
+
+        for (std::size_t segment = 0; segment < segments; ++segment)
+        {
+            const float angle = 6.2831853f * static_cast<float>(segment) / static_cast<float>(segments);
+            Md5Vertex vertex;
+            vertex.position = { x, 8.0f * std::cos(angle), 8.0f * std::sin(angle) };
+            vertex.uv = { tiles * static_cast<float>(ring) / static_cast<float>(rings - 1), static_cast<float>(segment) / static_cast<float>(segments) };
+
+            // The nearest joint heaviest, its neighbours sharing the rest by distance.
+            const float position = x / spacing;
+            const std::size_t nearest = std::min(joints - 1, static_cast<std::size_t>(std::lround(position)));
+            std::array<float, 3> raw = { 1.0f, 0.0f, 0.0f };
+            std::array<std::size_t, 3> named = { nearest, nearest, nearest };
+            std::size_t used = 1;
+
+            for (const int step : { -1, 1 })
+            {
+                const long neighbour = static_cast<long>(nearest) + step;
+
+                if (neighbour >= 0 && neighbour < static_cast<long>(joints))
+                {
+                    const float distance = std::fabs(position - static_cast<float>(neighbour));
+                    raw[used] = std::max(0.0f, 1.0f - distance) * 0.5f;
+                    named[used] = static_cast<std::size_t>(neighbour);
+                    used += raw[used] > 0.01f ? 1U : 0U;
+                }
+            }
+
+            float total = 0.0f;
+
+            for (std::size_t slot = 0; slot < used; ++slot)
+            {
+                total += raw[slot];
+            }
+
+            int bytes = 0;
+
+            for (std::size_t slot = 0; slot < used; ++slot)
+            {
+                vertex.joints[slot] = static_cast<std::uint8_t>(named[slot]);
+                vertex.weights[slot] = static_cast<std::uint8_t>(std::lround(raw[slot] / total * 255.0f));
+                bytes += vertex.weights[slot];
+            }
+
+            // What rounding left over (either way) goes to the heaviest: the bytes sum to 255, as the
+            // retail meshes' do.
+            vertex.weights[0] = static_cast<std::uint8_t>(vertex.weights[0] + 255 - bytes);
+            mesh.vertices.push_back(vertex);
+        }
+    }
+
+    for (std::size_t ring = 0; ring + 1 < rings; ++ring)
+    {
+        for (std::size_t segment = 0; segment < segments; ++segment)
+        {
+            const auto at = [segments](std::size_t r, std::size_t s)
+            {
+                return static_cast<std::uint16_t>(r * segments + s % segments);
+            };
+
+            for (const std::uint16_t index : { at(ring, segment), at(ring + 1, segment), at(ring, segment + 1), at(ring, segment + 1),
+                                               at(ring + 1, segment), at(ring + 1, segment + 1) })
+            {
+                mesh.indices.push_back(index);
+            }
+        }
+    }
+
+    model.meshes.push_back(mesh);
+    return model;
+}
+
+// A random skinning matrix (idJointMat rows) as an animation gives one: a turn of up to 70 degrees about
+// the joint's own place 'centre', and a small shift.
+Md5JointMat RandomJoint(std::mt19937 & random, float centre)
+{
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    float axis[3] = { unit(random), unit(random), unit(random) };
+    const float length = std::sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]) + 1e-6f;
+    const float angle = unit(random) * 1.2f;
+    const float s = std::sin(angle * 0.5f) / length;
+    Md5JointQuat joint;
+    joint.q = { axis[0] * s, axis[1] * s, axis[2] * s, std::cos(angle * 0.5f) };
+    std::vector<Md5JointMat> mats;
+    const int parent = -1;
+    Md5ModelSpace(std::span<const int>(&parent, 1), std::span<const Md5JointQuat>(&joint, 1), mats);
+    Md5JointMat mat = mats[0];
+
+    // p' = R (p - c) + c + shift: the translation column is c - R c + shift.
+    const float c[3] = { centre, 0.0f, 0.0f };
+
+    for (std::size_t row = 0; row < 3; ++row)
+    {
+        mat[row * 4 + 3] = c[row] - (mat[row * 4] * c[0] + mat[row * 4 + 1] * c[1] + mat[row * 4 + 2] * c[2]) + unit(random) * 4.0f;
+    }
+
+    return mat;
+}
+
+// TransformVertsAndTangents' position: the weighted sum of the joints applied to the point.
+std::array<float, 3> Skin(const std::vector<Md5JointMat> & joints, const float (&position)[3], const std::uint8_t (&slots)[4], const float (&weights)[4])
+{
+    std::array<float, 12> accum = {};
+
+    for (std::size_t slot = 0; slot < 4; ++slot)
+    {
+        for (std::size_t k = 0; k < 12; ++k)
+        {
+            accum[k] += joints[slots[slot]][k] * weights[slot];
+        }
+    }
+
+    std::array<float, 3> out;
+
+    for (std::size_t row = 0; row < 3; ++row)
+    {
+        out[row] = accum[row * 4] * position[0] + accum[row * 4 + 1] * position[1] + accum[row * 4 + 2] * position[2] + accum[row * 4 + 3];
+    }
+
+    return out;
+}
+
+bool CookedMatchesOriginal(const Md5Model & model, float spacing, float uvTiles, const char * name)
+{
+    std::vector<std::uint8_t> file;
+    SkinStats stats;
+    std::string error;
+    std::vector<SkinBatch> batches;
+
+    if (!Check(CookSkin(model, file, stats, error), name) || !Check(ReadSkin(file, batches, error), name))
+    {
+        std::fprintf(stderr, "  %s\n", error.c_str());
+        return false;
+    }
+
+    const Md5Mesh & mesh = model.meshes[0];
+    bool passed = Check(stats.batches == batches.size() && stats.triangles == mesh.indices.size() / 3, "skin stats count the batches and triangles");
+    std::size_t triangles = 0;
+    std::vector<int> seen(mesh.indices.size() / 3, 0);
+
+    for (const SkinBatch & batch : batches)
+    {
+        passed = passed && Check(batch.vertices.size() <= skin::kMaxBatchVertices && batch.palette.size() <= skin::kMaxPaletteJoints,
+                                 "a batch within the VU1 caps");
+
+        // Each cooked triangle is one of the mesh's, found by its corners' positions and UVs.
+        for (std::size_t corner = 0; corner + 2 < batch.indices.size(); corner += 3)
+        {
+            ++triangles;
+            bool found = false;
+
+            for (std::size_t original = 0; original < seen.size() && !found; ++original)
+            {
+                bool same = true;
+
+                for (std::size_t k = 0; k < 3 && same; ++k)
+                {
+                    const SkinVertex & cooked = batch.vertices[batch.indices[corner + k]];
+                    const Md5Vertex & vertex = mesh.vertices[mesh.indices[3 * original + k]];
+
+                    for (std::size_t axis = 0; axis < 3; ++axis)
+                    {
+                        same = same && std::fabs(cooked.position[axis] - vertex.position[axis]) < 0.01f;
+                    }
+
+                    for (std::size_t axis = 0; axis < 2; ++axis)
+                    {
+                        same = same && std::fabs(cooked.uv[axis] - vertex.uv[axis]) < 0.001f * std::max(1.0f, uvTiles);
+                    }
+                }
+
+                if (same)
+                {
+                    ++seen[original];
+                    found = true;
+                }
+            }
+
+            passed = passed && Check(found, "every cooked triangle is one of the mesh's");
+        }
+    }
+
+    passed = passed && Check(triangles == seen.size() && std::all_of(seen.begin(), seen.end(), [](int count)
+    {
+        return count == 1;
+    }), "every triangle cooked once");
+
+    // Skinned by random joints, every cooked vertex lands where id's skin puts the original.
+    std::mt19937 random(1234);
+    float worst = 0.0f;
+
+    for (int round = 0; round < 4; ++round)
+    {
+        std::vector<Md5JointMat> joints;
+
+        for (std::size_t joint = 0; joint < model.jointNames.size(); ++joint)
+        {
+            joints.push_back(RandomJoint(random, spacing * static_cast<float>(joint)));
+        }
+
+        for (const SkinBatch & batch : batches)
+        {
+            for (std::size_t corner = 0; corner < batch.indices.size(); ++corner)
+            {
+                const SkinVertex & cooked = batch.vertices[batch.indices[corner]];
+
+                // The original vertex by position (the tube's vertices are distinct).
+                for (const Md5Vertex & vertex : mesh.vertices)
+                {
+                    if (std::fabs(vertex.position[0] - cooked.position[0]) + std::fabs(vertex.position[1] - cooked.position[1]) +
+                            std::fabs(vertex.position[2] - cooked.position[2]) >= 0.01f)
+                    {
+                        continue;
+                    }
+
+                    const float position[3] = { vertex.position[0], vertex.position[1], vertex.position[2] };
+                    const std::uint8_t slots[4] = { vertex.joints[0], vertex.joints[1], vertex.joints[2], vertex.joints[3] };
+                    const float weights[4] = { vertex.weights[0] / 255.0f, vertex.weights[1] / 255.0f, vertex.weights[2] / 255.0f,
+                                               vertex.weights[3] / 255.0f };
+                    const std::array<float, 3> expected = Skin(joints, position, slots, weights);
+                    const float cookedPosition[3] = { cooked.position[0], cooked.position[1], cooked.position[2] };
+                    const std::array<float, 3> actual = Skin(joints, cookedPosition, cooked.joints, cooked.weights);
+
+                    for (std::size_t axis = 0; axis < 3; ++axis)
+                    {
+                        worst = std::max(worst, std::fabs(actual[axis] - expected[axis]));
+                    }
+
+                    break;
+                }
+            }
+        }
+    }
+
+    // Weights in 1/4096 against id's 1/255 bytes, positions in s16 over a batch: well under 1/32 unit.
+    return passed && Check(worst < 0.03f, "cooked vertices skin where id's do") && Check(stats.positionError < 0.002f, "position quantization") &&
+           Check(stats.weightError < 0.1f, "weight quantization");
+}
+
+bool Refusals()
+{
+    std::vector<std::uint8_t> file;
+    SkinStats stats;
+    std::string error;
+    std::vector<SkinBatch> batches;
+    bool passed = Check(CookSkin(Tube(10, 12, 4, 16.0f, 1.0f), file, stats, error), "the tube cooks");
+
+    // A changed byte in any section fails its checksum.
+    std::vector<std::uint8_t> tampered = file;
+    tampered[tampered.size() - 40] ^= 1U;
+    passed = passed && Check(!ReadSkin(tampered, batches, error), "a tampered packet is refused");
+
+    // A batch record that disagrees with its packet, its checksum fixed, is refused by the packet walk.
+    tampered = file;
+    const std::uint32_t batchesOffset = ReadLe32(tampered.data() + skin::kHeaderBytes + 16U * 2U);
+    const std::uint32_t batchesBytes = ReadLe32(tampered.data() + skin::kHeaderBytes + 16U * 2U + 4U);
+    tampered[batchesOffset + 6] = static_cast<std::uint8_t>(tampered[batchesOffset + 6] - 1U); // vertexCount
+    const std::uint32_t sum = Fnv1a32(std::span<const std::uint8_t>(tampered.data() + batchesOffset, batchesBytes));
+    std::memcpy(tampered.data() + skin::kHeaderBytes + 16U * 2U + 12U, &sum, 4);
+    passed = passed && Check(!ReadSkin(tampered, batches, error) && error.find("checksum") == std::string::npos, "a record disagreeing with its packet");
+
+    // A trailing byte and a truncated file.
+    tampered = file;
+    tampered.push_back(0);
+    passed = passed && Check(!ReadSkin(tampered, batches, error), "a file longer than its header says");
+    tampered.assign(file.begin(), file.end() - 16);
+    passed = passed && Check(!ReadSkin(tampered, batches, error), "a truncated file");
+
+    // More joints than a byte names.
+    Md5Model wide = Tube(4, 6, 2, 16.0f, 1.0f);
+
+    while (wide.jointNames.size() <= skin::kMaxJoints)
+    {
+        wide.jointNames.push_back("extra");
+        wide.parents.push_back(0);
+    }
+
+    return passed && Check(!CookSkin(wide, file, stats, error), "a model with more joints than a byte names");
+}
+
+} // namespace
+
+int main()
+{
+    // A small tube, one long enough for many batches with UVs tiling past the s16 range of 1/4096,
+    // and one with many joints for palettes past one batch's.
+    if (!CookedMatchesOriginal(Tube(6, 8, 3, 20.0f, 1.0f), 20.0f, 1.0f, "a small tube") ||
+        !CookedMatchesOriginal(Tube(40, 16, 8, 24.0f, 40.0f), 24.0f, 40.0f, "a long tiled tube") ||
+        !CookedMatchesOriginal(Tube(60, 10, 40, 6.0f, 4.0f), 6.0f, 4.0f, "a tube of many joints") || !Refusals())
+    {
+        return 1;
+    }
+
+    std::puts("Skin tests passed.");
+    return 0;
+}

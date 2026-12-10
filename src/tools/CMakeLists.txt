@@ -115,13 +115,17 @@ add_library(assets STATIC
     assets/resources.cpp
     assets/rle.cpp
     assets/sections.cpp
+    assets/skin.cpp
     assets/static_models.cpp
     assets/texture_convert.cpp
     assets/texture_pack.cpp
     assets/world.cpp
     # The cooks validate what they write with the target's own checks.
-    ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/game/aas_format.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/game/aas_format.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/renderer/skin_format.cpp)
 apply_tool_options(assets)
+# The shared format readers (skin_format.cpp) include ps2/common.h, which tests the build switches.
+target_compile_definitions(assets PRIVATE PS2_D3BFG_ASSERTS=0)
 target_include_directories(assets PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # ------------------------------------------------------------------------------------------------

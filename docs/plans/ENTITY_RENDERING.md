@@ -182,17 +182,32 @@ triangles, the path, joints per palette) the runner checks.
 
 ### E2: cooked skinned meshes (`.d3sk`)
 
-- [ ] The cook reads `.bmd5mesh` and writes `.d3sk`: per surface, batches under the vertex cap with a
-      joint palette (the cap and palette size from E0's census), triangles sorted by joint set,
-      vertices re-indexed to palette slots and split by weight class, the batch packets in the format
-      `world_lm` reads (index lists, the batch state's material block) plus the palette slot table.
-      Magic, version, little-endian widths, FNV-1a, validated by the cook and the target.
-- [ ] Positions keep id's bind pose in model space (as `deformInfo->verts`), so the skinned result is
-      id's to the float; UVs and weights as the census allows (weights as 0 to 256 integers summing to
-      256, 11.3).
-- [ ] The scene's job (`config/models_scene.json`) names its models; the cook reports each mesh's
-      batches, duplication and bytes. Host tests: a round trip of a synthetic mesh, every vertex's
-      skin reproduced from the cooked batches against id's `TransformVerts`.
+- [x] The cook (`asset_reexport skins`, `make skin-cook-models`, `assets/skin.cpp`, 2026-12-10) reads
+      `.bmd5mesh` and writes `.d3sk` (layout and VU1 half in `src/ps2/renderer/skin_format.h`): per surface,
+      batches of at most 40 vertices, 16 joints and 113 triangles, grown through shared vertices from
+      joint-sorted triangles (`BuildMd5Batches`, which the census now shares), the palette (model joints,
+      ascending) after the vertices in the input half so entries start at qword 2 and vertices follow them
+      as in a world batch. The census's 48-vertex cap assumed 3 qwords a vertex; the VU transforms in place
+      in 4-qword slots, as `world_lm` does, so 40 vertices fit with a full palette (2 + 85 + 160 + 48 = 295).
+      Magic, version, little-endian widths, an FNV-1a per section; `skin::Validate` walks every packet
+      VIFcode for VIFcode and the cook runs it on what it writes. Weight classes stay in one layout: a
+      vertex always names four joints (an unused one repeats the first at weight 0), so one program draws
+      every batch; E3 splits classes only if `vu_cost.py` says so.
+- [x] A vertex is three packet qwords in its 4-qword slot (20 bytes in the packet): s16 positions over
+      the batch's bounds (id's bind pose in model space, `deformInfo->verts`) with weight 0, s16 UVs over the
+      batch's UV bounds with weights 1 and 2, and four palette offsets (slot x 3) as bytes; weights in
+      1/4096 (`itof12`), the fourth 1 less the other three (id's bytes sum to 255; a sum past 1 comes off
+      the heaviest). Over the scene: positions within 0.0005 units, UVs within 1e-5, weights within 0.08
+      of id's byte scale.
+- [x] `config/models_scene.json` is the job; `skins.report.json` gives each mesh's batches, duplication,
+      bytes and errors. The scene's four meshes: hellknight 59 batches (1.26x batched), 69,552 bytes;
+      marine 31 (1.23x), 37,840; Sarge's head 13 (1.27x), 13,056; view pistol 44 (1.28x), 51,440: 171,888
+      bytes for 4,436 vertices, about 29 packet bytes a batched vertex with its entries (id's `idDrawVert`
+      copies of the same meshes are about 182 KB). `skin_tests` cooks three synthetic tubes (one with UVs
+      tiling 40 times, one of 40 joints) and holds them to the original: every triangle once, the caps, and
+      every vertex skinned by animation-like joints within 0.03 units of id's `TransformVertsAndTangents`
+      (a seeded weight-scale error fails it); and the reader refuses a tampered packet, a record that
+      disagrees with its packet, trailing and truncated files, and 257 joints.
 
 ### E3: VU1 skinning
 
@@ -262,6 +277,9 @@ triangles, the path, joints per palette) the runner checks.
 
 ## Decisions
 
+- **Skinned batches hold 40 vertices and 16 joints** (E2, 2026-12-10): 4-qword vertex slots, as the VU
+  transforms in place, and 3-qword joints leave 85 qwords of entries (113 triangles).
+
 - **The marine wears Sarge's head** (`heads/sarge/sarge`, 2026-12-10).
 - **Release builds strip the CPU skinning path** once the VU1 path is settled (2026-12-10): id's
   `TransformVertsAndTangents` call in `idMD5Mesh::UpdateSurface` and the EE packer of skinned triangles
@@ -298,9 +316,6 @@ character at arm's length (the view weapon tighter, 1/32), which is under a pixe
 
 ## Open questions
 
-- **The vertex cap and palette size.** 7.2 and 16.3 put a skinned batch at 40 vertices and 24 joints
-  of 4 qwords. E0's census points at 48 vertices and 16 joints (3-qword rows; 1.17x duplication, 245
-  qwords at 3 a vertex); E2 settles it with the vertex layout.
 - **Ambient light at an entity.** The lightmap sample under the origin (Quake's way) needs a CPU
   lookup into the pages the EE no longer keeps whole; a cooked probe grid per area is the alternative.
   Decide at E6.

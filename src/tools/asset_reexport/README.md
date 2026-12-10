@@ -569,3 +569,21 @@ dropping every other frame, and for the scene's models (E1) the vertex error eac
 `build/tests/asset_tests` parses hand-built mesh and anim files and checks the pose against id's
 arithmetic.
 
+## Skinned meshes
+
+```sh
+make skin-cook-models        # the model scene's meshes into build/skins/<mesh path>.d3sk
+build/tools/asset_reexport skins --data gamedata/d3_bfg --job config/models_scene.json --output build/skins
+```
+
+R4's skinned meshes ([ENTITY_RENDERING.md](../../../docs/plans/ENTITY_RENDERING.md), E2). The job is a
+model scene: its `containers` (searched in order) and its `entities`' `mesh`es. Each mesh's
+`generated/rendermodels/<path>.bmd5mesh` is cut into batches one VU1 input half holds with their joint
+palette (40 vertices, 16 joints, 113 triangles at most; [`assets/skin.cpp`](../assets/skin.cpp)) and
+written as `<output>/<path>.d3sk`, laid out as
+[`skin_format.h`](../../ps2/renderer/skin_format.h) documents and checked by its target reader before the
+cook moves on. Positions and UVs are s16 over each batch's bounds and weights 1/4096, the fourth implied;
+`skins.report.json` gives each mesh's batches, the vertices batching repeats, bytes, and the largest
+position, UV and weight errors against id's. `build/tests/skin_tests` holds synthetic meshes' cooks to
+id's skinning and the reader's refusals.
+

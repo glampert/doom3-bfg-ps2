@@ -789,12 +789,12 @@ std::array<std::size_t, 4> Md5WeightClasses(const Md5Mesh & mesh)
     return classes;
 }
 
-Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std::size_t paletteCap, bool grow)
+bool BuildMd5Batches(const Md5Mesh & mesh, const Md5BatchCaps & caps, bool grow, std::vector<Md5BatchPlan> & output)
 {
+    output.clear();
     const std::size_t triangles = mesh.indices.size() / 3;
     std::vector<std::vector<std::uint8_t> > jointSets(triangles);
     std::vector<std::vector<std::size_t> > vertexTriangles(mesh.vertices.size());
-    Md5Batching result;
 
     for (std::size_t triangle = 0; triangle < triangles; ++triangle)
     {
@@ -816,10 +816,9 @@ Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std:
 
         jointSets[triangle].assign(joints.begin(), joints.end());
 
-        if (jointSets[triangle].size() > paletteCap || vertexCap < 3)
+        if (jointSets[triangle].size() > caps.joints || caps.vertices < 3 || caps.triangles == 0)
         {
-            result.fits = false;
-            return result;
+            return false;
         }
     }
 
@@ -853,11 +852,9 @@ Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std:
 
     std::vector<bool> grouped(triangles, false);
     std::size_t cursor = 0;
-    std::vector<std::uint16_t> batchVertices;
-    std::vector<std::uint8_t> batchJoints;
-    std::size_t batchTriangles = 0;
+    Md5BatchPlan batch;
 
-    // What adding 'triangle' to the open batch costs: its new vertices and joints, or false if over a cap.
+    // Whether 'triangle' fits the open batch, and how many vertices it would add.
     const auto fits = [&](std::size_t triangle, std::size_t & newVertices) -> bool
     {
         newVertices = 0;
@@ -865,7 +862,7 @@ Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std:
         for (std::size_t corner = 0; corner < 3; ++corner)
         {
             const std::uint16_t vertex = mesh.indices[triangle * 3 + corner];
-            bool seen = std::find(batchVertices.begin(), batchVertices.end(), vertex) != batchVertices.end();
+            bool seen = std::find(batch.vertices.begin(), batch.vertices.end(), vertex) != batch.vertices.end();
 
             for (std::size_t earlier = 0; earlier < corner && !seen; ++earlier)
             {
@@ -879,52 +876,47 @@ Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std:
 
         for (const std::uint8_t joint : jointSets[triangle])
         {
-            newJoints += std::binary_search(batchJoints.begin(), batchJoints.end(), joint) ? 0U : 1U;
+            newJoints += std::binary_search(batch.joints.begin(), batch.joints.end(), joint) ? 0U : 1U;
         }
 
-        return batchVertices.size() + newVertices <= vertexCap && batchJoints.size() + newJoints <= paletteCap;
+        return batch.vertices.size() + newVertices <= caps.vertices && batch.joints.size() + newJoints <= caps.joints &&
+               batch.triangles.size() < caps.triangles;
     };
 
     const auto add = [&](std::size_t triangle)
     {
         grouped[triangle] = true;
-        ++batchTriangles;
+        batch.triangles.push_back(static_cast<std::uint32_t>(triangle));
 
         for (std::size_t corner = 0; corner < 3; ++corner)
         {
             const std::uint16_t vertex = mesh.indices[triangle * 3 + corner];
 
-            if (std::find(batchVertices.begin(), batchVertices.end(), vertex) == batchVertices.end())
+            if (std::find(batch.vertices.begin(), batch.vertices.end(), vertex) == batch.vertices.end())
             {
-                batchVertices.push_back(vertex);
+                batch.vertices.push_back(vertex);
             }
         }
 
         for (const std::uint8_t joint : jointSets[triangle])
         {
-            const auto place = std::lower_bound(batchJoints.begin(), batchJoints.end(), joint);
+            const auto place = std::lower_bound(batch.joints.begin(), batch.joints.end(), joint);
 
-            if (place == batchJoints.end() || *place != joint)
+            if (place == batch.joints.end() || *place != joint)
             {
-                batchJoints.insert(place, joint);
+                batch.joints.insert(place, joint);
             }
         }
     };
 
     const auto close = [&]()
     {
-        if (!batchVertices.empty())
+        if (!batch.triangles.empty())
         {
-            ++result.batches;
-            result.vertices += batchVertices.size();
-            result.largestPalette = std::max(result.largestPalette, batchJoints.size());
-            result.largestTriangles = std::max(result.largestTriangles, batchTriangles);
-            result.paletteJoints += batchJoints.size();
+            output.push_back(std::move(batch));
         }
 
-        batchTriangles = 0;
-        batchVertices.clear();
-        batchJoints.clear();
+        batch = Md5BatchPlan();
     };
 
     while (true)
@@ -960,7 +952,7 @@ Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std:
             std::size_t best = triangles;
             std::size_t bestNew = 4;
 
-            for (const std::uint16_t vertex : batchVertices)
+            for (const std::uint16_t vertex : batch.vertices)
             {
                 for (const std::size_t triangle : vertexTriangles[vertex])
                 {
@@ -984,6 +976,29 @@ Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std:
     }
 
     close();
+    return true;
+}
+
+Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std::size_t paletteCap, bool grow)
+{
+    Md5Batching result;
+    std::vector<Md5BatchPlan> batches;
+
+    if (!BuildMd5Batches(mesh, { vertexCap, paletteCap, mesh.indices.size() / 3 + 1 }, grow, batches))
+    {
+        result.fits = false;
+        return result;
+    }
+
+    for (const Md5BatchPlan & batch : batches)
+    {
+        ++result.batches;
+        result.vertices += batch.vertices.size();
+        result.paletteJoints += batch.joints.size();
+        result.largestPalette = std::max(result.largestPalette, batch.joints.size());
+        result.largestTriangles = std::max(result.largestTriangles, batch.triangles.size());
+    }
+
     return result;
 }
 

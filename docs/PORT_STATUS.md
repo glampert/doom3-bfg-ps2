@@ -8053,3 +8053,21 @@ for the 9,378 vertices it sends (about 575 cycles each; the 48-vertex batches in
 the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 path (E3) leaves the EE
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
+
+## R4 E2: cooked skinned meshes (2026-12-10)
+
+`make skin-cook-models` (`asset_reexport skins`) cooks the model scene's md5 meshes into D3SK skinned
+meshes (`src/ps2/renderer/skin_format.h`): per surface, batches of at most 40 vertices, 16 joints and 113
+triangles, grown through shared vertices from joint-sorted triangles, each a ready VIF packet for its
+VU1 input half with the joint palette after the vertices for the EE to fill per draw. A vertex is 20
+packet bytes: s16 position and UV over the batch's bounds, three weights in 1/4096 (the fourth implied)
+and four palette offsets. The census's 48-vertex cap assumed 3 qwords a vertex; VU1 transforms vertices
+in 4-qword slots, so 40 fit beside a full palette.
+
+The scene's four meshes take 171,888 bytes for 4,436 vertices (147 batches, batching repeats 1.23-1.28x
+of the vertices; id's `idDrawVert` copies of them are about 182 KB), with positions within 0.0005 units,
+UVs within 1e-5 and weights within 0.08 of id's byte scale. `skin::Validate`, built into the EE images
+for E3, walks every packet; the cook runs it on what it writes. `build/tests/skin_tests` holds synthetic
+meshes' cooks to id's skinning (within 0.03 units under animation-like joints; a seeded weight-scale
+error fails it) and checks the reader's refusals. The host tests pass; debug production builds with the
+validator; the tool sources compile clean under the EE GCC in its LP64 ABI.

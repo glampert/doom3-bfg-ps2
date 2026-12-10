@@ -125,6 +125,25 @@ struct Md5Batching
 
 Md5Batching SimulateMd5Batches(const Md5Mesh & mesh, std::size_t vertexCap, std::size_t paletteCap, bool grow);
 
+// The batches themselves: each its triangles (indices of the mesh's), its vertices in first-use order
+// and its joints ascending, at most 'caps' of each.
+struct Md5BatchCaps
+{
+    std::size_t vertices;
+    std::size_t joints;
+    std::size_t triangles;
+};
+
+struct Md5BatchPlan
+{
+    std::vector<std::uint32_t> triangles;
+    std::vector<std::uint16_t> vertices;
+    std::vector<std::uint8_t> joints;
+};
+
+// False when a triangle alone needs more joints than the caps allow (or a cap is too small).
+bool BuildMd5Batches(const Md5Mesh & mesh, const Md5BatchCaps & caps, bool grow, std::vector<Md5BatchPlan> & output);
+
 // How a quantized animation stores its rotations: id's animated x, y and z with w rebuilt (Xyz), or
 // each rotating joint's whole quaternion as the index of its largest component and the other three
 // (SmallestThree), whose error does not grow as w nears zero.

@@ -58,6 +58,7 @@
 #   make sections-retail         # plan mars_city1's sections at the job's doors (build/map/mars_city1.sections.json) and cook each one's entities, render world, collision and AAS (mars_city1.sectionN.*; runs map-cook-retail and world-cook-retail first)
 #   make test-models-retail      # R4's model scene: md5 models in the graybox against model_reference.py (debug)
 #   make world-cook-models       # the graybox cooked with the model scene's materials (build/world-models)
+#   make skin-cook-models        # the model scene's md5 meshes cooked into D3SK skinned meshes (build/skins)
 #   make model-census-retail     # the R4 census of every retail md5 mesh and animation (build/models/models.census.{txt,json})
 #   make script-cook             # compile the authored headless script into the cooked program (D3SP) packages load
 #   make script-cook-retail      # compile the retail game script (RETAIL_DATA_ROOT) into its cooked program
@@ -405,7 +406,7 @@ $(SCRIPT_OBJS): $(OUTPUT_DIR)/script/src/%.o: src/%.cpp $(OUTPUT_DIR)/.script-fl
 $(OUTPUT_DIR)/src/tests/smoketests/script_boot.o: CXX_VENDOR_INCS_FOR = $(ENGINE_BRIDGE_INCS) -UID_PS2_CORE $(SCRIPT_COMPILER_FLAGS)
 endif
 
-.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail test-map-retail test-map-retail-guis test-models-retail world-cook-models stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail model-census-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
+.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail test-map-retail test-map-retail-guis test-models-retail world-cook-models skin-cook-models stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail model-census-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
 
 release: all
 build-platform: core-test-image
@@ -661,6 +662,10 @@ test-world-retail: all world-cook-retail script-cook
 test-models-retail: all world-cook-models script-cook-retail
 	$(PYTHON) $(SCRIPTS)/run_models_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --world build/world-models/graybox.d3wd --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
 
+# The model scene's md5 meshes cooked into D3SK skinned meshes (build/skins/<mesh path>.d3sk).
+skin-cook-models: build/tools/asset_reexport
+	build/tools/asset_reexport skins --data "$(RETAIL_DATA_ROOT)" --job config/models_scene.json --output build/skins
+
 # The graybox cooked with the model scene's materials in its world and D3TX (config/world_models_scene.json).
 world-cook-models: build/tools/asset_reexport
 	build/tools/asset_reexport world --data "$(RETAIL_DATA_ROOT)" --job config/world_models_scene.json --output build/world-models
@@ -832,8 +837,8 @@ build/tests/resource_unpack: $(RESOURCE_UNPACK_SRC) src/tools/assets/resources.h
 	$(HOST_CXX) $(HOST_TEST_FLAGS) -Isrc/tools $(RESOURCE_UNPACK_SRC) -o $@
 
 # The shared host asset library under sanitizers, with its unit tests.
-ASSET_LIB_SRC = $(sort $(wildcard src/tools/assets/*.cpp)) src/ps2/game/aas_format.cpp
-ASSET_LIB_HEADERS = $(sort $(wildcard src/tools/assets/*.h)) src/ps2/game/aas_format.h
+ASSET_LIB_SRC = $(sort $(wildcard src/tools/assets/*.cpp)) src/ps2/game/aas_format.cpp src/ps2/renderer/skin_format.cpp
+ASSET_LIB_HEADERS = $(sort $(wildcard src/tools/assets/*.h)) src/ps2/game/aas_format.h src/ps2/renderer/skin_format.h src/ps2/renderer/world_format.h
 
 build/tests/.asset-flags.json: FORCE $(SCRIPTS)/build_metadata.py Makefile
 	@$(PYTHON) $(SCRIPTS)/build_metadata.py stamp $@ $(HOST_CXX) $(HOST_TEST_FLAGS) --sources $(ASSET_LIB_SRC) src/tests/host/asset_tests.cpp
@@ -849,6 +854,10 @@ build/tests/gstx_format_tests: src/tests/host/gstx_format_tests.cpp src/ps2/ui/g
 
 # The world cook (proc reader, strips, D3WD) and the target's D3WD validator against the graybox
 # fixture and synthetic grids.
+build/tests/skin_tests: src/tests/host/skin_tests.cpp $(ASSET_LIB_SRC) $(ASSET_LIB_HEADERS) build/tests/.asset-flags.json
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_TEST_FLAGS) -ffp-contract=off -Isrc/tools src/tests/host/skin_tests.cpp $(ASSET_LIB_SRC) -o $@
+
 build/tests/world_tests: src/tests/host/world_tests.cpp src/ps2/renderer/world_format.cpp src/ps2/renderer/world_format.h src/ps2/fnv.h $(ASSET_LIB_SRC) $(ASSET_LIB_HEADERS) build/tests/.asset-flags.json
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(HOST_TEST_FLAGS) -ffp-contract=off -Isrc/tools src/tests/host/world_tests.cpp src/ps2/renderer/world_format.cpp $(ASSET_LIB_SRC) -o $@
@@ -973,12 +982,13 @@ build/tests/swf_runtime_tests_%: src/tests/host/swf_runtime_tests.cpp src/ps2/ui
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(filter-out -DPS2_D3BFG_ASSERTS=1,$(HOST_TEST_FLAGS)) -DPS2_D3BFG_ASSERTS=$* src/tests/host/swf_runtime_tests.cpp src/ps2/ui/swf_runtime.cpp -o $@
 
-test-host: build/tools/asset_reexport build/tests/asset_tests build/tests/gstx_format_tests build/tests/texture_format_tests build/tests/world_tests build/tests/map_tests build/tests/lighting_tests build/tests/swf_runtime_tests_0 build/tests/swf_runtime_tests_1 build/tests/swf_execution_tests build/tests/ui_swf_format_tests build/tests/ui_font_format_tests build/tests/ui_language_format_tests build/tests/ui_catalog_tests build/tests/ui_page_geometry_tests build/tests/resource_unpack build/tests/ui_triangles_tests build/tests/charset_tests build/tests/ui_geometry_tests build/tests/heap_tests build/tests/heap_core_tests_0 build/tests/heap_core_tests_1 build/tests/common_tests_1 build/tests/common_tests_0 build/tests/filesystem_tests build/tests/pcm_wave_tests build/tests/voice_timeline_tests_1 build/tests/voice_timeline_tests_0
+test-host: build/tools/asset_reexport build/tests/asset_tests build/tests/gstx_format_tests build/tests/texture_format_tests build/tests/world_tests build/tests/skin_tests build/tests/map_tests build/tests/lighting_tests build/tests/swf_runtime_tests_0 build/tests/swf_runtime_tests_1 build/tests/swf_execution_tests build/tests/ui_swf_format_tests build/tests/ui_font_format_tests build/tests/ui_language_format_tests build/tests/ui_catalog_tests build/tests/ui_page_geometry_tests build/tests/resource_unpack build/tests/ui_triangles_tests build/tests/charset_tests build/tests/ui_geometry_tests build/tests/heap_tests build/tests/heap_core_tests_0 build/tests/heap_core_tests_1 build/tests/common_tests_1 build/tests/common_tests_0 build/tests/filesystem_tests build/tests/pcm_wave_tests build/tests/voice_timeline_tests_1 build/tests/voice_timeline_tests_0
 	./build/tests/asset_tests
 	./build/tests/gstx_format_tests
 	./build/tests/texture_format_tests
 	./build/tests/map_tests
 	./build/tests/world_tests
+	./build/tests/skin_tests
 	./build/tests/lighting_tests
 	./build/tests/swf_runtime_tests_0
 	./build/tests/swf_runtime_tests_1
