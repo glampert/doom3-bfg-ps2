@@ -191,6 +191,12 @@ typedef struct {
 ==============================================================================================
 */
 
+#if defined( ID_PS2 )
+namespace ps2::game::anim {
+struct Head;	// [PS2_D3BFG]: a cooked anim's decode tables (ps2/game/anim_format.h)
+}
+#endif
+
 class idMD5Anim {
 private:
 	int						numFrames;
@@ -219,6 +225,13 @@ private:
 	mutable idMD5Anim *		cacheNewer;
 	mutable idMD5Anim *		cacheOlder;
 
+	// [PS2_D3BFG]: a cooked anim (the .d3an beside the generated .bMD5anim, ENTITY_RENDERING.md E4)
+	// quantizes its frames to about half their bytes: its decode tables (null for a .bMD5anim) and,
+	// resident, its packed tail (the bounds, then the frame records), which the samplers decode joint by
+	// joint. Its offsets are boundsOffset (the tail) and framesOffset (the records).
+	ps2::game::anim::Head *	cooked;
+	byte *					packedFrames;
+
 	static idMD5Anim *		cacheNewest;
 	static idMD5Anim *		cacheOldest;
 	static int				cacheBytes;
@@ -226,6 +239,9 @@ private:
 	static int				cacheUnloads;
 
 	bool					LoadBinaryHeader( const char * generatedFileName, ID_TIME_T sourceTimeStamp );
+	bool					LoadCookedHeader( const char * cookedFileName );
+	const byte *			CookedFrame( int frame ) const;
+	void					DecodeCookedJoint( int frame, int joint, idJointQuat & out ) const;
 	void					UseFrames() const;
 	void					ReadFrames();
 	void					UnloadFrames();
@@ -236,6 +252,8 @@ private:
 public:
 	// Frames loaded now and their bytes, and the loads and unloads since startup.
 	static void				FrameCacheStats( int & resident, int & bytes, int & loads, int & unloads );
+	// Whether its frames come from a cooked .d3an (quantized).
+	bool					IsCooked() const { return cooked != NULL; }
 #if PS2_D3BFG_DEBUG
 	// Compares the header and the frames read on demand with LoadBinary's whole read of the same
 	// file; false when that read fails. 'differences' counts the values that differ.

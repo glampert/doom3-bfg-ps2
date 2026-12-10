@@ -5,8 +5,10 @@
 // idGameEdit::ANIM_CreateAnimFrame at a time, as idAnimator builds a frame), and drawn by the world
 // pass through id's CPU skinning (world_models.cpp). An attached model (a head) stands at a joint of
 // another and turns with it from the bind pose, as idActor::SetupHead binds a head. 'skin vu' draws the
-// models' cooked D3SK batches (the mesh's .d3sk beside it) through VU1 skinning instead. R4's reference
-// scene (docs/plans/ENTITY_RENDERING.md, E1 and E3; model_reference.py models the same).
+// models' cooked D3SK batches (the mesh's .d3sk beside it) through VU1 skinning instead. 'play' poses an
+// entity every frame at its animation on the scene clock (16 ms a Common frame while it runs, wrapped by
+// the animation's length), as the game's idAnimator would at game time. R4's reference scene
+// (docs/plans/ENTITY_RENDERING.md, E1, E3 and E4; model_reference.py models the same).
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -14,6 +16,7 @@
 
 #if PS2_D3BFG_DEBUG
 
+#include "ps2/renderer/pipeline_wait.h"
 #include "ps2/renderer/skin_format.h"
 #include "ps2/renderer/world.h"
 #include "ps2/system/heap.h"
@@ -27,6 +30,7 @@
 #include <d3xp/Game_local.h>
 
 #include <cstring>
+#include <new>
 
 namespace
 {
@@ -49,9 +53,9 @@ struct SceneEntity
     int parent;       // the entity it is attached to, or -1
     jointHandle_t joint;
     idMat3 bindAxis;  // the parent joint's rotation in the parent's default pose
+    const idMD5Anim * playing; // the animation it plays on the scene clock, or null
 };
 
-static SceneEntity s_entities[kMaxEntities];
 static int s_count = 0;
 
 // The cooked skins of the scene's meshes, one per mesh: the file (64-byte aligned) and the batches'
@@ -64,8 +68,90 @@ struct LoadedSkin
     ps2::renderer::world::SceneSkin skin;
 };
 
-static LoadedSkin s_skins[kMaxEntities];
 static int s_skinCount = 0;
+
+// The scene clock playing entities sample (ms): it advances a game frame's 16 ms each Common frame while
+// it runs. The last frame's posing: the entities and joints posed, and the EE cycles of its three steps.
+static constexpr int kFrameMs = 16;
+static int s_clock = 0;
+static bool s_clockRunning = false;
+
+struct AnimCost
+{
+    u32 entities;
+    u32 joints;
+    u32 decodeCycles;  // ConvertTimeToFrame and GetInterpolatedFrame: the frames decoded and blended
+    u32 convertCycles; // ConvertJointQuatsToJointMats
+    u32 chainCycles;   // the parent chain
+};
+
+static AnimCost s_animCost = {};
+
+// A playing entity's frame as id decodes it, and the joint list it decodes (every joint): an md5 model
+// has at most 256 joints (vertices name them by byte).
+static constexpr int kMaxModelJoints = 256;
+
+// The scene's state lives on the heap while the scene holds a model (TAG_DEBUG): a debug image that
+// never places one keeps its memory.
+struct SceneState
+{
+    SceneEntity entities[kMaxEntities];
+    LoadedSkin skins[kMaxEntities];
+    alignas(16) idJointQuat frame[kMaxModelJoints];
+    int allJoints[kMaxModelJoints];
+};
+
+static SceneState * s_state = nullptr;
+static SceneEntity * s_entities = nullptr;
+static LoadedSkin * s_skins = nullptr;
+static idJointQuat * s_frame = nullptr;
+static int * s_allJoints = nullptr;
+
+// Allocates the scene's state for its first model; false, logged, when there is no memory for it.
+PS2_COLD_FUNC bool AcquireState()
+{
+    if (s_state != nullptr)
+    {
+        return true;
+    }
+
+    void * const block = ps2::system::heap::TryAlloc(sizeof(SceneState), TAG_DEBUG, alignof(SceneState));
+
+    if (block == nullptr)
+    {
+        Log(LogLevel::Error, "[D3BFG] MODELS refused: no memory for the scene (%u bytes)\n", static_cast<u32>(sizeof(SceneState)));
+        return false;
+    }
+
+    s_state = new (block) SceneState();
+    s_entities = s_state->entities;
+    s_skins = s_state->skins;
+    s_frame = s_state->frame;
+    s_allJoints = s_state->allJoints;
+    return true;
+}
+
+PS2_COLD_FUNC void ReleaseState()
+{
+    if (s_state == nullptr)
+    {
+        return;
+    }
+
+    s_state->~SceneState();
+    ps2::system::heap::Free(s_state);
+    s_state = nullptr;
+    s_entities = nullptr;
+    s_skins = nullptr;
+    s_frame = nullptr;
+    s_allJoints = nullptr;
+}
+
+// The cycles as microseconds: COP0 Count runs at 294.912 MHz.
+u32 Microseconds(u32 cycles)
+{
+    return static_cast<u32>(static_cast<u64>(cycles) * 1000U / 294912U);
+}
 
 // The bytes of a joint array of 'count' joints, rounded as id rounds them (SIMD_ROUND_JOINTS).
 int JointBytes(int count)
@@ -229,6 +315,11 @@ void Update(SceneEntity & entity)
 
 PS2_COLD_FUNC bool Add(const char * name, const char * mesh, int parent, const char * jointName, const idVec3 & origin, float yaw)
 {
+    if (!AcquireState())
+    {
+        return false;
+    }
+
     if (s_count == kMaxEntities || Find(name) >= 0)
     {
         Log(LogLevel::Error, "[D3BFG] MODELS add refused: %s exists or the scene is full\n", name);
@@ -248,6 +339,7 @@ PS2_COLD_FUNC bool Add(const char * name, const char * mesh, int parent, const c
     entity.model = model;
     entity.parent = parent;
     entity.joint = INVALID_JOINT;
+    entity.playing = nullptr;
     entity.bindAxis.Identity();
 
     if (parent >= 0)
@@ -326,6 +418,10 @@ PS2_COLD_FUNC void Clear()
     }
 
     s_skinCount = 0;
+    ReleaseState();
+    s_clock = 0;
+    s_clockRunning = false;
+    s_animCost = {};
     ApplySkinning(ps2::renderer::world::ModelSkinning::Vu);
 }
 
@@ -335,11 +431,19 @@ PS2_COLD_FUNC void Status()
     // The EE's cost in microseconds: COP0 Count runs at 294.912 MHz.
     const u32 skinUs = static_cast<u32>(static_cast<u64>(stats.skinCycles) * 1000U / 294912U);
     const u32 packUs = static_cast<u32>(static_cast<u64>(stats.packCycles) * 1000U / 294912U);
+    const AnimCost & anim = s_animCost;
+    int residentAnims = 0;
+    int cacheBytes = 0;
+    int cacheLoads = 0;
+    int cacheUnloads = 0;
+    idMD5Anim::FrameCacheStats(residentAnims, cacheBytes, cacheLoads, cacheUnloads);
     Log(LogLevel::Info,
         "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
-        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u path=%s skipped_materials=%s\n",
+        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d path=%s skipped_materials=%s\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
-        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords,
+        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, s_clock, anim.entities, anim.joints,
+        Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
+        Microseconds(anim.chainCycles), cacheBytes,
         stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
 }
 
@@ -356,7 +460,7 @@ PS2_COLD_FUNC void Dump(const SceneEntity & entity)
 }
 
 // ps2_models add NAME MESH X Y Z YAW | attach NAME MESH PARENT JOINT | pose NAME ANIM TIME_MS |
-// bind NAME | skin cpu|vu | clear | status | dump NAME. Every model takes the world ps2_world loaded; clear before
+// bind NAME | play NAME ANIM | clock run|stop|MS | skin cpu|vu | clear | status | dump NAME. Every model takes the world ps2_world loaded; clear before
 // unloading it.
 PS2_COLD_FUNC void Models(const idCmdArgs & args)
 {
@@ -394,6 +498,7 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         }
 
         SceneEntity & entity = s_entities[index];
+        entity.playing = nullptr;
 
         if (verb[0] == 'b')
         {
@@ -414,6 +519,39 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
 
         Update(entity);
         Log(LogLevel::Info, "[D3BFG] MODELS %s %s\n", verb[0] == 'b' ? "bound" : "posed", entity.name.c_str());
+        return;
+    }
+
+    if (strcmp(verb, "play") == 0 && args.Argc() == 4)
+    {
+        const int index = Find(args.Argv(2));
+        const idMD5Anim * const anim = index >= 0 ? animationLib.GetAnim(args.Argv(3)) : nullptr;
+
+        if (anim == nullptr || anim->NumJoints() != s_entities[index].parms.numJoints || anim->NumJoints() > kMaxModelJoints)
+        {
+            Log(LogLevel::Error, "[D3BFG] MODELS play refused: %s is no animation of %s's joints\n", args.Argv(3), args.Argv(2));
+            return;
+        }
+
+        s_entities[index].playing = anim;
+        Log(LogLevel::Info, "[D3BFG] MODELS playing %s %s length=%d cooked=%d\n", args.Argv(2), args.Argv(3), anim->Length(), anim->IsCooked() ? 1 : 0);
+        return;
+    }
+
+    if (strcmp(verb, "clock") == 0 && args.Argc() == 3)
+    {
+        const char * const how = args.Argv(2);
+
+        if (strcmp(how, "run") == 0 || strcmp(how, "stop") == 0)
+        {
+            s_clockRunning = how[0] == 'r';
+        }
+        else
+        {
+            s_clock = atoi(how);
+        }
+
+        Log(LogLevel::Info, "[D3BFG] MODELS clock time=%d running=%d\n", s_clock, s_clockRunning ? 1 : 0);
         return;
     }
 
@@ -450,14 +588,74 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
-    ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, skin cpu|vu, "
-                    "clear, status or dump NAME");
+    ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
+                    "clock run|stop|MS, skin cpu|vu, clear, status or dump NAME");
 }
 
 } // namespace
 
 namespace ps2::game
 {
+
+void UpdateModelScene()
+{
+    if (s_clockRunning)
+    {
+        s_clock += kFrameMs;
+    }
+
+    AnimCost cost = {};
+
+    for (int index = 0; index < s_count; ++index)
+    {
+        SceneEntity & entity = s_entities[index];
+
+        if (entity.playing == nullptr)
+        {
+            continue;
+        }
+
+        // ANIM_CreateAnimFrame's steps, each timed: the frame for the time (looped, as a cycling animation
+        // plays), the quaternions as matrices, then the parent chain. The origin joint keeps no
+        // translation, as an actor's animator removes it (idAnimator::RemoveOriginOffset): the entity stands
+        // where it was placed.
+        const idMD5Anim & anim = *entity.playing;
+        const int count = entity.parms.numJoints;
+        const int length = anim.Length();
+        int * const all = s_allJoints;
+        idJointQuat * const frame = s_frame;
+
+        for (int joint = 0; joint < count; ++joint)
+        {
+            all[joint] = joint;
+        }
+
+        const u32 start = ps2::renderer::gs::ReadCycles();
+        frameBlend_t blend;
+        anim.ConvertTimeToFrame(length > 0 ? s_clock % length : 0, 1, blend);
+        anim.GetInterpolatedFrame(blend, frame, all, count);
+        const u32 decoded = ps2::renderer::gs::ReadCycles();
+        SIMDProcessor->ConvertJointQuatsToJointMats(entity.joints, frame, count);
+        entity.joints[0].SetTranslation(vec3_origin);
+        const u32 converted = ps2::renderer::gs::ReadCycles();
+        const idMD5Joint * const md5 = entity.model->GetJoints();
+
+        for (int joint = 1; joint < count; ++joint)
+        {
+            entity.joints[joint] *= entity.joints[md5[joint].parent - md5];
+        }
+
+        const u32 chained = ps2::renderer::gs::ReadCycles();
+        cost.decodeCycles += decoded - start;
+        cost.convertCycles += converted - decoded;
+        cost.chainCycles += chained - converted;
+        cost.joints += static_cast<u32>(count);
+        ++cost.entities;
+        Update(entity);
+    }
+
+    s_animCost = cost;
+}
 
 PS2_COLD_FUNC void InitModelScene()
 {

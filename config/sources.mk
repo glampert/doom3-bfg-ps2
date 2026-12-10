@@ -551,7 +551,7 @@ SCRIPT_BOOT_CXX_SRC = \
 	tests/smoketests/script_boot.cpp
 
 # Required portable campaign support; compiled strictly without claiming a resident link.
-GAME_BACKEND_CXX_SRC = ps2/audio/voice_timeline.cpp ps2/audio/pcm_wave.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp ps2/renderer/logical_renderer.cpp ps2/renderer/render_cvars.cpp ps2/system/common_campaign.cpp ps2/system/lifecycle.cpp ps2/system/offline_session.cpp ps2/audio/sound_backend.cpp ps2/renderer/model_import.cpp ps2/renderer/world_map.cpp ps2/renderer/world_gui.cpp ps2/renderer/world_models.cpp ps2/renderer/scene.cpp ps2/game/script_image.cpp ps2/game/gui_residency.cpp ps2/game/folded_statics.cpp
+GAME_BACKEND_CXX_SRC = ps2/audio/voice_timeline.cpp ps2/audio/pcm_wave.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp ps2/renderer/logical_renderer.cpp ps2/renderer/render_cvars.cpp ps2/system/common_campaign.cpp ps2/system/lifecycle.cpp ps2/system/offline_session.cpp ps2/audio/sound_backend.cpp ps2/renderer/model_import.cpp ps2/renderer/world_map.cpp ps2/renderer/world_gui.cpp ps2/renderer/world_models.cpp ps2/renderer/scene.cpp ps2/game/script_image.cpp ps2/game/gui_residency.cpp ps2/game/folded_statics.cpp ps2/game/anim_format.cpp
 
 # Shared providers for production and campaign tests; no test source belongs here.
 RESIDENT_SUPPORT_CXX_SRC = \

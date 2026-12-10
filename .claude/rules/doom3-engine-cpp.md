@@ -137,7 +137,9 @@ file keeps only what most engine edits need.
   an `idMD5Anim` method may touch `bounds` or `componentFrames`, and none may keep a pointer into
   them past its call: the next load can unload them. The file must still be mounted when a frame is
   read (a map's container holds its animations); `ps2_mapspawn MAP N verifyanims` compares them all
-  with id's whole read.
+  with id's whole read. A cooked `.d3an` beside the generated file (2026-12-10, `ps2/game/anim_format.h`)
+  is read instead: quantized frames, `componentFrames` empty, the samplers decoding each joint from
+  `packedFrames` (`IsCooked()`). A new reader of an animation's frames needs a cooked branch too.
 - **Collision models and weapons' models load on first use** (2026-12-03, tagged in
   `CollisionModel_load.cpp`, `Game_local.cpp`, `Target.cpp`, `Weapon.cpp`): nothing preloads a
   collision model (no `.preload` manifest, no precache in `CacheDictionaryMedia`, `idTarget_SetModel`

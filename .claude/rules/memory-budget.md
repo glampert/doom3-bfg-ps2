@@ -194,6 +194,9 @@ have not been re-measured.
   capture's strip) failed; they now leave 256 KB of `heap::LargeHeadroom` (2026-12-06, gs-renderer.md).
   A reserve counted in free bytes is not one: fragmented holes passed it while no 80 KB block was left.
   It is kept in the gap between the heap's tiers, one block (`heap::LargeGap`, 2026-12-07).
+  The debug map walk still ends within tens of KB of the edge: a capture that finds no block for its
+  80 KB strip reads smaller strips (2026-12-11, `capture.cpp`), and debug-only tools keep their state on
+  the heap while they run, not in BSS (`ps2_models`).
 
 - `R_IdentifySilEdges` used `MAX_SIL_EDGES` as list/hash granularity and reserved
   multi-megabyte scratch for tiny models (8.2 MB peak, about 12 MB arena). PS2 scratch is

@@ -587,3 +587,22 @@ cook moves on. Positions and UVs are s16 over each batch's bounds and weights 1/
 position, UV and weight errors against id's. `build/tests/skin_tests` holds synthetic meshes' cooks to
 id's skinning and the reader's refusals.
 
+
+## Quantized animations
+
+```sh
+make anim-cook-models        # the model scene's animations into build/anims/generated/anim/<anim path>.d3an
+build/tools/asset_reexport anims --data gamedata/d3_bfg --job config/models_scene.json --output build/anims
+```
+
+R4's quantized animations ([ENTITY_RENDERING.md](../../../docs/plans/ENTITY_RENDERING.md), E4). The job is
+a model scene: every animation its entities' `pose`s and its `playback` sequences name, read from
+`generated/anim/<path>.bmd5anim` in its `containers`, is written as
+`<output>/generated/anim/<path>.d3an`, where the target looks for it beside the generated file. The
+layout is [`anim_format.h`](../../ps2/game/anim_format.h)'s ([`assets/anim.cpp`](../assets/anim.cpp)
+writes it): each rotating joint's quaternion as its smallest three components at 16 bits, each animated
+translation channel at 16 bits over its range (a float when the step would pass 1/16 unit), the bounds at
+16 bits rounded outward. The cook validates what it writes with the target's checks and decodes every
+frame with the target's decoder; `anims.report.json` gives each animation's bytes against id's float
+frames and the largest model-space joint and bounds errors. `build/tests/anim_tests` holds synthetic
+animations' cooks to id's frames and the validator's refusals.

@@ -89,6 +89,7 @@ endfunction()
 # Sources include it as "assets/<file>.h" from this directory.
 add_library(assets STATIC
     assets/aas_cook.cpp
+    assets/anim.cpp
     assets/bimage.cpp
     assets/collision_file.cpp
     assets/entity_defs.cpp
@@ -122,6 +123,7 @@ add_library(assets STATIC
     assets/world.cpp
     # The cooks validate what they write with the target's own checks.
     ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/game/aas_format.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/game/anim_format.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/renderer/skin_format.cpp)
 apply_tool_options(assets)
 # The shared format readers (skin_format.cpp) include ps2/common.h, which tests the build switches.

@@ -1104,6 +1104,19 @@ Md5AnimError QuantizeMd5Anim(const Md5Anim & anim, int bits, Md5Rotations rotati
     return error;
 }
 
+Md5AnimError Md5PoseError(std::span<const Md5JointMat> a, std::span<const Md5JointMat> b)
+{
+    Md5AnimError error;
+
+    for (std::size_t joint = 0; joint < a.size() && joint < b.size(); ++joint)
+    {
+        error.position = std::max(error.position, PositionError(a[joint], b[joint]));
+        error.rotationDegrees = std::max(error.rotationDegrees, RotationDegrees(a[joint], b[joint]));
+    }
+
+    return error;
+}
+
 Md5AnimError HalveMd5AnimRate(const Md5Anim & anim)
 {
     const std::vector<int> parents = AnimParents(anim);

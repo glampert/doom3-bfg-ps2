@@ -44,8 +44,9 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     const u32 drawsBytes = (static_cast<u32>(sizeof(ModelDraw)) * kMaxModelDraws + 15U) & ~15U;
     const u32 stampsBytes = static_cast<u32>(sizeof(u32)) * kMaxSharedVertices;
     const u32 slotsBytes = kMaxSharedVertices;
+    const u32 packerBytes = kModelPackerBytes;
     u8 * const block = static_cast<u8 *>(
-        system::heap::TryAlloc(headBytes + packetsBytes + transformsBytes + drawsBytes + stampsBytes + slotsBytes, TAG_RENDER, 64));
+        system::heap::TryAlloc(headBytes + packetsBytes + transformsBytes + drawsBytes + stampsBytes + slotsBytes + packerBytes, TAG_RENDER, 64));
 
     if (block == nullptr) [[unlikely]]
     {
@@ -64,6 +65,8 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     models->stamps = static_cast<u32 *>(static_cast<void *>(cursor));
     cursor += stampsBytes;
     models->slots = cursor;
+    cursor += slotsBytes;
+    models->packer = packerBytes != 0 ? cursor : nullptr;
     models->packetFrame = ~0U;
     std::fill_n(models->stamps, kMaxSharedVertices, 0U);
     models->serial = 1;

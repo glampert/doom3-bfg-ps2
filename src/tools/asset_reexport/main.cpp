@@ -8,6 +8,7 @@
 // ================================================================================================
 
 #include "assets/aas_cook.h"
+#include "assets/anim.h"
 #include "assets/bimage.h"
 #include "assets/bytes.h"
 #include "assets/collision_file.h"
@@ -4110,6 +4111,149 @@ static bool CookSkins(const fs::path & data, const fs::path & jobPath, const fs:
     return WriteFile(output / "skins.report.json", report.data(), report.size());
 }
 
+// R4's quantized animations (docs/plans/ENTITY_RENDERING.md, E4): every md5 animation a model scene
+// names (its entities' poses and its playback sequences), cooked into <output>/generated/anim/<anim
+// path>.d3an beside where id's generated .bMD5anim lives, with anims.report.json.
+static bool CookAnims(const fs::path & data, const fs::path & jobPath, const fs::path & output)
+{
+    std::string text;
+    JsonValue root;
+    std::string error;
+
+    if (!ReadFile(jobPath, kMaxJobBytes, text) || !ParseJson(text, root, error))
+    {
+        return Fail(jobPath.string() + ": " + error);
+    }
+
+    const JsonValue * containers = root.Find("containers");
+    const JsonValue * entities = root.Find("entities");
+
+    if (containers == nullptr || containers->type != JsonValue::Type::Array || entities == nullptr || entities->type != JsonValue::Type::Array)
+    {
+        return Fail("a model scene needs containers and entities");
+    }
+
+    std::vector<ResourceContainer> opened(containers->items.size());
+
+    for (std::size_t index = 0; index < containers->items.size(); ++index)
+    {
+        if (containers->items[index].type != JsonValue::Type::String || !opened[index].Open(data / containers->items[index].text, index, error))
+        {
+            return Fail("container " + std::to_string(index) + ": " + error);
+        }
+    }
+
+    // The poses' anims, then the playback sequences'.
+    std::vector<std::string> anims;
+    const auto add = [&anims](const JsonValue * anim)
+    {
+        if (anim == nullptr || anim->type != JsonValue::Type::String || !RelativeDataPath(anim))
+        {
+            return false;
+        }
+
+        if (std::find(anims.begin(), anims.end(), anim->text) == anims.end())
+        {
+            anims.push_back(anim->text);
+        }
+
+        return true;
+    };
+
+    for (const JsonValue & entity : entities->items)
+    {
+        const JsonValue * pose = entity.Find("pose");
+
+        if (pose != nullptr && !add(pose->Find("anim")))
+        {
+            return Fail("a pose needs a relative anim path");
+        }
+    }
+
+    if (const JsonValue * playback = root.Find("playback"); playback != nullptr && playback->type == JsonValue::Type::Array)
+    {
+        for (const JsonValue & sequence : playback->items)
+        {
+            const JsonValue * played = sequence.Find("anims");
+
+            if (played == nullptr || played->type != JsonValue::Type::Object)
+            {
+                return Fail("a playback sequence needs its anims");
+            }
+
+            for (const JsonValue & member : played->items)
+            {
+                if (!add(&member))
+                {
+                    return Fail("a playback anim needs a relative path");
+                }
+            }
+        }
+    }
+
+    std::string report = "{\n  \"version\": 1,\n  \"anims\": [";
+    std::size_t totalBytes = 0;
+    std::size_t totalFloatBytes = 0;
+
+    for (std::size_t index = 0; index < anims.size(); ++index)
+    {
+        const std::string generated = "generated/anim/" + fs::path(anims[index]).replace_extension("").generic_string();
+        const std::string name = Lowercase(generated + ".bmd5anim");
+        std::vector<std::uint8_t> bytes;
+        bool found = false;
+
+        for (ResourceContainer & container : opened)
+        {
+            for (const ResourceEntry & entry : container.Entries())
+            {
+                if (!found && entry.name == name)
+                {
+                    found = container.Read(entry, bytes, error);
+                }
+            }
+
+            if (found)
+            {
+                break;
+            }
+        }
+
+        Md5Anim anim;
+        std::vector<std::uint8_t> file;
+        AnimCookStats stats;
+
+        if (!found || !ParseMd5Anim(bytes, anim, error) || !CookAnim(anim, file, stats, error))
+        {
+            return Fail(name + ": " + (found ? error : std::string("in no container")));
+        }
+
+        const fs::path target = output / (generated + ".d3an");
+        std::error_code status;
+        fs::create_directories(target.parent_path(), status);
+
+        if (status || !WriteFile(target, file.data(), file.size()))
+        {
+            return Fail("cannot write " + target.string());
+        }
+
+        std::cout << "  " << anims[index] << ": " << anim.frames << " frames, " << anim.joints.size() << " joints, " << stats.fileBytes << " bytes ("
+                  << stats.floatBytes << " as id's floats), " << stats.floatChannels << " float channels; errors: position "
+                  << Real(stats.positionError) << ", rotation " << Real(stats.rotationDegrees) << " degrees, bounds " << Real(stats.boundsError) << "\n";
+        report += std::string(index == 0 ? "" : ",") + "\n    { \"anim\": " + JsonString(anims[index]) + ", \"frames\": " + std::to_string(anim.frames) +
+                  ", \"joints\": " + std::to_string(anim.joints.size()) + ", \"rotating_joints\": " + std::to_string(stats.rotatingJoints) +
+                  ", \"channels\": " + std::to_string(stats.channels) + ", \"float_channels\": " + std::to_string(stats.floatChannels) +
+                  ", \"file_bytes\": " + std::to_string(stats.fileBytes) + ", \"float_bytes\": " + std::to_string(stats.floatBytes) +
+                  ", \"position_error\": " + Real(stats.positionError) + ", \"rotation_degrees\": " + Real(stats.rotationDegrees) +
+                  ", \"bounds_error\": " + Real(stats.boundsError) + " }";
+        totalBytes += stats.fileBytes;
+        totalFloatBytes += stats.floatBytes;
+    }
+
+    report += "\n  ],\n  \"file_bytes\": " + std::to_string(totalBytes) + ",\n  \"float_bytes\": " + std::to_string(totalFloatBytes) + "\n}\n";
+    std::cout << "anims: " << anims.size() << " animations, " << totalBytes << " bytes (" << totalFloatBytes << " as id's floats)\n";
+    return WriteFile(output / "anims.report.json", report.data(), report.size());
+}
+
 static void Usage()
 {
     std::cout << "Usage: asset_reexport ui --data DIR --job FILE.json --output DIR [--previews DIR]\n"
@@ -4118,6 +4262,7 @@ static void Usage()
                  "       asset_reexport sections --data DIR --job FILE.json --output DIR [--world FILE.d3wd]\n"
                  "       asset_reexport models --data DIR --output DIR\n"
                  "       asset_reexport skins --data DIR --job SCENE.json --output DIR\n"
+                 "       asset_reexport anims --data DIR --job SCENE.json --output DIR\n"
                  "ui converts the retail interface textures a job lists into paletted GSTX files.\n"
                  "--data names the retail installation holding the job's .resources containers.\n"
                  "--output receives one file per texture and report.json; existing files are replaced.\n"
@@ -4140,7 +4285,9 @@ static void Usage()
                  "campaign maps): skinned batches, weights, and what quantizing their vertices and animations\n"
                  "costs; it writes <output>/models.census.json and models.census.txt.\n"
                  "skins cooks every md5 mesh a model scene names (config/models_scene.json) into a D3SK skinned\n"
-                 "mesh, <output>/<mesh path>.d3sk, with <output>/skins.report.json.\n";
+                 "mesh, <output>/<mesh path>.d3sk, with <output>/skins.report.json.\n"
+                 "anims cooks every md5 animation a model scene names (its poses and playback) into a D3AN\n"
+                 "quantized animation, <output>/generated/anim/<anim path>.d3an, with <output>/anims.report.json.\n";
 }
 
 static int Run(int argc, char ** argv)
@@ -4153,7 +4300,8 @@ static int Run(int argc, char ** argv)
 
     const std::string command(argv[1]);
 
-    if (command != "ui" && command != "world" && command != "map" && command != "sections" && command != "models" && command != "skins")
+    if (command != "ui" && command != "world" && command != "map" && command != "sections" && command != "models" && command != "skins" &&
+        command != "anims")
     {
         Fail("unknown command: " + command);
         return 2;
@@ -4214,6 +4362,11 @@ static int Run(int argc, char ** argv)
     if (command == "skins")
     {
         return CookSkins(data, job, output) ? 0 : 1;
+    }
+
+    if (command == "anims")
+    {
+        return CookAnims(data, job, output) ? 0 : 1;
     }
 
     if (command == "world")

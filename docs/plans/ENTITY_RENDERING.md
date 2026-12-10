@@ -66,7 +66,8 @@ render entities in the loaded render world with no game entity behind them:
 ps2_models add NAME MODELDEF X Y Z YAW        a render entity of the model def's mesh, bind pose
 ps2_models attach NAME HEADDEF JOINT          a second entity posed at a joint of the first (heads)
 ps2_models pose NAME ANIM TIME_MS             joints from an animation at a fixed time
-ps2_models play NAME ANIM                     joints from an animation at the frame's game time
+ps2_models play NAME ANIM                     joints from an animation on the scene clock, origin in place
+ps2_models clock run|stop|MS                  the scene clock: 16 ms a frame while it runs
 ps2_models skin cpu|vu                        which path draws (cpu: id's skinning, packed on the EE)
 ps2_models clear | status | dump NAME         status logs a MODELS line; dump logs jointsInverted
 ```
@@ -248,17 +249,40 @@ triangles, the path, joints per palette) the runner checks.
 
 ### E4: animation
 
-- [ ] `ps2_models play`: the hellknight's `idle2` and `walk7`, the marine's idle, the pistol's idle and
-      fire, at game time; the gate steps time by fixed frames and holds sampled frames to
-      `model_reference.py` at the same time; a strip of frames saved to `docs/images/`.
-- [ ] The joint pipeline stays id's (`idAnimator`, `idMD5Anim` frames on first use) and is measured
-      first: EE time per entity a frame in the frame log. Then the PS2 SIMD processor's
-      `ConvertJointQuatsToJointMats` and `TransformJoints` in VU0 macro mode (12.2), proven against
-      the scalar ones by the core gate's math checks, if the measurement says they matter.
-- [ ] `.d3an`: the cook quantizes the animations the scene and the maps use (see Compression), and
-      `idMD5Anim` reads its frames from them (tagged), decoding a frame's components as it samples
-      them; the frames-on-first-use LRU keeps working at about half the bytes. The scene's captures
-      at the same times hold the quantized poses to the float ones within the tolerance.
+- [x] `ps2_models play NAME ANIM` and `ps2_models clock run|stop|MS` (2026-12-10): a playing entity is
+      posed every Common frame at its animation on the scene clock, which advances a game frame's 16 ms a
+      frame while it runs, wrapped by the animation's length (looping, as a cycling animation plays); its
+      origin joint keeps no translation, as an actor's animator removes it, so it walks in place. The steps
+      are `ANIM_CreateAnimFrame`'s, each timed. `config/models_scene.json` has two playback sequences:
+      `walk` (the hellknight's `walk7`, the marine's `walk_normal`, Sarge's `sargeidle`, the pistol's
+      `fire1`; six stops 15 frames apart) and `idle` (`idle2`, `chars/stand`, `sargeidle`, the pistol's
+      `idle`; three stops 40 frames apart). The gate stops the clock at each stop and holds every view's
+      capture to `model_reference.py` at the clock the stop logged, each anim wrapped as the target wraps
+      it, so it samples between frames: 99.78-99.88 % on NTSC and PAL. Strip:
+      `docs/images/models-scene-hellknight-walk-strip-ntsc.png`.
+- [ ] The joint pipeline measured (2026-12-10, PCSX2, debug: id's code at `-Os`), per joint over the
+      scene's 261: the frames decoded and blended 1.07 µs (1.4 µs from the `.d3an`), quaternions to
+      matrices 0.46 µs, the parent chain 1.02 µs; about 2.6 µs (2.9 cooked) a joint, 0.68 ms (0.77) a
+      frame for the four entities. The conversion and the chain are over half of it and VU0 macro mode's best
+      case (a 3x4 multiply is about a dozen FMACs); a map's animated actors (60 to 110 joints each)
+      would spend about 0.2 ms each a frame. Decision pending: the PS2 SIMD processor's
+      `ConvertJointQuatsToJointMats` and `TransformJoints` in VU0, proven against the scalar ones by the
+      core gate's math checks.
+- [x] `.d3an` (2026-12-10, `ps2/game/anim_format.h`, `asset_reexport anims`, `make anim-cook-models`): the
+      cook quantizes every animation a scene names, beside its generated file
+      (`generated/anim/<anim>.d3an`): each rotating joint's whole quaternion as its smallest three at 16
+      bits and the largest's index in 2 bits, each animated translation channel at 16 bits over its range
+      (a float when a step would pass 1/16 unit), the bounds at 16 bits rounded outward. Its head (header,
+      joints, base frame, decode tables) loads and validates whole in place of the `.bMD5anim`'s header
+      (`idMD5Anim::LoadCookedHeader`, tagged); its tail (bounds and frame records) is what the
+      frames-on-first-use cache reads, and the samplers decode each joint they need from it
+      (`GetInterpolatedFrame`, `GetSingleFrame`, `GetOrigin`, `GetOriginRotation`, `GetBounds`). The scene's
+      seven animations: tails 52-66 % of id's float frames (the walk set's cache 43,304 bytes against
+      71,364), joints within 0.0054 units and 0.0082 degrees in model space, bounds outward within 0.003.
+      Every capture of the gate reads them, the poses and the playback, and still matches the float
+      reference (99.78-99.90 %). `anim_tests` holds synthetic chains to the original (rotations through
+      w = 0, one animated component, a root too far for 16 bits; a seeded scale error fails it) and the
+      validator's refusals.
 
 ### E5: the view weapon
 
@@ -299,6 +323,12 @@ triangles, the path, joints per palette) the runner checks.
 
 - **Skinned batches hold 40 vertices and 16 joints** (E2, 2026-12-10): 4-qword vertex slots, as the VU
   transforms in place, and 3-qword joints leave 85 qwords of entries (113 triangles).
+
+- **Playback keeps the origin in place and loops** (E4, 2026-12-10): `ps2_models play` removes the origin
+  joint's translation, as an actor's animator does, and wraps the scene clock by the animation's length.
+- **Cooked animations** (E4): a translation channel whose 16-bit step would pass 1/16 unit stays a float;
+  the tail's checksum is checked only in assertion builds (the head bounds every offset the samplers read,
+  so a damaged tail can only bend a pose).
 
 - **The marine wears Sarge's head** (`heads/sarge/sarge`, 2026-12-10).
 - **Release builds strip the CPU skinning path** once the VU1 path is settled (2026-12-10): id's

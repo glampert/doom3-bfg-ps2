@@ -4,6 +4,7 @@
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
+#include "ps2/game/model_scene.h"
 #include "ps2/input/devices.h"
 #include "ps2/input/pad.h"
 #include "ps2/load_progress.h"
@@ -1331,6 +1332,12 @@ void Present(const bool frame)
             if (s_fly && frame)
             {
                 UpdateFly();
+            }
+
+            // The model scene's playing entities, posed once per Common frame.
+            if (frame)
+            {
+                ps2::game::UpdateModelScene();
             }
 #endif // PS2_D3BFG_DEBUG
 

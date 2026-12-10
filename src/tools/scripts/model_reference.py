@@ -9,7 +9,8 @@
 E1). It reads each model's retail binary mesh (generated/rendermodels/<mesh>.bmd5mesh, as
 idRenderModelMD5::LoadBinaryModel does) and animation (generated/anim/<anim>.bmd5anim, as
 idMD5Anim::LoadBinary does) from the scene's containers, poses the joints as the target's ps2_models
-command has id's code pose them (the default pose, or ANIM_CreateAnimFrame at a time: ConvertTimeToFrame,
+command has id's code pose them (the default pose, or ANIM_CreateAnimFrame at a time, given or the scene
+clock wrapped by the anim's length for a playback sequence: ConvertTimeToFrame,
 GetInterpolatedFrame, ConvertJointQuatsToJointMats and the parent chain), multiplies them by the
 inverted default pose as InstantiateDynamicModel does, and skins every vertex as
 TransformVertsAndTangents does (four joints weighted by their bytes over 255). An attached entity (a
@@ -299,14 +300,29 @@ def anim_local(anim: Anim, time: int) -> list:
     return joints
 
 
-def pose_joints(model: Model, anim: Anim | None, time: int) -> list:
+def anim_length(anim: Anim) -> int:
+    """idMD5Anim's animLength (ms): the last frame's time, rounded up."""
+    return ((anim.frames - 1) * 1000 + anim.rate - 1) // anim.rate
+
+
+def looped_time(anim: Anim, clock: int) -> int:
+    """The time ps2_models play samples 'anim' at on the scene clock: the clock wrapped by the anim's length."""
+    length = anim_length(anim)
+    return clock % length if length > 0 else 0
+
+
+def pose_joints(model: Model, anim: Anim | None, time: int, remove_origin: bool = False) -> list:
     """The entity's model-space joints: the default pose, or the anim at 'time' (ANIM_CreateAnimFrame
-    with no offset, keeping the root's translation)."""
+    with no offset, keeping the root's translation unless 'remove_origin', as ps2_models play poses an
+    actor with idAnimator's origin offset removed)."""
     if anim is None:
         return model_space(model.parents, model.default_pose)
     if len(anim.joints) != len(model.parents):
         raise ValueError("the anim's joints do not match the model's")
-    return model_space(model.parents, anim_local(anim, time))
+    local = anim_local(anim, time)
+    if remove_origin:
+        local[0] = (local[0][0], [0.0, 0.0, 0.0])
+    return model_space(model.parents, local)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -347,15 +363,22 @@ def to_world(point: tuple, origin: tuple, axis: list) -> tuple:
 Placed = namedtuple("Placed", "name model joints origin axis")
 
 
-def place_entities(scene: dict, containers: Containers, posed: bool) -> list:
+def place_entities(scene: dict, containers: Containers, posed: bool, played: dict | None = None, clock: int = 0) -> list:
     """Each entity of the scene with its model, model-space joints and placement, bound to its parent's
-    joint when attached: at the joint's position, turned by the joint's rotation since the bind pose."""
+    joint when attached: at the joint's position, turned by the joint's rotation since the bind pose.
+    'played' names the anim each entity plays (ps2_models play), sampled on the scene clock 'clock'
+    (looped_time); otherwise an entity takes its pose when 'posed', else the default pose."""
     placed, by_name = [], {}
     for entity in scene["entities"]:
         model = parse_mesh(containers.read(generated_mesh(entity["mesh"])))
-        pose = entity.get("pose") if posed else None
-        anim = parse_anim(containers.read(generated_anim(pose["anim"]))) if pose else None
-        joints = pose_joints(model, anim, pose["time"] if pose else 0)
+        if played is not None and entity["name"] in played:
+            anim = parse_anim(containers.read(generated_anim(played[entity["name"]])))
+            time = looped_time(anim, clock)
+            joints = pose_joints(model, anim, time, remove_origin=True)
+        else:
+            pose = entity.get("pose") if posed and played is None else None
+            anim = parse_anim(containers.read(generated_anim(pose["anim"]))) if pose else None
+            joints = pose_joints(model, anim, pose["time"] if pose else 0)
         attach = entity.get("attach")
         if attach:
             parent = by_name[attach["to"]]
@@ -397,11 +420,13 @@ def skinned_triangles(entry: Placed, skipped: frozenset = frozenset()) -> list:
     return triangles
 
 
-def scene_triangles(scene: dict, data: Path, posed: bool) -> list:
+def scene_triangles(scene: dict, data: Path, posed: bool, played: dict | None = None, clock: int = 0) -> list:
+    """The scene's skinned triangles: bind or posed, or each entity of 'played' at its anim on the scene
+    clock 'clock' (the others in the default pose)."""
     containers = Containers(data, scene["containers"])
     triangles = []
     skipped = frozenset(name.lower() for name in scene.get("skipped_materials", ()))
-    for entry in place_entities(scene, containers, posed):
+    for entry in place_entities(scene, containers, posed, played, clock):
         triangles += skinned_triangles(entry, skipped)
     return triangles
 
@@ -418,6 +443,14 @@ def load_scene(path: Path = SCENE_PATH) -> dict:
     return scene
 
 
+def playback_anims(scene: dict, name: str) -> dict:
+    """The anim each entity plays in the scene's playback sequence 'name'."""
+    for sequence in scene.get("playback", ()):
+        if sequence["name"] == name:
+            return dict(sequence["anims"])
+    raise ValueError(f"the scene has no playback sequence {name}")
+
+
 def view_camera(scene: dict, name: str) -> tuple:
     for view in scene["views"]:
         if view["name"] == name:
@@ -431,6 +464,8 @@ def main() -> int:
     parser.add_argument("--scene", type=Path, default=SCENE_PATH, help="the model scene (config/models_scene.json)")
     parser.add_argument("--data", type=Path, default=world_reference.RETAIL_DATA, help="the retail installation holding its containers")
     parser.add_argument("--posed", action="store_true", help="each entity at its pose (otherwise the default pose)")
+    parser.add_argument("--play", help="a playback sequence of the scene, by name: each entity at its anim on --clock")
+    parser.add_argument("--clock", type=int, default=0, help="the scene clock (ms) --play samples")
     parser.add_argument("--view", required=True, help="the camera, by name")
     parser.add_argument("--compare", type=Path, metavar="TGA", help="compare a capture of the view with the reference")
     parser.add_argument("--bits", type=int, choices=renderer_capture.FRAME_BITS, default=32, help="the capture's frame-buffer bits")
@@ -441,8 +476,9 @@ def main() -> int:
     args = parser.parse_args()
     scene = load_scene(args.scene)
     camera = view_camera(scene, args.view)
-    triangles = stage_triangles() + scene_triangles(scene, args.data, args.posed)
-    label = args.view + ("-posed" if args.posed else "-bind")
+    played = playback_anims(scene, args.play) if args.play else None
+    triangles = stage_triangles() + scene_triangles(scene, args.data, args.posed, played, args.clock)
+    label = args.view + (f"-{args.play}-{args.clock}" if args.play else "-posed" if args.posed else "-bind")
     if args.images is not None:
         args.images.mkdir(parents=True, exist_ok=True)
     if args.compare is not None:

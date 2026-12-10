@@ -35,15 +35,26 @@ static constexpr u64 kFinish = 1U << 1;
 static constexpr u64 kFinishMask = 1U << 9;
 static constexpr u32 kTimeoutCycles = 294912000U;
 
-// Strips live on the heap only while a capture runs (80 KiB). The receive target fills
-// whole cache lines, and a stalled receive is stopped by RecoverPipeline before release.
-struct alignas(64) Strip
+// Strips live on the heap only while a capture runs: kStripRows PSMCT16 rows of the widest buffer
+// (80 KiB with their BGR bytes), or fewer when no block that large is free (a heap near its edge, as a
+// debug map walk's is), down to the two rows a 640-wide PSMCT32 row needs. The receive target starts the
+// allocation and fills whole cache lines, and a stalled receive is stopped by RecoverPipeline before
+// release.
+static constexpr int kStripRowChoices[] = { kStripRows, 12, 6, 2 };
+
+struct Strip
 {
-    u8 pixels[kMaxWidth * kStripRows * sizeof(u16)];
-    u8 bgr[kMaxWidth * kStripRows * 3];
+    u8 * pixels;
+    u8 * bgr;
+    u32 pixelBytes;
 };
 
-static_assert(sizeof(Strip::pixels) % 64 == 0 && sizeof(Strip) % 64 == 0);
+constexpr u32 StripPixelBytes(int rows)
+{
+    return static_cast<u32>(kMaxWidth * rows) * sizeof(u16);
+}
+
+static_assert(StripPixelBytes(kStripRows) % 64 == 0 && StripPixelBytes(2) % 64 == 0 && StripPixelBytes(12) % 64 == 0 && StripPixelBytes(6) % 64 == 0);
 
 // PSMCT16 and PSMCT16S hold the same pixel bits; only their VRAM arrangement differs, which the
 // transfer undoes.
@@ -57,9 +68,9 @@ ID_FORCE_INLINE int PixelBytes(const gs::FramebufferInfo & frame)
     return frame.pixelFormat == GS_PSM_32 ? 4 : 2;
 }
 
-ID_FORCE_INLINE int StripRows(const gs::FramebufferInfo & frame)
+ID_FORCE_INLINE int StripRows(const Strip & strip, const gs::FramebufferInfo & frame)
 {
-    return static_cast<int>(sizeof(Strip::pixels)) / (frame.width * PixelBytes(frame));
+    return static_cast<int>(strip.pixelBytes) / (frame.width * PixelBytes(frame));
 }
 
 alignas(64) static u64 s_request[16];
@@ -135,13 +146,13 @@ PS2_COLD_FUNC void RecoverPipeline(const SavedPipeline & saved)
 
 PS2_COLD_FUNC bool ReadRows(Strip & strip, const gs::FramebufferInfo & frame, int y, int rows)
 {
-    PS2_Assert(y >= 0 && rows > 0 && rows <= StripRows(frame) && y + rows <= frame.height);
+    PS2_Assert(y >= 0 && rows > 0 && rows <= StripRows(strip, frame) && y + rows <= frame.height);
 
     // Every supported width is a whole number of 64-pixel GS blocks, so neither the request nor
     // the target shares a cache line with unrelated data. Both DMA channels must already have drained.
     if (frame.width <= 0 || frame.width > kMaxWidth || frame.width % 64 != 0 || !Readable(frame) ||
         y < 0 || rows <= 0 ||
-        rows > StripRows(frame) || y > frame.height - rows ||
+        rows > StripRows(strip, frame) || y > frame.height - rows ||
         (*R_EE_D1_CHCR & kDmaStart) != 0 || (*R_EE_D2_CHCR & kDmaStart) != 0 ||
         (*R_EE_VIF1_STAT & (kVifDirection | kVifFifoCount)) != 0 ||
         (*GS_REG_BUSDIR & 1U) != 0 || (*R_EE_GIF_STAT & kPath3VifMask) != 0)
@@ -273,7 +284,7 @@ PS2_COLD_FUNC bool WriteFrame(std::FILE * file, Strip & strip, const gs::Framebu
         return false;
     }
 
-    const int stripRows = StripRows(frame);
+    const int stripRows = StripRows(strip, frame);
 
     for (int y = 0; y < frame.height; y += stripRows)
     {
@@ -304,30 +315,51 @@ PS2_COLD_FUNC bool CaptureFrame(const char * path, const gs::FramebufferInfo & f
         return false;
     }
 
-    // Allocate before opening, so running out of memory leaves no partial file behind.
-    auto * const strip = static_cast<Strip *>(system::heap::TryAlloc(sizeof(Strip), TAG_RENDER, alignof(Strip)));
-    if (strip == nullptr)
+    // Allocate before opening, so running out of memory leaves no partial file behind: the largest strip
+    // a free block holds.
+    Strip strip = {};
+    u8 * block = nullptr;
+
+    for (const int rows : kStripRowChoices)
     {
-        Log(LogLevel::Error, "GS capture could not allocate %u bytes of strip storage", static_cast<u32>(sizeof(Strip)));
+        const u32 pixelBytes = StripPixelBytes(rows);
+        block = static_cast<u8 *>(system::heap::TryAlloc(pixelBytes + static_cast<u32>(kMaxWidth * rows * 3), TAG_RENDER, 64));
+
+        if (block != nullptr)
+        {
+            strip = { block, block + pixelBytes, pixelBytes };
+
+            if (rows != kStripRows)
+            {
+                Log(LogLevel::Warning, "GS capture reads %d-row strips: no block for %d rows", rows, kStripRows);
+            }
+
+            break;
+        }
+    }
+
+    if (block == nullptr)
+    {
+        Log(LogLevel::Error, "GS capture could not allocate %u bytes of strip storage", StripPixelBytes(2) + static_cast<u32>(kMaxWidth * 2 * 3));
         return false;
     }
 
     std::FILE * const file = std::fopen(path, "wb");
     if (file == nullptr)
     {
-        system::heap::Free(strip);
+        system::heap::Free(block);
         Log(LogLevel::Error, "GS capture could not open %s", path);
         return false;
     }
 
     s_active = true;
-    bool written = WriteFrame(file, *strip, frame);
+    bool written = WriteFrame(file, strip, frame);
     if (std::fclose(file) != 0)
     {
         written = false;
     }
     s_active = false;
-    system::heap::Free(strip);
+    system::heap::Free(block);
 
     if (!written)
     {

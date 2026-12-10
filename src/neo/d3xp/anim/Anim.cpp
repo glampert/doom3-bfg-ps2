@@ -33,6 +33,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "../Game_local.h"
 
 #if defined( ID_PS2 )
+#include "ps2/game/anim_format.h"
 #include "ps2/system/streamed_file.h"
 #endif
 
@@ -41,6 +42,10 @@ idCVar binaryLoadAnim( "binaryLoadAnim", "1", 0, "enable binary load/write of id
 #if defined( ID_PS2 )
 // [PS2_D3BFG]: the frames a map's animations may keep loaded; the oldest used unload past it.
 idCVar ps2_animCache( "ps2_animCache", "2048", CVAR_GAME | CVAR_INTEGER, "KB of md5 animation frames kept loaded", 0, 65536 );
+
+// [PS2_D3BFG]: whether an animation reads a cooked .d3an beside its generated file. Off until the map
+// cook writes them into the containers: a miss looks through the loose directories, a drive call.
+idCVar ps2_cookedAnims( "ps2_cookedAnims", "0", CVAR_GAME | CVAR_BOOL, "read an animation's cooked .d3an beside its generated file" );
 
 // A header is read through a window this size: most of mars_city1's are smaller.
 static const int ANIM_HEADER_WINDOW_BYTES = 8 * 1024;
@@ -86,6 +91,8 @@ idMD5Anim::idMD5Anim() {
 	deltaRead		= true;
 	cacheNewer		= NULL;
 	cacheOlder		= NULL;
+	cooked			= NULL;
+	packedFrames	= NULL;
 #endif
 }
 
@@ -106,8 +113,12 @@ idMD5Anim::Free
 void idMD5Anim::Free() {
 #if defined( ID_PS2 )
 	// [PS2_D3BFG]: loaded frames leave the cache first.
-	if ( boundsOffset >= 0 && componentFrames.Num() != 0 ) {
+	if ( boundsOffset >= 0 && ( componentFrames.Num() != 0 || packedFrames != NULL ) ) {
 		UnloadFrames();
+	}
+	if ( cooked != NULL ) {
+		Mem_Free16( cooked );
+		cooked = NULL;
 	}
 	boundsOffset	= -1;
 	framesOffset	= -1;
@@ -201,6 +212,11 @@ idMD5Anim::Allocated
 */
 size_t idMD5Anim::Allocated() const {
 	size_t	size = bounds.Allocated() + jointInfo.Allocated() + componentFrames.Allocated() + name.Allocated();
+#if defined( ID_PS2 )
+	if ( packedFrames != NULL ) {	// [PS2_D3BFG]: a cooked anim's packed frames
+		size += cooked->fileBytes - cooked->headBytes;
+	}
+#endif
 	return size;
 }
 
@@ -222,9 +238,19 @@ bool idMD5Anim::LoadAnim( const char * filename ) {
 	ID_TIME_T sourceTimeStamp = fileSystem->GetTimestamp( filename );
 
 #if defined( ID_PS2 )
-	// [PS2_D3BFG]: the binary file's header alone; its frames are read on first use. A refused
-	// header leaves nothing behind for id's whole read.
+	// [PS2_D3BFG]: a cooked anim's head (.d3an beside the binary file) or the binary file's header
+	// alone; their frames are read on first use. A refused header leaves nothing behind for the next
+	// read.
 	if ( binaryLoadAnim.GetBool() ) {
+		if ( ps2_cookedAnims.GetBool() ) {
+			idStr cookedFileName = generatedFileName;
+			cookedFileName.SetFileExtension( ".d3an" );
+			if ( LoadCookedHeader( cookedFileName ) ) {
+				name = filename;
+				return true;
+			}
+			Free();
+		}
 		if ( LoadBinaryHeader( generatedFileName, sourceTimeStamp ) ) {
 			name = filename;
 			return true;
@@ -604,6 +630,114 @@ bool idMD5Anim::LoadBinaryHeader( const char * generatedFileName, ID_TIME_T sour
 
 /*
 ========================
+idMD5Anim::LoadCookedHeader
+
+[PS2_D3BFG]: a cooked anim's head (ps2/game/anim_format.h), validated whole: the header, the joints,
+the base frame and the movement delta go where LoadBinary puts them, and the decode tables (the joints'
+and the channels' records) stay in one allocation. False, silently, when the file does not exist;
+false with a warning for a head the validator refuses.
+========================
+*/
+bool idMD5Anim::LoadCookedHeader( const char * cookedFileName ) {
+	idFileLocal file( ps2::system::fs::OpenStreamed( cookedFileName, ANIM_HEADER_WINDOW_BYTES ) );
+	if ( file == NULL ) {
+		return false;
+	}
+
+	const int length = file->Length();
+	byte header[ ps2::game::anim::kHeaderBytes ];
+	if ( length < (int)sizeof( header ) || file->Read( header, sizeof( header ) ) != (int)sizeof( header ) ) {
+		common->Warning( "cooked anim '%s' refused: truncated", cookedFileName );
+		return false;
+	}
+
+	const int headBytes = header[48] | ( header[49] << 8 ) | ( header[50] << 16 ) | ( header[51] << 24 );
+	if ( headBytes < (int)sizeof( header ) || headBytes > length ) {
+		common->Warning( "cooked anim '%s' refused: bad head size", cookedFileName );
+		return false;
+	}
+
+	byte * head = (byte *)Mem_Alloc16( headBytes, TAG_MD5_ANIM );
+	memcpy( head, header, sizeof( header ) );
+	ps2::game::anim::Head tables;
+	const char * refused = file->Read( head + sizeof( header ), headBytes - (int)sizeof( header ) ) == headBytes - (int)sizeof( header )
+		? ps2::game::anim::ValidateHead( head, headBytes, length, tables ) : "unreadable";
+	if ( refused != NULL ) {
+		common->Warning( "cooked anim '%s' refused: %s", cookedFileName, refused );
+		Mem_Free16( head );
+		return false;
+	}
+
+	numFrames = tables.frames;
+	frameRate = tables.frameRate;
+	animLength = tables.animLength;
+	numJoints = tables.joints;
+	numAnimatedComponents = tables.animatedComponents;
+	totaldelta.Set( tables.delta[0], tables.delta[1], tables.delta[2] );
+
+	jointInfo.SetNum( numJoints );
+	baseFrame.SetNum( numJoints );
+	for ( int i = 0; i < numJoints; i++ ) {
+		const ps2::game::anim::JointRecord & record = tables.jointRecords[i];
+		const char * jointName = tables.names + record.nameOffset;
+		jointInfo[i].nameIndex = jointName[0] != '\0' ? animationLib.JointIndex( jointName ) : -1;
+		jointInfo[i].parentNum = record.parent;
+		jointInfo[i].animBits = record.animBits;
+		jointInfo[i].firstComponent = record.firstComponent;
+
+		const float * base = tables.baseFrame + 8 * i;
+		baseFrame[i].q.Set( base[0], base[1], base[2], base[3] );
+		baseFrame[i].t.Set( base[4], base[5], base[6] );
+		baseFrame[i].w = 0.0f;
+	}
+
+	// The tables the samplers decode with, after a copy of the validated head's description.
+	const int tablesOffset = ( (int)sizeof( ps2::game::anim::Head ) + 15 ) & ~15;
+	const int jointBytes = numJoints * (int)sizeof( ps2::game::anim::JointRecord );
+	const int channelBytes = (int)tables.channels * (int)sizeof( ps2::game::anim::ChannelRecord );
+	byte * kept = (byte *)Mem_Alloc16( tablesOffset + jointBytes + channelBytes, TAG_MD5_ANIM );
+	memcpy( kept + tablesOffset, tables.jointRecords, jointBytes );
+	memcpy( kept + tablesOffset + jointBytes, tables.channelRecords, channelBytes );
+	tables.jointRecords = (const ps2::game::anim::JointRecord *)( kept + tablesOffset );
+	tables.channelRecords = (const ps2::game::anim::ChannelRecord *)( kept + tablesOffset + jointBytes );
+	tables.baseFrame = NULL;
+	tables.names = NULL;
+	cooked = new ( kept ) ps2::game::anim::Head( tables );
+	Mem_Free16( head );
+
+	numFileBounds = numFrames;
+	numFileFloats = 0;
+	boundsOffset = (int)tables.headBytes;
+	framesOffset = (int)tables.framesOffset;
+	deltaRead = true;
+	return true;
+}
+
+/*
+========================
+idMD5Anim::CookedFrame
+
+[PS2_D3BFG]: a resident cooked anim's frame record.
+========================
+*/
+const byte * idMD5Anim::CookedFrame( int frame ) const {
+	return packedFrames + ps2::game::anim::BoundsBytes( cooked->frames ) + frame * (int)cooked->frameBytes;
+}
+
+/*
+========================
+idMD5Anim::DecodeCookedJoint
+
+[PS2_D3BFG]: a joint of a resident cooked anim's frame: the base frame's, with what the frame animates.
+========================
+*/
+void idMD5Anim::DecodeCookedJoint( int frame, int joint, idJointQuat & out ) const {
+	out = baseFrame[ joint ];
+	ps2::game::anim::DecodeJoint( *cooked, CookedFrame( frame ), joint, out.q.ToFloatPtr(), out.t.ToFloatPtr() );
+}
+
+/*
+========================
 idMD5Anim::GeneratedFileName
 ========================
 */
@@ -619,6 +753,9 @@ idMD5Anim::FrameBytes
 ========================
 */
 int idMD5Anim::FrameBytes() const {
+	if ( cooked != NULL ) {	// [PS2_D3BFG]: the packed tail and the bounds decoded from it
+		return (int)( cooked->fileBytes - cooked->headBytes ) + numFileBounds * (int)sizeof( idBounds );
+	}
 	return numFileBounds * (int)sizeof( idBounds ) + numFileFloats * (int)sizeof( float );
 }
 
@@ -635,7 +772,7 @@ void idMD5Anim::UseFrames() const {
 	}
 
 	idMD5Anim * self = const_cast< idMD5Anim * >( this );
-	if ( componentFrames.Num() == 0 ) {
+	if ( componentFrames.Num() == 0 && packedFrames == NULL ) {
 		self->ReadFrames();
 		return;
 	}
@@ -675,21 +812,42 @@ void idMD5Anim::ReadFrames() {
 	idStr fileName;
 	GeneratedFileName( fileName );
 
-	bounds.SetNum( numFileBounds );
-	componentFrames.SetNum( numFileFloats + 3 );
-	const bool read = fileSystem->ReadFileRange( fileName, boundsOffset, bounds.Ptr(), numFileBounds * (int)sizeof( idBounds ) ) &&
-		fileSystem->ReadFileRange( fileName, framesOffset, componentFrames.Ptr(), ( numFileFloats + 3 ) * (int)sizeof( float ) );
-	if ( !read ) {
-		common->FatalError( "Couldn't read the frames of anim '%s'", name.c_str() );
-	}
+	if ( cooked != NULL ) {
+		// A cooked anim's tail whole: its bounds decoded, its frame records kept packed.
+		const int tailBytes = (int)( cooked->fileBytes - cooked->headBytes );
+		fileName.SetFileExtension( ".d3an" );
+		packedFrames = (byte *)Mem_Alloc16( tailBytes, TAG_MD5_ANIM );
+		if ( !fileSystem->ReadFileRange( fileName, boundsOffset, packedFrames, tailBytes ) ) {
+			common->FatalError( "Couldn't read the frames of anim '%s'", name.c_str() );
+		}
+#if PS2_D3BFG_ASSERTS
+		// The head bounds every offset the samplers read, so a damaged tail can only bend a pose:
+		// assertion builds check it.
+		if ( !ps2::game::anim::CheckTail( *cooked, packedFrames, tailBytes ) ) {
+			common->FatalError( "The frames of cooked anim '%s' fail their checksum", name.c_str() );
+		}
+#endif
+		bounds.SetNum( numFileBounds );
+		for ( int i = 0; i < numFileBounds; i++ ) {
+			ps2::game::anim::DecodeBounds( *cooked, packedFrames, i, bounds[i][0].ToFloatPtr(), bounds[i][1].ToFloatPtr() );
+		}
+	} else {
+		bounds.SetNum( numFileBounds );
+		componentFrames.SetNum( numFileFloats + 3 );
+		const bool read = fileSystem->ReadFileRange( fileName, boundsOffset, bounds.Ptr(), numFileBounds * (int)sizeof( idBounds ) ) &&
+			fileSystem->ReadFileRange( fileName, framesOffset, componentFrames.Ptr(), ( numFileFloats + 3 ) * (int)sizeof( float ) );
+		if ( !read ) {
+			common->FatalError( "Couldn't read the frames of anim '%s'", name.c_str() );
+		}
 
-	idSwap::BigArray( bounds[0].ToFloatPtr(), numFileBounds * 6 );
-	if ( !deltaRead ) {
-		const float * const delta = componentFrames.Ptr() + numFileFloats;
-		totaldelta.Set( LittleFloat( delta[0] ), LittleFloat( delta[1] ), LittleFloat( delta[2] ) );
-		deltaRead = true;
+		idSwap::BigArray( bounds[0].ToFloatPtr(), numFileBounds * 6 );
+		if ( !deltaRead ) {
+			const float * const delta = componentFrames.Ptr() + numFileFloats;
+			totaldelta.Set( LittleFloat( delta[0] ), LittleFloat( delta[1] ), LittleFloat( delta[2] ) );
+			deltaRead = true;
+		}
+		componentFrames.SetNum( numFileFloats );
 	}
-	componentFrames.SetNum( numFileFloats );
 
 	cacheNewer = NULL;
 	cacheOlder = cacheNewest;
@@ -726,6 +884,10 @@ void idMD5Anim::UnloadFrames() {
 	cacheUnloads++;
 	bounds.Clear();
 	componentFrames.Clear();
+	if ( packedFrames != NULL ) {
+		Mem_Free16( packedFrames );
+		packedFrames = NULL;
+	}
 }
 
 /*
@@ -778,7 +940,8 @@ static int CountDifferences( const void * a, const void * b, int count, int size
 
 bool idMD5Anim::VerifyFrames( int & differences ) const {
 	differences = 0;
-	if ( boundsOffset < 0 ) {
+	// [PS2_D3BFG]: a cooked anim's frames are quantized: its cook measures what they lost.
+	if ( boundsOffset < 0 || cooked != NULL ) {
 		return true;
 	}
 
@@ -986,6 +1149,20 @@ void idMD5Anim::GetOrigin( idVec3 &offset, int time, int cyclecount ) const {
 	frameBlend_t frame;
 	ConvertTimeToFrame( time, cyclecount, frame );
 
+#if defined( ID_PS2 )
+	if ( cooked != NULL ) {	// [PS2_D3BFG]: a cooked anim's root, decoded
+		idJointQuat first;
+		idJointQuat second;
+		DecodeCookedJoint( frame.frame1, 0, first );
+		DecodeCookedJoint( frame.frame2, 0, second );
+		offset = first.t * frame.frontlerp + second.t * frame.backlerp;
+		if ( frame.cycleCount ) {
+			offset += totaldelta * ( float )frame.cycleCount;
+		}
+		return;
+	}
+#endif
+
 	const float *componentPtr1 = &componentFrames[ numAnimatedComponents * frame.frame1 + jointInfo[ 0 ].firstComponent ];
 	const float *componentPtr2 = &componentFrames[ numAnimatedComponents * frame.frame2 + jointInfo[ 0 ].firstComponent ];
 
@@ -1029,6 +1206,17 @@ void idMD5Anim::GetOriginRotation( idQuat &rotation, int time, int cyclecount ) 
 
 	frameBlend_t frame;
 	ConvertTimeToFrame( time, cyclecount, frame );
+
+#if defined( ID_PS2 )
+	if ( cooked != NULL ) {	// [PS2_D3BFG]: a cooked anim's root, decoded
+		idJointQuat first;
+		idJointQuat second;
+		DecodeCookedJoint( frame.frame1, 0, first );
+		DecodeCookedJoint( frame.frame2, 0, second );
+		rotation.Slerp( first.q, second.q, frame.backlerp );
+		return;
+	}
+#endif
 
 	const float	*jointframe1 = &componentFrames[ numAnimatedComponents * frame.frame1 + jointInfo[ 0 ].firstComponent ];
 	const float	*jointframe2 = &componentFrames[ numAnimatedComponents * frame.frame2 + jointInfo[ 0 ].firstComponent ];
@@ -1145,6 +1333,15 @@ void idMD5Anim::GetBounds( idBounds &bnds, int time, int cyclecount ) const {
 
 	// origin position
 	idVec3 offset = baseFrame[ 0 ].t;
+#if defined( ID_PS2 )
+	if ( cooked != NULL && ( jointInfo[ 0 ].animBits & ( ANIM_TX | ANIM_TY | ANIM_TZ ) ) ) {	// [PS2_D3BFG]: a cooked anim's root
+		idJointQuat first;
+		idJointQuat second;
+		DecodeCookedJoint( frame.frame1, 0, first );
+		DecodeCookedJoint( frame.frame2, 0, second );
+		offset = first.t * frame.frontlerp + second.t * frame.backlerp;
+	} else
+#endif
 	if ( jointInfo[ 0 ].animBits & ( ANIM_TX | ANIM_TY | ANIM_TZ ) ) {
 		const float *componentPtr1 = &componentFrames[ numAnimatedComponents * frame.frame1 + jointInfo[ 0 ].firstComponent ];
 		const float *componentPtr2 = &componentFrames[ numAnimatedComponents * frame.frame2 + jointInfo[ 0 ].firstComponent ];
@@ -1232,6 +1429,34 @@ int DecodeInterpolatedFrames( idJointQuat * joints, idJointQuat * blendJoints, i
 	return numLerpJoints;
 }
 
+#if defined( ID_PS2 )
+/*
+====================
+DecodeCookedInterpolatedFrames
+
+[PS2_D3BFG]: DecodeInterpolatedFrames over a cooked anim's two frame records, each joint decoded.
+====================
+*/
+static int DecodeCookedInterpolatedFrames( const ps2::game::anim::Head & head, idJointQuat * joints, idJointQuat * blendJoints, int * lerpIndex,
+											const byte * frame1, const byte * frame2, const jointAnimInfo_t * jointInfo, const int * index, const int numIndexes ) {
+	int numLerpJoints = 0;
+	for ( int i = 0; i < numIndexes; i++ ) {
+		const int j = index[i];
+		if ( jointInfo[j].animBits == 0 ) {
+			continue;
+		}
+
+		lerpIndex[numLerpJoints++] = j;
+		idJointQuat * jointPtr = &joints[j];
+		idJointQuat * blendPtr = &blendJoints[j];
+		*blendPtr = *jointPtr;
+		ps2::game::anim::DecodeJoint( head, frame1, j, jointPtr->q.ToFloatPtr(), jointPtr->t.ToFloatPtr() );
+		ps2::game::anim::DecodeJoint( head, frame2, j, blendPtr->q.ToFloatPtr(), blendPtr->t.ToFloatPtr() );
+	}
+	return numLerpJoints;
+}
+#endif
+
 /*
 ====================
 idMD5Anim::GetInterpolatedFrame
@@ -1253,10 +1478,19 @@ void idMD5Anim::GetInterpolatedFrame( frameBlend_t &frame, idJointQuat *joints, 
 	idJointQuat * blendJoints = (idJointQuat *)_alloca16( baseFrame.Num() * sizeof( blendJoints[ 0 ] ) );
 	int * lerpIndex = (int *)_alloca16( baseFrame.Num() * sizeof( lerpIndex[ 0 ] ) );
 
-	const float * frame1 = &componentFrames[frame.frame1 * numAnimatedComponents];
-	const float * frame2 = &componentFrames[frame.frame2 * numAnimatedComponents];
+	int numLerpJoints;
+#if defined( ID_PS2 )
+	if ( cooked != NULL ) {	// [PS2_D3BFG]: a cooked anim's records, decoded joint by joint
+		numLerpJoints = DecodeCookedInterpolatedFrames( *cooked, joints, blendJoints, lerpIndex, CookedFrame( frame.frame1 ), CookedFrame( frame.frame2 ),
+			jointInfo.Ptr(), index, numIndexes );
+	} else
+#endif
+	{
+		const float * frame1 = &componentFrames[frame.frame1 * numAnimatedComponents];
+		const float * frame2 = &componentFrames[frame.frame2 * numAnimatedComponents];
 
-	int numLerpJoints = DecodeInterpolatedFrames( joints, blendJoints, lerpIndex, frame1, frame2, jointInfo.Ptr(), index, numIndexes );
+		numLerpJoints = DecodeInterpolatedFrames( joints, blendJoints, lerpIndex, frame1, frame2, jointInfo.Ptr(), index, numIndexes );
+	}
 
 	SIMDProcessor->BlendJoints( joints, blendJoints, frame.backlerp, lerpIndex, numLerpJoints );
 
@@ -1328,6 +1562,19 @@ void idMD5Anim::GetSingleFrame( int framenum, idJointQuat *joints, const int *in
 
 #if defined( ID_PS2 )
 	UseFrames();	// [PS2_D3BFG]: frames on first use
+#endif
+
+#if defined( ID_PS2 )
+	if ( cooked != NULL ) {	// [PS2_D3BFG]: a cooked anim's record, decoded joint by joint
+		const byte * record = CookedFrame( framenum );
+		for ( int i = 0; i < numIndexes; i++ ) {
+			const int j = index[i];
+			if ( jointInfo[j].animBits != 0 ) {
+				ps2::game::anim::DecodeJoint( *cooked, record, j, joints[j].q.ToFloatPtr(), joints[j].t.ToFloatPtr() );
+			}
+		}
+		return;
+	}
 #endif
 
 	const float * frame = &componentFrames[framenum * numAnimatedComponents];

@@ -52,7 +52,8 @@ READY_STATES = ("posed", "textured", "vu_textured", "vu_posed", "vu_bind")
 MIN_MATCH = 99.5
 MODELS_RE = re.compile(r"\[D3BFG\] MODELS scene=(\d+) entities=(\d+) surfaces=(\d+) skipped=(\d+) batches=(\d+) textured=(\d+) "
                        r"triangles=(\d+) vertices=(\d+) skinned=(\d+) skin_us=(\d+) pack_us=(\d+) packet_bytes=(\d+) peak_bytes=(\d+) "
-                       r"dropped=(\d+) palette_qwords=(\d+) path=(cpu|vu) skipped_materials=(\S+)")
+                       r"dropped=(\d+) palette_qwords=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
+                       r"chain_us=(\d+) anim_cache_bytes=(\d+) path=(cpu|vu) skipped_materials=(\S+)")
 ADDED_RE = re.compile(r"\[D3BFG\] MODELS added (\S+) mesh=(\S+) joints=(\d+) surfaces=(\d+) handle=(\d+)")
 POSED_RE = re.compile(r"\[D3BFG\] MODELS posed (\S+)")
 BOUND_RE = re.compile(r"\[D3BFG\] MODELS bound (\S+)")
@@ -60,7 +61,9 @@ SKIN_RE = re.compile(r"\[D3BFG\] MODELS skin (\S+) surfaces=(\d+) batches=(\d+) 
 # The world's texture counters (cumulative since the load): fallbacks and stream failures.
 TEXTURES_RE = re.compile(r"\[D3BFG\] WORLD textures enabled=1 .*? resident=(\d+) .*? fallbacks=(\d+) .*? stream_failures=(\d+) ")
 MODELS_FIELDS = ("scene", "entities", "surfaces", "skipped", "batches", "textured", "triangles", "vertices", "skinned", "skin_us", "pack_us",
-                 "packet_bytes", "peak_bytes", "dropped", "palette_qwords")
+                 "packet_bytes", "peak_bytes", "dropped", "palette_qwords", "clock", "animated", "anim_joints", "anim_us", "decode_us",
+                 "convert_us", "chain_us", "anim_cache_bytes")
+PLAYING_RE = re.compile(r"\[D3BFG\] MODELS playing (\S+) (\S+) length=(\d+) cooked=([01])")
 
 
 def capture_name(view: str, state: str) -> str:
@@ -68,13 +71,29 @@ def capture_name(view: str, state: str) -> str:
 
 
 def scene_files(scene: dict) -> list[str]:
-    """The generated files the scene's models and poses read."""
+    """The generated files the scene's models, poses and playback read."""
     names = []
     for entity in scene["entities"]:
         names.append(model_reference.generated_mesh(entity["mesh"]))
         if "pose" in entity:
             names.append(model_reference.generated_anim(entity["pose"]["anim"]))
+    for sequence in scene.get("playback", ()):
+        for anim in sequence["anims"].values():
+            name = model_reference.generated_anim(anim)
+            if name not in names:
+                names.append(name)
     return names
+
+
+def playback_stops(scene: dict) -> list:
+    """Each stop of each playback sequence: (sequence, its state name, the untextured views, the textured
+    ones). A state's captures are models-<view>-<state>.tga, its textured ones <state>_textured."""
+    return [(sequence, f"{sequence['name']}{stop}", sequence["views"], sequence.get("textured_views", []))
+            for sequence in scene.get("playback", ()) for stop in range(1, sequence["stops"] + 1)]
+
+
+def view_named(scene: dict, name: str) -> dict:
+    return next(view for view in scene["views"] if view["name"] == name)
 
 
 def skin_file(mesh: str) -> str:
@@ -82,10 +101,11 @@ def skin_file(mesh: str) -> str:
     return str(Path(mesh).with_suffix(".d3sk"))
 
 
-def stage_models(build: str, output: Path, standard: str, catalog: Path, data: Path, world: Path, skins: Path, scene: dict) -> Path:
+def stage_models(build: str, output: Path, standard: str, catalog: Path, data: Path, world: Path, skins: Path, anims: Path, scene: dict) -> Path:
     """A visible package on the retail containers with the graybox's materials and cooked world, the
     scene's meshes and animations as loose files (id's file system searches them after the
-    containers), and each mesh's cooked skin beside it."""
+    containers), each mesh's cooked skin beside it, and each animation's cooked D3AN beside its generated
+    file (make anim-cook-models), which the target reads in its place."""
     package = stage(build, output, standard, retail_data=data, catalog=catalog)
     materials = package / "base/materials"
     materials.mkdir(parents=True, exist_ok=True)
@@ -109,7 +129,18 @@ def stage_models(build: str, output: Path, standard: str, catalog: Path, data: P
         target = package / "base" / skin_file(mesh)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cooked, target)
+    for name in scene_files(scene):
+        if name.startswith("generated/anim/"):
+            cooked = anims / cooked_anim(name)
+            if not cooked.is_file():
+                raise ValueError(f"missing {cooked}; run make anim-cook-models")
+            shutil.copy2(cooked, package / "base" / cooked_anim(name))
     return package
+
+
+def cooked_anim(generated: str) -> str:
+    """The cooked D3AN beside a generated animation: generated/anim/x.bmd5anim's is generated/anim/x.d3an."""
+    return str(Path(generated).with_suffix(".d3an"))
 
 
 def place_commands(scene: dict) -> list[str]:
@@ -144,6 +175,12 @@ def markers(scene: dict) -> list[str]:
         if state in READY_STATES:
             names.append(state + "-ready")
         names += [view["name"] + "-" + state for view in scene["views"]]
+    for sequence in scene.get("playback", ()):
+        names.append(sequence["name"] + "-ready")
+        for candidate, state, views, textured in playback_stops(scene):
+            if candidate is sequence:
+                names.append(state + "-ready")
+                names += [f"{view}-{state}" for view in views] + [f"{view}-{state}_textured" for view in textured]
     return names + ["unloaded", "frontend"]
 
 
@@ -155,7 +192,8 @@ def driver(identity: str, scene: dict):
 
     # The console starts open; closed, it slides away over real time before the first view. The
     # reference's states draw untextured.
-    yield ([f'echo "{run_world.barrier(identity, "begin")}"', "ps2_consoleKey toggle", "wait 60", "r_znear 4", "ps2_world load maps/graybox",
+    yield ([f'echo "{run_world.barrier(identity, "begin")}"', "ps2_consoleKey toggle", "wait 60", "r_znear 4", "ps2_cookedAnims 1",
+            "ps2_world load maps/graybox",
             "ps2_world textures off", *place_commands(scene), f'echo "{run_world.barrier(identity, "loaded")}"'], until("loaded"))
     # Loading the world leaves the front end: two frames later the device draws in the preference.
     yield ["wait 2", f'echo "{run_world.barrier(identity, "ingame")}"'], until("ingame")
@@ -176,7 +214,23 @@ def driver(identity: str, scene: dict):
             yield [*bind_commands(scene), f'echo "{run_world.barrier(identity, "vu_bind-ready")}"'], until("vu_bind-ready")
         for view in scene["views"]:
             yield view_commands(identity, view, state), until(view["name"] + "-" + state)
-    yield ["ps2_models clear", "ps2_world unload", f'echo "{run_world.barrier(identity, "unloaded")}"'], until("unloaded")
+    # Playback (the VU path, untextured): each sequence's anims on the scene clock, stopped for each stop's
+    # captures, a textured view's with the textures on while the clock stands.
+    for sequence in scene.get("playback", ()):
+        plays = [f"ps2_models play {name} {anim}" for name, anim in sequence["anims"].items()]
+        yield [*plays, "ps2_models clock 0", "ps2_models clock run", f'echo "{run_world.barrier(identity, sequence["name"] + "-ready")}"'], \
+            until(sequence["name"] + "-ready")
+        for candidate, state, views, textured in playback_stops(scene):
+            if candidate is not sequence:
+                continue
+            yield ["ps2_world textures off", "ps2_models clock run", f"wait {sequence['frames']}", "ps2_models clock stop", "wait 1",
+                   f'echo "{run_world.barrier(identity, state + "-ready")}"'], until(state + "-ready")
+            for view in views:
+                yield view_commands(identity, view_named(scene, view), state), until(f"{view}-{state}")
+            for view in textured:
+                yield ["ps2_world textures on", "wait 30", *view_commands(identity, view_named(scene, view), state + "_textured")], \
+                    until(f"{view}-{state}_textured")
+    yield ["ps2_world textures off", "ps2_models clear", "ps2_world unload", f'echo "{run_world.barrier(identity, "unloaded")}"'], until("unloaded")
     yield ["wait 2", f'echo "{run_world.barrier(identity, "frontend")}"', "quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
 
@@ -210,6 +264,15 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
     meshes = sorted({skin_file(entity["mesh"]) for entity in scene["entities"]})
     if sorted(entry[0] for entry in skins) != meshes:
         return False, f"the scene loaded skins {[entry[0] for entry in skins]}", {}
+    # Each sequence's anims start playing at its start.
+    playing = {state: sequence for sequence, state, _, _ in playback_stops(scene)}
+    for sequence in scene.get("playback", ()):
+        ready = names.index(sequence["name"] + "-ready")
+        started = PLAYING_RE.findall(log[positions[ready - 1]:positions[ready]])
+        if [(entry[0], entry[1]) for entry in started] != list(sequence["anims"].items()):
+            return False, f"{sequence['name']}: the scene played {started}", {}
+        if any(entry[3] != "1" for entry in started):
+            return False, f"{sequence['name']}: an animation played from id's floats, not its cooked D3AN", {}
     expected_skips = {name.lower() for name in scene.get("skipped_materials", ())}
     skips = set()
     details = {"models": {entry[0]: {"joints": int(entry[2]), "surfaces": int(entry[3])} for entry in added}, "views": {}}
@@ -229,18 +292,28 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
         # Untextured states draw no texture; the textured ones draw every batch of a textured material.
         if (line["textured"] != 0) != state.endswith("textured"):
             return False, f"{name}: {line['textured']} batches drew textured", {}
-        # The VU path writes palettes and no packet; the CPU path packets and no palette.
+        # The VU path writes palettes and no packet; the CPU path packets and no palette. Playback draws
+        # through the VU path with every entity its sequence names animated.
         path = lines[0][len(MODELS_FIELDS)]
-        vu = state in CPU_STATES
+        sequence = playing.get(state.removesuffix("_textured"))
+        vu = state in CPU_STATES or sequence is not None
+        if (line["animated"] != 0) != (sequence is not None) or (sequence is not None and line["animated"] != len(sequence["anims"])):
+            return False, f"{name}: {line['animated']} entities animated", {}
         if path != ("vu" if vu else "cpu") or (line["palette_qwords"] != 0) != vu or (line["packet_bytes"] != 0) == vu:
             return False, f"{name}: drew through path {path} with {line['palette_qwords']} palette qwords and {line['packet_bytes']} packet bytes", {}
-        if vu and line["triangles"] != details["views"][f"{view}-{CPU_STATES[state]}"]["triangles"]:
+        if state in CPU_STATES and line["triangles"] != details["views"][f"{view}-{CPU_STATES[state]}"]["triangles"]:
             return False, f"{name}: drew {line['triangles']} triangles, the CPU path {details['views'][view + '-' + CPU_STATES[state]]['triangles']}", {}
         found = set() if lines[0][-1] == "-" else {material.lower() for material in lines[0][-1].split(",")}
         if not found <= expected_skips:
             return False, f"{name}: left out {sorted(found - expected_skips)}, which the reference draws", {}
         skips |= found
         details["views"][name] = {**line, "bits": int(captures[0][4])}
+    # A stop's captures share the clock it stopped at, past the sequence's start.
+    for _, state, views, textured in playback_stops(scene):
+        clocks = {details["views"][f"{view}-{state}"]["clock"] for view in views} | \
+                 {details["views"][f"{view}-{state}_textured"]["clock"] for view in textured}
+        if len(clocks) != 1 or 0 in clocks:
+            return False, f"{state}: captured at clocks {sorted(clocks)}", {}
     if skips != expected_skips:
         return False, f"the scene left out {sorted(skips)}; the reference leaves out {sorted(expected_skips)}", {}
     # The textured views drew every textured batch with its texture: no fallback after the copies landed.
@@ -277,10 +350,23 @@ def compare_captures(capture: Path, expected: Path, bits: int, images: Path) -> 
     return 100.0 * (1.0 - mismatches / (width * height))
 
 
+def write_strip(output: Path, view: str, states: list, images: Path) -> None:
+    """The textured captures of a view through a sequence's stops at half size, side by side:
+    references/strip-<view>-<sequence>.png, the visual record of the playback."""
+    frames = []
+    for state in states:
+        width, height, pixels = renderer_capture.read_tga(output / capture_name(view, state + "_textured"))
+        frames.append([[tuple(pixels[((2 * y) * width + 2 * x) * 3:((2 * y) * width + 2 * x) * 3 + 3]) for x in range(width // 2)]
+                       for y in range(height // 2)])
+    rows = [sum((frame[y] for frame in frames), []) for y in range(len(frames[0]))]
+    model_reference.world_reference.write_png(images / f"strip-{view}-{states[0].rstrip('0123456789')}.png", rows)
+
+
 def verify_captures(output: Path, scene: dict, data: Path, details: dict) -> dict:
     """Every untextured capture against model_reference.py's rasterization of its view and state, written
     beside it as references/ref-<view>-<state>-WxH.png and diff-<capture>.png (mismatches in magenta), and
-    every VU path capture against the CPU path's of the same view and state."""
+    every VU path capture against the CPU path's of the same view and state. Each playback stop's untextured
+    captures are held to the reference at the clock the stop logged, with each anim at it."""
     images = output / "references"
     images.mkdir(exist_ok=True)
     stage_triangles = model_reference.stage_triangles()
@@ -297,6 +383,23 @@ def verify_captures(output: Path, scene: dict, data: Path, details: dict) -> dic
             print(f"{name}: {share:.2f}% within {renderer_capture.tolerance(bits)}", flush=True)
             if share < MIN_MATCH:
                 raise ValueError(f"{capture_name(view['name'], state)}: {share:.2f}% matches its reference; expected at least {MIN_MATCH}%")
+    for sequence, state, views, textured in playback_stops(scene):
+        clock = details["views"][f"{views[0]}-{state}"]["clock"]
+        triangles = stage_triangles + model_reference.scene_triangles(scene, data, False, sequence["anims"], clock)
+        for view_name in views:
+            view = view_named(scene, view_name)
+            name = f"{view_name}-{state}"
+            bits = details["views"][name]["bits"]
+            camera = (tuple(view["camera"][:3]), tuple(view["camera"][3:]))
+            share = model_reference.world_reference.compare_image(output / capture_name(view_name, state), triangles, camera, bits, (0, 0, 0),
+                                                                  images, name)
+            results[name] = {"match_percent": round(share, 2), "minimum_percent": MIN_MATCH, "clock": clock}
+            print(f"{name} at {clock} ms: {share:.2f}% within {renderer_capture.tolerance(bits)}", flush=True)
+            if share < MIN_MATCH:
+                raise ValueError(f"{capture_name(view_name, state)}: {share:.2f}% matches its reference; expected at least {MIN_MATCH}%")
+    for sequence in scene.get("playback", ()):
+        for view_name in sequence.get("textured_views", []):
+            write_strip(output, view_name, [state for candidate, state, _, _ in playback_stops(scene) if candidate is sequence], images)
     for state, cpu in CPU_STATES.items():
         for view in scene["views"]:
             name = f"{view['name']}-{state}"
@@ -323,7 +426,7 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
         return passed, reason, details
 
     return run_world.run_session(args, standard, version, "models",
-                                 lambda output: stage_models(args.build, output, standard, args.catalog, args.data, args.world, args.skins, scene),
+                                 lambda output: stage_models(args.build, output, standard, args.catalog, args.data, args.world, args.skins, args.anims, scene),
                                  lambda identity: driver(identity, scene), check,
                                  lambda output: verify_captures(output, scene, args.data, found), args.world)
 
@@ -336,6 +439,7 @@ def main() -> int:
     parser.add_argument("--world", type=Path, default=REPO_ROOT / "build/world-models/graybox.d3wd",
                         help="the graybox cooked with the scene's materials (make world-cook-models)")
     parser.add_argument("--skins", type=Path, default=REPO_ROOT / "build/skins", help="the scene's cooked skins (make skin-cook-models)")
+    parser.add_argument("--anims", type=Path, default=REPO_ROOT / "build/anims", help="the scene's cooked animations (make anim-cook-models)")
     parser.add_argument("--data", type=Path, default=model_reference.world_reference.RETAIL_DATA, help="the retail installation")
     parser.add_argument("--scene", type=Path, default=model_reference.SCENE_PATH, help="the model scene")
     parser.add_argument("--standard", choices=("ntsc", "pal"), help="default: both, one session each")

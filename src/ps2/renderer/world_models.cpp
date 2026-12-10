@@ -69,9 +69,10 @@ struct Packer
     u16 entries[kBatchEntries];
 };
 
-static Packer s_packer;
+static_assert(sizeof(Packer) <= kModelPackerBytes && alignof(Packer) <= 16, "the packer outgrows the store's room for it");
 
 #endif // PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+
 static ModelStats s_stats = {};
 static const idMaterial * s_cachedMaterials[kMaterialCache] = {};
 static u16 s_cachedIndices[kMaterialCache] = {};
@@ -379,7 +380,8 @@ void CollectModels(const Level & level, const viewDef_t & view)
     bool full = false;
 
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
-    Packer & packer = s_packer;
+    // The packer is the store's (only debug and test builds have it), after arrays of whole qwords.
+    Packer & packer = *static_cast<Packer *>(models.packer);
     packer.full = false;
     packer.vertexCount = packer.entryCount = 0;
 #endif

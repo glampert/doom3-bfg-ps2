@@ -219,9 +219,17 @@ struct ModelStats
 // packer's per-vertex stamps (a surface's vertex staged in the open batch).
 static constexpr u32 kMaxSharedVertices = 8192;
 
+// The CPU path's packer (world_models.cpp) lives in the store too: only debug and test builds have it.
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+static constexpr u32 kModelPackerBytes = 2560;
+#else
+static constexpr u32 kModelPackerBytes = 0;
+#endif
+
 struct SceneModels
 {
     u8 * packets;
+    void * packer;
     ModelDraw * draws;
     math::Mat4 * transforms;
     u32 * stamps;

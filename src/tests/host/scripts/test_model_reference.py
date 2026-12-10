@@ -101,6 +101,27 @@ class ModelReferenceTests(unittest.TestCase):
         self.assertAlmostEqual(math.degrees(2 * math.atan2(q[2], q[3])), 90 * 0.496, places=3)
         self.assertAlmostEqual(local[1][1][0], 10.0 + 2.0 * 0.496, places=5)
 
+    def test_playback_loops_on_the_scene_clock(self):
+        # Two frames of 125 ms make a 250 ms anim: the clock wraps by it, as ps2_models play samples.
+        self.assertEqual(model_reference.anim_length(self.anim), 250)
+        self.assertEqual(model_reference.looped_time(self.anim, 375), 125)
+        self.assertEqual(model_reference.looped_time(self.anim, 250), 0)
+        self.assertEqual(model_reference.playback_anims({"playback": [{"name": "walk", "anims": {"test": "a.md5anim"}}]}, "walk"),
+                         {"test": "a.md5anim"})
+        with self.assertRaises(ValueError):
+            model_reference.playback_anims({"playback": []}, "walk")
+
+    def test_playback_keeps_the_origin_in_place(self):
+        # A root moved 7 along x: a played entity keeps it at 0, its children following it.
+        base = [(list(q), list(t)) for q, t in self.anim.base]
+        base[0] = (base[0][0], [7.0, 0.0, 0.0])
+        moved = self.anim._replace(base=base)
+        kept = model_reference.pose_joints(self.model, moved, 125)
+        removed = model_reference.pose_joints(self.model, moved, 125, remove_origin=True)
+        self.assertAlmostEqual(kept[0][3], 7.0, places=5)
+        self.assertAlmostEqual(removed[0][3], 0.0, places=5)
+        self.assertAlmostEqual(kept[1][3] - removed[1][3], 7.0, places=5)
+
     def test_placement_and_colours(self):
         self.assertClose(model_reference.to_world((1.0, 0.0, 0.0), (5.0, 0.0, 0.0), model_reference.yaw_axis(90.0)), (5.0, 1.0, 0.0))
         self.assertEqual(model_reference.joint_color(0), model_reference.joint_color(0))

@@ -165,6 +165,10 @@ struct Md5AnimError
 
 Md5AnimError QuantizeMd5Anim(const Md5Anim & anim, int bits, Md5Rotations rotations);
 
+// The largest difference between two model-space poses of the same joints: a joint's position and its
+// rotation.
+Md5AnimError Md5PoseError(std::span<const Md5JointMat> a, std::span<const Md5JointMat> b);
+
 // What dropping every odd frame costs, each dropped frame rebuilt halfway between its neighbours
 // as idMD5Anim::GetInterpolatedFrame blends two frames (translations lerped, rotations slerped).
 Md5AnimError HalveMd5AnimRate(const Md5Anim & anim);

@@ -8054,6 +8054,41 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E4: animation (2026-12-10)
+
+`ps2_models play NAME ANIM` poses an entity every Common frame at its animation on a scene clock
+(`ps2_models clock run|stop|MS`, 16 ms a frame while it runs), looping, its origin joint kept in place as
+an actor's animator keeps it; the steps are `ANIM_CreateAnimFrame`'s, each timed. The model scene's gate
+plays two sequences (the hellknight's walk and idle, the marine's walk and stand, Sarge's idle, the
+pistol's fire and idle), stops the clock at nine points and holds every view to `model_reference.py` at
+the clock each stop logged: 99.78-99.88 % on NTSC and PAL, between animation frames. Strip:
+`docs/images/models-scene-hellknight-walk-strip-ntsc.png`.
+
+Posing costs about 2.6 µs a joint in PCSX2 (debug, id's code at `-Os`): the frames decoded and blended
+1.07 µs, the quaternions as matrices 0.46, the parent chain 1.02; 0.68 ms a frame for the scene's 261
+joints. The last two, over half of it, are VU0 macro mode's best case; whether to move them there is
+left for a decision.
+
+Cooked animations (`.d3an`, `make anim-cook-models`, `ps2/game/anim_format.h`): each rotating joint's
+quaternion as its smallest three at 16 bits, each translation channel at 16 bits over its range (a float
+past a 1/16-unit step), the bounds at 16 bits rounded outward. `idMD5Anim` loads a cooked head in place
+of the `.bMD5anim`'s and keeps its frames packed in the frames-on-first-use cache, the samplers decoding
+each joint they need (tagged in `Anim.cpp`), behind `ps2_cookedAnims` until the map cook puts them in the
+containers (a missed lookup is a drive call). The scene's seven animations: 52-66 % of id's frame bytes
+(the walk set's cache 43,304 bytes against 71,364), joints within 0.0054 units and 0.0082 degrees, and
+every capture still matches the float reference; decoding costs 1.4 µs a joint against 1.07. `anim_tests`
+holds synthetic animations' cooks to id's frames (a seeded scale error fails it) and the validator's
+refusals.
+
+The debug map walk runs at the 32 MB heap's edge, and R4's code (E2-E4: the skin and anim formats, the VU
+path, the scene) grew the debug image by 36 KB: `make test-map-retail` failed twice when a capture found no
+80,000-byte block for its strip. The scene's state (its entities, skins and frame buffers) and the CPU
+packer now live on the heap only while the scene holds a model (19 KB of debug BSS back), `idMD5Anim`'s
+packed frames are a bare pointer, and a capture that finds no block for its 25-row strip reads 12-, 6- or
+2-row strips instead (logged); one capture of the four sessions took 12 rows. Debug test-models-retail and
+test-map-retail (four sessions) pass on both standards; release, the core and game test images build; the
+host tests pass.
+
 ## R4 E3: VU1 skinning (2026-12-10)
 
 `model_skin.vusl` (460 instructions) draws a cooked D3SK batch: its palette, which the EE copies from id's

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "comment": "R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1): md5 models placed in the graybox's room 1 by ps2_models, drawn from fixed cameras in their bind pose and posed. Containers are searched in order for each model and animation file (generated/rendermodels/..., generated/anim/...). An attached entity stands at a joint of the entity it names and turns with it, as idActor::SetupHead binds a head. Times are multiples of 125 ms, so 24 Hz animations land on whole frames. The untextured scene leaves out surfaces whose material deforms or is translucent (R7 draws them): skipped_materials names them, and the target logs the ones it left out.",
+  "comment": "R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1-E4): md5 models placed in the graybox's room 1 by ps2_models, drawn from fixed cameras in their bind pose and posed. Containers are searched in order for each model and animation file (generated/rendermodels/..., generated/anim/...). An attached entity stands at a joint of the entity it names and turns with it, as idActor::SetupHead binds a head. Times are multiples of 125 ms, so 24 Hz animations land on whole frames. The untextured scene leaves out surfaces whose material deforms or is translucent (R7 draws them): skipped_materials names them, and the target logs the ones it left out. Each playback sequence plays an anim on every entity it names (ps2_models play) on the scene clock, which runs 16 ms a frame: it is stopped every 'frames' frames, 'stops' times, and the views captured at the clock it stopped at (each anim at the clock wrapped by its length), untextured and held to the reference, and the textured views checked by eye.",
   "skipped_materials": ["models/weapons/pistol/pistol_mflash", "models/weapons/pistol/pistol_mflash2", "models/characters/common/leftsarge", "models/characters/common/rightsarge", "models/monsters/hellknight/gob", "models/monsters/hellknight/gob2"],
   "containers": ["_common.resources", "maps/mars_city1.resources", "maps/caverns1.resources", "maps/admin.resources"],
   "entities": [
@@ -30,6 +30,34 @@
       "origin": [96, 0, 64],
       "yaw": 0,
       "pose": { "anim": "models/md5/weapons/pistol_view/fire1.md5anim", "time": 125 }
+    }
+  ],
+  "playback": [
+    {
+      "name": "walk",
+      "anims": {
+        "hellknight": "models/md5/monsters/hellknight/walk7.md5anim",
+        "marine": "models/md5/chars/walk_normal.md5anim",
+        "sarge": "models/md5/heads/sarge/sargeidle.md5anim",
+        "pistol": "models/md5/weapons/pistol_view/fire1.md5anim"
+      },
+      "stops": 6,
+      "frames": 15,
+      "views": ["hellknight", "lineup"],
+      "textured_views": ["hellknight"]
+    },
+    {
+      "name": "idle",
+      "anims": {
+        "hellknight": "models/md5/monsters/hellknight/idle2.md5anim",
+        "marine": "models/md5/chars/stand.md5anim",
+        "sarge": "models/md5/heads/sarge/sargeidle.md5anim",
+        "pistol": "models/md5/weapons/pistol_view/idle.md5anim"
+      },
+      "stops": 3,
+      "frames": 40,
+      "views": ["lineup", "pistol"],
+      "textured_views": []
     }
   ],
   "views": [
