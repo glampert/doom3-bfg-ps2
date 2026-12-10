@@ -5,8 +5,9 @@ section 19 gates, broken into concrete steps in the proposed order. Opened **202
 status as of **2026-11-26**: R0 and R1 done but for the hardware probes, R2 in progress (the
 lightmapped, textured world with material passes, the sky and chroma subdivision is done,
 declarations read their text on demand, the world's textures stream and translucent stages draw;
-the R2 gate's emulator checks, the frame log and its first console run are done, load-game remains),
-R3 to R9 not started.
+the R2 gate's emulator checks, the frame log and its first console run are done, load-game remains).
+Status as of **2026-12-10**: R3's switchable-light layers and R7's in-world GUIs are done; R4 is
+planned in [ENTITY_RENDERING.md](ENTITY_RENDERING.md); R5, R6, R8 and R9 not started.
 Tick items as they land; move a step's measurements into the plan's decision log
 (section 20) and its acceptance into [PORT_STATUS.md](../PORT_STATUS.md). Every step keeps
 the headless and 2D gates green (`make test-headless`, `test-renderer`, `test-ui`) and the
@@ -14,13 +15,15 @@ production link free of test inputs. Section numbers in parentheses point into t
 
 ## Prerequisites outside the renderer
 
-- [ ] Production `Frame` calls the game's draw path: a `RenderScene` step inside the
+- [x] Production `Frame` calls the game's draw path: a `RenderScene` step inside the
       presentation bracket, after the game tick and before the console draw (5.2, 19).
       The bracket's step exists since 2026-11-05 for the `ps2_world` viewer's fixed camera;
-      the game's own views (`idGameLocal::Draw`, the player view) wait for a loaded map.
-- [ ] Common owns a loaded map in production (M3 work in
-      [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), steps in [M3_TODO.md](M3_TODO.md)); until then R0 and R1 use the game
-      test image with the authored graybox map (`src/tests/data/graybox_map/`).
+      the game's own views followed on 2026-12-04 (`Present` draws `idGameLocal::Draw`'s player
+      view, cinematic cameras and id's screen fade with a map loaded).
+- [x] Common owns a loaded map in production (M3 work in
+      [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), steps in [M3_TODO.md](M3_TODO.md)): since
+      2026-12-02 `map MAP` runs id's `ExecuteMapChange`. R0 and R1 used the game test image with the
+      authored graybox map (`src/tests/data/graybox_map/`) before it.
 - [ ] Decide and record the PC reference capture method (Wine on this Mac, or a Windows
       machine) (20.3). Deferred on 2026-11-24 until the frame is more complete: R2's gate no
       longer compares with the PC, and the first comparison is R7's start-sequence gate, once
@@ -497,6 +500,10 @@ production link free of test inputs. Section numbers in parentheses point into t
       recorded tolerance; the fade is monotonic in the captures.
 
 ## R4: models, skinning, animation
+
+Broken into steps E0 to E7 in [ENTITY_RENDERING.md](ENTITY_RENDERING.md) (2026-12-10): a synthetic
+scene drawn with id's CPU skinning as the reference first, then cooked meshes, VU1 skinning,
+animation, the view weapon and the game's entities.
 
 - [ ] Cook: `.d3md` (static and brush entity models with baked vertex colour, CPU mirror),
       `.d3sk` (weight classes, joint-set sort, 24-joint palettes, 40-vertex strips),
