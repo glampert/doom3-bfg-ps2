@@ -8035,8 +8035,11 @@ release, the core and game test images build, and the host tests pass.
 ## R4 E1 done: the textured scene and the CPU path's cost (2026-12-10)
 
 The model scene draws textured: `make world-cook-models` cooks the graybox with the scene's md5
-materials as the world job's new `extra_materials` (its new `proc` key reads the authored map under the
-retail `--data`), and 8 of them take textures under mars_city1's policy (290,560 bytes of VRAM). A model
+meshes named by the world job's new `models` key (its new `proc` key reads the authored map under the
+retail `--data`): their materials join the world's, 8 of them take textures under mars_city1's policy
+(290,560 bytes of VRAM), and each material's UV density, which sets its mip LOD, comes from the meshes'
+bind-pose triangles. Named only as materials, they had kept the density of a material without area (1 UV
+unit a world unit, the hellknight's being 2^-6.9) and drew at their coarsest mips, faint and stretched. A model
 surface finds its world material by name and draws with its state at vertex colour 0x80, its texture
 planned with the pass and streamed though no area names it (`PlanModelBatch`). `make test-models-retail`
 now also captures every view textured (checked by eye; `docs/images/models-scene-*-textured-ntsc.png`)

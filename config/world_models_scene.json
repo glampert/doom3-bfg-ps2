@@ -83,21 +83,11 @@
       0.9
     ]
   },
-  "extra_materials": [
-    "models/monsters/hellknight/hellknight",
-    "models/monsters/hellknight/gob2",
-    "models/monsters/hellknight/gob",
-    "models/monsters/hellknight/tongue",
-    "models/characters/male_npc/marine/marine",
-    "models/characters/sarge2/hsarge",
-    "models/characters/common/teethsarge",
-    "models/characters/common/leftsarge",
-    "models/characters/common/rightsarge",
-    "models/characters/common/tongue",
-    "models/weapons/pistol/pistol",
-    "models/characters/player/arm2",
-    "models/weapons/pistol/pistol_mflash",
-    "models/weapons/pistol/pistol_mflash2"
+  "models": [
+    "models/md5/monsters/hellknight/hellknight.md5mesh",
+    "models/md5/chars/marine.md5mesh",
+    "models/md5/heads/sarge/sarge.md5mesh",
+    "models/md5/weapons/pistol_view/viewpistol.md5mesh"
   ],
   "textures": {
     "material_containers": [

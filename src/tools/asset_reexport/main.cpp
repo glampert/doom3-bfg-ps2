@@ -21,6 +21,7 @@
 #include "assets/map_entities.h"
 #include "assets/material.h"
 #include "assets/material_passes.h"
+#include "assets/md5.h"
 #include "assets/model_census.h"
 #include "assets/png.h"
 #include "assets/resources.h"
@@ -991,7 +992,7 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     {
         if (key != "version" && key != "map" && key != "containers" && key != "topology" && key != "shading" && key != "default_color" &&
             key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
-            key != "extra_materials")
+            key != "extra_materials" && key != "models")
         {
             return Fail("unknown world job field: " + key);
         }
@@ -1002,6 +1003,22 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     if (const JsonValue * proc = root.Find("proc"); proc != nullptr && (proc->type != JsonValue::Type::String || proc->text.empty()))
     {
         return Fail("proc must name a .proc file relative to the job");
+    }
+
+    if (const JsonValue * models = root.Find("models"))
+    {
+        if (models->type != JsonValue::Type::Array)
+        {
+            return Fail("models must be an array of md5 mesh names");
+        }
+
+        for (const JsonValue & item : models->items)
+        {
+            if (item.type != JsonValue::Type::String || item.text.empty())
+            {
+                return Fail("models must be an array of md5 mesh names");
+            }
+        }
     }
 
     if (const JsonValue * extra = root.Find("extra_materials"))
@@ -1187,11 +1204,98 @@ static std::string Ratio(std::size_t numerator, std::size_t denominator)
 // The world's diffuse textures (RENDERING_ARCHITECTURE.md 10.4): each material's first diffuse
 // stage, decoded from the BIMAGE id generated for it, its coverage image's alpha merged in when the
 // stage alpha-tests, cooked into GSTX v2 and packed by material into <stem>.d3tx, with a report.
-// log2 of each material's UV units per world unit over the map's area surfaces: the square root of
-// its total UV area over its total world area (0 for a material without area).
-static std::vector<float> MaterialUvDensity(const ProcFile & proc, const std::vector<std::string> & materials)
+// A triangle's world and UV areas added to 'total' (world area, UV area).
+static void AddTriangleAreas(const float (&a)[5], const float (&b)[5], const float (&c)[5], std::array<double, 2> & total)
 {
-    std::map<std::string, std::array<double, 2> > totals;
+    double edge1[3];
+    double edge2[3];
+
+    for (std::size_t axis = 0; axis < 3; ++axis)
+    {
+        edge1[axis] = static_cast<double>(b[axis]) - static_cast<double>(a[axis]);
+        edge2[axis] = static_cast<double>(c[axis]) - static_cast<double>(a[axis]);
+    }
+
+    const double cx = edge1[1] * edge2[2] - edge1[2] * edge2[1];
+    const double cy = edge1[2] * edge2[0] - edge1[0] * edge2[2];
+    const double cz = edge1[0] * edge2[1] - edge1[1] * edge2[0];
+    const double du1 = static_cast<double>(b[3]) - static_cast<double>(a[3]);
+    const double dv1 = static_cast<double>(b[4]) - static_cast<double>(a[4]);
+    const double du2 = static_cast<double>(c[3]) - static_cast<double>(a[3]);
+    const double dv2 = static_cast<double>(c[4]) - static_cast<double>(a[4]);
+    total[0] += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
+    total[1] += 0.5 * std::fabs(du1 * dv2 - dv1 * du2);
+}
+
+// The job's md5 models (R4's model scene): each mesh's material joins the world's extra materials, and
+// its bind-pose triangles' world and UV areas go into 'totals', from which its UV density (the mip LOD)
+// is set as an area surface's is. Read from the material catalog's generated/rendermodels/.
+static bool AddModelMaterials(ResourceCatalog & catalog, const JsonValue * models, std::vector<std::string> & extraMaterials,
+                              std::map<std::string, std::array<double, 2> > & totals)
+{
+    for (std::size_t index = 0; models != nullptr && index < models->items.size(); ++index)
+    {
+        std::string name = "generated/rendermodels/" + fs::path(models->items[index].text).replace_extension(".bmd5mesh").generic_string();
+
+        for (char & c : name)
+        {
+            c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        }
+
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        Md5Model model;
+
+        if (!catalog.Read(name, bytes, error) || !ParseMd5Mesh(bytes, model, error))
+        {
+            return Fail(name + ": " + error);
+        }
+
+        for (const Md5Mesh & mesh : model.meshes)
+        {
+            std::string material = mesh.material;
+
+            for (char & c : material)
+            {
+                c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+            }
+
+            if (std::find(extraMaterials.begin(), extraMaterials.end(), material) == extraMaterials.end())
+            {
+                extraMaterials.push_back(material);
+            }
+
+            std::array<double, 2> & total = totals[material];
+
+            for (std::size_t corner = 0; corner + 2 < mesh.indices.size(); corner += 3)
+            {
+                float points[3][5];
+
+                for (std::size_t k = 0; k < 3; ++k)
+                {
+                    const Md5Vertex & vertex = mesh.vertices[mesh.indices[corner + k]];
+                    points[k][0] = vertex.position[0];
+                    points[k][1] = vertex.position[1];
+                    points[k][2] = vertex.position[2];
+                    points[k][3] = vertex.uv[0];
+                    points[k][4] = vertex.uv[1];
+                }
+
+                AddTriangleAreas(points[0], points[1], points[2], total);
+            }
+        }
+    }
+
+    return true;
+}
+
+// log2 of each material's UV units per world unit over the map's area surfaces (and the job's models'
+// triangles, 'modelTotals'): the square root of its total UV area over its total world area (0 for a
+// material without area).
+static std::vector<float> MaterialUvDensity(const ProcFile & proc, const std::vector<std::string> & materials,
+                                            const std::map<std::string, std::array<double, 2> > & modelTotals)
+{
+    std::map<std::string, std::array<double, 2> > totals = modelTotals;
 
     for (const ProcModel & model : proc.models)
     {
@@ -1206,28 +1310,19 @@ static std::vector<float> MaterialUvDensity(const ProcFile & proc, const std::ve
 
             for (std::size_t index = 0; index + 2 < surface.indices.size(); index += 3)
             {
-                const ProcVertex & a = surface.vertices[surface.indices[index]];
-                const ProcVertex & b = surface.vertices[surface.indices[index + 1]];
-                const ProcVertex & c = surface.vertices[surface.indices[index + 2]];
-                double edge1[3];
-                double edge2[3];
+                float points[3][5];
 
-                for (std::size_t axis = 0; axis < 3; ++axis)
+                for (std::size_t k = 0; k < 3; ++k)
                 {
-                    edge1[axis] = static_cast<double>(b.position[axis]) - static_cast<double>(a.position[axis]);
-                    edge2[axis] = static_cast<double>(c.position[axis]) - static_cast<double>(a.position[axis]);
+                    const ProcVertex & vertex = surface.vertices[surface.indices[index + k]];
+                    points[k][0] = vertex.position[0];
+                    points[k][1] = vertex.position[1];
+                    points[k][2] = vertex.position[2];
+                    points[k][3] = vertex.uv[0];
+                    points[k][4] = vertex.uv[1];
                 }
 
-                const double cx = edge1[1] * edge2[2] - edge1[2] * edge2[1];
-                const double cy = edge1[2] * edge2[0] - edge1[0] * edge2[2];
-                const double cz = edge1[0] * edge2[1] - edge1[1] * edge2[0];
-                const double du1 = static_cast<double>(b.uv[0]) - static_cast<double>(a.uv[0]);
-                const double dv1 = static_cast<double>(b.uv[1]) - static_cast<double>(a.uv[1]);
-                const double du2 = static_cast<double>(c.uv[0]) - static_cast<double>(a.uv[0]);
-                const double dv2 = static_cast<double>(c.uv[1]) - static_cast<double>(a.uv[1]);
-                const double uvCross = du1 * dv2 - dv1 * du2;
-                total[0] += 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
-                total[1] += 0.5 * std::fabs(uvCross);
+                AddTriangleAreas(points[0], points[1], points[2], total);
             }
         }
     }
@@ -2637,6 +2732,13 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         return false;
     }
 
+    std::map<std::string, std::array<double, 2> > modelTotals;
+
+    if (root.Find("models") != nullptr && (!textures.enabled || !AddModelMaterials(materialCatalog, root.Find("models"), policy.extraMaterials, modelTotals)))
+    {
+        return textures.enabled ? false : Fail("models need a textures section");
+    }
+
     for (const std::string & material : policy.extraMaterials)
     {
         if (declared.count(material) == 0)
@@ -2904,7 +3006,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
     }
 
     return !textures.enabled ||
-           CookWorldTextures(materialCatalog, declared, tables, textures, world, MaterialUvDensity(proc, world.materials), pages, output, stem, previews);
+           CookWorldTextures(materialCatalog, declared, tables, textures, world, MaterialUvDensity(proc, world.materials, modelTotals), pages, output, stem, previews);
 }
 
 // Reads 'name' from the job's containers, or below --data when it lists none.

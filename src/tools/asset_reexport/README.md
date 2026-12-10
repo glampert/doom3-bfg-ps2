@@ -195,8 +195,13 @@ reader skips with tangents and the precomputed shadow and silhouette data.
   `<data>/<map>.proc`: `config/world_models_scene.json` (`make world-cook-models`) cooks the authored
   graybox under the retail installation's `--data`, whose containers its textures read.
 - `extra_materials` (optional) names declared materials no surface draws that the world's material
-  table and its D3TX still carry: the model scene's md5 materials, which `ps2_models`' batches find by
-  name (R4 E1). An undeclared name fails the cook.
+  table and its D3TX still carry. An undeclared name fails the cook.
+- `models` (optional, needs `textures`) names md5 meshes (`models/md5/.../x.md5mesh`, read as
+  `generated/rendermodels/.../x.bmd5mesh` from the material containers): each mesh's materials join the
+  extra materials, and their UV density (which sets the mip LOD, TEX1.K) comes from the meshes'
+  bind-pose triangles, as an area surface's does from the map. The model scene's job names its four
+  meshes (R4 E1), whose batches find their materials by name. A material no surface or model gives
+  area keeps density 1 UV unit a world unit, which draws a character's texture at its coarsest mips.
 - `textures` (optional) also cooks the world's diffuse textures into `<name>.d3tx` and
   `<name>.textures.json` ([below](#world-textures)): `material_containers` (below `--data`) hold
   id's `materials/*.mtr`; `scale` (default 0.5), `min_extent` (64), `max_extent` (256) and

@@ -160,9 +160,11 @@ triangles, the path, joints per palette) the runner checks.
       exactly what the target left out. Captures: `docs/images/models-scene-lineup-posed-ntsc.png`,
       `models-scene-hellknight-posed-ntsc.png`. No staging target yet: the runner stages its package.
 - [x] Textured (2026-12-10): `config/world_models_scene.json` (`make world-cook-models`) cooks the graybox
-      with the scene's 14 md5 materials as `extra_materials`, under mars_city1's texture policy (half
-      scale, 256 at most): 8 opaque ones take textures (290,560 bytes of VRAM), the graybox's triangles
-      unchanged. A model surface finds its world material by name; a textured pass draws it with the
+      with the scene's four meshes as `models`: their 14 materials join the world's, under mars_city1's
+      texture policy (half scale, 256 at most): 8 opaque ones take textures (290,560 bytes of VRAM), the
+      graybox's triangles unchanged. Each material's UV density, which sets its mip LOD, comes from the
+      meshes' bind-pose triangles (the hellknight's 2^-6.9 UV units a unit): listed without them, the
+      materials kept density 1 and drew at their coarsest mips, faint and stretched (the first captures). A model surface finds its world material by name; a textured pass draws it with the
       material's state at vertex colour 0x80 (unlit diffuse; lighting is R5), its texture planned with
       the pass (`PlanModelBatch`) and streamed with the drawn areas' though no area names it. The gate
       captures each view posed and textured (checked by eye) and requires no texture fallback during those
