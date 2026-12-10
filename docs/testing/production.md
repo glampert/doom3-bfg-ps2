@@ -783,6 +783,13 @@ R4's reference scene ([ENTITY_RENDERING.md](../plans/ENTITY_RENDERING.md), E1), 
   out), and the
   surfaces left out must be the scene's `skipped_materials` (deforms and translucent stages: the pistol's
   two muzzle flashes, Sarge's eyes, the hellknight's drool), across the views exactly.
+- **Textured:** the package's graybox is `make world-cook-models`' (the scene's md5 materials in its
+  world and D3TX); the reference states run with `ps2_world textures off`. After them, `ps2_world
+  textures on`, half a second for the textures to stream, then every view again posed and textured,
+  checked by eye: each `MODELS` line must count textured batches (and the untextured states none), and
+  the world's texture fallbacks (cumulative) must not grow during those views.
+- **EE cost:** each `MODELS` line reports `skinned` (vertices id's CPU skinning transformed), `skin_us`
+  and `pack_us` (COP0 Count); the scene re-skins every pass, as an animating entity would.
 - **Pixels:** the models draw through id's CPU skinning, untextured, each vertex coloured by the joint
   it weights most (`ModelJointColor`, `joint_color` in the reference). Every capture must match
   `model_reference.py`'s rasterization of the same pose over the graybox at 99.5 % or more within the

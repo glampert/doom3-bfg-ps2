@@ -9,9 +9,11 @@
 // ================================================================================================
 
 #include "ps2/math/math.h"
+#include "ps2/renderer/pipeline_wait.h"
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/world.h"
 #include "ps2/renderer/world_batch.h"
+#include "ps2/renderer/world_textures.h"
 #include "ps2/system/log.h"
 
 #include <kernel.h>
@@ -38,8 +40,12 @@ static constexpr u32 kMaxPacketBytes = 4U * ListPacketWords(kBatchVertices, kBat
 // 1/4096 steps.
 static constexpr float kMaxPositionUnits = 4096.0f;
 
-// The vertex alpha: 0x80 is 1.0.
+// The vertex alpha, and a textured vertex's colour: 0x80 is 1.0.
 static constexpr u8 kAlpha = 0x80;
+static constexpr u8 kTexturedColor = 0x80;
+
+// The world materials of recently drawn idMaterials, direct mapped by pointer.
+static constexpr u32 kMaterialCache = 32;
 
 // The batch the packer is filling.
 struct Packer
@@ -47,6 +53,8 @@ struct Packer
     u32 vertexCount;
     u32 entryCount;
     u16 transform;
+    u16 material;
+    bool textured; // the open surface draws its texture: its vertices take kTexturedColor
     bool full;
     float positions[kBatchVertices][3];
     float uvs[kBatchVertices][2];
@@ -56,6 +64,42 @@ struct Packer
 
 static Packer s_packer;
 static ModelStats s_stats = {};
+static const idMaterial * s_cachedMaterials[kMaterialCache] = {};
+static u16 s_cachedIndices[kMaterialCache] = {};
+static const Level * s_cachedLevel = nullptr;
+
+// The world material named like 'material' (the D3WD's names are lowercase), or kNoModelMaterial.
+u16 FindMaterial(const Level & level, const idMaterial * material)
+{
+    if (s_cachedLevel != &level)
+    {
+        std::fill_n(s_cachedMaterials, kMaterialCache, nullptr);
+        s_cachedLevel = &level;
+    }
+
+    const u32 slot = (static_cast<u32>(reinterpret_cast<uiptr>(material)) >> 4) % kMaterialCache;
+
+    if (s_cachedMaterials[slot] == material)
+    {
+        return s_cachedIndices[slot];
+    }
+
+    const Sections & sections = level.sections;
+    u16 found = kNoModelMaterial;
+
+    for (u32 index = 0; index < sections.materialCount; ++index)
+    {
+        if (idStr::Icmp(sections.strings + sections.materials[index].nameOffset, material->GetName()) == 0)
+        {
+            found = static_cast<u16>(index);
+            break;
+        }
+    }
+
+    s_cachedMaterials[slot] = material;
+    s_cachedIndices[slot] = found;
+    return found;
+}
 
 bool SceneModel(int handle)
 {
@@ -116,9 +160,10 @@ void CloseBatch(Packer & packer, SceneModels & models)
                               units };
     u32 * const start = static_cast<u32 *>(static_cast<void *>(models.packets + models.packetContext * kModelPacketBytes + models.packetBytes));
     const u32 qwords = WriteListPacket(start, batch);
-    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform };
+    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0 };
     models.packetBytes += qwords * 16U;
     ++s_stats.batches;
+    s_stats.textured += packer.textured ? 1U : 0U;
     s_stats.vertices += packer.vertexCount;
     packer.vertexCount = packer.entryCount = 0;
     ++models.serial;
@@ -169,8 +214,13 @@ void AddSurface(Packer & packer, SceneModels & models, const srfTriangles_t & tr
                 packer.positions[local][2] = vertex.xyz.z;
                 packer.uvs[local][0] = st.x;
                 packer.uvs[local][1] = st.y;
-                u8 rgb[3];
-                ModelJointColor(vertex.color[0], rgb);
+                u8 rgb[3] = { kTexturedColor, kTexturedColor, kTexturedColor };
+
+                if (!packer.textured)
+                {
+                    ModelJointColor(vertex.color[0], rgb);
+                }
+
                 packer.colors[local][0] = rgb[0];
                 packer.colors[local][1] = rgb[1];
                 packer.colors[local][2] = rgb[2];
@@ -221,7 +271,7 @@ void ModelJointColor(u32 joint, u8 (&rgb)[3])
     rgb[2] = static_cast<u8>(64U + (h >> 24) % 160U);
 }
 
-void CollectModels(const viewDef_t & view)
+void CollectModels(const Level & level, const viewDef_t & view)
 {
     const u32 peak = s_stats.peakPacketBytes;
     std::memset(static_cast<void *>(&s_stats), 0, sizeof(s_stats));
@@ -265,7 +315,14 @@ void CollectModels(const viewDef_t & view)
             continue;
         }
 
+        // id's CPU skinning: InstantiateDynamicModel's joints and TransformVertsAndTangents. id keeps
+        // a snapshot until its entity changes; the scene skins every pass, as an animating entity
+        // would, so the cost is a playing animation's.
+        R_ClearEntityDefDynamicModel(def);
+        const u32 skinStart = gs::ReadCycles();
         const idRenderModel * const model = R_EntityDefDynamicModel(def);
+        const u32 packStart = gs::ReadCycles();
+        s_stats.skinCycles += packStart - skinStart;
 
         if (model == nullptr)
         {
@@ -287,6 +344,11 @@ void CollectModels(const viewDef_t & view)
             const modelSurface_t * const surface = model->Surface(index);
             const idMaterial * const material = surface->shader;
 
+            if (surface->geometry != nullptr)
+            {
+                s_stats.skinnedVertices += static_cast<u32>(surface->geometry->numVerts);
+            }
+
             if (material == nullptr || surface->geometry == nullptr || surface->geometry->verts == nullptr || !material->IsDrawn())
             {
                 continue;
@@ -300,9 +362,13 @@ void CollectModels(const viewDef_t & view)
             }
 
             ++s_stats.surfaces;
+            packer.material = level.textures != nullptr ? FindMaterial(level, material) : kNoModelMaterial;
+            packer.textured = packer.material != kNoModelMaterial && TexturesEnabled() && BaseTextured(level.textures, packer.material);
             AddSurface(packer, models, *surface->geometry);
             CloseBatch(packer, models);
         }
+
+        s_stats.packCycles += gs::ReadCycles() - packStart;
     }
 
     // The DMA reads the packets: written back from the data cache.

@@ -159,10 +159,24 @@ triangles, the path, joints per palette) the runner checks.
       `skipped_materials` (the pistol's muzzle flashes, Sarge's eyes, the hellknight's drool) must be
       exactly what the target left out. Captures: `docs/images/models-scene-lineup-posed-ntsc.png`,
       `models-scene-hellknight-posed-ntsc.png`. No staging target yet: the runner stages its package.
-- [ ] Textured: the scene's materials go through the world cook's material compiler into a D3TX for
-      the scene (the diffuse with its cavity-baked bump, as the world's; specular waits for R5), drawn
-      unlit at a constant colour. Captures saved to `docs/images/` as the scene's reference.
-- [ ] Measure the cpu path's EE time per vertex (the frame log), as the number the VU1 path must beat.
+- [x] Textured (2026-12-10): `config/world_models_scene.json` (`make world-cook-models`) cooks the graybox
+      with the scene's 14 md5 materials as `extra_materials`, under mars_city1's texture policy (half
+      scale, 256 at most): 8 opaque ones take textures (290,560 bytes of VRAM), the graybox's triangles
+      unchanged. A model surface finds its world material by name; a textured pass draws it with the
+      material's state at vertex colour 0x80 (unlit diffuse; lighting is R5), its texture planned with
+      the pass (`PlanModelBatch`) and streamed with the drawn areas' though no area names it. The gate
+      captures each view posed and textured (checked by eye) and requires no texture fallback during those
+      views. Captures: `docs/images/models-scene-{lineup,marine,pistol}-textured-ntsc.png`.
+- [x] The cpu path's EE cost (2026-12-10, PCSX2's COP0 count, debug build, `MODELS` line `skin_us` and
+      `pack_us`). The scene skins every pass, as an animating entity would (each pass drops id's cached
+      snapshot): id's skinning (`InstantiateDynamicModel`'s joints and `TransformVertsAndTangents`, normals
+      and tangents included) takes 17.40 ms for the scene's 4,436 vertices, about 1,160 EE cycles a vertex;
+      packing them takes 18.29 ms untextured (15.85 ms textured: the joint colours' divisions cost the
+      rest) for the 9,378 vertices it sends, about 575 cycles each. The packer sends 2.1x the vertices
+      because a 48-vertex batch takes the file's triangle order (the census's grown batches duplicate
+      1.17x). Together 35.7 ms a frame for four characters, more than an NTSC frame: the VU1 path leaves
+      the EE only the palettes (E3). PCSX2 charges roughly per instruction and models no cache; a console
+      run would price it for real.
 
 ### E2: cooked skinned meshes (`.d3sk`)
 

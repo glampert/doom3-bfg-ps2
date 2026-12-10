@@ -2499,6 +2499,13 @@ bool HasBasePass(const Textures * textures, u32 material)
     return texture != tex::kPackHidden && texture != tex::kPackSky;
 }
 
+bool BaseTextured(const Textures * textures, u32 material)
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount, "material outside the texture package");
+    const u32 texture = textures->pack.materials[material].texture;
+    return texture != tex::kPackHidden && texture != tex::kPackSky && texture != tex::kPackNoTexture;
+}
+
 bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4])
 {
     PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
@@ -2551,6 +2558,26 @@ bool PassMatrixAt(const Textures * textures, u32 material, u32 pass, float time,
     }
 
     return true;
+}
+
+void PlanModelBatch(Textures * textures, u32 material, bool textured)
+{
+    if (textures == nullptr)
+    {
+        return;
+    }
+
+    PS2_AssertMsg(material < textures->pack.materialCount, "planned model batch outside the texture package");
+    const u32 texture = textures->pack.materials[material].texture;
+
+    // A texture no planned area names is read with the drawn areas' (Stream), once a pass.
+    if (textured && texture < textures->pack.textureCount && textures->slots[texture].plannedFrame != textures->planFrame &&
+        textures->guiTextureCount < kMaxGuiTextures)
+    {
+        textures->guiTextures[textures->guiTextureCount++] = static_cast<u16>(texture);
+    }
+
+    PlanBatch(textures, material, kNoLightmap, textured, false);
 }
 
 void PlanGuiPass(Textures * textures, u32 material, u32 pass)

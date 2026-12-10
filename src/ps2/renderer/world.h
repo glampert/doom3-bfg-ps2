@@ -29,6 +29,7 @@ namespace ps2::renderer::world
 // cache since the DMA reads its packets. The EE only reads records.
 struct Textures;
 struct EntityDraw;
+struct Level;
 
 // The game's rigid entities (BindEntity), from its first bind on: which drawn record (kEntityDrawn)
 // each game entity number draws, the batches every drawn record holds (which no area draws then),
@@ -142,25 +143,36 @@ static constexpr u32 kMaxModelDraws = 512;
 static constexpr u32 kModelPacketBytes = 256U * 1024U; // a frame's model packets, per drawing context
 static constexpr u32 kMaxModelSkippedNames = 512;
 
-// A model batch: its packet and its entity's transform (ModelTransform).
+// A model batch: its packet, its entity's transform (ModelTransform), and its world material
+// (kNoModelMaterial: none the world names, drawn untextured).
+static constexpr u16 kNoModelMaterial = 0xFFFFU;
+
 struct ModelDraw
 {
     const void * packet;
     u16 qwords;
     u16 transform;
+    u16 material;
+    u16 pad;
 };
 
 // The last pass's models: entities drawn, surfaces packed and left out (their materials' names, comma
-// separated), batches, triangles, vertices, the packet bytes written and the most any pass wrote, and
-// the batches the packets had no room for.
+// separated), batches (those drawing a texture), triangles, vertices sent, the packet bytes written and
+// the most any pass wrote, and the batches the packets had no room for; and the EE's cost: the
+// vertices id's CPU skinning transformed and the cycles it took (R_EntityDefDynamicModel), and the
+// cycles the packing took (COP0 Count, 294.912 MHz).
 struct ModelStats
 {
     u32 entities;
     u32 surfaces;
     u32 skipped;
     u32 batches;
+    u32 textured;
     u32 triangles;
     u32 vertices;
+    u32 skinnedVertices;
+    u32 skinCycles;
+    u32 packCycles;
     u32 packetBytes;
     u32 peakPacketBytes;
     u32 dropped;
@@ -202,8 +214,10 @@ PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn);
 // Removes every scene model and frees the packets (no chain may read them: it waits for the DMA).
 PS2_COLD_FUNC void FreeModels();
 
-// Packs the scene models among 'view''s entities for the coming pass, before BeginPass.
-void CollectModels(const viewDef_t & view);
+// Packs the scene models among 'view''s entities for the coming pass, before BeginPass: a surface whose
+// material the world's D3TX textures draws textured in a textured pass (its vertices at 0x80), any
+// other in its joints' colours.
+void CollectModels(const Level & level, const viewDef_t & view);
 
 const ModelStats & LastModelStats();
 

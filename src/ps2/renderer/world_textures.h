@@ -53,6 +53,10 @@ void BeginPlan(Textures * textures);
 void PlanAreaTextures(Textures * textures, u32 area);
 void PlanBatch(Textures * textures, u32 material, u32 page, bool textured, bool lightmapped);
 
+// A scene model's batch of 'material' (world_models.cpp): planned as a batch without a lightmap page,
+// its texture read with the drawn areas' though no area names it (as a GUI pass's).
+void PlanModelBatch(Textures * textures, u32 material, bool textured);
+
 // The phases a world pass draws its material passes in, after its batches. First an opaque
 // material's additive passes over its base pass, depth still written. Then a translucent material's
 // stages over the frame, depth no longer written: its lit diffuse (added, as id lights translucent
@@ -160,6 +164,9 @@ static constexpr u32 kGuiPassSlots = 64;
 
 // Whether 'material' has a base pass a GUI batch draws (an opaque material's texture, or none).
 bool HasBasePass(const Textures * textures, u32 material);
+
+// Whether 'material''s base pass draws a texture (not none, hidden or the sky).
+bool BaseTextured(const Textures * textures, u32 material);
 
 // The colour pass 'pass' of 'material' draws with at 'time' (0x80 = 1.0, as BeginTextures evaluates
 // it), and whether it draws then.

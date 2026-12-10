@@ -990,9 +990,42 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     for (const std::string & key : root.keys)
     {
         if (key != "version" && key != "map" && key != "containers" && key != "topology" && key != "shading" && key != "default_color" &&
-            key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections")
+            key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
+            key != "extra_materials")
         {
             return Fail("unknown world job field: " + key);
+        }
+    }
+
+    // A map read from a .proc beside the job (the authored graybox under a retail job's --data), and
+    // materials no surface draws that the world's tables and its D3TX still carry (R4's model scene).
+    if (const JsonValue * proc = root.Find("proc"); proc != nullptr && (proc->type != JsonValue::Type::String || proc->text.empty()))
+    {
+        return Fail("proc must name a .proc file relative to the job");
+    }
+
+    if (const JsonValue * extra = root.Find("extra_materials"))
+    {
+        if (extra->type != JsonValue::Type::Array)
+        {
+            return Fail("extra_materials must be an array of material names");
+        }
+
+        for (const JsonValue & item : extra->items)
+        {
+            if (item.type != JsonValue::Type::String || item.text.empty())
+            {
+                return Fail("extra_materials must be an array of material names");
+            }
+
+            std::string material = item.text;
+
+            for (char & c : material)
+            {
+                c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+            }
+
+            policy.extraMaterials.push_back(std::move(material));
         }
     }
 
@@ -2538,7 +2571,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         policy.topology = topology == "strips" ? WorldTopology::Strips : WorldTopology::IndexedStrips;
     }
 
-    const fs::path procPath = data / (map + ".proc");
+    const JsonValue * const procOverride = root.Find("proc");
+    const fs::path procPath = procOverride != nullptr ? jobPath.parent_path() / procOverride->text : data / (map + ".proc");
     // What the report names as the cook's input, relative to --data or the containers.
     std::string source = map + ".proc";
     ProcFile proc;
@@ -2601,6 +2635,14 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
     if (textures.enabled && (!OpenMaterialCatalog(data, containers, textures, materialCatalog) || !ScanCatalogMaterials(materialCatalog, declared, tables)))
     {
         return false;
+    }
+
+    for (const std::string & material : policy.extraMaterials)
+    {
+        if (declared.count(material) == 0)
+        {
+            return Fail("extra material " + material + " is not declared in the material containers");
+        }
     }
 
     std::vector<MapEntity> entities;

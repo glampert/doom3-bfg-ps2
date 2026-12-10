@@ -28,12 +28,17 @@ SCENE = {
 LOAD = "[D3BFG] world maps/graybox.d3wd: areas=2 surfaces=18 batches=30 portals=1 nodes=11 packets=1\n"
 
 
-def models_line(dropped: int = 0, skipped: str = "flash") -> str:
-    return (f"[D3BFG] MODELS scene=2 entities=2 surfaces=3 skipped=1 batches=9 triangles=99 vertices=120 packet_bytes=5000 "
-            f"peak_bytes=5000 dropped={dropped} skipped_materials={skipped}\n")
+def models_line(dropped: int = 0, skipped: str = "flash", textured: int = 0) -> str:
+    return (f"[D3BFG] MODELS scene=2 entities=2 surfaces=3 skipped=1 batches=9 textured={textured} triangles=99 vertices=120 skinned=110 "
+            f"skin_us=500 pack_us=300 packet_bytes=5000 peak_bytes=5000 dropped={dropped} skipped_materials={skipped}\n")
 
 
-def session_log(dropped: int = 0, skipped: str = "flash") -> str:
+def textures_line(fallbacks: int) -> str:
+    return (f"[D3BFG] WORLD textures enabled=1 arena=1327104 resident=8 resident_bytes=290560 uploads=8 evictions=0 fallbacks={fallbacks} "
+            f"lightmaps=1 pages=0 unlit=0 passes=0 stream_loads=8 stream_failures=0 stream_misses=9\n")
+
+
+def session_log(dropped: int = 0, skipped: str = "flash", textured: int = 7, late_fallbacks: int = 0) -> str:
     def echo(name: str) -> str:
         return f"{IDENTITY}_{name} \n"
 
@@ -43,10 +48,14 @@ def session_log(dropped: int = 0, skipped: str = "flash") -> str:
     log += echo("loaded") + echo("ingame")
     for state in runner.STATES:
         if state == "posed":
-            log += "[D3BFG] MODELS posed body\n" + echo("posed")
+            log += "[D3BFG] MODELS posed body\n"
+        if state == "textured":
+            log += textures_line(200)
+        if state != "bind":
+            log += echo(f"{state}-ready")
         log += f"[D3BFG] CONSOLE capture=models-near-{state}.tga frame=10 presents=10 redraws=0 bits=32\n"
-        log += models_line(dropped, skipped) + echo(f"near-{state}")
-    return log + echo("unloaded") + echo("frontend") + run_headless.SHUTDOWN_COMPLETE + "\n"
+        log += models_line(dropped, skipped, textured if state == "textured" else 0) + echo(f"near-{state}")
+    return log + textures_line(200 + late_fallbacks) + echo("unloaded") + echo("frontend") + run_headless.SHUTDOWN_COMPLETE + "\n"
 
 
 class ModelsRunnerTests(unittest.TestCase):
@@ -66,6 +75,11 @@ class ModelsRunnerTests(unittest.TestCase):
         passed, reason, _ = runner.classify(session_log(dropped=1), IDENTITY, SCENE)
         self.assertFalse(passed)
         self.assertIn("near-bind", reason)
+
+    def test_the_textured_state_draws_textures_and_only_it(self):
+        self.assertFalse(runner.classify(session_log(textured=0), IDENTITY, SCENE)[0])
+        self.assertFalse(runner.classify(session_log(late_fallbacks=3), IDENTITY, SCENE)[0])
+        self.assertEqual(runner.classify(session_log(), IDENTITY, SCENE)[2]["views"]["near-textured"]["skin_us"], 500)
 
     def test_left_out_surfaces_must_be_the_scenes(self):
         self.assertFalse(runner.classify(session_log(skipped="flash,body_skin"), IDENTITY, SCENE)[0])

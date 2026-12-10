@@ -272,7 +272,7 @@ void RenderView(const viewDef_t & view)
         stats.guis = level->guis != nullptr ? level->guis->drawn : 0U;
 
         // The scene's md5 models (ps2_models) pack their skinned surfaces into batches of their own.
-        world::CollectModels(view);
+        world::CollectModels(*level, view);
 
         // World surfaces are time group 0 (renderEntity_t::timeGroup), in milliseconds.
         world::BeginPass(*level, viewProjection, static_cast<float>(view.renderView.time[0]) * 0.001f, sky, view.areaNum);

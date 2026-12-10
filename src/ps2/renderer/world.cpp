@@ -243,11 +243,24 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
         return;
     }
 
-    const void * const state = BatchState(nullptr, list, 0);
-
     for (u32 index = 0; index < count; ++index)
     {
         const ModelDraw & draw = draws[index];
+        const bool material = draw.material != kNoModelMaterial;
+
+        // A batch with a world material is in the pass's plan (BeginPass): its texture's next use.
+        if (material)
+        {
+            AdvanceBatch(s_passTextures);
+        }
+
+        const void * const state = BatchState(material ? s_passTextures : nullptr, list, draw.material);
+
+        if (state == nullptr)
+        {
+            continue;
+        }
+
         UseMatrix(list, level, kModelMatrix + draw.transform);
         list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, unlit, kPageStateBlockQwords);
 
@@ -678,6 +691,18 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         {
             const BatchRecord & batch = sections.batches[level.passOrder[index]];
             PlanBatch(level.textures, batch.material, batch.lightmapPage, s_texturesEnabled, s_lightmapsEnabled);
+        }
+    }
+
+    // Then the scene models' batches that name a world material.
+    u32 modelCount = 0;
+    const ModelDraw * const models = ModelDraws(modelCount);
+
+    for (u32 index = 0; index < modelCount; ++index)
+    {
+        if (models[index].material != kNoModelMaterial)
+        {
+            PlanModelBatch(level.textures, models[index].material, s_texturesEnabled);
         }
     }
 

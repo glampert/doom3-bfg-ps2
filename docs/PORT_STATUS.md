@@ -8031,3 +8031,22 @@ found the target's list of left-out names matching `gob` inside `gob2`.
 
 Debug `test-models-retail`, `test-world` and `test-map-retail` (four sessions) pass on both standards;
 release, the core and game test images build, and the host tests pass.
+
+## R4 E1 done: the textured scene and the CPU path's cost (2026-12-10)
+
+The model scene draws textured: `make world-cook-models` cooks the graybox with the scene's md5
+materials as the world job's new `extra_materials` (its new `proc` key reads the authored map under the
+retail `--data`), and 8 of them take textures under mars_city1's policy (290,560 bytes of VRAM). A model
+surface finds its world material by name and draws with its state at vertex colour 0x80, its texture
+planned with the pass and streamed though no area names it (`PlanModelBatch`). `make test-models-retail`
+now also captures every view textured (checked by eye; `docs/images/models-scene-*-textured-ntsc.png`)
+and requires no texture fallback during them; the untextured captures still match the reference at
+99.78-99.91 % on both standards.
+
+The CPU path's EE cost, measured in PCSX2 (debug build, COP0 Count) with the scene re-skinned every pass
+as an animating entity would be: id's skinning takes 17.40 ms for 4,436 vertices (about 1,160 cycles a
+vertex: joints, positions, normals and tangents), and packing 18.29 ms untextured, 15.85 ms textured,
+for the 9,378 vertices it sends (about 575 cycles each; the 48-vertex batches in file order send 2.1x
+the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 path (E3) leaves the EE
+only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
+would price it for real.

@@ -191,6 +191,12 @@ reader skips with tangents and the precomputed shadow and silhouette data.
   `material_tint` (0–1, default 0) varies the materials without a colour around the default:
   each channel scales by `1 + tint * (2u - 1)`, `u` a byte of the name's FNV-1a hash over 255,
   so a retail map's hundreds of materials read apart (`config/world_mars_city1.json` uses 0.35).
+- `proc` (optional) reads the map from that `.proc` file, relative to the job file, instead of
+  `<data>/<map>.proc`: `config/world_models_scene.json` (`make world-cook-models`) cooks the authored
+  graybox under the retail installation's `--data`, whose containers its textures read.
+- `extra_materials` (optional) names declared materials no surface draws that the world's material
+  table and its D3TX still carry: the model scene's md5 materials, which `ps2_models`' batches find by
+  name (R4 E1). An undeclared name fails the cook.
 - `textures` (optional) also cooks the world's diffuse textures into `<name>.d3tx` and
   `<name>.textures.json` ([below](#world-textures)): `material_containers` (below `--data`) hold
   id's `materials/*.mtr`; `scale` (default 0.5), `min_extent` (64), `max_extent` (256) and

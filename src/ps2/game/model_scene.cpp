@@ -215,11 +215,14 @@ PS2_COLD_FUNC void Clear()
 PS2_COLD_FUNC void Status()
 {
     const ps2::renderer::world::ModelStats & stats = ps2::renderer::world::LastModelStats();
+    // The EE's cost in microseconds: COP0 Count runs at 294.912 MHz.
+    const u32 skinUs = static_cast<u32>(static_cast<u64>(stats.skinCycles) * 1000U / 294912U);
+    const u32 packUs = static_cast<u32>(static_cast<u64>(stats.packCycles) * 1000U / 294912U);
     Log(LogLevel::Info,
-        "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u triangles=%u vertices=%u packet_bytes=%u peak_bytes=%u "
-        "dropped=%u skipped_materials=%s\n",
-        s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.triangles, stats.vertices, stats.packetBytes,
-        stats.peakPacketBytes, stats.dropped, stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
+        "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
+        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u skipped_materials=%s\n",
+        s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
+        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
 }
 
 PS2_COLD_FUNC void Dump(const SceneEntity & entity)
