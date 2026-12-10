@@ -58,6 +58,7 @@ struct MicroCode
 #include "passthrough.vusl.h"
 #include "world_lm.vusl.h"
 #include "world_strips.vusl.h"
+#include "model_skin.vusl.h"
 #include "clipper.vusl.h"
 
 namespace ps2::renderer::vu
@@ -66,6 +67,7 @@ namespace ps2::renderer::vu
 // The generated layouts, by program.
 namespace lm          = vusl::world_lm;
 namespace strips      = vusl::world_strips;
+namespace skinning    = vusl::model_skin;
 namespace passthrough = vusl::passthrough;
 namespace clipper     = vusl::clipper;
 
@@ -75,15 +77,16 @@ static constexpr u32 kMicroMemInstructions = 2048U;
 // The clipper library (clipper.vush): compiled once, uploaded at the micro address its
 // #pragma library gives, and called there by both world programs. Everything else lives below it.
 static constexpr u32 kClipperAddress = clipper::kMicroAddress;
-static_assert(lm::kClipperMicroAddress == kClipperAddress && strips::kClipperMicroAddress == kClipperAddress,
-              "the world programs call the clipper where it is uploaded");
+static_assert(lm::kClipperMicroAddress == kClipperAddress && strips::kClipperMicroAddress == kClipperAddress &&
+                  skinning::kClipperMicroAddress == kClipperAddress,
+              "the world programs and model_skin call the clipper where it is uploaded");
 static_assert(kClipperAddress + clipper::kInstructions <= kMicroMemInstructions, "the clipper fits micro memory");
 
 // ------------------------------------------------------------------------------------------------
 // VU1 data memory (1024 qwords; addresses in qwords), as vu1progs/vu_memory.vush lays it out
 //
 //      0-14      the frame constants (FrameConstants), the list path's counts last
-//      15-39     world_lm's work area, for values that do not fit in its registers
+//      15-39     world_lm's and model_skin's work area, for values that do not fit in registers
 //      40-651    the VIF1 double buffer (BASE 40, OFFSET 306): a batch at XTOP
 //      652-953   the two output windows, kept alternating across batches
 //      954-956   the world programs' scratch
@@ -109,7 +112,8 @@ static_assert(kClipperAddress + clipper::kInstructions <= kMicroMemInstructions,
 using FrameConstants = lm::Frame;
 
 // Every program includes one vu_memory.vush, so their Frame is one type.
-static_assert(std::is_same_v<FrameConstants, strips::Frame> && std::is_same_v<FrameConstants, passthrough::Frame> && std::is_same_v<FrameConstants, clipper::Frame>,
+static_assert(std::is_same_v<FrameConstants, strips::Frame> && std::is_same_v<FrameConstants, passthrough::Frame> &&
+                  std::is_same_v<FrameConstants, skinning::Frame> && std::is_same_v<FrameConstants, clipper::Frame>,
               "every program reads one Frame");
 static_assert(sizeof(FrameConstants::mvp) == sizeof(math::Mat4), "the transform is copied in from a math::Mat4");
 
@@ -123,7 +127,7 @@ static constexpr u32 kDrawingTagsQword = offsetof(FrameConstants, stripTag) / 16
 static constexpr u32 kListStatsQword = offsetof(FrameConstants, stats) / 16U;
 
 static_assert(strips::kFrameAddress == kFrameConstantsAddr && passthrough::kFrameAddress == kFrameConstantsAddr &&
-              clipper::kFrameAddress == kFrameConstantsAddr,
+                  skinning::kFrameAddress == kFrameConstantsAddr && clipper::kFrameAddress == kFrameConstantsAddr,
               "every program reads the frame constants at one address");
 static_assert(offsetof(FrameConstants, windowStep) == offsetof(FrameConstants, window) + 4U &&
               offsetof(FrameConstants, lightmapListTag) == (kDrawingTagsQword + 3U) * 16U && kDrawingTagsQword + 4U == kListStatsQword &&
@@ -136,8 +140,9 @@ static_assert(offsetof(FrameConstants, windowStep) == offsetof(FrameConstants, w
 static constexpr u32 kInputBase = lm::kBatchVifBase;
 static constexpr u32 kInputHalfQwords = lm::kBatchVifOffset;
 
-static_assert(strips::kBatchVifBase == kInputBase && strips::kBatchVifOffset == kInputHalfQwords &&
-              passthrough::kPacketVifBase == kInputBase && passthrough::kPacketVifOffset == kInputHalfQwords,
+static_assert(strips::kBatchVifBase == kInputBase && strips::kBatchVifOffset == kInputHalfQwords && skinning::kBatchVifBase == kInputBase &&
+                  skinning::kBatchVifOffset == kInputHalfQwords && passthrough::kPacketVifBase == kInputBase &&
+                  passthrough::kPacketVifOffset == kInputHalfQwords,
               "every program reads the one double buffer");
 static_assert(lm::kWorkAddress >= kFrameConstantsAddr + kFrameConstantsQwords && lm::kWorkAddress + sizeof(lm::WorkArea) / 16U <= kInputBase,
               "world_lm's work area lies between the frame constants and the double buffer");
@@ -156,6 +161,21 @@ static constexpr u32 kBatchStateQwords = 9U;
 static_assert(strips::kBatchLightmap == kBatchLightmapOffset && strips::kBatchState == kBatchStateOffset &&
               strips::kBatchListTag == lm::kBatchListTag,
               "both world programs read the batch state at the same offsets");
+static_assert(skinning::kBatchLightmap == kBatchLightmapOffset && skinning::kBatchState == kBatchStateOffset && skinning::kBatchStripTag == lm::kBatchStripTag &&
+                  skinning::kBatchListTag == lm::kBatchListTag,
+              "model_skin reads the batch state where the world programs do");
+
+// A skinned batch (model_skin.vusl, skin_format.h's layout): its stream from qword 2, four-qword
+// vertices after it, and its palette after them, three qwords a joint, which the EE unpacks per draw.
+static constexpr u32 kSkinPaletteJointQwords = sizeof(skinning::Joint) / 16U;
+static constexpr u32 kSkinVertexQwords = sizeof(skinning::SkinVertex) / 16U;
+static constexpr u32 kSkinColorQword = offsetof(skinning::SkinVertex, color) / 16U;
+
+static_assert(skinning::kBatchIndices == 2U && skinning::kBatchVerticesStride == 4U && kSkinVertexQwords == 4U && kSkinColorQword == 3U &&
+                  skinning::BatchPalette(5U, 7U) == 2U + 5U + 4U * 7U && kSkinPaletteJointQwords == 3U,
+              "model_skin reads skin_format.h's batch layout");
+static_assert(skinning::kWorkAddress == lm::kWorkAddress && skinning::kScratchAddress == lm::kScratchAddress && skinning::kWindowsAddress == lm::kWindowsAddress,
+              "model_skin keeps the world programs' work area, scratch and windows");
 static_assert(kBatchLightmapOffset + kBatchLightmapQwords == kBatchStateOffset && lm::kBatchStripTag == kBatchStateOffset + 7U &&
               lm::kBatchListTag == kBatchStateOffset + 8U && kBatchStateOffset + kBatchStateQwords == kInputHalfQwords,
               "the batch state is the lightmap packet, then the material's packet and the two drawing tags, ending the half");
@@ -195,6 +215,7 @@ enum class Program : u8
     Passthrough,
     WorldLightmapped, // world_lm.vusl: one cooked D3WD batch per MSCAL
     WorldStrips,      // world_strips.vusl: the same in plain strips (gate R1's topology comparison)
+    ModelSkin,        // model_skin.vusl: one cooked D3SK skinned batch per MSCAL, its palette unpacked per draw
     Count
 };
 

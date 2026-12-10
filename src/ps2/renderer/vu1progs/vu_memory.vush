@@ -49,6 +49,13 @@ struct Frame
     ListStats stats;
 };
 
+// Four stream entries: a vertex's qword offset in the half, with the GS ADC flag in bit 15.
+// Entries past the last repeat the first vertex with ADC set, so whole qwords can be walked.
+struct Entries
+{
+    ivec4 lanes;
+};
+
 // A batch vertex after phase 1, in place of the cooked one: the clip-space position, XYZ2 with
 // w the vertex's six clip flags (world_lm: clipbits(), 0 inside the guard band; world_strips: the
 // ADC flag, 0x8000, and 0x4000 when the vertex left the band), the colour bytes, and the PACKED

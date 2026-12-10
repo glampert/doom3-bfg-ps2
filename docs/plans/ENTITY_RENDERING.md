@@ -211,20 +211,40 @@ triangles, the path, joints per palette) the runner checks.
 
 ### E3: VU1 skinning
 
-- [ ] `model_skin.vusl`: per batch, the palette (3 qwords a joint, the `idJointMat` rows) unpacked
-      ahead of the vertices; each vertex skinned by its weights, transformed by the entity's MVP, and
-      sent through the clipper library and the output windows exactly as `world_lm`'s are (same corner
-      format, same window alternation, same batch state). One program first, with the weight class a
-      per-batch branch; split into rigid, two- and four-weight programs only if `vu_cost.py` says so.
-- [ ] VU1 memory: the input half holds the palette, the index list and the vertices under the
-      program's last write (7.2's rule); `static_assert`s from the generated header. The program must
-      share the swap region with `world_lm` (648 instructions) without a swap per entity.
-- [ ] The EE side: per entity and surface, gather each batch's palette from `jointsInverted` into the
-      display list (CNT payload), then REF the cooked packet; entities sorted by program so the region
-      swaps a few times a frame.
-- [ ] `ps2_models skin vu` matches `skin cpu`'s captures within seams and depth ties; `vu_cost.py`
-      extended to the program; the palette check against id's `jointsInverted` exact.
-- [ ] Once the VU path is settled, release builds leave out the CPU skinning path (Decisions).
+- [x] `model_skin.vusl` (2026-12-10, 460 instructions): per batch, the palette (3 qwords a joint, the
+      `idJointMat` rows) unpacked after the vertices; each vertex's four joints' rows blended by its
+      weights, multiplied lane by lane by (position, 1), and the view-projection rows weighted by the
+      lanes (the frame constants hold the entity's transform times the view-projection), then judged,
+      projected and written in place as `world_lm`'s `Projected`. Phase 2 and the clipper are
+      `world_lm`'s: its strip and list passes moved into `batch_passes.vush`, which both include
+      (`world_lm`'s listing byte for byte the same). The colour comes from the vertex's fourth qword:
+      the EE's stream of joint colours (untextured debug view), or the batch's colour block, which the
+      program writes to every vertex first (word 3 negative: a textured batch's 0x80). One program and
+      one layout: no weight-class branch, since the cook writes four joints a vertex.
+- [x] VU1 memory: the input half holds the header, the stream, the vertices and the palette, the batch
+      state at 295 as the world programs'; `vu.h`'s `static_assert`s hold the generated header to
+      `skin_format.h`'s layout (`BatchPalette` is `PaletteBase`), and the work area, scratch and windows
+      to `world_lm`'s. The swap region holds `world_lm` (702 instructions with the sampler) and
+      `model_skin` together, so a frame binds both and uploads neither again.
+- [x] The EE side (`world_models.cpp`, `DrawModels`, `DisplayList::DrawSkinnedBatch`): per entity the
+      snapshot's `jointsInverted` (`r_useGPUSkinning 1`: id builds the joints and leaves the surfaces in
+      the bind pose), per surface its D3SK surface (by mesh), per batch REFs of the colour block, the
+      material state and the cooked packet, then a CNT whose payload is the palette, each joint copied
+      from `jointsInverted` three qwords at a time into the list; the model batches bind `model_skin`
+      once and give `world_lm` back after them.
+- [x] `ps2_models skin cpu|vu`: in `make test-models-retail` the VU path's captures equal the CPU path's
+      (100.00 % untextured, 99.97-100 % textured: single texels off where the cooked UVs round), match
+      `model_reference.py` at 99.78-99.91 % (NTSC and PAL), and draw the same 6,688 triangles. The palette is
+      `jointsInverted` itself, copied qword for qword. The EE's cost falls from 35.8 ms a frame (id's
+      skinning 17.4 ms, the packing 18.4 ms) to 0.58 ms (`jointsInverted` 0.37 ms, the batch listing
+      0.21 ms; the palette copies, 2,925 qwords, are in the pass). `vu_cost.py --skins`: 49 cycles a
+      vertex in phase 1 (its loop is the upper pipe's: 12 FMACs blend the rows, 16 transform), about 105
+      a batched vertex with phase 2 (a triangle list sends 3.7 entries a vertex), 2.0 ms of VU1 a frame
+      for the scene's 5,489 batched vertices. Ways down, should a frame need them: a rigid program for
+      one-weight batches (57 % of the campaign's vertices) and strips in the cook.
+- [x] Release builds leave out the CPU skinning path (Decisions): `idMD5Mesh::UpdateSurface` takes the
+      bind pose's vertices whatever `r_useGPUSkinning` says (tagged), and `world_models.cpp`'s packer
+      compiles only into debug and test builds.
 
 ### E4: animation
 

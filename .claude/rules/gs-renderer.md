@@ -219,12 +219,15 @@ coordinates; CLUTs; VRAM and mipmaps.
   entity reaches a view only through its area references, placed by its model's bounds: an inline
   model the cook keeps whole (a GUI-only `func_static`) has no model the game loads, so the cooked world
   registers a bounds-only one under the GUI's entity name (`GuiBoundsModel`, 2026-12-10).
-- **Scene models** (R4 E1, 2026-12-10, `world_models.cpp`): `ps2_models` (debug) registers render
-  entities whose md5 models a pass instantiates through id's CPU skinning and packs on the EE into world
-  batch packets (`WriteListPacket`, `world_batch.cpp`, shared with the GUIs), drawn untextured after the
-  areas' batches under each entity's matrix; deform and translucent surfaces are left out and named on
-  the `MODELS` line. `world_batch.cpp` holds the store so the core images link `world.cpp` without id's
-  renderer: keep engine calls out of it.
+- **Scene models** (R4 E1 and E3, 2026-12-10, `world_models.cpp`): `ps2_models` (debug) registers render
+  entities drawn after the areas' batches under each entity's matrix, through one of two paths (`ps2_models
+  skin cpu|vu`). The CPU path (debug and test builds only) instantiates them through id's CPU skinning and
+  packs them on the EE into world batch packets (`WriteListPacket`, `world_batch.cpp`, shared with the
+  GUIs) for `world_lm`; the VU path draws each surface's cooked D3SK batches through `model_skin.vusl`,
+  the EE writing only each batch's palette from id's `jointsInverted` (`DisplayList::DrawSkinnedBatch`: a
+  CNT after the packet's REF). Deform and translucent surfaces are left out and named on the `MODELS` line.
+  `world_batch.cpp` holds the store so the core images link `world.cpp` without id's renderer: keep engine
+  calls out of it.
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

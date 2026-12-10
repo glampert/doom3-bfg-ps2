@@ -478,7 +478,11 @@ void idMD5Mesh::UpdateSurface( const struct renderEntity_s *ent, const idJointMa
 	tri->indexCache = deformInfo->staticIndexCache;
 
 	tri->numVerts = deformInfo->numOutputVerts;
+#if defined( ID_PS2 ) && !PS2_D3BFG_DEBUG && !PS2_D3BFG_TESTS	// [PS2_D3BFG]: Release builds skin on VU1 alone (model_skin.vusl): the bind pose's vertices and jointsInverted, no CPU skinning.
+	{
+#else
 	if ( r_useGPUSkinning.GetBool() ) {
+#endif
 		if ( tri->verts != NULL && tri->verts != deformInfo->verts ) {
 			R_FreeStaticTriSurfVerts( tri );
 		}
@@ -486,7 +490,9 @@ void idMD5Mesh::UpdateSurface( const struct renderEntity_s *ent, const idJointMa
 		tri->ambientCache = deformInfo->staticAmbientCache;
 		tri->shadowCache = deformInfo->staticShadowCache;
 		tri->referencedVerts = true;
-	} else {
+	}
+#if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS	// [PS2_D3BFG]: The CPU skinning path is the debug reference (above).
+	else {
 		if ( tri->verts == NULL || tri->verts == deformInfo->verts ) {
 			tri->verts = NULL;
 			R_AllocStaticTriSurfVerts( tri, deformInfo->numOutputVerts );
@@ -496,6 +502,7 @@ void idMD5Mesh::UpdateSurface( const struct renderEntity_s *ent, const idJointMa
 		TransformVertsAndTangents( tri->verts, deformInfo->numOutputVerts, deformInfo->verts, entJointsInverted );
 		tri->referencedVerts = false;
 	}
+#endif
 	tri->tangentsCalculated = true;
 
 	CalculateBounds( entJoints, tri->bounds );

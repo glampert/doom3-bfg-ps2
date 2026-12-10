@@ -1,10 +1,12 @@
 # VU microprograms and VU0 inline asm
 
 Doom's VU1 programs are VUSL, a GLSL-like language for VU1, since 2026-11-21 (VCL before):
-`passthrough.vusl`, `world_lm.vusl` (cooked D3WD world batches, indexed strips) and
-`world_strips.vusl` (plain-strips cooks, for the topology comparison), and the clipper
-library `clipper.vusl` both world programs call. They share `vu_memory.vush` (the data memory
-map), `world.vush` (the output windows) and `clipper.vush` (the library's interface). The world
+`passthrough.vusl`, `world_lm.vusl` (cooked D3WD world batches, indexed strips),
+`world_strips.vusl` (plain-strips cooks, for the topology comparison) and `model_skin.vusl` (cooked
+D3SK skinned batches, R4 E3), and the clipper library `clipper.vusl` the other three call. They share
+`vu_memory.vush` (the data memory map), `world.vush` (the output windows) and `clipper.vush` (the
+library's interface); `world_lm` and `model_skin` also share phase 2, the strip and list passes over a
+batch's stream (`batch_passes.vush`, included after each program's `Batch`). The world
 programs and the clipper came from quake2-ps2's by way of this port's VCL versions; the "VU
 memory layout (vu1.h)" section and the named VU0 asm sites below are quake2-ps2's, and the
 hardware/toolchain behaviour transfers.
@@ -71,6 +73,10 @@ region ends at 1408 (2020-2047 stay unused).
   call"); check a new program's notes after adding a call.
 - **The value cache forgets memory at a call**, `uniform` memory apart: a value read before the
   call is read again after it.
+- **`model_skin`** (460 instructions, 2026-12-10) shares the swap region with `world_lm`: a frame binds
+  both and uploads neither again. Its phase 1 is 49 cycles a vertex (`vu_cost.py --skins`, the upper
+  pipe's: four joints' rows blended, then the view-projection rows weighted lane by lane); the EE
+  unpacks each batch's palette after its vertices (`DisplayList::DrawSkinnedBatch`).
 - Without the library each world program inlines its own clipper: `world_lm` would be 1,520
   instructions, which leaves the swap region no room for `world_strips`.
 

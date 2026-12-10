@@ -18,11 +18,14 @@
 # the same plane prices the list path's reject: world_lm drops every triangle before the clipper.
 # XGKICK stalls depend on the GS and
 # are not charged; both topologies send the same vertices. A batch with a lightmap page runs the
-# lightmap pass too (world_lm.vusl; world_strips.vusl draws none).
+# lightmap pass too (world_lm.vusl; world_strips.vusl draws none). --skins counts model_skin.vusl
+# over cooked D3SK skinned meshes the same way: phase 1's joint loads and the strip path, with the
+# batch colour written to every vertex first (a textured batch's) unless --joint-colors.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
-"""Count VU1 cycles of the world programs over cooked D3WD batches (the strip path)."""
+"""Count VU1 cycles of the world programs over cooked D3WD batches, and of model_skin over cooked
+D3SK batches (the strip path)."""
 
 import argparse
 import json
@@ -31,6 +34,7 @@ import re
 import struct
 import sys
 
+import d3sk
 import d3wd
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -296,6 +300,26 @@ def batch_cycles(program: Program, packet: bytes, lit: bool = False, outside: st
     return cycles, len(machine.kicks), sum(machine.kicks)
 
 
+def skin_batch_cycles(program: Program, packet: bytes, batch_color: bool = True, outside: str = "none") -> tuple[int, int, int]:
+    """Cycles, GS packets kicked and vertices sent for one skinned batch: its colour block's word 3
+    negative when every vertex takes the batch colour."""
+    memory = {WINDOW_STATE: [WINDOW_A, WINDOW_QWORDS, 0, 0], INPUT_BASE + BATCH_LIGHTMAP_FLAG: [0, 0, 0, -1 if batch_color else 0]}
+    itop = unpack(packet, memory)
+    machine = Machine(program, memory, itop, outside)
+    cycles = machine.run()
+    return cycles, len(machine.kicks), sum(machine.kicks)
+
+
+def skin_summary(skin: d3sk.Skin, costs: list) -> dict:
+    vertices = sum(batch.vertex_count for batch in skin.batches)
+    triangles = sum(batch.entry_count // 3 for batch in skin.batches)
+    cycles = sum(cost[0] for cost in costs)
+    return {"batches": len(skin.batches), "triangles": triangles, "vertices": vertices, "cycles": cycles,
+            "cycles_per_triangle": round(cycles / triangles, 2), "cycles_per_vertex": round(cycles / vertices, 2),
+            "kicks": sum(cost[1] for cost in costs), "vertices_sent": sum(cost[2] for cost in costs),
+            "packet_bytes": sum(16 * batch.packet_qwords for batch in skin.batches)}
+
+
 def measure(world: d3wd.World, program: Program, lightmaps: bool = True, outside: str = "none") -> list:
     return [batch_cycles(program, world.packet(batch), lightmaps and batch.lightmap_page != d3wd.NO_LIGHTMAP, outside)
             for batch in world.batches]
@@ -331,7 +355,10 @@ def list_path_summary(world: d3wd.World, strip: list, listed: list, lightmaps: b
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("worlds", type=Path, nargs="+", help="cooked .d3wd files, each beside its .report.json")
+    parser.add_argument("worlds", type=Path, nargs="*", help="cooked .d3wd files, each beside its .report.json")
+    parser.add_argument("--skins", type=Path, nargs="*", default=[], help="cooked .d3sk skinned meshes, for model_skin")
+    parser.add_argument("--joint-colors", action="store_true",
+                        help="skinned batches take the EE's per-vertex colours (the debug view), not the batch colour")
     parser.add_argument("--areas", type=int, nargs="*", action="append", default=None,
                         help="also sum these areas (repeatable: one view's areas each)")
     parser.add_argument("--vu", type=Path, default=VU_BUILD, help="where the assembled .vsm files are")
@@ -353,6 +380,17 @@ def main() -> int:
             for name, outside in (("list_path", "one"), ("rejected", "all")):
                 entry[name] = list_path_summary(world, costs, measure(world, program, not args.no_lightmaps, outside), not args.no_lightmaps)
         results[str(path)] = entry
+    if args.skins:
+        program = load_program("model_skin", args.vu)
+        for path in args.skins:
+            skin = d3sk.load(path)
+            costs = [skin_batch_cycles(program, skin.packet(batch), not args.joint_colors) for batch in skin.batches]
+            entry = {"program": program.name, "mesh": skin_summary(skin, costs)}
+            if args.list_path:
+                for name, outside in (("list_path", "one"), ("rejected", "all")):
+                    listed = [skin_batch_cycles(program, skin.packet(batch), not args.joint_colors, outside) for batch in skin.batches]
+                    entry[name] = skin_summary(skin, listed)
+            results[str(path)] = entry
     json.dump(results, sys.stdout, indent=2)
     print()
     return 0

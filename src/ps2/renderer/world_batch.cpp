@@ -30,7 +30,9 @@ static constexpr float kMaxUnitsValue = 32767.0f;
 
 // The scene models (world.h): the registered render entities and the store.
 static int s_handles[kMaxSceneModels];
+static const SceneSkin * s_skins[kMaxSceneModels];
 static u32 s_handleCount = 0;
+static ModelSkinning s_skinning = ModelSkinning::Cpu;
 static SceneModels * s_models = nullptr;
 static bool s_allocationFailed = false;
 
@@ -177,7 +179,7 @@ u32 WriteListPacket(u32 * out, const ListBatch & batch)
 // The scene models' store
 // ------------------------------------------------------------------------------------------------
 
-PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn)
+PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn, const SceneSkin * skin)
 {
     for (u32 index = 0; index < s_handleCount; ++index)
     {
@@ -185,7 +187,13 @@ PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn)
         {
             if (!drawn)
             {
-                s_handles[index] = s_handles[--s_handleCount];
+                --s_handleCount;
+                s_handles[index] = s_handles[s_handleCount];
+                s_skins[index] = s_skins[s_handleCount];
+            }
+            else
+            {
+                s_skins[index] = skin;
             }
 
             return;
@@ -194,8 +202,25 @@ PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn)
 
     if (drawn && s_handleCount < kMaxSceneModels)
     {
-        s_handles[s_handleCount++] = entityDefHandle;
+        s_handles[s_handleCount] = entityDefHandle;
+        s_skins[s_handleCount] = skin;
+        ++s_handleCount;
     }
+}
+
+const SceneSkin * const * SceneModelSkins()
+{
+    return s_skins;
+}
+
+PS2_COLD_FUNC void SetModelSkinning(ModelSkinning skinning)
+{
+    s_skinning = skinning;
+}
+
+ModelSkinning GetModelSkinning()
+{
+    return s_skinning;
 }
 
 const int * SceneModelHandles(u32 & count)
@@ -223,6 +248,7 @@ SceneModels * AcquireSceneModels()
 PS2_COLD_FUNC void FreeModels()
 {
     s_handleCount = 0;
+    s_skinning = ModelSkinning::Cpu;
     s_allocationFailed = false;
 
     if (s_models == nullptr)

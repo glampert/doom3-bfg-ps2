@@ -161,6 +161,30 @@ void DisplayList::DrawBatch(const void * packet, u32 qwords, const void * state,
     m_pendingStart = VifMscal(m_programEntry);
 }
 
+qword_t * DisplayList::DrawSkinnedBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * colorState,
+                                        u32 colorQwords, const void * vertexColors, u32 colorAddress, u32 vertexCount, u32 paletteAddress,
+                                        u32 paletteQwords)
+{
+    PS2_AssertMsg(m_programEntry != kNoProgram && m_directTag == nullptr && paletteQwords >= 1U && paletteQwords <= 0xFFU &&
+                      paletteAddress + paletteQwords <= vu::kBatchLightmapOffset && vertexCount >= 1U && vertexCount <= 0xFFU,
+                  "skinned batch drawn without a program, inside DIRECT or past its half");
+
+    // As DrawBatch: the previous batch's MSCAL swaps TOPS first, so every unpack lands in this half.
+    Ensure(5U + paletteQwords);
+    Ref(colorState, colorQwords, kVifNop, m_pendingStart);
+    Ref(state, stateQwords, kVifNop, kVifNop);
+    Ref(packet, qwords, kVifNop, kVifNop);
+
+    if (vertexColors != nullptr)
+    {
+        Ref(vertexColors, (vertexCount + 3U) / 4U, VifStcycl(vu::kSkinVertexQwords, 1U), VifUnpack(UnpackFormat::V4_8, vertexCount, colorAddress, true, true));
+    }
+
+    qword_t * const palette = Cnt(paletteQwords, VifStcycl(1U, 1U), VifUnpack(UnpackFormat::V4_32, paletteQwords, paletteAddress, true, false));
+    m_pendingStart = VifMscal(m_programEntry);
+    return palette;
+}
+
 void DisplayList::UploadImage(const void * stream, u32 qwords, u32 base)
 {
     PS2_AssertMsg(m_directTag == nullptr && qwords >= 1U && qwords <= 0xFFFFU && base < 16384U, "invalid image upload");

@@ -8054,6 +8054,28 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E3: VU1 skinning (2026-12-10)
+
+`model_skin.vusl` (460 instructions) draws a cooked D3SK batch: its palette, which the EE copies from id's
+`jointsInverted` into the display list after the cooked packet's REF (`DisplayList::DrawSkinnedBatch`),
+blends each vertex's four joints' rows by its weights, and the vertex is projected and sent as
+`world_lm`'s are, through the strip and list passes and the clipper both programs now share
+(`batch_passes.vush`; `world_lm`'s listing unchanged byte for byte). The swap region holds both programs.
+`ps2_models skin vu` draws the scene this way, with the meshes' `.d3sk` staged beside them; release builds
+leave out id's CPU skinning (`idMD5Mesh::UpdateSurface` always takes the bind pose, tagged) and the EE
+packer, which stay in debug and test builds as the reference.
+
+`make test-models-retail` (debug, NTSC and PAL) now draws every view through both paths: the VU path's
+captures equal the CPU path's (100.00 % untextured, 99.97-100 % textured, single texels where the cooked
+UVs round), match `model_reference.py` at 99.78-99.91 %, and draw the same 6,688 triangles from 141
+batches. The EE's cost of the scene falls from 35.8 ms a frame (id's skinning 17.4 ms, the packing
+18.4 ms) to 0.58 ms (`jointsInverted` 0.37 ms, listing the batches 0.21 ms; the 2,925 palette qwords are
+copied in the pass). `vu_cost.py --skins` prices the program at 49 cycles a vertex in phase 1 and about
+105 a batched vertex with phase 2, about 2.0 ms of VU1 a frame for the scene; a rigid program for
+one-weight batches and strips in the cook are the levers if a frame needs them. Capture:
+`docs/images/models-scene-lineup-vu-textured-ntsc.png`. Debug `test-world` passes on both standards;
+release, the core and game test images build; the host tests pass.
+
 ## R4 E2: cooked skinned meshes (2026-12-10)
 
 `make skin-cook-models` (`asset_reexport skins`) cooks the model scene's md5 meshes into D3SK skinned

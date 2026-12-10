@@ -1,0 +1,168 @@
+/* ================================================================================================
+ * File: model_skin.vusl
+ * Brief: One cooked skinned batch (D3SK: src/ps2/renderer/skin_format.h), skinned by the joint
+ *        palette the EE unpacked after its vertices, then drawn as world_lm draws a world batch:
+ *        the material's diffuse times the vertex colour, its triangle list given as an index stream.
+ *
+ * Phase 1 skins and transforms every unique vertex once, in place. A vertex names four palette
+ * joints (an unused one repeats the first at weight 0) and three weights in 1/4096, the fourth 1
+ * less the others; it takes the four joints' rows (idJointMat: the entity's joint times the
+ * inverted default pose, three qwords) blended by its weights, and the frame constants' matrix is
+ * the entity's transform times the view-projection. The vertex becomes a Projected as world_lm's
+ * do, so phase 2 and the clipper are theirs (batch_passes.vush): the strip path when every vertex
+ * is inside the guard band, the list path otherwise.
+ *
+ * The colour comes from the vertex's fourth qword, which phase 1 reads before it writes the ST
+ * there: a stream the EE unpacked (the debug joint colours), or, when the page block's word 3 is
+ * negative, the block's colour, which the program writes to every vertex first (a textured
+ * batch's 0x80). There is no lightmap pass.
+ *
+ * This source code is released under the GNU GPL-3.0-or-later license.
+ * ================================================================================================ */
+
+#pragma program(model_skin)
+#include "world.vush"
+#include "clipper.vush"
+
+// The free qwords between the frame constants and the double buffer (15-39), where the
+// program keeps the values that do not fit in its registers.
+struct WorkArea
+{
+    qword q[25];
+};
+
+// A cooked vertex: s16 position over the batch's bounds with weight 0, s16 UV with weights 1 and
+// 2, the four joints' palette offsets (qwords from the palette's start), and its colour.
+struct SkinVertex
+{
+    ivec4 position;
+    ivec4 uvWeights;
+    qword joints;
+    qword color;
+};
+
+// A palette joint: the rows of its skinning matrix, as idJointMat stores them.
+struct Joint
+{
+    vec4 row0;
+    vec4 row1;
+    vec4 row2;
+};
+
+// A batch at XTOP: its dequantisation and index qwords, the index stream (a triangle list: ADC on
+// each triangle's first two corners), the vertices (their count from XITOP), the palette the EE
+// unpacks per draw, and the batch state DisplayList::DrawBatch writes at the end of the half: the
+// colour block (word 3 of its second qword negative when every vertex takes its first qword), the
+// material's A+D packet, kicked first, then the drawing tags.
+struct Batch
+{
+    vec3       posOffset;
+    int16      indexQwords;
+    float      posScale;
+    float      uvScale;
+    vec2       uvOffset;
+    Entries    indices[indexQwords];
+    SkinVertex vertices[count];
+    Joint      palette[16];
+    layout(offset = 295) qword lightmap[2];
+    qword      state[7];
+    qword      stripTag;
+    qword      listTag;
+};
+
+#include "batch_passes.vush"
+
+void main(layout(address = 0) inout Frame frame,
+          layout(xitop) int16 count,
+          layout(xtop, vif_base = 40, vif_offset = 306) inout Batch batch,
+          layout(address = 652) inout Windows windows,
+          layout(address = 954, spill) inout Scratch scratch,
+          layout(address = 15, spill) inout WorkArea work)
+{
+    // The material's registers go first: every window waits behind them.
+    xgkick(batch.state);
+
+    // A batch colour: every vertex takes it.
+    if (batch.lightmap[1].w < 0)
+    {
+        qword color = batch.lightmap[0];
+
+        for (inout SkinVertex v : batch.vertices)
+        {
+            v.color = color;
+        }
+    }
+
+    vec3 posOffset                 = batch.posOffset;
+    float posScale                 = batch.posScale;
+    float uvScale                  = batch.uvScale;
+    layout(lane = x) vec2 uvOffset = batch.uvOffset;
+    int16 palette                  = int16(ref<Joint>(batch.palette));
+    int16 anyOut                   = 0;
+
+    // Phase 1: skin, transform, judge and project every unique vertex in place.
+    for (inout SkinVertex v : batch.vertices)
+    {
+        ivec4 rawPosition = v.position;
+        ivec4 rawUv       = v.uvWeights;
+        qword color       = v.color;
+        ref<Joint> j0     = ref<Joint>(batch.palette, palette + v.joints.x);
+        ref<Joint> j1     = ref<Joint>(batch.palette, palette + v.joints.y);
+        ref<Joint> j2     = ref<Joint>(batch.palette, palette + v.joints.z);
+        ref<Joint> j3     = ref<Joint>(batch.palette, palette + v.joints.w);
+
+        vec3 pos     = itof0(rawPosition.xyz) * posScale + posOffset;
+        vec2 uv      = itof0(rawUv.xy) * uvScale + uvOffset;
+        float w0     = itof12(rawPosition.w);
+        vec2 w12     = itof12(rawUv.zw);
+        float w3     = 1.0 - w0 - w12.x - w12.y;
+
+        // The blended skinning matrix's rows, each multiplied by (pos, 1) lane by lane: a row's
+        // lanes sum to the skinned coordinate, which weights the view-projection's row.
+        vec4 bind = vec4(pos, 1.0);
+        vec4 s0   = (j0.row0 * w0 + j1.row0 * w12.x + j2.row0 * w12.y + j3.row0 * w3) * bind;
+        vec4 s1   = (j0.row1 * w0 + j1.row1 * w12.x + j2.row1 * w12.y + j3.row1 * w3) * bind;
+        vec4 s2   = (j0.row2 * w0 + j1.row2 * w12.x + j2.row2 * w12.y + j3.row2 * w3) * bind;
+
+        vec4 clipPos = frame.mvp[3] + frame.mvp[0] * s0.x + frame.mvp[0] * s0.y + frame.mvp[0] * s0.z + frame.mvp[0] * s0.w +
+                       frame.mvp[1] * s1.x + frame.mvp[1] * s1.y + frame.mvp[1] * s1.z + frame.mvp[1] * s1.w +
+                       frame.mvp[2] * s2.x + frame.mvp[2] * s2.y + frame.mvp[2] * s2.z + frame.mvp[2] * s2.w;
+
+        // 1e-20 in w, as world_lm adds: a w that cancels to exactly 0 keeps Q = 1 / w finite, so
+        // the clipper's rebuilt w keeps the corner's UV.
+        clipPos.w = clipPos.w + 1.0e-20;
+
+        clipflags judged = clipw(clipPos.xyz * frame.clipScale, clipPos.w);
+        float q          = 1.0 / clipPos.w;
+        vec3 projected   = frame.gsOffset + clipPos.xyz * q * frame.gsScale;
+        int16 outside    = clipbits(judged);
+        anyOut           = anyOut | outside;
+
+        ref<Projected> p = ref<Projected>(v);
+        ref<Sent> sent   = ref<Sent>(v);
+        p.clip.xyz       = clipPos.xyz;
+        p.xyz            = ftoi4(projected);
+        p.flags          = outside;
+        sent.rgba        = color;
+        p.stq            = vec4(uv * q, q, 0.0);
+    }
+
+    if (anyOut == 0)
+    {
+        // Phase 2, strip path: every vertex inside the guard band.
+        stripPass(frame, windows, batch, 0);
+    }
+    else
+    {
+#if PS2_D3BFG_GPU_SAMPLER
+        frame.stats.batches = frame.stats.batches + 1.0;
+#endif
+
+        // Phase 2, list path: the stream as triangles.
+        listPass(frame, windows, batch, 0);
+
+        // A list batch may kick no window: the null tag waits for the state packets, which
+        // must leave the half before the program ends.
+        xgkick(frame.nullTag);
+    }
+}

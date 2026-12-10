@@ -4,8 +4,9 @@
 // no game entity behind them, posed by id's code (the model's default pose, or
 // idGameEdit::ANIM_CreateAnimFrame at a time, as idAnimator builds a frame), and drawn by the world
 // pass through id's CPU skinning (world_models.cpp). An attached model (a head) stands at a joint of
-// another and turns with it from the bind pose, as idActor::SetupHead binds a head. R4's reference
-// scene (docs/plans/ENTITY_RENDERING.md, E1; model_reference.py models the same).
+// another and turns with it from the bind pose, as idActor::SetupHead binds a head. 'skin vu' draws the
+// models' cooked D3SK batches (the mesh's .d3sk beside it) through VU1 skinning instead. R4's reference
+// scene (docs/plans/ENTITY_RENDERING.md, E1 and E3; model_reference.py models the same).
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -13,8 +14,12 @@
 
 #if PS2_D3BFG_DEBUG
 
+#include "ps2/renderer/skin_format.h"
 #include "ps2/renderer/world.h"
+#include "ps2/system/heap.h"
 #include "ps2/system/log.h"
+
+#include <kernel.h>
 
 #include <idlib/precompiled.h>
 
@@ -49,13 +54,120 @@ struct SceneEntity
 static SceneEntity s_entities[kMaxEntities];
 static int s_count = 0;
 
-// The scene skins on the CPU (id's TransformVertsAndTangents) while it holds a model.
-static bool s_cpuSkinning = false;
+// The cooked skins of the scene's meshes, one per mesh: the file (64-byte aligned) and the batches'
+// joint colours, both written back from the data cache since the DMA reads them.
+struct LoadedSkin
+{
+    const idRenderModel * model;
+    void * file;
+    u32 * colors;
+    ps2::renderer::world::SceneSkin skin;
+};
+
+static LoadedSkin s_skins[kMaxEntities];
+static int s_skinCount = 0;
 
 // The bytes of a joint array of 'count' joints, rounded as id rounds them (SIMD_ROUND_JOINTS).
 int JointBytes(int count)
 {
     return SIMD_ROUND_JOINTS(count) * static_cast<int>(sizeof(idJointMat));
+}
+
+// Each batch's vertex colours: the joint each vertex weights most (its first palette offset), as the
+// CPU path colours it (ModelJointColor), alpha 0x80; zero after the last vertex.
+PS2_COLD_FUNC void WriteJointColors(const ps2::renderer::skin::Sections & sections, u32 * colors)
+{
+    namespace world = ps2::renderer::world;
+    memset(colors, 0, sections.batchCount * world::kMaxBatchColorWords * sizeof(u32));
+
+    for (u32 index = 0; index < sections.batchCount; ++index)
+    {
+        const ps2::renderer::skin::BatchRecord & batch = sections.batches[index];
+        const u8 * const joints = sections.packets + batch.packetOffset + 4U * ps2::renderer::skin::PacketJointWords(batch);
+
+        for (u32 vertex = 0; vertex < batch.vertexCount; ++vertex)
+        {
+            const u32 slot = joints[4U * vertex] / ps2::renderer::skin::kPaletteJointQwords;
+            u8 rgb[3] = {};
+            world::ModelJointColor(sections.palette[batch.firstPalette + slot], rgb);
+            colors[index * world::kMaxBatchColorWords + vertex] = rgb[0] | (static_cast<u32>(rgb[1]) << 8) | (static_cast<u32>(rgb[2]) << 16) | (0x80U << 24);
+        }
+    }
+}
+
+// The cooked skin of 'mesh' (its .d3sk), loaded once per model; null, logged, when there is none.
+PS2_COLD_FUNC const ps2::renderer::world::SceneSkin * LoadSkin(const idRenderModel & model, const char * mesh)
+{
+    for (int index = 0; index < s_skinCount; ++index)
+    {
+        if (s_skins[index].model == &model)
+        {
+            return &s_skins[index].skin;
+        }
+    }
+
+    idStrStatic<MAX_OSPATH> path = mesh;
+    path.SetFileExtension(".d3sk");
+    idFile * const file = fileSystem->OpenFileRead(path.c_str());
+
+    if (file == nullptr)
+    {
+        Log(LogLevel::Warning, "[D3BFG] MODELS no cooked skin %s: the VU path leaves %s out\n", path.c_str(), mesh);
+        return nullptr;
+    }
+
+    const int length = file->Length();
+    void * const storage = length > 0 && static_cast<u32>(length) <= ps2::renderer::skin::kMaxFileBytes
+                               ? ps2::system::heap::TryAlloc(static_cast<size_t>(length), TAG_RENDER, ps2::renderer::skin::kPacketAlignment)
+                               : nullptr;
+    const bool read = storage != nullptr && file->Read(storage, length) == length;
+    delete file;
+
+    LoadedSkin & loaded = s_skins[s_skinCount];
+    const char * const refused = read ? ps2::renderer::skin::Validate(static_cast<const u8 *>(storage), static_cast<u32>(length), loaded.skin.sections)
+                                      : "unreadable";
+
+    if (refused != nullptr || loaded.skin.sections.jointCount != static_cast<u32>(model.NumJoints()))
+    {
+        Log(LogLevel::Error, "[D3BFG] MODELS skin %s refused: %s\n", path.c_str(), refused != nullptr ? refused : "not the mesh's joints");
+
+        if (storage != nullptr)
+        {
+            ps2::system::heap::Free(storage);
+        }
+
+        loaded = {};
+        return nullptr;
+    }
+
+    const u32 colorBytes = loaded.skin.sections.batchCount * ps2::renderer::world::kMaxBatchColorWords * static_cast<u32>(sizeof(u32));
+    loaded.colors = static_cast<u32 *>(ps2::system::heap::TryAlloc(colorBytes, TAG_RENDER, 64));
+
+    if (loaded.colors == nullptr)
+    {
+        Log(LogLevel::Error, "[D3BFG] MODELS skin %s refused: no memory for its colours\n", path.c_str());
+        ps2::system::heap::Free(storage);
+        loaded = {};
+        return nullptr;
+    }
+
+    WriteJointColors(loaded.skin.sections, loaded.colors);
+    SyncDCache(storage, static_cast<u8 *>(storage) + length);
+    SyncDCache(loaded.colors, reinterpret_cast<u8 *>(loaded.colors) + colorBytes);
+    loaded.model = &model;
+    loaded.file = storage;
+    loaded.skin.colors = loaded.colors;
+    ++s_skinCount;
+    Log(LogLevel::Info, "[D3BFG] MODELS skin %s surfaces=%u batches=%u bytes=%d\n", path.c_str(), static_cast<u32>(loaded.skin.sections.surfaceCount),
+        static_cast<u32>(loaded.skin.sections.batchCount), length);
+    return &loaded.skin;
+}
+
+// id's skinning cvar for 'skinning': the CPU path skins in TransformVertsAndTangents, the VU path takes
+// the bind pose's surfaces and jointsInverted alone.
+PS2_COLD_FUNC void ApplySkinning(ps2::renderer::world::ModelSkinning skinning)
+{
+    cvarSystem->SetCVarBool("r_useGPUSkinning", skinning == ps2::renderer::world::ModelSkinning::Vu);
 }
 
 int Find(const char * name)
@@ -177,15 +289,14 @@ PS2_COLD_FUNC bool Add(const char * name, const char * mesh, int parent, const c
         PlaceAttached(entity);
     }
 
-    // The scene draws through id's CPU skinning.
-    if (!s_cpuSkinning)
+    // The first model sets id's skinning for the scene's path.
+    if (s_count == 0)
     {
-        cvarSystem->SetCVarBool("r_useGPUSkinning", false);
-        s_cpuSkinning = true;
+        ApplySkinning(ps2::renderer::world::GetModelSkinning());
     }
 
     entity.handle = common->RW()->AddEntityDef(&entity.parms);
-    ps2::renderer::world::SetSceneModel(entity.handle, true);
+    ps2::renderer::world::SetSceneModel(entity.handle, true, LoadSkin(*model, mesh));
     ++s_count;
     Log(LogLevel::Info, "[D3BFG] MODELS added %s mesh=%s joints=%d surfaces=%d handle=%d\n", name, mesh, count, model->NumSurfaces(), entity.handle);
     return true;
@@ -203,13 +314,19 @@ PS2_COLD_FUNC void Clear()
     }
 
     s_count = 0;
+
+    // The skins go once no chain reads them: FreeModels waits for the DMA.
     ps2::renderer::world::FreeModels();
 
-    if (s_cpuSkinning)
+    for (int index = 0; index < s_skinCount; ++index)
     {
-        cvarSystem->SetCVarBool("r_useGPUSkinning", true);
-        s_cpuSkinning = false;
+        ps2::system::heap::Free(s_skins[index].file);
+        ps2::system::heap::Free(s_skins[index].colors);
+        s_skins[index] = {};
     }
+
+    s_skinCount = 0;
+    ApplySkinning(ps2::renderer::world::ModelSkinning::Vu);
 }
 
 PS2_COLD_FUNC void Status()
@@ -220,9 +337,10 @@ PS2_COLD_FUNC void Status()
     const u32 packUs = static_cast<u32>(static_cast<u64>(stats.packCycles) * 1000U / 294912U);
     Log(LogLevel::Info,
         "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
-        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u skipped_materials=%s\n",
+        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u path=%s skipped_materials=%s\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
-        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
+        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords,
+        stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
 }
 
 PS2_COLD_FUNC void Dump(const SceneEntity & entity)
@@ -238,7 +356,7 @@ PS2_COLD_FUNC void Dump(const SceneEntity & entity)
 }
 
 // ps2_models add NAME MESH X Y Z YAW | attach NAME MESH PARENT JOINT | pose NAME ANIM TIME_MS |
-// bind NAME | clear | status | dump NAME. Every model takes the world ps2_world loaded; clear before
+// bind NAME | skin cpu|vu | clear | status | dump NAME. Every model takes the world ps2_world loaded; clear before
 // unloading it.
 PS2_COLD_FUNC void Models(const idCmdArgs & args)
 {
@@ -299,6 +417,20 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    if (strcmp(verb, "skin") == 0 && args.Argc() == 3 && (strcmp(args.Argv(2), "cpu") == 0 || strcmp(args.Argv(2), "vu") == 0))
+    {
+        const auto skinning = args.Argv(2)[0] == 'v' ? ps2::renderer::world::ModelSkinning::Vu : ps2::renderer::world::ModelSkinning::Cpu;
+        ps2::renderer::world::SetModelSkinning(skinning);
+
+        if (s_count != 0)
+        {
+            ApplySkinning(skinning);
+        }
+
+        Log(LogLevel::Info, "[D3BFG] MODELS skinning %s\n", args.Argv(2));
+        return;
+    }
+
     if (strcmp(verb, "clear") == 0 && args.Argc() == 2)
     {
         Clear();
@@ -318,8 +450,8 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
-    ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, clear, status "
-                    "or dump NAME");
+    ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, skin cpu|vu, "
+                    "clear, status or dump NAME");
 }
 
 } // namespace

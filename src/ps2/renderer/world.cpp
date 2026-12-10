@@ -7,6 +7,7 @@
 // ================================================================================================
 
 #include "ps2/renderer/world.h"
+#include "ps2/qwords.h"
 #include "ps2/renderer/dma.h"
 #include "ps2/renderer/dma_list.h"
 #include "ps2/renderer/render_system.h"
@@ -232,7 +233,9 @@ static void DrawGuis(dma::DisplayList & list, const Level & level, gs::DrawConte
     }
 }
 
-// The scene models' batches (CollectModels), untextured and opaque, each under its entity's matrix.
+// The scene models' batches (CollectModels), opaque, each under its entity's matrix: the CPU path's
+// packets through the world program, the VU path's cooked batches through model_skin, each with its
+// palette copied from id's jointsInverted into the list.
 static void DrawModels(dma::DisplayList & list, const Level & level, const void * unlit)
 {
     u32 count = 0;
@@ -243,10 +246,19 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
         return;
     }
 
+    // A pass lists one path's batches.
+    const bool skinned = draws[0].joints != nullptr;
+
+    if (skinned)
+    {
+        list.SetProgram(vu::Program::ModelSkin);
+    }
+
     for (u32 index = 0; index < count; ++index)
     {
         const ModelDraw & draw = draws[index];
         const bool material = draw.material != kNoModelMaterial;
+        PS2_AssertMsg((draw.joints != nullptr) == skinned, "a pass mixes the model paths");
 
         // A batch with a world material is in the pass's plan (BeginPass): its texture's next use.
         if (material)
@@ -262,12 +274,36 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
         }
 
         UseMatrix(list, level, kModelMatrix + draw.transform);
-        list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, unlit, kPageStateBlockQwords);
+
+        if (skinned)
+        {
+            // The batch colour unless the vertices bring theirs. Each joint is three qwords of
+            // jointsInverted, copied whole.
+            const void * const color = draw.colors != nullptr ? unlit : ModelColorState();
+            const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+            qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, draw.colors,
+                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords);
+
+            for (u32 slot = 0; slot < draw.paletteCount; ++slot)
+            {
+                CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[slot]);
+                palette += vu::kSkinPaletteJointQwords;
+            }
+        }
+        else
+        {
+            list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, unlit, kPageStateBlockQwords);
+        }
 
 #if PS2_D3BFG_FRAME_LOG
         ++s_drawStats.batches;
         s_drawStats.packetQwords += draw.qwords;
 #endif // PS2_D3BFG_FRAME_LOG
+    }
+
+    if (skinned)
+    {
+        list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
     }
 }
 

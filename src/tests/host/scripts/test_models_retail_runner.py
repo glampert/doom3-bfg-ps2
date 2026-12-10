@@ -2,7 +2,8 @@
 # ================================================================================================
 # File: test_models_retail_runner.py
 # Brief: Pin run_models_retail.py's commands and its log checks: the scene's placement and poses, the
-# session's barriers, and the MODELS lines' dropped batches and left-out surfaces.
+# session's barriers, the MODELS lines' dropped batches and left-out surfaces, and the VU path's states:
+# its skins, palettes, the triangles the CPU path drew.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -28,9 +29,12 @@ SCENE = {
 LOAD = "[D3BFG] world maps/graybox.d3wd: areas=2 surfaces=18 batches=30 portals=1 nodes=11 packets=1\n"
 
 
-def models_line(dropped: int = 0, skipped: str = "flash", textured: int = 0) -> str:
-    return (f"[D3BFG] MODELS scene=2 entities=2 surfaces=3 skipped=1 batches=9 textured={textured} triangles=99 vertices=120 skinned=110 "
-            f"skin_us=500 pack_us=300 packet_bytes=5000 peak_bytes=5000 dropped={dropped} skipped_materials={skipped}\n")
+def models_line(dropped: int = 0, skipped: str = "flash", textured: int = 0, vu: bool = False, triangles: int = 99, packet_bytes: int | None = None) -> str:
+    packets = (0 if vu else 5000) if packet_bytes is None else packet_bytes
+    palette = 270 if vu else 0
+    return (f"[D3BFG] MODELS scene=2 entities=2 surfaces=3 skipped=1 batches=9 textured={textured} triangles={triangles} vertices=120 skinned=110 "
+            f"skin_us=500 pack_us=300 packet_bytes={packets} peak_bytes=5000 dropped={dropped} palette_qwords={palette} path={'vu' if vu else 'cpu'} "
+            f"skipped_materials={skipped}\n")
 
 
 def textures_line(fallbacks: int) -> str:
@@ -38,24 +42,35 @@ def textures_line(fallbacks: int) -> str:
             f"lightmaps=1 pages=0 unlit=0 passes=0 stream_loads=8 stream_failures=0 stream_misses=9\n")
 
 
-def session_log(dropped: int = 0, skipped: str = "flash", textured: int = 7, late_fallbacks: int = 0) -> str:
+def session_log(dropped: int = 0, skipped: str = "flash", textured: int = 7, late_fallbacks: int = 0, vu_triangles: int = 99,
+                vu_packet_bytes: int = 0, skins: tuple = ("models/body.d3sk", "models/head.d3sk")) -> str:
     def echo(name: str) -> str:
         return f"{IDENTITY}_{name} \n"
 
     log = LOAD + echo("begin")
     log += "[D3BFG] MODELS added body mesh=models/body.md5mesh joints=2 surfaces=2 handle=1\n"
     log += "[D3BFG] MODELS added head mesh=models/head.md5mesh joints=1 surfaces=1 handle=2\n"
+    for skin in skins:
+        log += f"[D3BFG] MODELS skin {skin} surfaces=1 batches=2 bytes=4096\n"
     log += echo("loaded") + echo("ingame")
     for state in runner.STATES:
+        vu = state.startswith("vu_")
         if state == "posed":
             log += "[D3BFG] MODELS posed body\n"
         if state == "textured":
             log += textures_line(200)
+        if state == "vu_textured":
+            log += "[D3BFG] MODELS skinning vu\n"
+        if state == "vu_posed":
+            log += textures_line(200 + late_fallbacks)
+        if state == "vu_bind":
+            log += "[D3BFG] MODELS bound body\n"
         if state != "bind":
             log += echo(f"{state}-ready")
         log += f"[D3BFG] CONSOLE capture=models-near-{state}.tga frame=10 presents=10 redraws=0 bits=32\n"
-        log += models_line(dropped, skipped, textured if state == "textured" else 0) + echo(f"near-{state}")
-    return log + textures_line(200 + late_fallbacks) + echo("unloaded") + echo("frontend") + run_headless.SHUTDOWN_COMPLETE + "\n"
+        log += models_line(dropped, skipped, textured if state.endswith("textured") else 0, vu, vu_triangles if vu else 99,
+                           vu_packet_bytes if vu else None) + echo(f"near-{state}")
+    return log + echo("unloaded") + echo("frontend") + run_headless.SHUTDOWN_COMPLETE + "\n"
 
 
 class ModelsRunnerTests(unittest.TestCase):
@@ -80,6 +95,16 @@ class ModelsRunnerTests(unittest.TestCase):
         self.assertFalse(runner.classify(session_log(textured=0), IDENTITY, SCENE)[0])
         self.assertFalse(runner.classify(session_log(late_fallbacks=3), IDENTITY, SCENE)[0])
         self.assertEqual(runner.classify(session_log(), IDENTITY, SCENE)[2]["views"]["near-textured"]["skin_us"], 500)
+
+    def test_the_vu_path_draws_the_cpu_paths_triangles_from_palettes(self):
+        details = runner.classify(session_log(), IDENTITY, SCENE)[2]
+        self.assertEqual(details["views"]["near-vu_posed"]["palette_qwords"], 270)
+        self.assertFalse(runner.classify(session_log(vu_triangles=98), IDENTITY, SCENE)[0])
+        self.assertFalse(runner.classify(session_log(vu_packet_bytes=16), IDENTITY, SCENE)[0])
+
+    def test_every_mesh_loads_its_skin(self):
+        self.assertEqual(runner.skin_file("models/md5/chars/marine.md5mesh"), "models/md5/chars/marine.d3sk")
+        self.assertFalse(runner.classify(session_log(skins=("models/body.d3sk",)), IDENTITY, SCENE)[0])
 
     def test_left_out_surfaces_must_be_the_scenes(self):
         self.assertFalse(runner.classify(session_log(skipped="flash,body_skin"), IDENTITY, SCENE)[0])

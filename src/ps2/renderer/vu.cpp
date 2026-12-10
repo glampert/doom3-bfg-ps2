@@ -45,9 +45,9 @@ static u32 s_swapNext = 0;  // next free instruction in it; the region ends at k
 static Stats s_stats = {};
 static bool s_initialized = false;
 
-// The program table, in Program order. Passthrough stays; the world programs take the swap region
-// and call the clipper, which sits above it. A level draws with one of them, so each frame binds the
-// same one and nothing uploads again; the swap region holds both.
+// The program table, in Program order. Passthrough stays; the world programs and model_skin take the
+// swap region and call the clipper, which sits above it. A level draws with one world program and
+// model_skin, so each frame binds the same two and nothing uploads again; the swap region holds them.
 struct Source
 {
     const char * name;
@@ -63,6 +63,7 @@ Source SourceOf(Program program)
         case Program::Passthrough:      return { "passthrough",  passthrough_Code(),  true, false };
         case Program::WorldLightmapped: return { "world_lm",     world_lm_Code(),     false, true };
         case Program::WorldStrips:      return { "world_strips", world_strips_Code(), false, true };
+        case Program::ModelSkin:        return { "model_skin",   model_skin_Code(),   false, true };
         case Program::Count:            break;
     }
 

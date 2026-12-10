@@ -766,13 +766,15 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
 
 ## Model scene (`make test-models-retail`)
 
-R4's reference scene ([ENTITY_RENDERING.md](../plans/ENTITY_RENDERING.md), E1), debug builds only
-(`ps2_models` is debug-only); about a minute per standard, NTSC then PAL.
+R4's reference scene ([ENTITY_RENDERING.md](../plans/ENTITY_RENDERING.md), E1 and E3), debug builds
+only (`ps2_models` is debug-only); about two minutes per standard, NTSC then PAL.
 
 - **Package:** a visible package on the retail containers (so id's loaders take binary md5 meshes and
   animations in production mode), with the graybox's materials and cooked world, and the meshes and
   animations `config/models_scene.json` names extracted from its containers as loose files under
-  `base/generated/` (id's file system searches them after the containers).
+  `base/generated/` (id's file system searches them after the containers), and each mesh's cooked skin
+  (`make skin-cook-models`) beside its mesh name (`base/models/.../<mesh>.d3sk`), which `ps2_models add`
+  loads and validates once per mesh (a `MODELS skin` line each).
 - **Session:** `ps2_world load maps/graybox`, then `ps2_models add`/`attach` places the scene in room 1:
   the hellknight, the marine with Sarge's head on its `Shoulders` joint, and the view pistol. Each of
   the scene's four views (`lineup`, `hellknight`, `marine`, `pistol`, the last from the pistol's own
@@ -794,7 +796,17 @@ R4's reference scene ([ENTITY_RENDERING.md](../plans/ENTITY_RENDERING.md), E1), 
   it weights most (`ModelJointColor`, `joint_color` in the reference). Every capture must match
   `model_reference.py`'s rasterization of the same pose over the graybox at 99.5 % or more within the
   profile's tolerance; `references/` holds each reference and difference image.
+- **VU path:** `ps2_models skin vu` then draws the same scene from the cooked skins through
+  `model_skin.vusl`: every view textured and posed, then untextured posed (textures off), then untextured
+  in the default pose (`ps2_models bind`). Each `MODELS` line must say `path=vu`, count palette qwords
+  and no packet bytes, and the triangles the CPU path drew in the same view; each capture must match
+  the CPU path's capture of the same view and state at 99.5 % or more within the profile's tolerance
+  (`references/diff-<capture>-cpu.png`), and the untextured ones `model_reference.py` too. The textured
+  views' fallback check spans both paths' textured views.
 - **Results (2026-12-10):** 99.78-99.91 % on both standards; a frame's model packets are 242,064 bytes.
+  The VU path (2026-12-10): 100.00 % of the CPU path's untextured captures, 99.97-100 % of its
+  textured ones, 99.78-99.91 % of the reference; 141 batches, 5,489 vertices and 2,925 palette qwords a
+  frame, `skin_us` 365 and `pack_us` 211 against the CPU path's 17,400 and 18,400.
   `test_model_reference.py` pins the reference's readers, pose, interpolation and skin to hand-built
   files with known answers (the same arm and hand `asset_tests` poses with the C++ census).
 

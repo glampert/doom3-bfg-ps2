@@ -96,6 +96,14 @@ constexpr std::uint32_t PaletteBase(const BatchRecord & batch)
     return kHeaderQwords + (static_cast<std::uint32_t>(batch.entryCount) + 3U) / 4U + kVertexQwords * batch.vertexCount;
 }
 
+// The words of a batch's packet before its vertices' joint bytes (four a vertex, the heaviest
+// weight's palette offset first): STCYCL and the header's unpack with its 8 words, the entries' unpack
+// and words, STCYCL, the positions' and UVs' unpacks and words, and the joints' unpack.
+constexpr std::uint32_t PacketJointWords(const BatchRecord & batch)
+{
+    return 10U + 1U + 2U * ((static_cast<std::uint32_t>(batch.entryCount) + 3U) / 4U) + 2U + 2U * batch.vertexCount + 1U + 2U * batch.vertexCount + 1U;
+}
+
 struct Sections
 {
     std::uint32_t jointCount = 0;

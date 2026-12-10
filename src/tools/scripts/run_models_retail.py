@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # ================================================================================================
 # File: run_models_retail.py
-# Brief: R4's reference scene: md5 models placed in the graybox by ps2_models, drawn through id's CPU skinning, every capture held to model_reference.py.
+# Brief: R4's reference scene: md5 models placed in the graybox by ps2_models, drawn through id's CPU skinning and through VU1 skinning
+# of their cooked D3SK batches, every untextured capture held to model_reference.py and every VU capture to the CPU path's.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
@@ -19,7 +20,13 @@ surfaces left out (deforms and translucent stages) must be the scene's skipped_m
 is cooked with the scene's md5 materials (make world-cook-models): after the reference's untextured
 states, the session turns textures on and captures every view posed and textured, checked by eye, with
 no texture fallback during those views. Each MODELS line also reports the EE's cost of id's CPU
-skinning and of the packing. The session then clears the scene, unloads the world and quits. Docs: docs/plans/ENTITY_RENDERING.md (E1)."""
+skinning and of the packing. Then ps2_models skin vu draws the same models from their cooked D3SK
+skins (make skin-cook-models, staged beside the meshes) through model_skin, the EE writing only each
+batch's joint palette: every view textured and posed, then untextured posed and in the default pose.
+Each VU capture must match the CPU path's capture of the same view and state, the untextured ones
+model_reference.py's too, and each VU view must draw the triangles the CPU path drew, from no packet
+the EE wrote. The session then clears the scene, unloads the world and quits. Docs:
+docs/plans/ENTITY_RENDERING.md (E1, E3)."""
 
 import argparse
 from pathlib import Path
@@ -35,20 +42,25 @@ from run_console import TARGET_CRASH_RE
 from stage_headless import REPO_ROOT, stage
 
 # The untextured states are held to the reference; the textured one (each view posed, the scene's
-# textures cooked into the graybox's D3TX) is checked by eye.
-STATES = ("bind", "posed", "textured")
-COMPARED_STATES = ("bind", "posed")
+# textures cooked into the graybox's D3TX) is checked by eye. The VU path's states (ps2_models skin vu)
+# follow the CPU path's in reverse, each held to the CPU path's capture of the same state.
+STATES = ("bind", "posed", "textured", "vu_textured", "vu_posed", "vu_bind")
+COMPARED_STATES = ("bind", "posed", "vu_posed", "vu_bind")
+CPU_STATES = {"vu_textured": "textured", "vu_posed": "posed", "vu_bind": "bind"}
+READY_STATES = ("posed", "textured", "vu_textured", "vu_posed", "vu_bind")
 # Seams and depth ties aside, a capture matches its reference at 99.5 % or more.
 MIN_MATCH = 99.5
 MODELS_RE = re.compile(r"\[D3BFG\] MODELS scene=(\d+) entities=(\d+) surfaces=(\d+) skipped=(\d+) batches=(\d+) textured=(\d+) "
                        r"triangles=(\d+) vertices=(\d+) skinned=(\d+) skin_us=(\d+) pack_us=(\d+) packet_bytes=(\d+) peak_bytes=(\d+) "
-                       r"dropped=(\d+) skipped_materials=(\S+)")
+                       r"dropped=(\d+) palette_qwords=(\d+) path=(cpu|vu) skipped_materials=(\S+)")
 ADDED_RE = re.compile(r"\[D3BFG\] MODELS added (\S+) mesh=(\S+) joints=(\d+) surfaces=(\d+) handle=(\d+)")
 POSED_RE = re.compile(r"\[D3BFG\] MODELS posed (\S+)")
+BOUND_RE = re.compile(r"\[D3BFG\] MODELS bound (\S+)")
+SKIN_RE = re.compile(r"\[D3BFG\] MODELS skin (\S+) surfaces=(\d+) batches=(\d+) bytes=(\d+)")
 # The world's texture counters (cumulative since the load): fallbacks and stream failures.
 TEXTURES_RE = re.compile(r"\[D3BFG\] WORLD textures enabled=1 .*? resident=(\d+) .*? fallbacks=(\d+) .*? stream_failures=(\d+) ")
 MODELS_FIELDS = ("scene", "entities", "surfaces", "skipped", "batches", "textured", "triangles", "vertices", "skinned", "skin_us", "pack_us",
-                 "packet_bytes", "peak_bytes", "dropped")
+                 "packet_bytes", "peak_bytes", "dropped", "palette_qwords")
 
 
 def capture_name(view: str, state: str) -> str:
@@ -65,10 +77,15 @@ def scene_files(scene: dict) -> list[str]:
     return names
 
 
-def stage_models(build: str, output: Path, standard: str, catalog: Path, data: Path, world: Path, scene: dict) -> Path:
-    """A visible package on the retail containers with the graybox's materials and cooked world, and
-    the scene's meshes and animations as loose files (id's file system searches them after the
-    containers)."""
+def skin_file(mesh: str) -> str:
+    """The cooked skin beside a mesh: models/x.md5mesh's is models/x.d3sk."""
+    return str(Path(mesh).with_suffix(".d3sk"))
+
+
+def stage_models(build: str, output: Path, standard: str, catalog: Path, data: Path, world: Path, skins: Path, scene: dict) -> Path:
+    """A visible package on the retail containers with the graybox's materials and cooked world, the
+    scene's meshes and animations as loose files (id's file system searches them after the
+    containers), and each mesh's cooked skin beside it."""
     package = stage(build, output, standard, retail_data=data, catalog=catalog)
     materials = package / "base/materials"
     materials.mkdir(parents=True, exist_ok=True)
@@ -85,6 +102,13 @@ def stage_models(build: str, output: Path, standard: str, catalog: Path, data: P
         target = package / "base" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(containers.read(name))
+    for mesh in sorted({entity["mesh"] for entity in scene["entities"]}):
+        cooked = skins / skin_file(mesh)
+        if not cooked.is_file():
+            raise ValueError(f"missing {cooked}; run make skin-cook-models")
+        target = package / "base" / skin_file(mesh)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cooked, target)
     return package
 
 
@@ -104,6 +128,10 @@ def pose_commands(scene: dict) -> list[str]:
     return [f"ps2_models pose {entity['name']} {entity['pose']['anim']} {entity['pose']['time']}" for entity in scene["entities"] if "pose" in entity]
 
 
+def bind_commands(scene: dict) -> list[str]:
+    return [f"ps2_models bind {entity['name']}" for entity in scene["entities"] if "pose" in entity]
+
+
 def view_commands(identity: str, view: dict, state: str) -> list[str]:
     # The capture runs two frames after the camera is set, and the status two frames after that.
     return ["ps2_world view " + " ".join(str(value) for value in view["camera"]), "wait 2", f'ps2_capture "{capture_name(view["name"], state)}"',
@@ -113,7 +141,7 @@ def view_commands(identity: str, view: dict, state: str) -> list[str]:
 def markers(scene: dict) -> list[str]:
     names = ["begin", "loaded", "ingame"]
     for state in STATES:
-        if state in ("posed", "textured"):
+        if state in READY_STATES:
             names.append(state + "-ready")
         names += [view["name"] + "-" + state for view in scene["views"]]
     return names + ["unloaded", "frontend"]
@@ -138,9 +166,17 @@ def driver(identity: str, scene: dict):
             # The textures stream into their EE copies on the loader thread; half a second lands them.
             yield ["ps2_world textures on", "wait 30", "ps2_world textures status", f'echo "{run_world.barrier(identity, "textured-ready")}"'], \
                 until("textured-ready")
+        if state == "vu_textured":
+            yield ["ps2_models skin vu", f'echo "{run_world.barrier(identity, "vu_textured-ready")}"'], until("vu_textured-ready")
+        if state == "vu_posed":
+            # The textured views' fallbacks are counted before the textures go off.
+            yield ["ps2_world textures status", "ps2_world textures off", f'echo "{run_world.barrier(identity, "vu_posed-ready")}"'], \
+                until("vu_posed-ready")
+        if state == "vu_bind":
+            yield [*bind_commands(scene), f'echo "{run_world.barrier(identity, "vu_bind-ready")}"'], until("vu_bind-ready")
         for view in scene["views"]:
             yield view_commands(identity, view, state), until(view["name"] + "-" + state)
-    yield ["ps2_world textures status", "ps2_models clear", "ps2_world unload", f'echo "{run_world.barrier(identity, "unloaded")}"'], until("unloaded")
+    yield ["ps2_models clear", "ps2_world unload", f'echo "{run_world.barrier(identity, "unloaded")}"'], until("unloaded")
     yield ["wait 2", f'echo "{run_world.barrier(identity, "frontend")}"', "quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
 
@@ -166,11 +202,19 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
     posed = POSED_RE.findall(log[positions[names.index("posed-ready") - 1]:positions[names.index("posed-ready")]])
     if posed != [entity["name"] for entity in scene["entities"] if "pose" in entity]:
         return False, f"the scene posed {posed}", {}
+    bound = BOUND_RE.findall(log[positions[names.index("vu_bind-ready") - 1]:positions[names.index("vu_bind-ready")]])
+    if bound != [entity["name"] for entity in scene["entities"] if "pose" in entity]:
+        return False, f"the scene bound {bound}", {}
+    # Each mesh's skin loaded once, at its first add.
+    skins = SKIN_RE.findall(log[positions[0]:positions[1]])
+    meshes = sorted({skin_file(entity["mesh"]) for entity in scene["entities"]})
+    if sorted(entry[0] for entry in skins) != meshes:
+        return False, f"the scene loaded skins {[entry[0] for entry in skins]}", {}
     expected_skips = {name.lower() for name in scene.get("skipped_materials", ())}
     skips = set()
     details = {"models": {entry[0]: {"joints": int(entry[2]), "surfaces": int(entry[3])} for entry in added}, "views": {}}
     for index, name in enumerate(names):
-        if name in ("begin", "loaded", "ingame", "posed-ready", "textured-ready", "unloaded", "frontend"):
+        if name in ("begin", "loaded", "ingame", "unloaded", "frontend") or name.endswith("-ready"):
             continue
         span = log[positions[index - 1]:positions[index]]
         state = name.rsplit("-", 1)[1]
@@ -182,9 +226,16 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
         line = dict(zip(MODELS_FIELDS, (int(value) for value in lines[0][:len(MODELS_FIELDS)])))
         if line["scene"] != len(scene["entities"]) or line["entities"] < 1 or line["dropped"] != 0 or line["batches"] < 1:
             return False, f"{name}: the pass drew {line}", {}
-        # Untextured states draw no texture; the textured one draws every batch of a textured material.
-        if (line["textured"] != 0) != (state == "textured"):
+        # Untextured states draw no texture; the textured ones draw every batch of a textured material.
+        if (line["textured"] != 0) != state.endswith("textured"):
             return False, f"{name}: {line['textured']} batches drew textured", {}
+        # The VU path writes palettes and no packet; the CPU path packets and no palette.
+        path = lines[0][len(MODELS_FIELDS)]
+        vu = state in CPU_STATES
+        if path != ("vu" if vu else "cpu") or (line["palette_qwords"] != 0) != vu or (line["packet_bytes"] != 0) == vu:
+            return False, f"{name}: drew through path {path} with {line['palette_qwords']} palette qwords and {line['packet_bytes']} packet bytes", {}
+        if vu and line["triangles"] != details["views"][f"{view}-{CPU_STATES[state]}"]["triangles"]:
+            return False, f"{name}: drew {line['triangles']} triangles, the CPU path {details['views'][view + '-' + CPU_STATES[state]]['triangles']}", {}
         found = set() if lines[0][-1] == "-" else {material.lower() for material in lines[0][-1].split(",")}
         if not found <= expected_skips:
             return False, f"{name}: left out {sorted(found - expected_skips)}, which the reference draws", {}
@@ -194,22 +245,48 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
         return False, f"the scene left out {sorted(skips)}; the reference leaves out {sorted(expected_skips)}", {}
     # The textured views drew every textured batch with its texture: no fallback after the copies landed.
     ready = TEXTURES_RE.findall(log[positions[names.index("textured-ready") - 1]:positions[names.index("textured-ready")]])
-    after = TEXTURES_RE.findall(log[positions[names.index("unloaded") - 1]:positions[names.index("unloaded")]])
+    after = TEXTURES_RE.findall(log[positions[names.index("vu_posed-ready") - 1]:positions[names.index("vu_posed-ready")]])
     if len(ready) != 1 or len(after) != 1 or after[0][1] != ready[0][1] or int(after[0][2]) != 0 or int(after[0][0]) == 0:
         return False, f"the textured views fell back to untextured or streamed nothing ({ready} then {after})", {}
     details["textures"] = {"resident": int(after[0][0]), "fallbacks_before_views": int(ready[0][1])}
     return True, "every view of the scene drew its models", details
 
 
+def compare_captures(capture: Path, expected: Path, bits: int, images: Path) -> float:
+    """The share (percent) of 'capture''s pixels within the profile's tolerance of 'expected''s, with
+    diff-<capture>-cpu.png beside the references (mismatches in magenta)."""
+    width, height, pixels = renderer_capture.read_tga(capture)
+    other_width, other_height, other = renderer_capture.read_tga(expected)
+    if (width, height) != (other_width, other_height):
+        raise ValueError(f"{capture} is {width}x{height}, {expected} {other_width}x{other_height}")
+    slack = renderer_capture.tolerance(bits)
+    mismatches = 0
+    difference = []
+    for y in range(height):
+        row = []
+        for x in range(width):
+            offset = (y * width + x) * 3
+            actual = tuple(pixels[offset:offset + 3])
+            if max(abs(a - e) for a, e in zip(actual, other[offset:offset + 3])) > slack:
+                mismatches += 1
+                row.append((255, 0, 255))
+            else:
+                row.append(tuple(c // 3 for c in actual))
+        difference.append(row)
+    model_reference.world_reference.write_png(images / f"diff-{capture.stem}-cpu.png", difference)
+    return 100.0 * (1.0 - mismatches / (width * height))
+
+
 def verify_captures(output: Path, scene: dict, data: Path, details: dict) -> dict:
-    """Every capture against model_reference.py's rasterization of its view and state, written beside it
-    as references/ref-<view>-<state>-WxH.png and diff-<capture>.png (mismatches in magenta)."""
+    """Every untextured capture against model_reference.py's rasterization of its view and state, written
+    beside it as references/ref-<view>-<state>-WxH.png and diff-<capture>.png (mismatches in magenta), and
+    every VU path capture against the CPU path's of the same view and state."""
     images = output / "references"
     images.mkdir(exist_ok=True)
     stage_triangles = model_reference.stage_triangles()
     results = {}
     for state in COMPARED_STATES:
-        triangles = stage_triangles + model_reference.scene_triangles(scene, data, state == "posed")
+        triangles = stage_triangles + model_reference.scene_triangles(scene, data, state.endswith("posed"))
         for view in scene["views"]:
             name = f"{view['name']}-{state}"
             bits = details["views"][name]["bits"]
@@ -220,6 +297,15 @@ def verify_captures(output: Path, scene: dict, data: Path, details: dict) -> dic
             print(f"{name}: {share:.2f}% within {renderer_capture.tolerance(bits)}", flush=True)
             if share < MIN_MATCH:
                 raise ValueError(f"{capture_name(view['name'], state)}: {share:.2f}% matches its reference; expected at least {MIN_MATCH}%")
+    for state, cpu in CPU_STATES.items():
+        for view in scene["views"]:
+            name = f"{view['name']}-{state}"
+            bits = details["views"][name]["bits"]
+            share = compare_captures(output / capture_name(view["name"], state), output / capture_name(view["name"], cpu), bits, images)
+            results[name + "-cpu"] = {"match_percent": round(share, 2), "minimum_percent": MIN_MATCH}
+            print(f"{name} against {cpu}: {share:.2f}% within {renderer_capture.tolerance(bits)}", flush=True)
+            if share < MIN_MATCH:
+                raise ValueError(f"{capture_name(view['name'], state)}: {share:.2f}% matches the CPU path's capture; expected at least {MIN_MATCH}%")
     return results
 
 
@@ -237,7 +323,7 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
         return passed, reason, details
 
     return run_world.run_session(args, standard, version, "models",
-                                 lambda output: stage_models(args.build, output, standard, args.catalog, args.data, args.world, scene),
+                                 lambda output: stage_models(args.build, output, standard, args.catalog, args.data, args.world, args.skins, scene),
                                  lambda identity: driver(identity, scene), check,
                                  lambda output: verify_captures(output, scene, args.data, found), args.world)
 
@@ -249,6 +335,7 @@ def main() -> int:
                         help="the cooked retail UI (make ui-cook) the visible console draws its charset from")
     parser.add_argument("--world", type=Path, default=REPO_ROOT / "build/world-models/graybox.d3wd",
                         help="the graybox cooked with the scene's materials (make world-cook-models)")
+    parser.add_argument("--skins", type=Path, default=REPO_ROOT / "build/skins", help="the scene's cooked skins (make skin-cook-models)")
     parser.add_argument("--data", type=Path, default=model_reference.world_reference.RETAIL_DATA, help="the retail installation")
     parser.add_argument("--scene", type=Path, default=model_reference.SCENE_PATH, help="the model scene")
     parser.add_argument("--standard", choices=("ntsc", "pal"), help="default: both, one session each")

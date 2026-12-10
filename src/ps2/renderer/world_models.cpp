@@ -1,10 +1,12 @@
 // ================================================================================================
 // File: world_models.cpp
-// Brief: The md5 models of R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1): the render
-// entities ps2_models placed draw through id's CPU skinning, their skinned surfaces packed on the EE
-// each pass into world batch packets (world_batch.h) that the world program draws under each entity's
-// matrix, untextured, coloured by the joint each vertex weights most. The store the packets live in
-// is world_batch.cpp's, which the core images link without id's renderer.
+// Brief: The md5 models of R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1 and E3): the render
+// entities ps2_models placed, drawn under each entity's matrix. The CPU path skins them with id's code
+// and packs the skinned surfaces on the EE each pass into world batch packets (world_batch.h) that the
+// world program draws; the VU path lists each surface's cooked D3SK batches with the entity's
+// jointsInverted, which model_skin draws. Untextured, each vertex is coloured by the joint it weights
+// most. The store the packets and draws live in is world_batch.cpp's, which the core images link
+// without id's renderer.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -20,6 +22,7 @@
 
 #include <idlib/precompiled.h>
 #include <renderer/tr_local.h>
+#include <renderer/Model_local.h>
 #include <renderer/RenderWorld_local.h>
 
 #include <cstring>
@@ -28,6 +31,13 @@ namespace ps2::renderer::world
 {
 namespace
 {
+
+// The world materials of recently drawn idMaterials, direct mapped by pointer.
+static constexpr u32 kMaterialCache = 32;
+
+// The CPU path (id's skinning, packed here) is the debug and test builds' reference; release builds
+// skin on VU1 alone (ENTITY_RENDERING.md's decisions).
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
 
 // A model batch: at most this many vertices and stream entries (2 header qwords, the entries four a
 // qword and kVertexQwords a vertex fit the input half's kBatchQwords).
@@ -43,9 +53,6 @@ static constexpr float kMaxPositionUnits = 4096.0f;
 // The vertex alpha, and a textured vertex's colour: 0x80 is 1.0.
 static constexpr u8 kAlpha = 0x80;
 static constexpr u8 kTexturedColor = 0x80;
-
-// The world materials of recently drawn idMaterials, direct mapped by pointer.
-static constexpr u32 kMaterialCache = 32;
 
 // The batch the packer is filling.
 struct Packer
@@ -63,6 +70,8 @@ struct Packer
 };
 
 static Packer s_packer;
+
+#endif // PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
 static ModelStats s_stats = {};
 static const idMaterial * s_cachedMaterials[kMaterialCache] = {};
 static u16 s_cachedIndices[kMaterialCache] = {};
@@ -101,7 +110,8 @@ u16 FindMaterial(const Level & level, const idMaterial * material)
     return found;
 }
 
-bool SceneModel(int handle)
+// The scene's index of the render entity 'handle', or -1.
+int SceneModel(int handle)
 {
     u32 count = 0;
     const int * const handles = SceneModelHandles(count);
@@ -110,12 +120,14 @@ bool SceneModel(int handle)
     {
         if (handles[index] == handle)
         {
-            return true;
+            return static_cast<int>(index);
         }
     }
 
-    return false;
+    return -1;
 }
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
 
 // Writes the open batch's packet and lists it in the pass's draws, or counts it dropped when the
 // packets or the draws are full.
@@ -160,7 +172,7 @@ void CloseBatch(Packer & packer, SceneModels & models)
                               units };
     u32 * const start = static_cast<u32 *>(static_cast<void *>(models.packets + models.packetContext * kModelPacketBytes + models.packetBytes));
     const u32 qwords = WriteListPacket(start, batch);
-    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0 };
+    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0 };
     models.packetBytes += qwords * 16U;
     ++s_stats.batches;
     s_stats.textured += packer.textured ? 1U : 0U;
@@ -240,6 +252,61 @@ void AddSurface(Packer & packer, SceneModels & models, const srfTriangles_t & tr
     }
 }
 
+#endif // PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+
+// Lists the cooked batches of the D3SK surface that cooks mesh 'mesh' for the VU path, with the
+// entity's skinning matrices; false when the skin has no such surface.
+bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, const float * joints, u16 transform, u16 material, bool textured)
+{
+    const skin::Sections & sections = skin.sections;
+    const skin::SurfaceRecord * surface = nullptr;
+
+    for (u32 index = 0; index < sections.surfaceCount; ++index)
+    {
+        if (sections.surfaces[index].mesh == static_cast<u32>(mesh))
+        {
+            surface = &sections.surfaces[index];
+            break;
+        }
+    }
+
+    if (surface == nullptr)
+    {
+        return false;
+    }
+
+    for (u32 index = surface->firstBatch; index < surface->firstBatch + surface->batchCount; ++index)
+    {
+        const skin::BatchRecord & batch = sections.batches[index];
+
+        if (models.drawCount == kMaxModelDraws)
+        {
+            ++s_stats.dropped;
+            continue;
+        }
+
+        const u32 entryQwords = (static_cast<u32>(batch.entryCount) + 3U) / 4U;
+        models.draws[models.drawCount++] = { sections.packets + batch.packetOffset,
+                                             batch.packetQwords,
+                                             transform,
+                                             material,
+                                             static_cast<u16>(skin::PaletteBase(batch)),
+                                             joints,
+                                             sections.palette + batch.firstPalette,
+                                             textured ? nullptr : skin.colors + index * kMaxBatchColorWords,
+                                             static_cast<u16>(skin::kHeaderQwords + entryQwords + vu::kSkinColorQword),
+                                             batch.paletteCount,
+                                             batch.vertexCount };
+        ++s_stats.batches;
+        s_stats.textured += textured ? 1U : 0U;
+        s_stats.triangles += batch.entryCount / 3U;
+        s_stats.vertices += batch.vertexCount;
+        s_stats.paletteQwords += vu::kSkinPaletteJointQwords * batch.paletteCount;
+    }
+
+    return true;
+}
+
 // Records a left-out surface's material once in the stats' names.
 void SkipSurface(const idMaterial & material)
 {
@@ -276,6 +343,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
     const u32 peak = s_stats.peakPacketBytes;
     std::memset(static_cast<void *>(&s_stats), 0, sizeof(s_stats));
     s_stats.peakPacketBytes = peak;
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+    const ModelSkinning skinning = GetModelSkinning();
+#else
+    const ModelSkinning skinning = ModelSkinning::Vu;
+#endif
+    s_stats.skinning = skinning;
 
     u32 handleCount = 0;
     SceneModelHandles(handleCount);
@@ -302,21 +375,35 @@ void CollectModels(const Level & level, const viewDef_t & view)
     }
 
     const u32 start = models.packetBytes;
+    const SceneSkin * const * const skins = SceneModelSkins();
+    bool full = false;
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
     Packer & packer = s_packer;
     packer.full = false;
     packer.vertexCount = packer.entryCount = 0;
+#endif
 
-    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && !packer.full; entity = entity->next)
+    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && !full; entity = entity->next)
     {
         idRenderEntityLocal * const def = entity->entityDef;
+        const int scene = SceneModel(def->index);
 
-        if (entity->scissorRect.IsEmpty() || !SceneModel(def->index) || models.transformCount == kMaxSceneModels)
+        if (entity->scissorRect.IsEmpty() || scene < 0 || models.transformCount == kMaxSceneModels)
         {
             continue;
         }
 
-        // id's CPU skinning: InstantiateDynamicModel's joints and TransformVertsAndTangents. id keeps
-        // a snapshot until its entity changes; the scene skins every pass, as an animating entity
+        const SceneSkin * const skin = skins[scene];
+
+        if (skinning == ModelSkinning::Vu && skin == nullptr)
+        {
+            continue;
+        }
+
+        // The CPU path: InstantiateDynamicModel's joints and id's TransformVertsAndTangents. The VU
+        // path: the joints alone (r_useGPUSkinning), the surfaces left in the bind pose. id keeps a
+        // snapshot until its entity changes; the scene instantiates every pass, as an animating entity
         // would, so the cost is a playing animation's.
         R_ClearEntityDefDynamicModel(def);
         const u32 skinStart = gs::ReadCycles();
@@ -329,6 +416,14 @@ void CollectModels(const Level & level, const viewDef_t & view)
             continue;
         }
 
+        // The VU path draws from the snapshot's jointsInverted (16-byte aligned, three qwords a joint).
+        const idRenderModelStatic * const snapshot = skinning == ModelSkinning::Vu ? ps2::DynCast<const idRenderModelStatic *>(model) : nullptr;
+
+        if (skinning == ModelSkinning::Vu && (snapshot == nullptr || snapshot->jointsInverted == nullptr))
+        {
+            continue;
+        }
+
         const renderEntity_t & parms = def->parms;
         const u32 transform = models.transformCount++;
         const idMat3 & axis = parms.axis;
@@ -336,10 +431,9 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                           { axis[1].x, axis[1].y, axis[1].z, 0.0f },
                                           { axis[2].x, axis[2].y, axis[2].z, 0.0f },
                                           { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
-        packer.transform = static_cast<u16>(transform);
         ++s_stats.entities;
 
-        for (int index = 0; index < model->NumSurfaces() && !packer.full; ++index)
+        for (int index = 0; index < model->NumSurfaces() && !full; ++index)
         {
             const modelSurface_t * const surface = model->Surface(index);
             const idMaterial * const material = surface->shader;
@@ -362,10 +456,30 @@ void CollectModels(const Level & level, const viewDef_t & view)
             }
 
             ++s_stats.surfaces;
-            packer.material = level.textures != nullptr ? FindMaterial(level, material) : kNoModelMaterial;
-            packer.textured = packer.material != kNoModelMaterial && TexturesEnabled() && BaseTextured(level.textures, packer.material);
+            const u16 drawMaterial = level.textures != nullptr ? FindMaterial(level, material) : kNoModelMaterial;
+            const bool textured = drawMaterial != kNoModelMaterial && TexturesEnabled() && BaseTextured(level.textures, drawMaterial);
+
+            if (snapshot != nullptr)
+            {
+                PS2_AssertMsg((reinterpret_cast<uiptr>(snapshot->jointsInverted) & 15U) == 0, "jointsInverted is not qword aligned");
+
+                if (!AddSkinnedSurface(models, *skin, surface->id, snapshot->jointsInverted->ToFloatPtr(), static_cast<u16>(transform), drawMaterial,
+                                       textured))
+                {
+                    SkipSurface(*material);
+                }
+
+                continue;
+            }
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+            packer.transform = static_cast<u16>(transform);
+            packer.material = drawMaterial;
+            packer.textured = textured;
             AddSurface(packer, models, *surface->geometry);
             CloseBatch(packer, models);
+            full = packer.full;
+#endif
         }
 
         s_stats.packCycles += gs::ReadCycles() - packStart;

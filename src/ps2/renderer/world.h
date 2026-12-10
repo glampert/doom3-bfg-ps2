@@ -12,6 +12,7 @@
 #include "ps2/common.h"
 #include "ps2/math/vec_mat.h"
 #include "ps2/renderer/gs.h"
+#include "ps2/renderer/skin_format.h"
 #include "ps2/renderer/vu.h"
 #include "ps2/renderer/world_format.h"
 #include "ps2/renderer/world_packets.h"
@@ -133,18 +134,24 @@ struct GameGuis
     u16 cachedIndices[kGuiMaterialCache];
 };
 
-// The md5 models (R4 E1, docs/plans/ENTITY_RENDERING.md): the render entities ps2_models placed
-// (SetSceneModel). Each pass instantiates their dynamic models (id's CPU skinning) and packs the
-// skinned surfaces into world batch packets on the EE (world_models.cpp), untextured: each vertex takes
-// the colour of the joint it weights most (ModelJointColor). The pass draws them after the areas'
-// batches under each entity's matrix. Surfaces whose material deforms or is translucent are left out.
+// The md5 models (R4 E1 and E3, docs/plans/ENTITY_RENDERING.md): the render entities ps2_models placed
+// (SetSceneModel). Each pass instantiates their dynamic models and draws them after the areas' batches
+// under each entity's matrix, through one of two paths (SetModelSkinning). The CPU path skins them with
+// id's code and packs the skinned surfaces into world batch packets on the EE (world_models.cpp), drawn
+// by world_lm; the VU path draws each surface's cooked D3SK batches (SceneSkin) through model_skin, the
+// EE writing only each batch's joint palette from id's jointsInverted. Untextured, each vertex takes the
+// colour of the joint it weights most (ModelJointColor). Surfaces whose material deforms or is
+// translucent are left out.
 static constexpr u32 kMaxSceneModels = 16;
 static constexpr u32 kMaxModelDraws = 512;
 static constexpr u32 kModelPacketBytes = 256U * 1024U; // a frame's model packets, per drawing context
 static constexpr u32 kMaxModelSkippedNames = 512;
 
 // A model batch: its packet, its entity's transform (ModelTransform), and its world material
-// (kNoModelMaterial: none the world names, drawn untextured).
+// (kNoModelMaterial: none the world names, drawn untextured). A skinned batch (the VU path) also names
+// its palette: 'paletteCount' joints, model joint 'palette[i]' of 'joints' (id's jointsInverted, 12
+// floats each) unpacked at qword 'paletteAddress' of its half; and its vertices' colours (null: the
+// batch colour), unpacked from 'colorAddress'.
 static constexpr u16 kNoModelMaterial = 0xFFFFU;
 
 struct ModelDraw
@@ -153,16 +160,43 @@ struct ModelDraw
     u16 qwords;
     u16 transform;
     u16 material;
-    u16 pad;
+    u16 paletteAddress;
+    const float * joints;
+    const u8 * palette;
+    const u32 * colors;
+    u16 colorAddress;
+    u8 paletteCount;
+    u8 vertexCount;
 };
 
-// The last pass's models: entities drawn, surfaces packed and left out (their materials' names, comma
-// separated), batches (those drawing a texture), triangles, vertices sent, the packet bytes written and
-// the most any pass wrote, and the batches the packets had no room for; and the EE's cost: the
-// vertices id's CPU skinning transformed and the cycles it took (R_EntityDefDynamicModel), and the
-// cycles the packing took (COP0 Count, 294.912 MHz).
+// The paths a scene model draws through.
+enum class ModelSkinning : u8
+{
+    Cpu, // id's TransformVertsAndTangents, packed on the EE (the reference)
+    Vu   // the cooked D3SK batches, skinned by model_skin
+};
+
+// A cooked skinned mesh for the VU path (the scene's, debug): its validated sections, in a 64-byte
+// aligned allocation written back from the data cache, and each batch's vertex colours, the joints it
+// weights most (kMaxBatchColorWords a batch, zero after the last vertex).
+static constexpr u32 kMaxBatchColorWords = skin::kMaxBatchVertices;
+
+struct SceneSkin
+{
+    skin::Sections sections;
+    const u32 * colors;
+};
+
+// The last pass's models: the path, entities drawn, surfaces packed and left out (their materials'
+// names, comma separated), batches (those drawing a texture), triangles, vertices sent, the packet bytes
+// written and the most any pass wrote, and the batches the packets had no room for; and the EE's cost:
+// the vertices of the instantiated surfaces and the cycles R_EntityDefDynamicModel took (the CPU path
+// skins them there; the VU path only builds jointsInverted), and the cycles the packing took, or the VU
+// path's listing of its batches (COP0 Count, 294.912 MHz), and the palette qwords the VU path's batches
+// unpack.
 struct ModelStats
 {
+    ModelSkinning skinning;
     u32 entities;
     u32 surfaces;
     u32 skipped;
@@ -176,6 +210,7 @@ struct ModelStats
     u32 packetBytes;
     u32 peakPacketBytes;
     u32 dropped;
+    u32 paletteQwords;
     char skippedNames[kMaxModelSkippedNames];
 };
 
@@ -208,15 +243,23 @@ SceneModels * AcquireSceneModels();
 // The colour bytes of a vertex weighting 'joint' most (model_reference.py's joint_color).
 void ModelJointColor(u32 joint, u8 (&rgb)[3]);
 
-// Adds (or with 'drawn' false removes) the render entity 'entityDefHandle' to the scene's models.
-PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn);
+// Adds (or with 'drawn' false removes) the render entity 'entityDefHandle' to the scene's models, with
+// its model's cooked skin (null: the VU path leaves it out). The caller keeps 'skin' until FreeModels.
+PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn, const SceneSkin * skin);
+
+// The scene's registered skins, in SceneModelHandles' order.
+const SceneSkin * const * SceneModelSkins();
+
+// The path the scene models draw through (the CPU path until set).
+PS2_COLD_FUNC void SetModelSkinning(ModelSkinning skinning);
+ModelSkinning GetModelSkinning();
 
 // Removes every scene model and frees the packets (no chain may read them: it waits for the DMA).
 PS2_COLD_FUNC void FreeModels();
 
-// Packs the scene models among 'view''s entities for the coming pass, before BeginPass: a surface whose
-// material the world's D3TX textures draws textured in a textured pass (its vertices at 0x80), any
-// other in its joints' colours.
+// Lists the scene models among 'view''s entities for the coming pass, before BeginPass (the CPU path
+// packs their skinned surfaces): a surface whose material the world's D3TX textures draws textured in a
+// textured pass (its vertices at 0x80), any other in its joints' colours.
 void CollectModels(const Level & level, const viewDef_t & view);
 
 const ModelStats & LastModelStats();

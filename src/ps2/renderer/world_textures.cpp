@@ -274,6 +274,8 @@ alignas(64) static qword_t s_skyDepth[2][kStateStrideQwords];
 static bool s_skyDepthWritten[2] = {};
 alignas(64) static qword_t s_unlit[kPageStrideQwords];
 static bool s_unlitWritten = false;
+alignas(64) static qword_t s_modelColor[kPageStrideQwords];
+static bool s_modelColorWritten = false;
 
 // The pass in progress, for worlds without textures too.
 static gs::DrawContext s_context = gs::DrawContext::Ctx0;
@@ -2349,6 +2351,18 @@ const void * BatchState(Textures * textures, dma::DisplayList & list, u32 materi
     }
 
     return current;
+}
+
+const void * ModelColorState()
+{
+    if (!s_modelColorWritten)
+    {
+        static constexpr u32 kGrey[4] = { 0x80U, 0x80U, 0x80U, 0x80U };
+        WriteColor(s_modelColor, kGrey);
+        s_modelColorWritten = true;
+    }
+
+    return s_modelColor;
 }
 
 const void * PageState(Textures * textures, dma::DisplayList & list, u32 page)

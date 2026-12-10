@@ -659,8 +659,8 @@ test-world-retail: all world-cook-retail script-cook
 
 # R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1, debug builds): md5 models in the graybox,
 # every capture held to model_reference.py.
-test-models-retail: all world-cook-models script-cook-retail
-	$(PYTHON) $(SCRIPTS)/run_models_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --world build/world-models/graybox.d3wd --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
+test-models-retail: all world-cook-models skin-cook-models script-cook-retail
+	$(PYTHON) $(SCRIPTS)/run_models_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --world build/world-models/graybox.d3wd --skins build/skins --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
 
 # The model scene's md5 meshes cooked into D3SK skinned meshes (build/skins/<mesh path>.d3sk).
 skin-cook-models: build/tools/asset_reexport

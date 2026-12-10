@@ -157,6 +157,11 @@ const char * CheckPacket(const std::uint8_t * packet, const BatchRecord & batch)
     const std::uint8_t * const joints = packet + 4U * at;
     at += count;
 
+    if (joints != packet + 4U * PacketJointWords(batch)) [[unlikely]]
+    {
+        return "joint bytes away from their place";
+    }
+
     for (std::uint32_t vertex = 0; vertex < count; ++vertex)
     {
         // Weights 0..kWeightOne, the fourth (1 less the others) too.

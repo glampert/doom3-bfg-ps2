@@ -139,6 +139,10 @@ bool PageClut(const Textures * textures, u32 page, u32 & block, u32 & generation
 // first, or the state without a lightmap pass when it cannot be.
 const void * PageState(Textures * textures, dma::DisplayList & list, u32 page);
 
+// The colour block of a skinned model batch that takes one colour (model_skin.vusl): every vertex at
+// 0x80, the unlit diffuse. In PageState's place; written once, never changed.
+const void * ModelColorState();
+
 // The passes a batch of 'material' draws after the batches: 0 untextured.
 u32 PassCount(const Textures * textures, u32 material);
 
