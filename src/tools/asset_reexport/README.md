@@ -536,3 +536,25 @@ section's entities for the target's validator, round trips a collision file and 
 cuts a fixture's collision and AAS;
 `build/tests/world_tests` cuts the graybox's world
 into sections and has both readers take them.
+
+## Model census
+
+```sh
+make model-census-retail     # build/models/models.census.txt and models.census.json
+build/tools/asset_reexport models --data gamedata/d3_bfg --output build/models
+```
+
+R4's census ([ENTITY_RENDERING.md](../../../docs/plans/ENTITY_RENDERING.md), E0) reads every
+`.bmd5mesh` and `.bmd5anim` of `_common`, `_ordered` and the campaign maps' containers (multiplayer
+maps left out) with [`assets/md5.cpp`](../assets/md5.cpp): id's `LoadBinaryModel` and
+`idMD5Anim::LoadBinary` layouts to their exact end, posed with id's own joint arithmetic
+(`ConvertJointQuatsToJointMats`, `TransformJoints`). For the meshes it reports vertices, joints, the
+weights per vertex and the batches a skinned cook would make at vertex caps of 32 to 64 and palettes
+of 16 to 32 joints (grown from joint-sorted triangles through shared vertices; file order for
+comparison), with the qwords a full batch takes in a VU1 input half. For the animations it reports
+the bytes and the model-space joint errors of quantizing them (x, y, z with w rebuilt, or the
+smallest three of each quaternion, at 16 to 8 bits; translations over each channel's range) and of
+dropping every other frame, and for the scene's models (E1) the vertex error each scheme bounds.
+`build/tests/asset_tests` parses hand-built mesh and anim files and checks the pose against id's
+arithmetic.
+

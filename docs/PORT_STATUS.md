@@ -7981,3 +7981,27 @@ The walk past section 0's screens (`make test-map-retail-guis`) drew 44 of 57. T
 | `make test-world-retail` (debug) | `20261210T000456Z_world_retail_96630baa7318` (NTSC), `20261210T000600Z_world_retail_ceb7b7d7e888` (PAL) |
 | `make test-host` | 461 tests; a GUI-only inline model's GUI is recorded once (it fails without the fix) |
 | Release | Builds; gates not run |
+
+## R4 E0: the md5 census (2026-12-10)
+
+R4 is planned in [ENTITY_RENDERING.md](plans/ENTITY_RENDERING.md). Its first step,
+`make model-census-retail` (`asset_reexport models`), parses every `.bmd5mesh` and `.bmd5anim` of
+`_common`, `_ordered` and the 47 campaign maps' containers to their exact end (`assets/md5.cpp`,
+posed with id's own joint arithmetic): 256 meshes, 2,680 animations, about 9 s.
+
+- **Meshes:** 266,838 vertices and 369,612 triangles; id's `idDrawVert` copies 10.26 MiB. 56.8 % of
+  vertices weight one joint, 7.2 % four. Batches grown through shared vertices from joint-sorted
+  triangles duplicate 1.20x of the vertices at 40 a batch and 1.17x at 48 (the plan's estimate was 1.41
+  to 1.58x); a batch uses 5 to 6 joints on average, so a 16-joint palette suffices. 48 vertices and 16
+  joints fit a VU1 input half at 3 qwords a vertex (245 of 295 qwords).
+- **Animations:** 86.33 MiB of float frames and bounds. Quantizing each quaternion's smallest three
+  components at 16 bits (translations over their channel's range) takes 47.99 MiB and keeps joints
+  within 0.022 degrees and 0.065 units at the 99th percentile; id's x, y and z with w rebuilt lose up to
+  1.6 degrees where w nears zero. 12 bits and half rate miss the tolerances.
+- **The scene's models** (view pistol, marine, Sarge's head, hellknight): 320 to 1,804 vertices, 43 to
+  110 joints, 11 to 48 batches at 48/16; their animations' vertex error under smallest-three 16 bits is
+  0.006 to 0.028 units.
+
+`build/tests/asset_tests` parses hand-built mesh and anim files and checks the pose against id's
+arithmetic (a seeded sign error in the joint multiply fails it). Host tests pass; the tool sources
+compile clean under the EE GCC in its LP64 ABI with the tools' flags.

@@ -11,12 +11,15 @@
 #include "assets/gs_texture.h"
 #include "assets/gstx.h"
 #include "assets/json.h"
+#include "assets/md5.h"
 #include "assets/palette.h"
 #include "assets/rect_pack.h"
 #include "assets/rle.h"
 #include "assets/texture_convert.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <random>
@@ -591,6 +594,252 @@ static bool GlyphBands(const GlyphSetResult & result)
     return true;
 }
 
+// ------------------------------------------------------------------------------------------------
+// md5 meshes and animations
+// ------------------------------------------------------------------------------------------------
+
+// Builds id's binary md5 files byte by byte: WriteBig values big-endian, strings and ReadVec3/
+// ReadFloat values little-endian, as LoadBinaryModel and idMD5Anim::LoadBinary read them.
+class Md5Writer final
+{
+public:
+    void Be32(std::uint32_t value)
+    {
+        for (int shift = 24; shift >= 0; shift -= 8)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(value >> shift));
+        }
+    }
+
+    void Le32(std::uint32_t value)
+    {
+        for (int shift = 0; shift <= 24; shift += 8)
+        {
+            bytes.push_back(static_cast<std::uint8_t>(value >> shift));
+        }
+    }
+
+    void BeFloat(float value)
+    {
+        Be32(std::bit_cast<std::uint32_t>(value));
+    }
+
+    void LeFloat(float value)
+    {
+        Le32(std::bit_cast<std::uint32_t>(value));
+    }
+
+    void Be16(std::uint16_t value)
+    {
+        bytes.push_back(static_cast<std::uint8_t>(value >> 8));
+        bytes.push_back(static_cast<std::uint8_t>(value));
+    }
+
+    void String(const std::string & text)
+    {
+        Le32(static_cast<std::uint32_t>(text.size()));
+        bytes.insert(bytes.end(), text.begin(), text.end());
+    }
+
+    void Zeros(std::size_t count)
+    {
+        bytes.insert(bytes.end(), count, 0);
+    }
+
+    std::vector<std::uint8_t> bytes;
+};
+
+static constexpr float kSin45 = 0.70710677f;
+
+// A two-triangle mesh over three joints (root, arm 10 units out turned 90 degrees about z, hand 5
+// units further): four vertices of one, two, one and three weights.
+static std::vector<std::uint8_t> Md5MeshFile()
+{
+    Md5Writer file;
+    file.Be32(0x42524D6CU); // the static model record: magic, timestamp, no surfaces
+    file.Zeros(8);
+    file.Be32(0);
+    file.Zeros(36); // bounds, overlaysAdded, the frames
+    file.String("models/test.md5mesh");
+    file.Zeros(9);
+    file.Be32((0x35U << 24) | (0x44U << 16) | (0x4DU << 8) | 106U);
+    file.Be32(3);
+    file.String("root");
+    file.Be32(0xFFFFFFFFU);
+    file.String("arm");
+    file.Be32(0);
+    file.String("hand");
+    file.Be32(1);
+    file.Be32(3);
+
+    for (int joint = 0; joint < 3; ++joint)
+    {
+        file.BeFloat(0.0f);
+        file.BeFloat(0.0f);
+        file.BeFloat(joint == 1 ? kSin45 : 0.0f);
+        file.BeFloat(joint == 1 ? kSin45 : 1.0f);
+        file.LeFloat(joint == 0 ? 0.0f : joint == 1 ? 10.0f : 5.0f);
+        file.LeFloat(0.0f);
+        file.LeFloat(0.0f);
+    }
+
+    file.Be32(4); // the inverted pose, rounded up to an even count
+
+    for (int joint = 0; joint < 4; ++joint)
+    {
+        for (int value = 0; value < 12; ++value)
+        {
+            file.BeFloat(value % 5 == 0 ? 1.0f : 0.0f);
+        }
+    }
+
+    file.Be32(1);
+    file.String("textures/test");
+    file.Be32(4);
+    file.Be32(2);
+    file.Be32(3);
+    file.bytes.insert(file.bytes.end(), { 0, 1, 2 });
+    file.BeFloat(5.0f);
+    file.Be32(4);
+    file.Be32(4);
+    file.Be32(6);
+    file.Zeros(12); // no mirrored or duplicate vertices, no silhouette edges
+
+    const std::uint8_t joints[4][4] = { { 0, 0, 0, 0 }, { 1, 0, 0, 0 }, { 2, 0, 0, 0 }, { 0, 1, 2, 0 } };
+    const std::uint8_t weights[4][4] = { { 255, 0, 0, 0 }, { 128, 127, 0, 0 }, { 255, 0, 0, 0 }, { 85, 85, 85, 0 } };
+
+    for (int vertex = 0; vertex < 4; ++vertex)
+    {
+        file.BeFloat(static_cast<float>(vertex));
+        file.BeFloat(1.0f);
+        file.BeFloat(2.0f);
+        file.Be16(0x3C00); // 1.0
+        file.Be16(0x3800); // 0.5
+        file.Zeros(8);
+        file.bytes.insert(file.bytes.end(), joints[vertex], joints[vertex] + 4);
+        file.bytes.insert(file.bytes.end(), weights[vertex], weights[vertex] + 4);
+    }
+
+    for (const int index : { 0, 1, 2, 0, 2, 3 })
+    {
+        file.Be16(static_cast<std::uint16_t>(index));
+    }
+
+    file.Zeros(12 + 4); // silhouette indexes, the surface number
+    return file.bytes;
+}
+
+// Three frames of the same three joints: the arm's x translation and z rotation animated, turning
+// it 0, 90 and 0 degrees.
+static std::vector<std::uint8_t> Md5AnimFile()
+{
+    Md5Writer file;
+    file.Be32((0x42U << 24) | (0x4DU << 16) | (0x44U << 8) | 101U);
+    file.Zeros(8);
+    file.Be32(3);
+    file.Be32(24);
+    file.Be32(125);
+    file.Be32(3);
+    file.Be32(2);
+    file.Be32(3);
+    file.Zeros(3 * 24);
+    file.Be32(3);
+    file.String("root");
+    file.Be32(0xFFFFFFFFU);
+    file.Be32(0);
+    file.Be32(0);
+    file.String("arm");
+    file.Be32(0);
+    file.Be32(1 | 32); // tx, qz
+    file.Be32(0);
+    file.String("hand");
+    file.Be32(1);
+    file.Be32(0);
+    file.Be32(0);
+    file.Be32(3);
+
+    for (int joint = 0; joint < 3; ++joint)
+    {
+        file.BeFloat(0.0f);
+        file.BeFloat(0.0f);
+        file.BeFloat(0.0f);
+        file.BeFloat(1.0f);
+        file.LeFloat(joint == 0 ? 0.0f : joint == 1 ? 10.0f : 5.0f);
+        file.LeFloat(0.0f);
+        file.LeFloat(0.0f);
+    }
+
+    file.Be32(6);
+
+    for (const float value : { 10.0f, 0.0f, 12.0f, kSin45, 14.0f, 0.0f, 0.0f })
+    {
+        file.LeFloat(value);
+    }
+
+    file.Zeros(12);
+    return file.bytes;
+}
+
+static bool Md5Files()
+{
+    std::string error;
+    Md5Model model;
+    const std::vector<std::uint8_t> meshFile = Md5MeshFile();
+    bool passed = Check(ParseMd5Mesh(meshFile, model, error), "md5 mesh parses");
+    passed = passed && Check(model.parents == std::vector<int>({ -1, 0, 1 }) && model.invertedDefaultPose.size() == 4, "md5 joints and padded inverted pose") &&
+             Check(model.meshes.size() == 1 && model.meshes[0].vertices.size() == 4 && model.meshes[0].indices.size() == 6, "md5 mesh counts") &&
+             Check(model.meshes[0].vertices[3].position[0] == 3.0f && model.meshes[0].vertices[1].uv[0] == 1.0f &&
+                       model.meshes[0].vertices[1].uv[1] == 0.5f && model.meshes[0].vertices[3].weights[2] == 85,
+                   "md5 vertex fields");
+    passed = passed && Check(Md5WeightClasses(model.meshes[0]) == std::array<std::size_t, 4>({ 2, 1, 1, 0 }), "md5 weight classes");
+
+    for (std::size_t cut : { std::size_t(1), std::size_t(57), meshFile.size() - 1 })
+    {
+        Md5Model ignored;
+        passed = passed && Check(!ParseMd5Mesh(std::span<const std::uint8_t>(meshFile.data(), cut), ignored, error), "truncated md5 mesh fails");
+    }
+
+    std::vector<std::uint8_t> badIndex = meshFile;
+    badIndex[badIndex.size() - 16 - 11] = 9; // the last index's low byte
+    std::vector<std::uint8_t> extra = meshFile;
+    extra.push_back(0);
+    Md5Model ignored;
+    passed = passed && Check(!ParseMd5Mesh(badIndex, ignored, error), "md5 index out of range fails") &&
+             Check(!ParseMd5Mesh(extra, ignored, error), "md5 trailing byte fails");
+
+    // Batches: everything fits one batch of four; three vertices force two; a one-joint palette
+    // cannot hold the first triangle.
+    const Md5Batching one = SimulateMd5Batches(model.meshes[0], 4, 3, true);
+    const Md5Batching two = SimulateMd5Batches(model.meshes[0], 3, 3, true);
+    passed = passed && Check(one.fits && one.batches == 1 && one.vertices == 4 && one.paletteJoints == 3 && one.largestTriangles == 2, "md5 one batch") &&
+             Check(two.batches == 2 && two.vertices == 6, "md5 two batches") &&
+             Check(!SimulateMd5Batches(model.meshes[0], 4, 1, true).fits, "md5 palette too small");
+
+    Md5Anim anim;
+    passed = passed && Check(ParseMd5Anim(Md5AnimFile(), anim, error), "md5 anim parses");
+    passed = passed && Check(anim.frames == 3 && anim.components.size() == 6 && anim.joints[1].animBits == 33, "md5 anim counts");
+    std::vector<Md5JointQuat> local;
+    std::vector<Md5JointMat> joints;
+    Md5DecodeFrame(anim, anim.components, 1, local);
+    Md5ModelSpace(model.parents, local, joints);
+
+    // id's arithmetic: the arm at (12, 0, 0) turned 90 degrees about z puts the hand's (5, 0, 0) at
+    // (12, -5, 0) (idMat3 rotates row vectors).
+    passed = passed && Check(local[1].t[0] == 12.0f && std::fabs(local[1].q[3] - kSin45) < 1e-6f, "md5 frame decode rebuilds w") &&
+             Check(std::fabs(joints[2][3] - 12.0f) < 1e-5f && std::fabs(joints[2][7] + 5.0f) < 1e-5f && std::fabs(joints[2][11]) < 1e-5f,
+                   "md5 model space follows id's joint arithmetic");
+
+    const Md5AnimError exact = QuantizeMd5Anim(anim, 16, Md5Rotations::SmallestThree);
+    const Md5AnimError coarse = QuantizeMd5Anim(anim, 8, Md5Rotations::Xyz);
+    const Md5AnimError halved = HalveMd5AnimRate(anim);
+    passed = passed && Check(exact.position < 1e-3f && exact.rotationDegrees < 0.005f, "md5 16-bit quantization is close") &&
+             Check(coarse.rotationDegrees > exact.rotationDegrees, "md5 8-bit quantization is coarser") &&
+             Check(std::fabs(halved.rotationDegrees - 90.0f) < 0.01f && std::fabs(halved.position - std::sqrt(50.0f)) < 1e-3f,
+                   "md5 half rate loses the middle frame's turn");
+    return passed;
+}
+
+
 static bool GlyphSets()
 {
     // A 12x24 solid block and a 4x24 bar standing on their baselines, and an empty space.
@@ -691,7 +940,7 @@ static bool GlyphSets()
 int main()
 {
     if (!RunLengths() || !Checksums() || !GsLayouts() || !Palettes() || !Resampling() || !Packing() || !Textures() || !Images() || !Json() ||
-        !GlyphSets())
+        !GlyphSets() || !Md5Files())
     {
         return 1;
     }

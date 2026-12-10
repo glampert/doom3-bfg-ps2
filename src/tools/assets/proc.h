@@ -142,6 +142,10 @@ bool ParseBinaryProc(std::span<const std::uint8_t> data, ProcFile & output, std:
 // fields kept. 'output.name' is the name the file gives itself (its source path).
 bool ParseBinaryModel(std::span<const std::uint8_t> data, ProcModel & output, std::string & error);
 
+// The same record at the start of a longer file (an md5 mesh's generated/rendermodels/<path>.bmd5mesh
+// starts with it); 'consumed' receives the bytes it takes.
+bool ParseBinaryModelPrefix(std::span<const std::uint8_t> data, ProcModel & output, std::size_t & consumed, std::string & error);
+
 // The area holding 'point' by the area BSP (idRenderWorld::PointInArea), or -1 in solid space.
 int PointInArea(const ProcFile & proc, const std::array<float, 3> & point);
 

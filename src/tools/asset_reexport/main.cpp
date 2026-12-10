@@ -21,6 +21,7 @@
 #include "assets/map_entities.h"
 #include "assets/material.h"
 #include "assets/material_passes.h"
+#include "assets/model_census.h"
 #include "assets/png.h"
 #include "assets/resources.h"
 #include "assets/sections.h"
@@ -3853,6 +3854,7 @@ static void Usage()
                  "       asset_reexport world --data DIR --job FILE.json --output DIR [--topology hybrid|strips] [--previews DIR]\n"
                  "       asset_reexport map --data DIR --job FILE.json --output DIR\n"
                  "       asset_reexport sections --data DIR --job FILE.json --output DIR [--world FILE.d3wd]\n"
+                 "       asset_reexport models --data DIR --output DIR\n"
                  "ui converts the retail interface textures a job lists into paletted GSTX files.\n"
                  "--data names the retail installation holding the job's .resources containers.\n"
                  "--output receives one file per texture and report.json; existing files are replaced.\n"
@@ -3870,7 +3872,10 @@ static void Usage()
                  "<output>/<name>.sections.json and each section's entities to <output>/<name>.sectionN.d3me;\n"
                  "--world names the map's cooked D3WD, for each section's packet bytes, its render world\n"
                  "(<output>/<name>.sectionN.d3wd), its collision (<output>/<name>.sectionN.bcm) and its AAS\n"
-                 "(<output>/<name>.sectionN.aas48.d3as, ...).\n";
+                 "(<output>/<name>.sectionN.aas48.d3as, ...).\n"
+                 "models is the R4 census of the retail md5 meshes and animations (_common, _ordered and the\n"
+                 "campaign maps): skinned batches, weights, and what quantizing their vertices and animations\n"
+                 "costs; it writes <output>/models.census.json and models.census.txt.\n";
 }
 
 static int Run(int argc, char ** argv)
@@ -3883,7 +3888,7 @@ static int Run(int argc, char ** argv)
 
     const std::string command(argv[1]);
 
-    if (command != "ui" && command != "world" && command != "map" && command != "sections")
+    if (command != "ui" && command != "world" && command != "map" && command != "sections" && command != "models")
     {
         Fail("unknown command: " + command);
         return 2;
@@ -3914,6 +3919,25 @@ static int Run(int argc, char ** argv)
         }
 
         *target = argv[++index];
+    }
+
+    if (command == "models")
+    {
+        if (data.empty() || output.empty() || !job.empty() || !previews.empty())
+        {
+            Usage();
+            return 2;
+        }
+
+        std::string error;
+
+        if (!assets::RunModelCensus(data, output, error))
+        {
+            Fail(error);
+            return 1;
+        }
+
+        return 0;
     }
 
     if (data.empty() || job.empty() || output.empty())

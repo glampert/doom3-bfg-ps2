@@ -719,6 +719,22 @@ public:
         return true;
     }
 
+    // The same record at the start of a longer file (an md5 mesh's, whose own part follows it):
+    // 'consumed' receives the bytes it takes.
+    bool ModelPrefix(ProcModel & model, std::size_t & consumed)
+    {
+        bool shadow = false;
+        m_what = "binary model";
+
+        if (!Model(nullptr, model, shadow))
+        {
+            return false;
+        }
+
+        consumed = m_cursor;
+        return true;
+    }
+
 private:
     bool Fail(const std::string & message)
     {
@@ -1187,6 +1203,21 @@ bool ParseBinaryModel(std::span<const std::uint8_t> data, ProcModel & output, st
     BinaryParser parser(data, error);
 
     if (!parser.StandaloneModel(model))
+    {
+        return false;
+    }
+
+    output = std::move(model);
+    return true;
+}
+
+bool ParseBinaryModelPrefix(std::span<const std::uint8_t> data, ProcModel & output, std::size_t & consumed, std::string & error)
+{
+    error.clear();
+    ProcModel model;
+    BinaryParser parser(data, error);
+
+    if (!parser.ModelPrefix(model, consumed))
     {
         return false;
     }

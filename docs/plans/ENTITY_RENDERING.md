@@ -32,8 +32,8 @@ only then put it together in the game with its entities and the player's view we
   and composes their materials into the D3TX; it does not read `.bmd5mesh`.
 - **The scene's three models live in three containers:** the view pistol
   (`models/md5/weapons/pistol_view/viewpistol`, `def/weapon_pistol.def`) in `_common.resources`;
-  the marine (`npc_marine`: `models/md5/chars/marine` with a separate head such as
-  `characters/npcs/heads/mhelmet`) in `maps/mars_city1.resources`; the hellknight
+  the marine (`npc_marine`: `models/md5/chars/marine` with Sarge's head, `models/md5/heads/sarge/sarge`,
+  the user's choice of 2026-12-10) in `maps/mars_city1.resources`; the hellknight
   (`monster_demon_hellknight`: `models/md5/monsters/hellknight/hellknight`, `idle2`, `stand`, `walk7`)
   only in `maps/caverns1.resources` and `caverns2.resources`.
 
@@ -84,17 +84,60 @@ triangles, the path, joints per palette) the runner checks.
 
 ### E0: census and host tooling
 
-- [ ] `asset_reexport models --census`: for every `.bmd5mesh` the retail data names (mars_city1 and
-      `_common` first, then the campaign) report vertices, triangles, joints, joints per mesh,
-      materials, and the weight classes (one, two, three or four weights); simulate the batcher at
-      vertex caps of 32 to 64 and palettes of 16 to 32 joints and report duplication (11.1's
-      estimates were 1.41 to 1.58x and were never checked against the retail files).
+- [x] `asset_reexport models` (`make model-census-retail`, 2026-12-10): every `.bmd5mesh` and
+      `.bmd5anim` of `_common`, `_ordered` and the 47 campaign maps' containers, parsed to their exact
+      end by `assets/md5.cpp` and posed with id's own joint arithmetic; vertices, triangles, joints,
+      weight classes and the batcher simulated at vertex caps of 32 to 64 and palettes of 16 to 32
+      joints. Results below.
+- [x] The census measures compression too: the meshes' extents and UV ranges; each animation's bytes
+      and model-space joint errors quantized (x, y, z with w rebuilt, or each quaternion's smallest
+      three, at 16 to 8 bits; translations over each channel's range) and at half rate, and for the
+      scene's models the vertex error each scheme bounds (joint error plus rotation error times the
+      mesh's `maxJointVertDist`). `asset_tests` checks the parsers, the pose against id's arithmetic
+      and the error measures on hand-built files.
+- [x] The scene's models recorded (below).
 - [ ] `model_reference.py`: the binary mesh and anim readers, the pose (bind, or an anim at a time,
       as `idMD5Anim::GetInterpolatedFrame` and `ConvertJointQuatsToJointMats`/`TransformJoints` do),
       the skin, and `--compare` like `world_reference.py`'s; host tests against a hand-made two-joint
-      mesh with known answers.
-- [ ] Record the scene's three models in the census: vertices, joints, palettes, the batches they
-      will need.
+      mesh with known answers. (Its pose can be checked against `assets/md5.cpp`'s, which follows
+      id's operation for operation.)
+
+#### Census results (2026-12-10)
+
+`build/models/models.census.txt`; 256 meshes and 2,680 animations.
+
+- **Meshes:** 266,838 vertices and 369,612 triangles over the campaign; id's `idDrawVert` copies are
+  10.26 MiB (mars_city1's own 1.03 MiB, `_common`'s 0.73). Up to 131 joints a model and 115 a
+  surface. Weights per vertex: one 56.8 %, two 26.6 %, three 9.4 %, four 7.2 %.
+- **Batches:** grown through shared vertices from joint-sorted triangles, duplication is 1.20x at 40
+  vertices and 1.17x at 48 (11.1's estimate was 1.41 to 1.58x; file order gives 1.88x). A batch uses
+  5 to 6 joints on average, so the palette cap barely matters: 16 joints cost 48 qwords at most and
+  usually 15 to 18. At 48 vertices and 16 joints a full batch takes 245 of the input half's 295
+  qwords at 3 qwords a vertex (197 at 2); 56 or 64 vertices overflow it at 3 qwords. 7,165 batches
+  over the campaign at 48/16.
+- **Mesh vertices:** UVs reach +-400 in a few meshes (tiling), so s16 UVs need a per-batch offset or
+  coarser units, as the GUI batches take; one cinematic mesh spans 6,724 units (an s16 step over it is
+  0.10), so positions quantize over each batch's bounds, not the mesh's.
+- **Animations:** 86.33 MiB of frames and bounds as float (mars_city1's own 15.04 MiB, mostly
+  cinematics). Quantizing x, y and z and rebuilding w loses precision where w nears zero (1.64
+  degrees at the 99th percentile at 16 bits); the smallest three of each quaternion at 16 bits keep
+  the joints within 0.022 degrees and 0.065 units (99th percentile) for **47.99 MiB (-44 %)**, mars_city1
+  8.53 MiB. 12 bits (37.13 MiB) keeps 0.36 degrees and 1.03 units, outside the tolerances. Half rate
+  is not worth it: only 613 animations keep their dropped frames within 0.1 units and 0.25 degrees,
+  saving 1.3 MiB. One animation (`chars/ian_d2a/ianpart4_stand`) has a translation channel spanning
+  millions of units (143 units of error at 16 bits): a channel whose step exceeds the tolerance keeps
+  its floats.
+- **The scene** (vertex error bounds under smallest-three 16 bits, across each model's animations):
+
+  | Model | Container | Vertices | Triangles | Joints (a surface) | Batches 48/16 | Animations | Error |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | view pistol | `_common` | 1,312 | 2,024 | 46 (37) | 37 | 7 | 0.006 |
+  | marine | mars_city1, admin, cpu | 1,000 | 1,528 | 62 (47) | 25 | 78 (`chars/`) | 0.018 |
+  | Sarge's head | mars_city1 | 320 | 470 | 43 (33) | 11 | - | - |
+  | hellknight | caverns1, caverns2 | 1,804 | 2,742 | 110 (85) | 48 | 17 | 0.028 |
+
+  The errors are well inside the tolerances (1/32 unit for the view weapon, 1/8 for characters); 12
+  bits would give 0.09, 0.28 and 0.44.
 
 ### E1: the reference scene (id's CPU skinning)
 
@@ -141,6 +184,7 @@ triangles, the path, joints per palette) the runner checks.
       swaps a few times a frame.
 - [ ] `ps2_models skin vu` matches `skin cpu`'s captures within seams and depth ties; `vu_cost.py`
       extended to the program; the palette check against id's `jointsInverted` exact.
+- [ ] Once the VU path is settled, release builds leave out the CPU skinning path (Decisions).
 
 ### E4: animation
 
@@ -151,8 +195,10 @@ triangles, the path, joints per palette) the runner checks.
       first: EE time per entity a frame in the frame log. Then the PS2 SIMD processor's
       `ConvertJointQuatsToJointMats` and `TransformJoints` in VU0 macro mode (12.2), proven against
       the scalar ones by the core gate's math checks, if the measurement says they matter.
-- [ ] `.d3an` (11.1's s16 animations) only if the memory budget needs it: id's binary animations
-      already load their frames on first use (about 1 MB after mars_city1's spawn).
+- [ ] `.d3an`: the cook quantizes the animations the scene and the maps use (see Compression), and
+      `idMD5Anim` reads its frames from them (tagged), decoding a frame's components as it samples
+      them; the frames-on-first-use LRU keeps working at about half the bytes. The scene's captures
+      at the same times hold the quantized poses to the float ones within the tolerance.
 
 ### E5: the view weapon
 
@@ -189,17 +235,49 @@ triangles, the path, joints per palette) the runner checks.
       within one unit of id's pose on sampled joints, `ModelTrace` unchanged, exact ledgers, the ring
       peak recorded.
 
+## Decisions
+
+- **The marine wears Sarge's head** (`heads/sarge/sarge`, 2026-12-10).
+- **Release builds strip the CPU skinning path** once the VU1 path is settled (2026-12-10): id's
+  `TransformVertsAndTangents` call in `idMD5Mesh::UpdateSurface` and the EE packer of skinned triangles
+  compile only into debug and test builds (`#if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG ||
+  PS2_D3BFG_TESTS`, tagged), and release forces `r_useGPUSkinning 1`. Debug keeps
+  `ps2_models skin cpu` as the reference.
+- **Compress at cook time, accepting some precision loss** (2026-12-10): mesh vertices and animations
+  are quantized by the cook within the tolerances below, measured by E0's census before E2 and E4
+  pick their formats.
+
+## Compression
+
+Every scheme is chosen from E0's census numbers (bytes saved against the error it introduces) and
+checked by the scene's captures against the float reference (the error must not show at the scene's
+distances). Tolerances to start from: a skinned vertex within 1/8 unit of its float position for a
+character at arm's length (the view weapon tighter, 1/32), which is under a pixel at those distances.
+
+- **Mesh vertices** (`.d3sk`): positions as s16 over each batch's bounds (a batch spans a limb, so a
+  step is far under a hundredth of a unit) or over the mesh's; UVs as s16 in 1/4096 units; joint slots
+  as bytes, weights as id's bytes (they sum to 255 already) and only as many as the vertex's weight
+  class needs (a one-weight vertex carries its slot alone); indices as bytes within a batch (a batch
+  holds at most 64 vertices); normals and tangents left out until R5 needs them.
+- **id's CPU mirror of each mesh.** id keeps every md5 mesh's `idDrawVert`s (32 bytes a vertex) for
+  bounds, traces, decals and overlays. Once the VU path draws from the `.d3sk`, measure whether those
+  readers can take a compact copy (s16 positions, the joints and weights) as the world's area surfaces
+  did, and drop the UVs' halves, normals and tangents the PS2 never reads.
+- **Animations** (`.d3an`): each rotating joint's quaternion as its smallest three components at 16
+  bits with the largest one's index (E0: x, y and z with w rebuilt lose up to 1.6 degrees where w nears
+  zero), each translation as 16 bits over its channel's range (a channel whose step would exceed the
+  tolerance keeps its floats), the per-frame bounds as s16: 48 MiB of the campaign's 86 MiB. 12 bits
+  and half rate fail the tolerances on most animations (E0's results). idMD5Anim decodes a frame's
+  components as it reads them, so the frames-on-first-use LRU keeps working and holds about half
+  as many bytes.
+
 ## Open questions
 
-- **The marine's head.** `npc_marine` takes its head from the spawning def (`def_head`); the scene
-  needs one fixed choice (the helmeted head mars_city1's marines wear, or `sarge`).
 - **The vertex cap and palette size.** 7.2 and 16.3 put a skinned batch at 40 vertices and 24 joints
-  of 4 qwords; with 3-qword `idJointMat` rows a palette costs 72 qwords and the cap may rise. E0's
-  census decides.
+  of 4 qwords. E0's census points at 48 vertices and 16 joints (3-qword rows; 1.17x duplication, 245
+  qwords at 3 a vertex); E2 settles it with the vertex layout.
 - **Ambient light at an entity.** The lightmap sample under the origin (Quake's way) needs a CPU
   lookup into the pages the EE no longer keeps whole; a cooked probe grid per area is the alternative.
   Decide at E6.
-- **The cpu path after E3.** Keep it in debug builds as the reference (`ps2_models skin cpu`), or
-  drop it once the gate holds the VU path to `model_reference.py` alone.
 - **Normals.** Nothing in R4 shades by normal; the vertex format leaves them out until R5's lights
   need them, which changes the batch layout then.

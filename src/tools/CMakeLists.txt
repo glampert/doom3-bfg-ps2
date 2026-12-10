@@ -106,6 +106,8 @@ add_library(assets STATIC
     assets/map_entities.cpp
     assets/material.cpp
     assets/material_passes.cpp
+    assets/md5.cpp
+    assets/model_census.cpp
     assets/palette.cpp
     assets/png.cpp
     assets/proc.cpp
