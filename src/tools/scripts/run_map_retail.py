@@ -207,7 +207,7 @@ MATERIAL_LEFT_OUT_RE = re.compile(r"\[D3BFG\] SWF material left out name=(\S+)")
 GUIS_RE = re.compile(r"\[D3BFG\] GUIS capture=(\S+) drawn=(\d+) batches=(\d+) dropped=(\d+) packet_bytes=(\d+) peak=(\d+) "
                      r"full_passes=(\d+) text_skipped=(\d+) bound=(\d+) entities=(\S+)")
 GUIVIEW_RE = re.compile(r"\[D3BFG\] GUIVIEW capture=(\S+) entity=(\S+) corners=(\S+)")
-GUIPLACE_RE = re.compile(r"\[D3BFG\] GUIPLACE entity=(\S+) centre=(\S+),(\S+),(\S+) normal=(\S+),(\S+),(\S+) width=(\S+)")
+GUIPLACE_RE = re.compile(r"\[D3BFG\] GUIPLACE entity=(\S+) centre=(\S+),(\S+),(\S+) normal=(\S+),(\S+),(\S+) width=([^\s]+)")
 GUI_WALK_MEMORY_RE = re.compile(r"\[D3BFG\] MEMORY guiwalk requested=(\d+) backing=(\d+) allocations=(\d+)")
 # A GUI and the same view without it: pixels changing by more than GUI_DIFFERENCE in a channel must lie
 # within GUI_MARGIN pixels of the drawn GUIs' projected rectangles (GUI_MAX_OUTSIDE at most outside,

@@ -7953,3 +7953,31 @@ those translucent materials no stage. 32 of the 35 files use one.
 | `make BUILD=release test-headless-retail`, `test-world-retail` | `20261208T110131Z_headless_e4d9eabb1ccb`; `20261208T110212Z_world_retail_f640b55c1944` (NTSC), `20261208T110308Z_world_retail_1278b9741a0d` (PAL) |
 | `make test-map-retail-guis` (debug, 128 MB) | Fails as recorded: 44 of 57 GUIs drawn (`20261208T120731Z_map_retail_947823b712e6`) |
 | `make test-host` | 461 tests (runner tests for the GUI checks and the walk) |
+
+## R7 G4 done: every screen of section 0 draws (2026-12-10)
+
+The walk past section 0's screens (`make test-map-retail-guis`) drew 44 of 57. The 13 others were on
+`func_static`s whose inline brush model is only a GUI surface, which the static merge keeps whole.
+
+- **No bounds:** the game gave those entities id's default model, whose bounds are cleared on the PS2,
+  so `R_CreateEntityRefs` linked them into no area and no view reached their GUIs (`GUIPLACE` now logs
+  each GUI entity's model, bounds and areas: `default=1`, `areas=-` for every missed one). The cooked
+  world registers a bounds-only model under each GUI record's entity name that has none
+  (`GuiBoundsModel`, the box of its GUIs' quads a unit thick; nothing draws it), freed with the area
+  models.
+- **Recorded twice:** those entities reached the drawn entities' pass as well, and their GUI was recorded
+  again, identical: each drew twice, and two stops overran the 64 KB of GUI packets. `RecordGuiSurface`
+  records a GUI once: mars_city1 holds 144 GUI records (173), section 0 58 (70).
+- **Result:** all 57 GUIs draw at their stop, NTSC and PAL, with no draw left out; requested bytes run
+  27.23-27.91 MB (debug, the 128 MB build) along the walk, the packets' peak 65,456 bytes. The stop
+  nearest the corridor, the office's console, changes 52,590 / 59,779 pixels (NTSC / PAL), the arrival
+  console 99,555 / 114,370, none outside their rectangles. `maploaded` is 17,504 bytes smaller (debug,
+  59 fewer allocations).
+
+| Gate | Result |
+| --- | --- |
+| `make test-map-retail-guis` (debug, 128 MB) | `20261209T234804Z_map_retail_ce479bbe7d0d` (NTSC), `20261209T235338Z_map_retail_e91eceb4bfab` (PAL) |
+| `make test-map-retail` (debug) | `20261210T000726Z_map_retail_34c8f8a7fc57` (NTSC), `20261210T001649Z_map_retail_c1a780db6b53` (PAL), menu sessions `20261210T001218Z_map_menu_69d5b5127bc7` (NTSC), `20261210T002143Z_map_menu_1a7aa46697fb` (PAL) |
+| `make test-world-retail` (debug) | `20261210T000456Z_world_retail_96630baa7318` (NTSC), `20261210T000600Z_world_retail_ceb7b7d7e888` (PAL) |
+| `make test-host` | 461 tests; a GUI-only inline model's GUI is recorded once (it fails without the fix) |
+| Release | Builds; gates not run |

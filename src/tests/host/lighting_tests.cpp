@@ -904,6 +904,34 @@ static bool GuiAndSkinnedModels()
     return Check(passed, "GUI and skinned func_static models merge");
 }
 
+// A func_static whose inline model is only its screen: the static merge keeps it whole and the drawn
+// entities' pass places it, and its GUI is recorded once (a second record redrew it on the same spot).
+static bool GuiOnlyModelRecordedOnce()
+{
+    std::map<std::string, MaterialInfo> materials;
+    std::string error;
+    const bool scanned = ScanMaterials("textures/screen { guiSurf entity translucent }\n", materials, error);
+    ProcFile proc;
+    proc.areaCount = 2;
+    proc.nodes.push_back(ProcNode{ { 1.0f, 0.0f, 0.0f, 0.0f }, { -1, -2 } });
+    proc.models.push_back(ProcModel{ "_area0", {} });
+    proc.models.push_back(ProcModel{ "_area1", {} });
+    proc.models.push_back(ProcModel{ "func_static_9", { ProcSurface{ "textures/screen", {}, {} } } });
+    AddTriangle(proc.models.back().surfaces[0], { 0.0f, 0.0f, 0.0f }, { 0.0f, 8.0f, 0.0f }, { 0.0f, 0.0f, 8.0f });
+    std::vector<ProcVertex> & screen = proc.models.back().surfaces[0].vertices;
+    screen[1].uv = { 1.0f, 0.0f };
+    screen[2].uv = { 0.0f, 1.0f };
+    const std::vector<MapEntity> entities = { StaticEntity("func_static_9", { { "origin", "50 0 0" }, { "gui", "guis/screens/monitor.gui" } }) };
+    const LightContext context = MakeLightContext(entities, "");
+    StaticModelStats stats;
+    StaticModelStats placedStats;
+    bool passed = scanned && MergeStaticModels(proc, entities, context, materials, stats, error, nullptr, nullptr) && stats.kept["surfaces"] == 1 &&
+                  proc.guiSurfaces.size() == 1;
+    passed = passed && PlaceEntityModels(proc, entities, materials, placedStats, error, nullptr, nullptr) && proc.guiSurfaces.size() == 1 &&
+             proc.guiSurfaces[0].entity == "func_static_9" && proc.guiSurfaces[0].gui == 1;
+    return Check(passed, "a GUI-only inline model's GUI is recorded once");
+}
+
 // A GUI file's strings and includes, past its comments, and the canonical names the cook looks up.
 static bool GuiReferenceScan()
 {
@@ -1088,6 +1116,7 @@ int main()
     passed = ChromaSubdivision() && passed;
     passed = StaticModels() && passed;
     passed = GuiAndSkinnedModels() && passed;
+    passed = GuiOnlyModelRecordedOnce() && passed;
     passed = GuiReferenceScan() && passed;
     passed = GuiFontMaterials() && passed;
     passed = RigidEntityModels() && passed;

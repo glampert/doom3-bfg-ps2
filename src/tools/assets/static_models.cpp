@@ -336,6 +336,18 @@ static void RecordGuiSurface(ProcFile & proc, const MapEntity & entity, const Pr
         return;
     }
 
+    // An inline model kept whole by the static merge reaches the drawn entities' pass too: its GUI is
+    // recorded once (a second record would redraw it on the same spot).
+    const bool recorded = std::any_of(proc.guiSurfaces.begin(), proc.guiSurfaces.end(), [&gui](const ProcGuiSurface & other)
+                                      {
+                                          return other.entity == gui.entity && other.gui == gui.gui && other.rows == gui.rows;
+                                      });
+
+    if (recorded)
+    {
+        return;
+    }
+
     ++stats.guiSurfaces;
     proc.guiSurfaces.push_back(gui);
 }

@@ -133,10 +133,10 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   (`walk_order`); after 20 frames `ps2_world guis status` logs its `GUIS` line, `GUISTATUS` (eye and
   area) and `GUISKIPS` (candidates left out by reason), and `ps2_memory guiwalk` its ledger. Every stop
   must draw its GUI with no draw left out; the stop nearest the corridor north of the office is captured
-  with and without its GUI and checked as the arrival view's. First run (2026-12-08): 44 of section 0's
-  57 GUIs draw at their stop; 12 of the 13 others carry inline brush models the world cook writes no
-  entity record for, so their render entity enters no view (RENDERING_TODO R7 G4, the next step).
-  Requested bytes ran 27.28-27.87 MB (debug) along the walk.
+  with and without its GUI and checked as the arrival view's. All 57 of section 0's GUIs draw at their
+  stop (2026-12-10; 44 before inline GUI-only entities had a model to cull by, RENDERING_TODO R7 G4);
+  requested bytes run 27.23-27.91 MB (debug) along the walk; the stop nearest the corridor is the
+  office's console (`tim_func_static_2627`), 52,590 / 59,779 pixels changed (NTSC / PAL), none outside.
 - The vertical slice (2026-12-06), the menu session: after New Game loads the map, cinematics skipped
   (`ps2_skipCinematics`, on by default; the console session sets it to 0 to follow the arrival
   camera), the player plays within `SLICE_START_FRAMES` (240) and walks the console session's route

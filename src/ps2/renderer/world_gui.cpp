@@ -822,10 +822,24 @@ PS2_COLD_FUNC void LogGuiPlaces(const Level & level, const idRenderWorld & world
             idVec3 normal = idVec3(record.rows[2][0], record.rows[2][1], record.rows[2][2]) * parms.axis;
             const idVec3 centre = idVec3(record.rows[3][0], record.rows[3][1], record.rows[3][2]) * parms.axis + parms.origin + x * 320.0f + y * 240.0f;
             normal.Normalize();
-            Log(LogLevel::Info, "[D3BFG] GUIPLACE entity=%s/%u centre=%.2f,%.2f,%.2f normal=%.4f,%.4f,%.4f width=%.2f\n",
+
+            // The areas the entity is referenced in (a view reaches an entity only through them).
+            idStr areas;
+
+            for (const areaReference_t * ref = def->entityRefs; ref != nullptr; ref = ref->ownerNext)
+            {
+                areas += va(areas.IsEmpty() ? "%d" : ",%d", ref->area->areaNum);
+            }
+
+            const idBounds & bounds = def->globalReferenceBounds;
+            Log(LogLevel::Info, "[D3BFG] GUIPLACE entity=%s/%u centre=%.2f,%.2f,%.2f normal=%.4f,%.4f,%.4f width=%.2f model=%s default=%d "
+                "bounds=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f areas=%s\n",
                 sections.guiNames + record.nameOffset, static_cast<u32>(record.gui), static_cast<double>(centre.x), static_cast<double>(centre.y),
                 static_cast<double>(centre.z), static_cast<double>(normal.x), static_cast<double>(normal.y), static_cast<double>(normal.z),
-                static_cast<double>(x.Length() * 640.0f));
+                static_cast<double>(x.Length() * 640.0f), parms.hModel != nullptr ? parms.hModel->Name() : "-",
+                parms.hModel != nullptr && parms.hModel->IsDefaultModel() ? 1 : 0, static_cast<double>(bounds[0].x),
+                static_cast<double>(bounds[0].y), static_cast<double>(bounds[0].z), static_cast<double>(bounds[1].x),
+                static_cast<double>(bounds[1].y), static_cast<double>(bounds[1].z), areas.IsEmpty() ? "-" : areas.c_str());
         }
     }
 }

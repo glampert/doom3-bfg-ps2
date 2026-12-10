@@ -125,6 +125,50 @@ PS2_COLD_FUNC idRenderModel * AreaModel(const Sections & sections, u32 area)
     return model;
 }
 
+// A bounds-only model for the entity 'name' carrying in-world GUIs: the box around its GUIs' quads (in its
+// model's space, from the cooked records), a unit thick. Null when it has a model already.
+PS2_COLD_FUNC idRenderModel * GuiBoundsModel(const Sections & sections, const char * name)
+{
+    if (renderModelManager->CheckModel(name) != nullptr)
+    {
+        return nullptr;
+    }
+
+    idBounds bounds;
+    bounds.Clear();
+
+    for (u32 index = 0; index < sections.guiCount; ++index)
+    {
+        const ps2::renderer::world::GuiRecord & record = sections.guis[index];
+
+        if (idStr::Icmp(sections.guiNames + record.nameOffset, name) != 0)
+        {
+            continue;
+        }
+
+        for (u32 corner = 0; corner < 4; ++corner)
+        {
+            const float u = (corner & 1U) != 0 ? 640.0f : 0.0f;
+            const float v = (corner & 2U) != 0 ? 480.0f : 0.0f;
+            bounds.AddPoint(idVec3(record.rows[3][0] + record.rows[0][0] * u + record.rows[1][0] * v,
+                                   record.rows[3][1] + record.rows[0][1] * u + record.rows[1][1] * v,
+                                   record.rows[3][2] + record.rows[0][2] * u + record.rows[1][2] * v));
+        }
+    }
+
+    idRenderModel * model = renderModelManager->AllocModel();
+    auto * staticModel = ps2::DynCast<idRenderModelStatic *>(model);
+
+    if (staticModel == nullptr) [[unlikely]]
+    {
+        ps2::FatalError("the model manager did not allocate a static model for an in-world GUI's entity");
+    }
+
+    model->InitEmpty(name);
+    staticModel->bounds = bounds.Expand(1.0f);
+    return model;
+}
+
 } // namespace
 
 PS2_COLD_FUNC bool idRenderWorldLocal::InitFromCookedMap(const char * name, bool & found)
@@ -223,6 +267,21 @@ PS2_COLD_FUNC bool idRenderWorldLocal::InitFromCookedMap(const char * name, bool
         idRenderModel * model = AreaModel(sections, area);
         renderModelManager->AddModel(model);
         localModels.Append(model);
+    }
+
+    // An entity carrying in-world GUIs on an inline model the cook kept whole (its GUI surface stays
+    // with it) has no model the game can load: FindModel's default has no bounds, so the entity joins no
+    // area and no view reaches its GUIs. Each GUI record's entity gets a bounds-only model under its name
+    // (an inline model is named for its entity), covering its GUIs; nothing draws it.
+    for (u32 index = 0; index < sections.guiCount; ++index)
+    {
+        idRenderModel * model = GuiBoundsModel(sections, sections.guiNames + sections.guis[index].nameOffset);
+
+        if (model != nullptr)
+        {
+            renderModelManager->AddModel(model);
+            localModels.Append(model);
+        }
     }
 
     cookedLevel = level;
