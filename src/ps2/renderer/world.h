@@ -132,6 +132,85 @@ struct GameGuis
     u16 cachedIndices[kGuiMaterialCache];
 };
 
+// The md5 models (R4 E1, docs/plans/ENTITY_RENDERING.md): the render entities ps2_models placed
+// (SetSceneModel). Each pass instantiates their dynamic models (id's CPU skinning) and packs the
+// skinned surfaces into world batch packets on the EE (world_models.cpp), untextured: each vertex takes
+// the colour of the joint it weights most (ModelJointColor). The pass draws them after the areas'
+// batches under each entity's matrix. Surfaces whose material deforms or is translucent are left out.
+static constexpr u32 kMaxSceneModels = 16;
+static constexpr u32 kMaxModelDraws = 512;
+static constexpr u32 kModelPacketBytes = 256U * 1024U; // a frame's model packets, per drawing context
+static constexpr u32 kMaxModelSkippedNames = 512;
+
+// A model batch: its packet and its entity's transform (ModelTransform).
+struct ModelDraw
+{
+    const void * packet;
+    u16 qwords;
+    u16 transform;
+};
+
+// The last pass's models: entities drawn, surfaces packed and left out (their materials' names, comma
+// separated), batches, triangles, vertices, the packet bytes written and the most any pass wrote, and
+// the batches the packets had no room for.
+struct ModelStats
+{
+    u32 entities;
+    u32 surfaces;
+    u32 skipped;
+    u32 batches;
+    u32 triangles;
+    u32 vertices;
+    u32 packetBytes;
+    u32 peakPacketBytes;
+    u32 dropped;
+    char skippedNames[kMaxModelSkippedNames];
+};
+
+// The scene models' store (world_batch.cpp): the registered render entities, and from the first pass
+// with one, per drawing context kModelPacketBytes of packets, the pass's draws and transforms and the
+// packer's per-vertex stamps (a surface's vertex staged in the open batch).
+static constexpr u32 kMaxSharedVertices = 8192;
+
+struct SceneModels
+{
+    u8 * packets;
+    ModelDraw * draws;
+    math::Mat4 * transforms;
+    u32 * stamps;
+    u8 * slots;
+    u32 drawCount;
+    u32 transformCount;
+    u32 packetFrame;
+    u32 packetContext;
+    u32 packetBytes;
+    u32 serial;
+};
+
+// The registered render entities: 'count' handles.
+const int * SceneModelHandles(u32 & count);
+
+// The store, allocated at the first call (null, logged once, when there is no memory for it).
+SceneModels * AcquireSceneModels();
+
+// The colour bytes of a vertex weighting 'joint' most (model_reference.py's joint_color).
+void ModelJointColor(u32 joint, u8 (&rgb)[3]);
+
+// Adds (or with 'drawn' false removes) the render entity 'entityDefHandle' to the scene's models.
+PS2_COLD_FUNC void SetSceneModel(int entityDefHandle, bool drawn);
+
+// Removes every scene model and frees the packets (no chain may read them: it waits for the DMA).
+PS2_COLD_FUNC void FreeModels();
+
+// Packs the scene models among 'view''s entities for the coming pass, before BeginPass.
+void CollectModels(const viewDef_t & view);
+
+const ModelStats & LastModelStats();
+
+// The coming pass's model batches and their transforms (row vectors, model to world), for EndPass.
+const ModelDraw * ModelDraws(u32 & count);
+const math::Mat4 & ModelTransform(u32 index);
+
 struct Level
 {
     void * storage = nullptr;

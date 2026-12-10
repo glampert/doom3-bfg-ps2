@@ -8005,3 +8005,29 @@ posed with id's own joint arithmetic): 256 meshes, 2,680 animations, about 9 s.
 `build/tests/asset_tests` parses hand-built mesh and anim files and checks the pose against id's
 arithmetic (a seeded sign error in the joint multiply fails it). Host tests pass; the tool sources
 compile clean under the EE GCC in its LP64 ABI with the tools' flags.
+
+## R4 E1: the model scene (2026-12-10)
+
+`model_reference.py` reads the retail `.bmd5mesh` and `.bmd5anim` files and poses and skins them as
+id's code does (the default pose, or `ANIM_CreateAnimFrame` at a time, then `jointsInverted` and
+`TransformVertsAndTangents`), and rasterizes them over the graybox through `world_reference.py`.
+`config/models_scene.json` places the hellknight (caverns1), the marine with Sarge's head on its
+`Shoulders` joint (mars_city1, admin) and the view pistol (`_common`) in the graybox's room 1, with
+four views and a pose each.
+
+On the target, the debug command `ps2_models` adds, attaches and poses render entities in the loaded
+world with no game entity behind them, and the world pass draws them through id's CPU skinning: their
+skinned surfaces are packed on the EE into world batch packets (48 vertices and 400 entries a batch,
+positions over each batch's bounds) and drawn by `world_lm` after the areas' batches, untextured, each
+vertex coloured by the joint it weights most. The GUIs' packets go through the same writer
+(`WriteListPacket`), unchanged.
+
+`make test-models-retail` (production.md, "Model scene") captures every view in the bind pose and
+posed, NTSC and PAL: 99.78-99.91 % of each capture matches the reference (99.5 % required). The scene
+takes 242,064 bytes of packets a frame (256 KB a drawing context; 192 KB dropped a batch). Surfaces
+whose material deforms or is translucent are left out and logged: the pistol's muzzle flashes, Sarge's
+eyes and the hellknight's drool, which the reference leaves out by the scene's list. The first run also
+found the target's list of left-out names matching `gob` inside `gob2`.
+
+Debug `test-models-retail`, `test-world` and `test-map-retail` (four sessions) pass on both standards;
+release, the core and game test images build, and the host tests pass.

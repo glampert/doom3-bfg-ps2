@@ -55,10 +55,11 @@ static bool s_planning = false;
 static u32 s_entityOrder = 0;
 
 // The pass's view-projection, and the entity draw whose transform the frame constants hold (none:
-// the view-projection itself; from kGuiMatrix on, a GUI's).
+// the view-projection itself; from kGuiMatrix on, a GUI's; from kModelMatrix on, a scene model's).
 alignas(16) static math::Mat4 s_viewProjection = {};
 static constexpr u32 kViewMatrix = ~0U;
 static constexpr u32 kGuiMatrix = 0x10000U;
+static constexpr u32 kModelMatrix = 0x20000U;
 static u32 s_matrixDraw = kViewMatrix;
 
 // Whether a pass plans (PlanBatch) and steps over (AdvanceBatch) this batch: all but a textured
@@ -150,7 +151,8 @@ static u64 LayerOrderKey(const BatchRecord & batch)
 
 
 // Has the frame constants hold draw 'draw''s transform x the view-projection (kViewMatrix: the
-// view-projection alone; kGuiMatrix + n: GUI n's) before the next batch.
+// view-projection alone; kGuiMatrix + n: GUI n's; kModelMatrix + n: scene model transform n's) before
+// the next batch.
 static void UseMatrix(dma::DisplayList & list, const Level & level, u32 draw)
 {
     if (s_matrixDraw == draw)
@@ -166,7 +168,9 @@ static void UseMatrix(dma::DisplayList & list, const Level & level, u32 draw)
         return;
     }
 
-    const math::Mat4 & transform = draw >= kGuiMatrix ? level.guis->transforms[draw - kGuiMatrix] : level.entities->draws[draw].transform;
+    const math::Mat4 & transform = draw >= kModelMatrix ? ModelTransform(draw - kModelMatrix)
+                                   : draw >= kGuiMatrix ? level.guis->transforms[draw - kGuiMatrix]
+                                                        : level.entities->draws[draw].transform;
     alignas(16) const math::Mat4 mvp = transform * s_viewProjection;
     list.SetViewProjection(mvp);
 }
@@ -223,6 +227,32 @@ static void DrawGuis(dma::DisplayList & list, const Level & level, gs::DrawConte
 #if PS2_D3BFG_FRAME_LOG
         ++s_drawStats.batches;
         ++s_drawStats.passBatches;
+        s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
+    }
+}
+
+// The scene models' batches (CollectModels), untextured and opaque, each under its entity's matrix.
+static void DrawModels(dma::DisplayList & list, const Level & level, const void * unlit)
+{
+    u32 count = 0;
+    const ModelDraw * const draws = ModelDraws(count);
+
+    if (count == 0)
+    {
+        return;
+    }
+
+    const void * const state = BatchState(nullptr, list, 0);
+
+    for (u32 index = 0; index < count; ++index)
+    {
+        const ModelDraw & draw = draws[index];
+        UseMatrix(list, level, kModelMatrix + draw.transform);
+        list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, unlit, kPageStateBlockQwords);
+
+#if PS2_D3BFG_FRAME_LOG
+        ++s_drawStats.batches;
         s_drawStats.packetQwords += draw.qwords;
 #endif // PS2_D3BFG_FRAME_LOG
     }
@@ -476,6 +506,8 @@ PS2_COLD_FUNC void Unload(Level & level)
         s_passTextures = nullptr;
     }
 
+    // The scene's models were entities of this world.
+    FreeModels();
     FreeTextures(level.textures);
     FreePackets(level.packets);
     system::heap::Free(level.passOrder);
@@ -918,6 +950,9 @@ void EndPass()
             CountBatch(batch, page != unlit, false);
         }
     }
+
+    // Then the scene's models.
+    DrawModels(list, level, unlit);
 
     // Then the switchable lights' layers. A layer batch lit through a page draws twice: its lightmap
     // pass writes the page's intensity, through the layer's ramp at its level (uploaded over the page's

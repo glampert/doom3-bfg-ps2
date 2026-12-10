@@ -22,7 +22,7 @@ RENDER_BINDING_CXX_SRC = \
 # programs call.
 VUSL_FILES = passthrough.vusl world_lm.vusl world_strips.vusl clipper.vusl
 
-SIZE_OPT_CXX_SRC = ps2/debug/scr_print.cpp ps2/debug/stack_trace.cpp ps2/debug/crash_report.cpp ps2/debug/log_mirror.cpp ps2/ui/owner.cpp ps2/ui/menu.cpp ps2/ui/swf_execution.cpp ps2/ui/swf_format.cpp ps2/ui/catalog.cpp ps2/ui/assets.cpp ps2/ui/language_format.cpp ps2/ui/materials.cpp ps2/ui/font_format.cpp ps2/ui/page_image.cpp ps2/ui/gstx_format.cpp ps2/renderer/world_format.cpp ps2/game/map_format.cpp ps2/game/aas_format.cpp ps2/renderer/texture_format.cpp ps2/renderer/world_map.cpp ps2/ui/paletted_image.cpp ps2/ui/font_backend.cpp $(PS2_CXX_SRC) tests/smoketests/map_boot.cpp tests/smoketests/game_boot.cpp tests/smoketests/headless_fixture.cpp ps2/input/usercmd_stub.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp $(RENDER_BINDING_CXX_SRC) ps2/system/common_campaign.cpp ps2/renderer/model_import.cpp tests/smoketests/game_tests_main.cpp ps2/audio/sound_backend.cpp ps2/system/lifecycle.cpp ps2/system/common_foundation.cpp ps2/system/offline_session.cpp ps2/game/script_error.cpp ps2/game/script_image.cpp ps2/game/folded_statics.cpp $(CORE_TEST_DRIVER_CXX_SRC) ps2/system/filesystem.cpp $(CORE_BOOT_CXX_SRC) ps2/system/video_mode.cpp ps2/renderer/gs.cpp ps2/renderer/dma.cpp ps2/renderer/texture_layout.cpp ps2/renderer/vram.cpp ps2/renderer/texture.cpp ps2/renderer/capture.cpp tests/smoketests/console_charset.cpp ps2/renderer/image_backend.cpp
+SIZE_OPT_CXX_SRC = ps2/debug/scr_print.cpp ps2/debug/stack_trace.cpp ps2/debug/crash_report.cpp ps2/debug/log_mirror.cpp ps2/ui/owner.cpp ps2/ui/menu.cpp ps2/ui/swf_execution.cpp ps2/ui/swf_format.cpp ps2/ui/catalog.cpp ps2/ui/assets.cpp ps2/ui/language_format.cpp ps2/ui/materials.cpp ps2/ui/font_format.cpp ps2/ui/page_image.cpp ps2/ui/gstx_format.cpp ps2/renderer/world_format.cpp ps2/game/map_format.cpp ps2/game/aas_format.cpp ps2/renderer/texture_format.cpp ps2/renderer/world_map.cpp ps2/ui/paletted_image.cpp ps2/ui/font_backend.cpp $(PS2_CXX_SRC) tests/smoketests/map_boot.cpp tests/smoketests/game_boot.cpp tests/smoketests/headless_fixture.cpp ps2/input/usercmd_stub.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp $(RENDER_BINDING_CXX_SRC) ps2/system/common_campaign.cpp ps2/renderer/model_import.cpp tests/smoketests/game_tests_main.cpp ps2/audio/sound_backend.cpp ps2/system/lifecycle.cpp ps2/system/common_foundation.cpp ps2/system/offline_session.cpp ps2/game/script_error.cpp ps2/game/script_image.cpp ps2/game/folded_statics.cpp ps2/game/model_scene.cpp $(CORE_TEST_DRIVER_CXX_SRC) ps2/system/filesystem.cpp $(CORE_BOOT_CXX_SRC) ps2/system/video_mode.cpp ps2/renderer/gs.cpp ps2/renderer/dma.cpp ps2/renderer/texture_layout.cpp ps2/renderer/vram.cpp ps2/renderer/texture.cpp ps2/renderer/capture.cpp tests/smoketests/console_charset.cpp ps2/renderer/image_backend.cpp
 
 # id's sources that run only at load, init, save, console-command or menu-event time
 # build with -Os; per-frame simulation, collision, math, animation, script execution,
@@ -228,6 +228,7 @@ CORE_BACKEND_CXX_SRC = \
 	ps2/renderer/dma_list.cpp \
 	ps2/renderer/vu.cpp \
 	ps2/renderer/world.cpp \
+	ps2/renderer/world_batch.cpp \
 	ps2/renderer/world_textures.cpp \
 	ps2/renderer/world_packets.cpp \
 	ps2/system/aio.cpp \
@@ -549,7 +550,7 @@ SCRIPT_BOOT_CXX_SRC = \
 	tests/smoketests/script_boot.cpp
 
 # Required portable campaign support; compiled strictly without claiming a resident link.
-GAME_BACKEND_CXX_SRC = ps2/audio/voice_timeline.cpp ps2/audio/pcm_wave.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp ps2/renderer/logical_renderer.cpp ps2/renderer/render_cvars.cpp ps2/system/common_campaign.cpp ps2/system/lifecycle.cpp ps2/system/offline_session.cpp ps2/audio/sound_backend.cpp ps2/renderer/model_import.cpp ps2/renderer/world_map.cpp ps2/renderer/world_gui.cpp ps2/renderer/scene.cpp ps2/game/script_image.cpp ps2/game/gui_residency.cpp ps2/game/folded_statics.cpp
+GAME_BACKEND_CXX_SRC = ps2/audio/voice_timeline.cpp ps2/audio/pcm_wave.cpp ps2/game/multiplayer_stub.cpp ps2/ui/shell_stub.cpp ps2/renderer/logical_renderer.cpp ps2/renderer/render_cvars.cpp ps2/system/common_campaign.cpp ps2/system/lifecycle.cpp ps2/system/offline_session.cpp ps2/audio/sound_backend.cpp ps2/renderer/model_import.cpp ps2/renderer/world_map.cpp ps2/renderer/world_gui.cpp ps2/renderer/world_models.cpp ps2/renderer/scene.cpp ps2/game/script_image.cpp ps2/game/gui_residency.cpp ps2/game/folded_statics.cpp
 
 # Shared providers for production and campaign tests; no test source belongs here.
 RESIDENT_SUPPORT_CXX_SRC = \
@@ -585,6 +586,7 @@ RESIDENT_SUPPORT_CXX_SRC = \
 	ps2/renderer/dma_list.cpp \
 	ps2/renderer/vu.cpp \
 	ps2/renderer/world.cpp \
+	ps2/renderer/world_batch.cpp \
 	ps2/renderer/world_textures.cpp \
 	ps2/renderer/world_packets.cpp \
 	ps2/system/aio.cpp \
@@ -609,7 +611,7 @@ RESIDENT_SUPPORT_CXX_SRC = \
 	ps2/game/script_error.cpp
 
 # Production entry and isolated campaign-test entry/adapters.
-PS2_CXX_SRC = ps2/ui/movie.cpp ps2/ui/loading_screen.cpp ps2/system/main.cpp ps2/system/iop_boot.cpp ps2/system/common_production.cpp ps2/system/presentation.cpp ps2/system/frame_log.cpp ps2/input/devices.cpp ps2/input/keyboard.cpp ps2/input/pad.cpp ps2/game/map_data.cpp
+PS2_CXX_SRC = ps2/ui/movie.cpp ps2/ui/loading_screen.cpp ps2/system/main.cpp ps2/system/iop_boot.cpp ps2/system/common_production.cpp ps2/game/model_scene.cpp ps2/system/presentation.cpp ps2/system/frame_log.cpp ps2/input/devices.cpp ps2/input/keyboard.cpp ps2/input/pad.cpp ps2/game/map_data.cpp
 GAME_TEST_CXX_SRC = \
 	tests/smoketests/game_tests_main.cpp \
 	tests/smoketests/no_input_devices.cpp \

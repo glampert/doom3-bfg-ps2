@@ -96,11 +96,12 @@ triangles, the path, joints per palette) the runner checks.
       mesh's `maxJointVertDist`). `asset_tests` checks the parsers, the pose against id's arithmetic
       and the error measures on hand-built files.
 - [x] The scene's models recorded (below).
-- [ ] `model_reference.py`: the binary mesh and anim readers, the pose (bind, or an anim at a time,
+- [x] `model_reference.py` (2026-12-10): the binary mesh and anim readers, the pose (bind, or an anim at a time,
       as `idMD5Anim::GetInterpolatedFrame` and `ConvertJointQuatsToJointMats`/`TransformJoints` do),
       the skin, and `--compare` like `world_reference.py`'s; host tests against a hand-made two-joint
       mesh with known answers. (Its pose can be checked against `assets/md5.cpp`'s, which follows
-      id's operation for operation.)
+      id's operation for operation.) As built: `test_model_reference.py` poses the same arm and hand as
+      `asset_tests`, and a seeded sign error in the joint chain fails both.
 
 #### Census results (2026-12-10)
 
@@ -141,15 +142,23 @@ triangles, the path, joints per palette) the runner checks.
 
 ### E1: the reference scene (id's CPU skinning)
 
-- [ ] `ps2_models` (debug and test builds) with `add`, `attach`, `pose`, `clear`, `status`, `dump`.
-- [ ] A model path in `scene::RenderView`: each view entity whose model is dynamic and not a cooked
-      record is instantiated (`R_EntityDefDynamicModel`), culled by its bounds, and drawn. The cpu path
-      skins with id's code (`r_useGPUSkinning 0` for that entity's instantiation) and packs the skinned
-      triangles into world batch packets on the EE, as the GUI packer does, drawn by `world_lm` under the
-      entity's matrix. Untextured first: each material a fixed colour, as the untextured world.
-- [ ] `make stage-models-retail` and `test-models-retail`: the pistol, the marine with its head
-      attached, the hellknight, in bind pose and at one animation frame each, NTSC and PAL, each
-      capture held to `model_reference.py` (99.5 %).
+- [x] `ps2_models` (debug builds, `ps2/game/model_scene.cpp`, 2026-12-10) with `add`, `attach`, `pose`,
+      `bind`, `clear`, `status`, `dump`.
+- [x] A model path in `scene::RenderView` (2026-12-10): each view entity the scene registered
+      (`world::SetSceneModel`) is instantiated (`R_EntityDefDynamicModel`) and its surfaces packed into
+      world batch packets on the EE (`world_models.cpp`, 48 vertices and 400 entries a batch, positions
+      over each batch's bounds), drawn by `world_lm` after the areas' batches under the entity's matrix.
+      `ps2_models` sets `r_useGPUSkinning 0` while it holds a model, so id's `TransformVertsAndTangents`
+      skins them. The packet writer is shared with the GUIs (`world_batch.cpp`, which also holds the
+      store, so the core images link `world.cpp` without id's renderer). Untextured: each vertex takes
+      the colour of the joint it weights most (`ModelJointColor`), which shows every limb where its
+      joints put it. Surfaces whose material deforms or is translucent are left out and logged.
+- [x] `make test-models-retail` (2026-12-10, production.md "Model scene"): the pistol, the marine with
+      Sarge's head attached, the hellknight, in bind pose and at one animation frame each, four views,
+      NTSC and PAL, each capture held to `model_reference.py` (99.5 %): 99.78-99.91 %. The scene's
+      `skipped_materials` (the pistol's muzzle flashes, Sarge's eyes, the hellknight's drool) must be
+      exactly what the target left out. Captures: `docs/images/models-scene-lineup-posed-ntsc.png`,
+      `models-scene-hellknight-posed-ntsc.png`. No staging target yet: the runner stages its package.
 - [ ] Textured: the scene's materials go through the world cook's material compiler into a D3TX for
       the scene (the diffuse with its cavity-baked bump, as the world's; specular waits for R5), drawn
       unlit at a constant colour. Captures saved to `docs/images/` as the scene's reference.

@@ -56,6 +56,7 @@
 #   make world-cook-retail       # cook mars_city1's retail .bproc (RETAIL_DATA_ROOT) into a D3WD world file
 #   make map-cook-retail         # cook mars_city1's retail .map entities and geometry CRC into a D3ME map file
 #   make sections-retail         # plan mars_city1's sections at the job's doors (build/map/mars_city1.sections.json) and cook each one's entities, render world, collision and AAS (mars_city1.sectionN.*; runs map-cook-retail and world-cook-retail first)
+#   make test-models-retail      # R4's model scene: md5 models in the graybox against model_reference.py (debug)
 #   make model-census-retail     # the R4 census of every retail md5 mesh and animation (build/models/models.census.{txt,json})
 #   make script-cook             # compile the authored headless script into the cooked program (D3SP) packages load
 #   make script-cook-retail      # compile the retail game script (RETAIL_DATA_ROOT) into its cooked program
@@ -403,7 +404,7 @@ $(SCRIPT_OBJS): $(OUTPUT_DIR)/script/src/%.o: src/%.cpp $(OUTPUT_DIR)/.script-fl
 $(OUTPUT_DIR)/src/tests/smoketests/script_boot.o: CXX_VENDOR_INCS_FOR = $(ENGINE_BRIDGE_INCS) -UID_PS2_CORE $(SCRIPT_COMPILER_FLAGS)
 endif
 
-.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail test-map-retail test-map-retail-guis stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail model-census-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
+.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail test-map-retail test-map-retail-guis test-models-retail stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail model-census-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
 
 release: all
 build-platform: core-test-image
@@ -436,7 +437,7 @@ $(CORE_TEST_DRIVER_OBJS) $(BOOT_OBJS) $(CORE_BACKEND_OBJS): $(OUTPUT_DIR)/src/%.
 
 $(SIZE_OPT_OBJS) $(GAME_SIZE_OPT_OBJS) $(RESIDENT_SIZE_OPT_OBJS) $(TEST_SIZE_OPT_OBJS) $(ENGINE_SIZE_OPT_OBJS): CXX_OPTFLAGS_FOR = -Os
 
-$(OUTPUT_DIR)/src/ps2/ui/paletted_image.o $(OUTPUT_DIR)/src/ps2/ui/language.o $(OUTPUT_DIR)/src/ps2/renderer/gs.o $(OUTPUT_DIR)/src/ps2/renderer/dma.o $(OUTPUT_DIR)/src/ps2/renderer/vu.o $(OUTPUT_DIR)/src/ps2/renderer/world.o $(OUTPUT_DIR)/src/ps2/renderer/world_textures.o $(OUTPUT_DIR)/src/ps2/renderer/world_packets.o $(OUTPUT_DIR)/src/ps2/renderer/texture.o $(OUTPUT_DIR)/src/ps2/renderer/capture.o $(OUTPUT_DIR)/src/ps2/ui/draw.o $(OUTPUT_DIR)/src/ps2/renderer/image_backend.o: CXX_VENDOR_INCS_FOR = $(ENGINE_BRIDGE_INCS)
+$(OUTPUT_DIR)/src/ps2/ui/paletted_image.o $(OUTPUT_DIR)/src/ps2/ui/language.o $(OUTPUT_DIR)/src/ps2/renderer/gs.o $(OUTPUT_DIR)/src/ps2/renderer/dma.o $(OUTPUT_DIR)/src/ps2/renderer/vu.o $(OUTPUT_DIR)/src/ps2/renderer/world.o $(OUTPUT_DIR)/src/ps2/renderer/world_batch.o $(OUTPUT_DIR)/src/ps2/renderer/world_textures.o $(OUTPUT_DIR)/src/ps2/renderer/world_packets.o $(OUTPUT_DIR)/src/ps2/renderer/texture.o $(OUTPUT_DIR)/src/ps2/renderer/capture.o $(OUTPUT_DIR)/src/ps2/ui/draw.o $(OUTPUT_DIR)/src/ps2/renderer/image_backend.o: CXX_VENDOR_INCS_FOR = $(ENGINE_BRIDGE_INCS)
 
 # Checked backend code includes upstream public contracts through this seam.
 # Only neo headers become system headers; ps2 and test headers stay checked.
@@ -653,6 +654,11 @@ test-world: all world-cook script-cook
 
 test-world-retail: all world-cook-retail script-cook
 	$(PYTHON) $(SCRIPTS)/run_world_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --world "$(WORLD_COOK_OUTPUT)/mars_city1.d3wd" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
+
+# R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1, debug builds): md5 models in the graybox,
+# every capture held to model_reference.py.
+test-models-retail: all world-cook script-cook-retail
+	$(PYTHON) $(SCRIPTS)/run_models_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --world "$(WORLD_COOK_OUTPUT)/graybox.d3wd" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
 
 # Debug builds: fly through mars_city1 with the pad (ps2_world fly), from the player start.
 stage-world-retail: all world-cook-retail script-cook

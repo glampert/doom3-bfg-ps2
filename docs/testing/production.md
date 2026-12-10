@@ -764,6 +764,33 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   probe models, the tour's keyframes, the frame log reader and the reference's depth-tie and
   far-plane rules.
 
+## Model scene (`make test-models-retail`)
+
+R4's reference scene ([ENTITY_RENDERING.md](../plans/ENTITY_RENDERING.md), E1), debug builds only
+(`ps2_models` is debug-only); about a minute per standard, NTSC then PAL.
+
+- **Package:** a visible package on the retail containers (so id's loaders take binary md5 meshes and
+  animations in production mode), with the graybox's materials and cooked world, and the meshes and
+  animations `config/models_scene.json` names extracted from its containers as loose files under
+  `base/generated/` (id's file system searches them after the containers).
+- **Session:** `ps2_world load maps/graybox`, then `ps2_models add`/`attach` places the scene in room 1:
+  the hellknight, the marine with Sarge's head on its `Shoulders` joint, and the view pistol. Each of
+  the scene's four views (`lineup`, `hellknight`, `marine`, `pistol`, the last from the pistol's own
+  origin, as a player sees it) is captured with every model in its default pose, then again after
+  `ps2_models pose` puts each at its animation's time (`ANIM_CreateAnimFrame`; times on whole 24 Hz
+  frames). Each view's `MODELS` line (`ps2_models status`) must report the four scene models, at least
+  one batch and none dropped (`dropped=0`; the packets are 256 KB a drawing context, where 192 KB ran
+  out), and the
+  surfaces left out must be the scene's `skipped_materials` (deforms and translucent stages: the pistol's
+  two muzzle flashes, Sarge's eyes, the hellknight's drool), across the views exactly.
+- **Pixels:** the models draw through id's CPU skinning, untextured, each vertex coloured by the joint
+  it weights most (`ModelJointColor`, `joint_color` in the reference). Every capture must match
+  `model_reference.py`'s rasterization of the same pose over the graybox at 99.5 % or more within the
+  profile's tolerance; `references/` holds each reference and difference image.
+- **Results (2026-12-10):** 99.78-99.91 % on both standards; a frame's model packets are 242,064 bytes.
+  `test_model_reference.py` pins the reference's readers, pose, interpolation and skin to hand-built
+  files with known answers (the same arm and hand `asset_tests` poses with the C++ census).
+
 ## Package and UI gate overview
 
 Summary of the production packages, their controls and the UI screens `make test-ui` covers.

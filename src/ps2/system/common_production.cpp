@@ -6,6 +6,7 @@
 // ================================================================================================
 
 #include "ps2/game/map_data.h"
+#include "ps2/game/model_scene.h"
 #include "ps2/map_section.h"
 #include "ps2/input/devices.h"
 #include "ps2/renderer/image_backend.h"
@@ -299,6 +300,7 @@ PS2_COLD_FUNC void idCommonLocal::InitProduction()
     cmdSystem->AddCommand("ps2_memory", Memory, CMD_FL_SYSTEM, CMD_DESC("print the allocation ledgers under a label"));
     cmdSystem->AddCommand("ps2_usercmd", LogUsercmd, CMD_FL_SYSTEM, CMD_DESC("print the last game frame's user command"));
     ps2::game::InitMapData();
+    ps2::game::InitModelScene();
 #if PS2_D3BFG_ASSERTS
     cmdSystem->AddCommand("ps2_crash", Crash, CMD_FL_SYSTEM, CMD_DESC("raise a fatal error, an assertion, a CPU trap or a null store to check the crash report"));
 #endif // PS2_D3BFG_ASSERTS

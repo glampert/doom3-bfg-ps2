@@ -11,8 +11,8 @@
 #include "ps2/math/math.h"
 #include "ps2/renderer/gs.h"
 #include "ps2/renderer/render_system.h"
-#include "ps2/renderer/vif.h"
 #include "ps2/renderer/world.h"
+#include "ps2/renderer/world_batch.h"
 #include "ps2/renderer/world_textures.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/log.h"
@@ -48,17 +48,11 @@ static constexpr u32 kBatchVertices = 64;
 static constexpr u32 kBatchEntries = 96;
 static_assert(2U + kBatchEntries / 4U + kVertexQwords * kBatchVertices <= kBatchQwords, "a GUI batch overflows the input half");
 
-// A full batch's packet: STCYCL and the header's unpack with its 8 words, the entries' unpack, STCYCL,
-// three vertex unpacks (V4-16, V4-16, V4-8) with their words, ITOP, and the padding to a qword.
-static constexpr u32 kMaxPacketWords = 10U + 1U + kBatchEntries / 2U + 2U + 2U * kBatchVertices + 1U + 2U * kBatchVertices + 1U +
-                                       kBatchVertices + 1U + 3U;
-static constexpr u32 kMaxPacketBytes = 4U * kMaxPacketWords;
+// A full batch's packet (world_batch.h).
+static constexpr u32 kMaxPacketBytes = 4U * ListPacketWords(kBatchVertices, kBatchEntries);
 
-// GUI positions in 1/16 units and UVs in 1/2048 (s16: UVs reach +-16); a batch whose UVs reach
-// further (a texture matrix's scale) takes coarser units, as many as fit.
+// GUI positions in 1/16 units (UVs take WriteListPacket's units).
 static constexpr float kPositionUnits = 16.0f;
-static constexpr float kUvUnits = 2048.0f;
-static constexpr float kMaxUnitsValue = 32767.0f;
 
 static constexpr u16 kNoMaterial = 0xFFFFU;
 
@@ -85,7 +79,7 @@ struct Packer
     u32 color[4];
     u32 vertexCount;
     u32 entryCount;
-    s16 positions[kBatchVertices][2];
+    float positions[kBatchVertices][3];
     float uvs[kBatchVertices][2];
     u8 colors[kBatchVertices][4];
     u16 entries[kBatchEntries]; // a vertex index, kEntryAdc on the two that open a triangle
@@ -93,16 +87,8 @@ struct Packer
 
 static Packer s_packer;
 
-s16 ToS16(float value)
-{
-    const float rounded = value + (value >= 0.0f ? 0.5f : -0.5f);
-    return static_cast<s16>(rounded >= 32767.0f ? 32767.0f : rounded <= -32767.0f ? -32767.0f : rounded);
-}
-
-// Writes the open batch's packet into the frame's packet buffer and lists it in the pass's draws. The
-// packet is the cooked one's (assets/world.cpp): the header (position offset, entry qwords, position
-// scale, UV scale and offset), the entries (each its vertex's qword offset in the input half), then
-// the vertices' positions, UVs and colours, and ITOP their count.
+// Writes the open batch's packet into the frame's packet buffer (WriteListPacket) and lists it in the
+// pass's draws.
 void CloseBatch(Packer & packer)
 {
     if (packer.entryCount == 0)
@@ -122,88 +108,9 @@ void CloseBatch(Packer & packer)
     }
 
     u32 * const start = static_cast<u32 *>(static_cast<void *>(guis.packets + guis.packetContext * kGuiPacketBytes + guis.packetBytes));
-    u32 * words = start;
-    const u32 count = packer.vertexCount;
-    const u32 indexQwords = (packer.entryCount + 3U) / 4U;
-    const u32 vertexBase = 2U + indexQwords;
-    float uvReach = 0.0f;
-
-    for (u32 vertex = 0; vertex < count; ++vertex)
-    {
-        uvReach = math::Maxf(uvReach, math::Maxf(math::Fabsf(packer.uvs[vertex][0]), math::Fabsf(packer.uvs[vertex][1])));
-    }
-
-    const float uvUnits = uvReach * kUvUnits > kMaxUnitsValue ? kMaxUnitsValue / uvReach : kUvUnits;
-    const auto Float = [](float value)
-    {
-        u32 bits = 0;
-        std::memcpy(&bits, &value, sizeof(bits));
-        return bits;
-    };
-
-    *words++ = dma::VifStcycl(1U, 1U);
-    *words++ = dma::VifUnpack(dma::UnpackFormat::V4_32, 2U, 0U, true, false);
-    *words++ = 0;
-    *words++ = 0;
-    *words++ = 0;
-    *words++ = indexQwords;
-    *words++ = Float(1.0f / kPositionUnits);
-    *words++ = Float(1.0f / uvUnits);
-    *words++ = 0;
-    *words++ = 0;
-
-    // Padding repeats the first vertex with ADC, which draws nothing.
-    *words++ = dma::VifUnpack(dma::UnpackFormat::V4_16, indexQwords, 2U, true, true);
-
-    for (u32 entry = 0; entry < indexQwords * 4U; entry += 2U)
-    {
-        u32 pair = 0;
-
-        for (u32 lane = 0; lane < 2U; ++lane)
-        {
-            const u32 value = entry + lane < packer.entryCount ? packer.entries[entry + lane] : kEntryAdc;
-            const u32 offset = vertexBase + kVertexQwords * (value & ~kEntryAdc);
-            pair |= ((offset | (value & kEntryAdc)) & 0xFFFFU) << (16U * lane);
-        }
-
-        *words++ = pair;
-    }
-
-    *words++ = dma::VifStcycl(kVertexQwords, 1U);
-    *words++ = dma::VifUnpack(dma::UnpackFormat::V4_16, count, vertexBase, true, false);
-
-    for (u32 vertex = 0; vertex < count; ++vertex)
-    {
-        *words++ = static_cast<u16>(packer.positions[vertex][0]) | (static_cast<u32>(static_cast<u16>(packer.positions[vertex][1])) << 16);
-        *words++ = 0;
-    }
-
-    *words++ = dma::VifUnpack(dma::UnpackFormat::V4_16, count, vertexBase + 1U, true, false);
-
-    for (u32 vertex = 0; vertex < count; ++vertex)
-    {
-        const s16 s = ToS16(packer.uvs[vertex][0] * uvUnits);
-        const s16 t = ToS16(packer.uvs[vertex][1] * uvUnits);
-        *words++ = static_cast<u16>(s) | (static_cast<u32>(static_cast<u16>(t)) << 16);
-        *words++ = 0;
-    }
-
-    *words++ = dma::VifUnpack(dma::UnpackFormat::V4_8, count, vertexBase + 2U, true, true);
-
-    for (u32 vertex = 0; vertex < count; ++vertex)
-    {
-        const u8 * const color = packer.colors[vertex];
-        *words++ = color[0] | (static_cast<u32>(color[1]) << 8) | (static_cast<u32>(color[2]) << 16) | (static_cast<u32>(color[3]) << 24);
-    }
-
-    *words++ = dma::VifItop(count);
-
-    while (((words - start) & 3) != 0)
-    {
-        *words++ = dma::kVifNop;
-    }
-
-    const u32 qwords = static_cast<u32>(words - start) / 4U;
+    const ListBatch batch = { packer.vertexCount, packer.entryCount, packer.positions, packer.uvs, packer.colors, packer.entries, { 0.0f, 0.0f, 0.0f },
+                              kPositionUnits };
+    const u32 qwords = WriteListPacket(start, batch);
     guis.draws[guis.drawCount++] = { start, static_cast<u16>(qwords), packer.material, packer.view, packer.pass, packer.first };
     guis.packetBytes += qwords * 16U;
     packer.first = false;
@@ -287,8 +194,9 @@ void AddTriangles(Packer & packer, const ui::WorldGuiDraw & draw)
                 local = packer.vertexCount++;
                 const idDrawVert & vertex = draw.vertices[index];
                 const idVec2 st = vertex.GetTexCoord();
-                packer.positions[local][0] = ToS16(vertex.xyz.x * kPositionUnits);
-                packer.positions[local][1] = ToS16(vertex.xyz.y * kPositionUnits);
+                packer.positions[local][0] = vertex.xyz.x;
+                packer.positions[local][1] = vertex.xyz.y;
+                packer.positions[local][2] = 0.0f;
                 const float * const m = packer.matrix;
                 packer.uvs[local][0] = packer.transformed ? m[0] * st.x + m[1] * st.y + m[2] : st.x;
                 packer.uvs[local][1] = packer.transformed ? m[3] * st.x + m[4] * st.y + m[5] : st.y;

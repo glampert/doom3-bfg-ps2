@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "comment": "R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1): md5 models placed in the graybox's room 1 by ps2_models, drawn from fixed cameras in their bind pose and posed. Containers are searched in order for each model and animation file (generated/rendermodels/..., generated/anim/...). An attached entity stands at a joint of the entity it names and turns with it, as idActor::SetupHead binds a head. Times are multiples of 125 ms, so 24 Hz animations land on whole frames. The untextured scene leaves out surfaces whose material deforms or is translucent (R7 draws them): skipped_materials names them, and the target logs the ones it left out.",
+  "skipped_materials": ["models/weapons/pistol/pistol_mflash", "models/weapons/pistol/pistol_mflash2", "models/characters/common/leftsarge", "models/characters/common/rightsarge", "models/monsters/hellknight/gob", "models/monsters/hellknight/gob2"],
+  "containers": ["_common.resources", "maps/mars_city1.resources", "maps/caverns1.resources", "maps/admin.resources"],
+  "entities": [
+    {
+      "name": "hellknight",
+      "mesh": "models/md5/monsters/hellknight/hellknight.md5mesh",
+      "origin": [330, 72, 0],
+      "yaw": 180,
+      "pose": { "anim": "models/md5/monsters/hellknight/walk7.md5anim", "time": 750 }
+    },
+    {
+      "name": "marine",
+      "mesh": "models/md5/chars/marine.md5mesh",
+      "origin": [300, -64, 0],
+      "yaw": 180,
+      "pose": { "anim": "models/md5/chars/walk_normal.md5anim", "time": 500 }
+    },
+    {
+      "name": "sarge",
+      "mesh": "models/md5/heads/sarge/sarge.md5mesh",
+      "attach": { "to": "marine", "joint": "Shoulders" },
+      "pose": { "anim": "models/md5/heads/sarge/sargeidle.md5anim", "time": 1000 }
+    },
+    {
+      "name": "pistol",
+      "mesh": "models/md5/weapons/pistol_view/viewpistol.md5mesh",
+      "origin": [96, 0, 64],
+      "yaw": 0,
+      "pose": { "anim": "models/md5/weapons/pistol_view/fire1.md5anim", "time": 125 }
+    }
+  ],
+  "views": [
+    { "name": "lineup", "camera": [56, 0, 80, 300, 0, 64] },
+    { "name": "hellknight", "camera": [180, 40, 96, 330, 72, 72] },
+    { "name": "marine", "camera": [200, -40, 72, 300, -64, 52] },
+    { "name": "pistol", "camera": [96, 0, 64, 196, 0, 64] }
+  ]
+}
