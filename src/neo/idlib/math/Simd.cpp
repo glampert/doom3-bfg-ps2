@@ -154,6 +154,8 @@ void idSIMD::Shutdown() {
 	SIMDProcessor = NULL;
 }
 
+// [PS2_D3BFG]: Disabled
+#if !defined( ID_PS2 )
 
 //===============================================================
 //
@@ -1339,3 +1341,5 @@ void idSIMD::Test_f( const idCmdArgs &args ) {
 	SetThreadPriority( GetCurrentThread(), THREAD_PRIORITY_NORMAL );
 #endif
 }
+
+#endif // !defined( ID_PS2 )

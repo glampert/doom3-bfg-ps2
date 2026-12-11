@@ -1875,8 +1875,12 @@ CONSOLE_COMMAND( listDictKeys, "lists all keys used by dictionaries", NULL ) {
 CONSOLE_COMMAND( listDictValues, "lists all values used by dictionaries", NULL ) {
 	idDict::ListValues_f( args );
 }
+
+// [PS2_D3BFG]: Disabled
+#if !defined( ID_PS2 )
 CONSOLE_COMMAND( testSIMD, "test SIMD code", NULL ) {
 	idSIMD::Test_f( args );
 }
+#endif // !defined( ID_PS2 )
 
 #endif // PS2_D3BFG_FOUNDATION

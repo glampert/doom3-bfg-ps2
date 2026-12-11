@@ -45,7 +45,10 @@ public:
 	static void			Init();
 	static void			InitProcessor( const char *module, bool forceGeneric );
 	static void			Shutdown();
+
+	#if !defined( ID_PS2 )
 	static void			Test_f( const class idCmdArgs &args );
+	#endif // !defined( ID_PS2 )
 };
 
 
