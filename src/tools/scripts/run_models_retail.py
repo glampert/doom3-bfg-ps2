@@ -25,8 +25,12 @@ skins (make skin-cook-models, staged beside the meshes) through model_skin, the 
 batch's joint palette: every view textured and posed, then untextured posed and in the default pose.
 Each VU capture must match the CPU path's capture of the same view and state, the untextured ones
 model_reference.py's too, and each VU view must draw the triangles the CPU path drew, from no packet
-the EE wrote. The session then clears the scene, unloads the world and quits. Docs:
-docs/plans/ENTITY_RENDERING.md (E1, E3)."""
+the EE wrote. A view weapon (weapon_depth_hack, ps2_models weapon) draws through the depth hack, and
+the entities' allow_view and suppress_view (ps2_models viewids) leave them out of views of other IDs
+(ps2_world viewid): every MODELS line counts the view weapons it drew (depth_hacks), the references
+model both, and after the VU states the weapon's views are captured once more with the hack off
+(vu_nohack), held to a reference that draws the weapon as any model. The session then clears the scene,
+unloads the world and quits. Docs: docs/plans/ENTITY_RENDERING.md (E1, E3 to E5)."""
 
 import argparse
 from pathlib import Path
@@ -48,11 +52,13 @@ STATES = ("bind", "posed", "textured", "vu_textured", "vu_posed", "vu_bind")
 COMPARED_STATES = ("bind", "posed", "vu_posed", "vu_bind")
 CPU_STATES = {"vu_textured": "textured", "vu_posed": "posed", "vu_bind": "bind"}
 READY_STATES = ("posed", "textured", "vu_textured", "vu_posed", "vu_bind")
+# After the VU states: the views a view weapon draws in, its depth hack off (the default pose).
+NOHACK_STATE = "vu_nohack"
 # Seams and depth ties aside, a capture matches its reference at 99.5 % or more.
 MIN_MATCH = 99.5
 MODELS_RE = re.compile(r"\[D3BFG\] MODELS scene=(\d+) entities=(\d+) surfaces=(\d+) skipped=(\d+) batches=(\d+) textured=(\d+) "
                        r"triangles=(\d+) vertices=(\d+) skinned=(\d+) skin_us=(\d+) pack_us=(\d+) packet_bytes=(\d+) peak_bytes=(\d+) "
-                       r"dropped=(\d+) palette_qwords=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
+                       r"dropped=(\d+) palette_qwords=(\d+) depth_hacks=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
                        r"chain_us=(\d+) anim_cache_bytes=(\d+) vu0_joints=([01]) path=(cpu|vu) skipped_materials=(\S+)")
 ADDED_RE = re.compile(r"\[D3BFG\] MODELS added (\S+) mesh=(\S+) joints=(\d+) surfaces=(\d+) handle=(\d+)")
 POSED_RE = re.compile(r"\[D3BFG\] MODELS posed (\S+)")
@@ -61,9 +67,11 @@ SKIN_RE = re.compile(r"\[D3BFG\] MODELS skin (\S+) surfaces=(\d+) batches=(\d+) 
 # The world's texture counters (cumulative since the load): fallbacks and stream failures.
 TEXTURES_RE = re.compile(r"\[D3BFG\] WORLD textures enabled=1 .*? resident=(\d+) .*? fallbacks=(\d+) .*? stream_failures=(\d+) ")
 MODELS_FIELDS = ("scene", "entities", "surfaces", "skipped", "batches", "textured", "triangles", "vertices", "skinned", "skin_us", "pack_us",
-                 "packet_bytes", "peak_bytes", "dropped", "palette_qwords", "clock", "animated", "anim_joints", "anim_us", "decode_us",
+                 "packet_bytes", "peak_bytes", "dropped", "palette_qwords", "depth_hacks", "clock", "animated", "anim_joints", "anim_us", "decode_us",
                  "convert_us", "chain_us", "anim_cache_bytes", "vu0_joints")
 PLAYING_RE = re.compile(r"\[D3BFG\] MODELS playing (\S+) (\S+) length=(\d+) cooked=([01])")
+FLAGS_RE = re.compile(r"\[D3BFG\] MODELS (\S+) weapon_depth_hack=([01]) allow_view=(-?\d+) suppress_view=(-?\d+)")
+VIEW_ID_RE = re.compile(r"\[D3BFG\] WORLD view_id=(-?\d+)")
 
 
 def capture_name(view: str, state: str) -> str:
@@ -94,6 +102,33 @@ def playback_stops(scene: dict) -> list:
 
 def view_named(scene: dict, name: str) -> dict:
     return next(view for view in scene["views"] if view["name"] == name)
+
+
+def state_views(scene: dict, state: str) -> list:
+    """The views a state captures: every view, or those whose 'states' name it; for NOHACK_STATE, the
+    views a view weapon draws in."""
+    if state == NOHACK_STATE:
+        return [view for view in scene["views"] if weapons_drawn(scene, view)]
+    return [view for view in scene["views"] if state in view.get("states", STATES)]
+
+
+def weapons(scene: dict) -> list:
+    return [entity for entity in scene["entities"] if entity.get("weapon_depth_hack")]
+
+
+def weapons_drawn(scene: dict, view: dict) -> int:
+    """The view weapons a view's ID lets it draw (all in its frustum, as the scene places them)."""
+    return sum(1 for entity in weapons(scene) if model_reference.drawn_in(entity, view.get("view_id", 0)))
+
+
+def flag_commands(entity: dict) -> list[str]:
+    """An entity's depth hack and view IDs, after it is placed."""
+    commands = []
+    if entity.get("weapon_depth_hack"):
+        commands.append(f"ps2_models weapon {entity['name']} 1")
+    if "allow_view" in entity or "suppress_view" in entity:
+        commands.append(f"ps2_models viewids {entity['name']} {entity.get('allow_view', 0)} {entity.get('suppress_view', 0)}")
+    return commands
 
 
 def skin_file(mesh: str) -> str:
@@ -152,6 +187,8 @@ def place_commands(scene: dict) -> list[str]:
         else:
             origin = " ".join(str(value) for value in entity["origin"])
             commands.append(f"ps2_models add {entity['name']} {entity['mesh']} {origin} {entity['yaw']}")
+    for entity in scene["entities"]:
+        commands += flag_commands(entity)
     return commands
 
 
@@ -165,7 +202,7 @@ def bind_commands(scene: dict) -> list[str]:
 
 def view_commands(identity: str, view: dict, state: str) -> list[str]:
     # The capture runs two frames after the camera is set, and the status two frames after that.
-    return ["ps2_world view " + " ".join(str(value) for value in view["camera"]), "wait 2", f'ps2_capture "{capture_name(view["name"], state)}"',
+    return [f"ps2_world viewid {view.get('view_id', 0)}", "ps2_world view " + " ".join(str(value) for value in view["camera"]), "wait 2", f'ps2_capture "{capture_name(view["name"], state)}"',
             "wait 2", "ps2_models status", f'echo "{run_world.barrier(identity, view["name"] + "-" + state)}"']
 
 
@@ -174,7 +211,9 @@ def markers(scene: dict) -> list[str]:
     for state in STATES:
         if state in READY_STATES:
             names.append(state + "-ready")
-        names += [view["name"] + "-" + state for view in scene["views"]]
+        names += [view["name"] + "-" + state for view in state_views(scene, state)]
+    if state_views(scene, NOHACK_STATE):
+        names += [NOHACK_STATE + "-ready"] + [view["name"] + "-" + NOHACK_STATE for view in state_views(scene, NOHACK_STATE)] + [NOHACK_STATE + "-done"]
     for sequence in scene.get("playback", ()):
         names.append(sequence["name"] + "-ready")
         for candidate, state, views, textured in playback_stops(scene):
@@ -201,8 +240,12 @@ def driver(identity: str, scene: dict):
         if state == "posed":
             yield [*pose_commands(scene), f'echo "{run_world.barrier(identity, "posed-ready")}"'], until("posed-ready")
         if state == "textured":
-            # The textures stream into their EE copies on the loader thread; half a second lands them.
-            yield ["ps2_world textures on", "wait 30", "ps2_world textures status", f'echo "{run_world.barrier(identity, "textured-ready")}"'], \
+            # The textures stream into their EE copies on the loader thread; half a second lands them. The
+            # streams follow what the view draws: the state's first view (the lineup, every model), whatever
+            # the view before it left out.
+            first = state_views(scene, state)[0]
+            yield [f"ps2_world viewid {first.get('view_id', 0)}", "ps2_world view " + " ".join(str(value) for value in first["camera"]),
+                   "ps2_world textures on", "wait 30", "ps2_world textures status", f'echo "{run_world.barrier(identity, "textured-ready")}"'], \
                 until("textured-ready")
         if state == "vu_textured":
             yield ["ps2_models skin vu", f'echo "{run_world.barrier(identity, "vu_textured-ready")}"'], until("vu_textured-ready")
@@ -212,8 +255,16 @@ def driver(identity: str, scene: dict):
                 until("vu_posed-ready")
         if state == "vu_bind":
             yield [*bind_commands(scene), f'echo "{run_world.barrier(identity, "vu_bind-ready")}"'], until("vu_bind-ready")
-        for view in scene["views"]:
+        for view in state_views(scene, state):
             yield view_commands(identity, view, state), until(view["name"] + "-" + state)
+    # The weapon's views without its depth hack, then the hack back on.
+    if state_views(scene, NOHACK_STATE):
+        yield [*(f"ps2_models weapon {entity['name']} 0" for entity in weapons(scene)), f'echo "{run_world.barrier(identity, NOHACK_STATE + "-ready")}"'], \
+            until(NOHACK_STATE + "-ready")
+        for view in state_views(scene, NOHACK_STATE):
+            yield view_commands(identity, view, NOHACK_STATE), until(view["name"] + "-" + NOHACK_STATE)
+        yield [*(f"ps2_models weapon {entity['name']} 1" for entity in weapons(scene)), f'echo "{run_world.barrier(identity, NOHACK_STATE + "-done")}"'], \
+            until(NOHACK_STATE + "-done")
     # Playback (the VU path, untextured): each sequence's anims on the scene clock, stopped for each stop's
     # captures, a textured view's with the textures on while the clock stands.
     for sequence in scene.get("playback", ()):
@@ -234,9 +285,26 @@ def driver(identity: str, scene: dict):
     yield ["wait 2", f'echo "{run_world.barrier(identity, "frontend")}"', "quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
 
+def expected_flags(scene: dict) -> list:
+    """The MODELS flag lines placing the scene logs: (name, weapon_depth_hack, allow_view, suppress_view)
+    after each of its flag_commands."""
+    lines = []
+    for entity in scene["entities"]:
+        weapon, allow, suppress = "0", "0", "0"
+        for command in flag_commands(entity):
+            words = command.split()
+            if words[1] == "weapon":
+                weapon = words[3]
+            else:
+                allow, suppress = words[3], words[4]
+            lines.append((entity["name"], weapon, allow, suppress))
+    return lines
+
+
 def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
     """The models placed and posed, every view captured with its MODELS line: models drawn, no batch
-    dropped, and the surfaces left out the scene's skipped_materials."""
+    dropped, the view weapons it drew through their depth hack counted, and the surfaces left out the
+    scene's skipped_materials."""
     if TARGET_CRASH_RE.search(log) or "[D3BFG] FATAL" in log:
         return False, "crash or fatal diagnostic", {}
     if not run_world.LOAD_RE.search(log):
@@ -253,6 +321,15 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
     added = ADDED_RE.findall(log[positions[0]:positions[1]])
     if [entry[0] for entry in added] != [entity["name"] for entity in scene["entities"]]:
         return False, f"the scene placed {[entry[0] for entry in added]}", {}
+    flags = FLAGS_RE.findall(log[positions[0]:positions[1]])
+    if flags != expected_flags(scene):
+        return False, f"the scene set depth hacks and view IDs {flags}", {}
+    # The weapon's views without the hack, then the hack back on.
+    for marker, value in ((NOHACK_STATE + "-ready", "0"), (NOHACK_STATE + "-done", "1")):
+        if marker in names:
+            switched = FLAGS_RE.findall(log[positions[names.index(marker) - 1]:positions[names.index(marker)]])
+            if [(entry[0], entry[1]) for entry in switched] != [(entity["name"], value) for entity in weapons(scene)]:
+                return False, f"{marker}: the scene set depth hacks {switched}", {}
     posed = POSED_RE.findall(log[positions[names.index("posed-ready") - 1]:positions[names.index("posed-ready")]])
     if posed != [entity["name"] for entity in scene["entities"] if "pose" in entity]:
         return False, f"the scene posed {posed}", {}
@@ -277,7 +354,7 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
     skips = set()
     details = {"models": {entry[0]: {"joints": int(entry[2]), "surfaces": int(entry[3])} for entry in added}, "views": {}}
     for index, name in enumerate(names):
-        if name in ("begin", "loaded", "ingame", "unloaded", "frontend") or name.endswith("-ready"):
+        if name in ("begin", "loaded", "ingame", "unloaded", "frontend") or name.endswith("-ready") or name.endswith("-done"):
             continue
         span = log[positions[index - 1]:positions[index]]
         state = name.rsplit("-", 1)[1]
@@ -289,6 +366,14 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
         line = dict(zip(MODELS_FIELDS, (int(value) for value in lines[0][:len(MODELS_FIELDS)])))
         if line["scene"] != len(scene["entities"]) or line["entities"] < 1 or line["dropped"] != 0 or line["batches"] < 1:
             return False, f"{name}: the pass drew {line}", {}
+        # The view's ID, and the view weapons it let draw through their depth hack.
+        scene_view = view_named(scene, view)
+        view_ids = VIEW_ID_RE.findall(span)
+        if not view_ids or int(view_ids[-1]) != scene_view.get("view_id", 0):
+            return False, f"{name}: drew as view ID {view_ids}", {}
+        hacks = 0 if state == NOHACK_STATE else weapons_drawn(scene, scene_view)
+        if line["depth_hacks"] != hacks:
+            return False, f"{name}: {line['depth_hacks']} entities drew with a depth hack, expected {hacks}", {}
         # Untextured states draw no texture; the textured ones draw every batch of a textured material.
         if (line["textured"] != 0) != state.endswith("textured"):
             return False, f"{name}: {line['textured']} batches drew textured", {}
@@ -296,7 +381,7 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
         # through the VU path with every entity its sequence names animated.
         path = lines[0][len(MODELS_FIELDS)]
         sequence = playing.get(state.removesuffix("_textured"))
-        vu = state in CPU_STATES or sequence is not None
+        vu = state in CPU_STATES or state == NOHACK_STATE or sequence is not None
         if (line["animated"] != 0) != (sequence is not None) or (sequence is not None and line["animated"] != len(sequence["anims"])):
             return False, f"{name}: {line['animated']} entities animated", {}
         if path != ("vu" if vu else "cpu") or (line["palette_qwords"] != 0) != vu or (line["packet_bytes"] != 0) == vu:
@@ -362,46 +447,57 @@ def write_strip(output: Path, view: str, states: list, images: Path) -> None:
     model_reference.world_reference.write_png(images / f"strip-{view}-{states[0].rstrip('0123456789')}.png", rows)
 
 
+def compare_view(output: Path, scene: dict, stage: list, entities: dict, view: dict, state: str, details: dict, images: Path,
+                 depth_hack: bool = True) -> float:
+    """The share (percent) of a view's capture in 'state' that matches the reference: the stage, then the
+    entities' triangles (model_reference.entity_triangles) the view's ID draws, its view weapons through
+    their depth hack unless 'depth_hack' is off."""
+    name = f"{view['name']}-{state}"
+    models, weapon_from = model_reference.view_triangles(scene, entities, view.get("view_id", 0), depth_hack)
+    camera = (tuple(view["camera"][:3]), tuple(view["camera"][3:]))
+    return model_reference.world_reference.compare_image(output / capture_name(view["name"], state), stage + models, camera,
+                                                         details["views"][name]["bits"], (0, 0, 0), images, name,
+                                                         weapon_from=None if weapon_from is None else len(stage) + weapon_from)
+
+
 def verify_captures(output: Path, scene: dict, data: Path, details: dict) -> dict:
     """Every untextured capture against model_reference.py's rasterization of its view and state, written
     beside it as references/ref-<view>-<state>-WxH.png and diff-<capture>.png (mismatches in magenta), and
     every VU path capture against the CPU path's of the same view and state. Each playback stop's untextured
-    captures are held to the reference at the clock the stop logged, with each anim at it."""
+    captures are held to the reference at the clock the stop logged, with each anim at it. The no-hack
+    captures are held to the default pose with the view weapons drawn as any model."""
     images = output / "references"
     images.mkdir(exist_ok=True)
-    stage_triangles = model_reference.stage_triangles()
+    stage = model_reference.stage_triangles()
     results = {}
+
+    def check(view: dict, state: str, entities: dict, depth_hack: bool = True, clock: int | None = None) -> None:
+        name = f"{view['name']}-{state}"
+        share = compare_view(output, scene, stage, entities, view, state, details, images, depth_hack)
+        results[name] = {"match_percent": round(share, 2), "minimum_percent": MIN_MATCH, **({"clock": clock} if clock is not None else {})}
+        print(f"{name}{f' at {clock} ms' if clock is not None else ''}: {share:.2f}% within {renderer_capture.tolerance(details['views'][name]['bits'])}",
+              flush=True)
+        if share < MIN_MATCH:
+            raise ValueError(f"{capture_name(view['name'], state)}: {share:.2f}% matches its reference; expected at least {MIN_MATCH}%")
+
     for state in COMPARED_STATES:
-        triangles = stage_triangles + model_reference.scene_triangles(scene, data, state.endswith("posed"))
-        for view in scene["views"]:
-            name = f"{view['name']}-{state}"
-            bits = details["views"][name]["bits"]
-            camera = (tuple(view["camera"][:3]), tuple(view["camera"][3:]))
-            share = model_reference.world_reference.compare_image(output / capture_name(view["name"], state), triangles, camera, bits, (0, 0, 0),
-                                                                  images, name)
-            results[name] = {"match_percent": round(share, 2), "minimum_percent": MIN_MATCH}
-            print(f"{name}: {share:.2f}% within {renderer_capture.tolerance(bits)}", flush=True)
-            if share < MIN_MATCH:
-                raise ValueError(f"{capture_name(view['name'], state)}: {share:.2f}% matches its reference; expected at least {MIN_MATCH}%")
+        entities = model_reference.entity_triangles(scene, data, state.endswith("posed"))
+        for view in state_views(scene, state):
+            check(view, state, entities)
+    if state_views(scene, NOHACK_STATE):
+        entities = model_reference.entity_triangles(scene, data, False)
+        for view in state_views(scene, NOHACK_STATE):
+            check(view, NOHACK_STATE, entities, depth_hack=False)
     for sequence, state, views, textured in playback_stops(scene):
         clock = details["views"][f"{views[0]}-{state}"]["clock"]
-        triangles = stage_triangles + model_reference.scene_triangles(scene, data, False, sequence["anims"], clock)
+        entities = model_reference.entity_triangles(scene, data, False, sequence["anims"], clock)
         for view_name in views:
-            view = view_named(scene, view_name)
-            name = f"{view_name}-{state}"
-            bits = details["views"][name]["bits"]
-            camera = (tuple(view["camera"][:3]), tuple(view["camera"][3:]))
-            share = model_reference.world_reference.compare_image(output / capture_name(view_name, state), triangles, camera, bits, (0, 0, 0),
-                                                                  images, name)
-            results[name] = {"match_percent": round(share, 2), "minimum_percent": MIN_MATCH, "clock": clock}
-            print(f"{name} at {clock} ms: {share:.2f}% within {renderer_capture.tolerance(bits)}", flush=True)
-            if share < MIN_MATCH:
-                raise ValueError(f"{capture_name(view_name, state)}: {share:.2f}% matches its reference; expected at least {MIN_MATCH}%")
+            check(view_named(scene, view_name), state, entities, clock=clock)
     for sequence in scene.get("playback", ()):
         for view_name in sequence.get("textured_views", []):
             write_strip(output, view_name, [state for candidate, state, _, _ in playback_stops(scene) if candidate is sequence], images)
     for state, cpu in CPU_STATES.items():
-        for view in scene["views"]:
+        for view in state_views(scene, state):
             name = f"{view['name']}-{state}"
             bits = details["views"][name]["bits"]
             share = compare_captures(output / capture_name(view["name"], state), output / capture_name(view["name"], cpu), bits, images)

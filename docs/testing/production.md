@@ -766,9 +766,9 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
 
 ## Model scene (`make test-models-retail`)
 
-R4's reference scene ([ENTITY_RENDERING.md](../plans/ENTITY_RENDERING.md), E1, E3 and E4), debug builds
+R4's reference scene ([ENTITY_RENDERING.md](../plans/ENTITY_RENDERING.md), E1, E3 to E5), debug builds
 only (`ps2_models` is debug-only); about three minutes per standard, NTSC then PAL, and as long again
-for the host's reference comparisons.
+for the host's reference comparisons (longer since E5's two views).
 
 - **Package:** a visible package on the retail containers (so id's loaders take binary md5 meshes and
   animations in production mode), with the graybox's materials and cooked world, and the meshes and
@@ -817,12 +817,27 @@ for the host's reference comparisons.
   over `anim_joints`), the frame cache's bytes (`anim_cache_bytes`) and whether id's SIMD processor is
   the PS2's VU0 one (`vu0_joints`; `--build debug-scalarjoints` runs `make VU0_JOINTS=0`'s build for an
   A/B).
+- **View weapon (E5):** a second view pistol (`viewpistol`) stands 7 units from room 1's +x wall, its
+  barrel and hand reaching up to 8 units past it, set as idWeapon sets the player's view weapon:
+  `ps2_models weapon viewpistol 1` (`weaponDepthHack`) and `ps2_models viewids viewpistol 1 0`
+  (`allowSurfaceInViewID` 1); the marine and Sarge's head are suppressed in view 1 as idPlayer suppresses
+  its own body (`viewids marine 0 1`). Each view first sets its ID (`ps2_world viewid`, 0 unless the view
+  names one): `weapon` looks at the wall from the view pistol's origin and `player` from the lineup's
+  camera, both as view 1 (`player` captured posed only, on both paths). Every `MODELS` line must count the
+  view weapons its ID lets it draw through the depth hack (`depth_hacks=`), and every capture must match
+  the reference, which leaves out what id's portal walk leaves out of that view and tests the weapon's
+  depth through the hack (`world_reference.weapon_depth`). After the VU states the views a view weapon
+  draws in are captured once more with its hack off (`vu_nohack`, the default pose) against a reference
+  drawing it as any model: the barrel past the wall disappears. The walk sequence plays the view pistol's
+  `fire1` in the `weapon` view (`references/strip-weapon-walk.png`).
 - **Results (2026-12-10):** 99.78-99.91 % on both standards; a frame's model packets are 242,064 bytes.
   The VU path (2026-12-10): 100.00 % of the CPU path's untextured captures, 99.97-100 % of its
   textured ones, 99.78-99.91 % of the reference; 141 batches, 5,489 vertices and 2,925 palette qwords a
   frame, `skin_us` 365 and `pack_us` 211 against the CPU path's 17,400 and 18,400. Playback (cooked
   animations): 99.78-99.88 % at every stop; posing the four entities' 261 joints takes 0.70-0.77 ms a
-  frame (decode 0.32-0.39, conversion 0.12, chain 0.27).
+  frame (decode 0.32-0.39, conversion 0.12, chain 0.27). The view weapon (2026-12-11): 99.99 % in the
+  `weapon` view with the hack and at every walk stop, 99.99-100 % without it, the `player` view
+  99.81-99.87 %.
   `test_model_reference.py` pins the reference's readers, pose, interpolation and skin to hand-built
   files with known answers (the same arm and hand `asset_tests` poses with the C++ census).
 

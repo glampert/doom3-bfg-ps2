@@ -57,6 +57,8 @@ NEAR = 4.0
 # The world pass's far plane (scene.cpp kFarPlane): world_lm.vusl skips a triangle with a corner past it.
 FAR = 65536.0
 UP = (0.0, 0.0, 1.0)
+# A view weapon's depth hack (world.h kWeaponDepthScale): its clip z blended toward w by this much.
+WEAPON_DEPTH_SCALE = 0.25
 
 # Smooth-shaded materials (the icosphere, the column's sides) change colour from pixel to pixel, so
 # no point is picked on them.
@@ -482,8 +484,19 @@ def project_point(point: tuple, eye: tuple, target: tuple, width: int, height: i
     return width / 2 + focal_x * _dot(offset, right) / depth, height / 2 - focal_y * _dot(offset, up) / depth
 
 
+def weapon_depth(distance: float) -> float:
+    """The distance whose depth the GS stores for a view weapon's fragment at 'distance' (world.h's
+    ModelDepth): the clip space's z / w (-A + B / distance, 1 at NEAR) blended toward 1 by
+    WEAPON_DEPTH_SCALE, mapped back through the same projection."""
+    a = (FAR + NEAR) / (FAR - NEAR)
+    b = 2.0 * FAR * NEAR / (FAR - NEAR)
+    blended = WEAPON_DEPTH_SCALE * (b / distance - a) + (1.0 - WEAPON_DEPTH_SCALE)
+    return b / (blended + a)
+
+
 def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: int, background: tuple = (0, 0, 0),
-              ties: list | None = None, pages: list | None = None, fov_y: float = FOV_Y_DEGREES, layers: list | None = None) -> tuple:
+              ties: list | None = None, pages: list | None = None, fov_y: float = FOV_Y_DEGREES, layers: list | None = None,
+              weapon_from: int | None = None) -> tuple:
     """The view's pixels (rows of RGB tuples, 'background' where nothing draws) and, per pixel, the
     index of the triangle that won the depth test (None where nothing draws). With 'ties' (an empty
     list), it also receives per pixel the colours of every surface the 16-bit depth buffer could
@@ -493,7 +506,8 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
     vertical field of view in degrees (the viewer's 90; a player's view logs its own). 'layers'
     (load_cooked_layers, with 'pages') then add the switchable lights where they lie on the nearest
     surface, as the layer phase does: their colour times the layer page's alpha through its ramp
-    ((Cs - 0) x Ad + Cd), or for a layer lit per vertex times its level (FIX)."""
+    ((Cs - 0) x Ad + Cd), or for a layer lit per vertex times its level (FIX). Triangles from index
+    'weapon_from' on are a view weapon's: they test and store depth through its depth hack (weapon_depth)."""
     forward = _normalize(_sub(eye, target))  # the camera looks down -forward
     right = _normalize(_cross(UP, forward))
     up = _cross(forward, right)
@@ -546,7 +560,12 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
                     if w0 < 0 or w1 < 0 or w2 < 0:
                         continue
                     inverse = w0 / z0 + w1 / z1 + w2 / z2
+                    # The depth the test sees: the distance, or a view weapon's hacked one.
                     z = 1.0 / inverse
+                    tested = inverse
+                    if weapon_from is not None and index >= weapon_from:
+                        z = weapon_depth(z)
+                        tested = 1.0 / z
 
                     def shade():
                         # Gouraud colour, linear on screen; then the lightmap pass, its UV
@@ -564,12 +583,12 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
                         owner[y][x] = index
                         colour = shade()
                         image[y][x] = colour
-                    if near_set is not None and inverse >= 1.0 / depth[y][x] - DEPTH_TOLERANCE:
+                    if near_set is not None and tested >= 1.0 / depth[y][x] - DEPTH_TOLERANCE:
                         if colour is None:
                             colour = shade()
                         front = 1.0 / depth[y][x]
                         kept = [entry for entry in near_set[y][x] or () if entry[0] >= front - DEPTH_TOLERANCE]
-                        near_set[y][x] = kept + [(inverse, colour)]
+                        near_set[y][x] = kept + [(tested, colour)]
     # Each pixel's colour before the layers, so the depth ties below take what they added too.
     unlayered = [row[:] for row in image] if layers else None
     # A layer's triangles do not overlap (they are its surfaces'): the GS fills a shared edge once.
@@ -750,7 +769,7 @@ def scene_triangles(scene: str, data: Path) -> tuple:
 
 def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, background: tuple,
                   images: Path | None = None, label: str = "view", pages: list | None = None,
-                  fov_y: float = FOV_Y_DEGREES, layers: list | None = None) -> float:
+                  fov_y: float = FOV_Y_DEGREES, layers: list | None = None, weapon_from: int | None = None) -> float:
     """The share (percent) of the capture's pixels within the profile's tolerance of the reference
     image from 'camera' (eye, target), or of any colour the 16-bit depth buffer could have kept there
     instead. A half-height capture is a FRAME buffer: its row y is the reference's row 2y."""
@@ -759,7 +778,7 @@ def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, back
     if lines not in renderer_capture.VISIBLE_LINES.values() or width not in renderer_capture.RESOLUTION_WIDTHS:
         raise ValueError(f"{capture} is {width}x{height}, not a world display mode")
     ties = []
-    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages, fov_y, layers)
+    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages, fov_y, layers, weapon_from)
     step = lines // height
     slack = renderer_capture.tolerance(bits)
     mismatches = 0

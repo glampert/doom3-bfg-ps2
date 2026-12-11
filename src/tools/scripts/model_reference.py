@@ -17,6 +17,12 @@ TransformVertsAndTangents does (four joints weighted by their bytes over 255). A
 head) stands at its parent's joint as idActor::SetupHead binds it, and turns with the joint from the
 bind pose.
 
+A view names its renderView_t::viewID (view_id, 0 when left out), and an entity is left out of a view
+as id's portal walk leaves it out: its suppress_view is the view's ID, or its allow_view is set and is
+another. An entity with weapon_depth_hack is a view weapon: its triangles go last and test their depth
+through the target's depth hack (world_reference.weapon_depth), so they draw over walls nearer than they
+are.
+
 The untextured scene colours each vertex by the joint it weights most (joint_color, which the target's
 packer uses too), so a capture shows every limb where its joints put it. The reference draws those
 triangles with the graybox's own (world_reference.load_triangles), through world_reference's
@@ -420,15 +426,38 @@ def skinned_triangles(entry: Placed, skipped: frozenset = frozenset()) -> list:
     return triangles
 
 
-def scene_triangles(scene: dict, data: Path, posed: bool, played: dict | None = None, clock: int = 0) -> list:
-    """The scene's skinned triangles: bind or posed, or each entity of 'played' at its anim on the scene
-    clock 'clock' (the others in the default pose)."""
+def entity_triangles(scene: dict, data: Path, posed: bool, played: dict | None = None, clock: int = 0) -> dict:
+    """Each entity's skinned triangles, by name: bind or posed, or each entity of 'played' at its anim on
+    the scene clock 'clock' (the others in the default pose)."""
     containers = Containers(data, scene["containers"])
-    triangles = []
     skipped = frozenset(name.lower() for name in scene.get("skipped_materials", ()))
-    for entry in place_entities(scene, containers, posed, played, clock):
-        triangles += skinned_triangles(entry, skipped)
-    return triangles
+    return {entry.name: skinned_triangles(entry, skipped) for entry in place_entities(scene, containers, posed, played, clock)}
+
+
+def drawn_in(entity: dict, view_id: int) -> bool:
+    """Whether id's portal walk lists the entity for a view of 'view_id' (RenderWorld_portals.cpp's
+    suppressSurfaceInViewID and allowSurfaceInViewID)."""
+    suppress, allow = entity.get("suppress_view", 0), entity.get("allow_view", 0)
+    return not (suppress and suppress == view_id) and not (allow and allow != view_id)
+
+
+def view_triangles(scene: dict, triangles: dict, view_id: int = 0, depth_hack: bool = True) -> tuple:
+    """The entities' triangles (entity_triangles) a view of 'view_id' draws, the view weapons' last, and
+    the index the view weapons' start at (None without one, or without 'depth_hack', when they draw as
+    any model does), past whatever the caller puts before them."""
+    drawn = [entity for entity in scene["entities"] if drawn_in(entity, view_id)]
+    weapons = [entity for entity in drawn if depth_hack and entity.get("weapon_depth_hack")]
+    ordered = [entity for entity in drawn if entity not in weapons] + weapons
+    result = []
+    for entity in ordered:
+        result += triangles[entity["name"]]
+    first = len(result) - sum(len(triangles[entity["name"]]) for entity in weapons)
+    return result, first if weapons else None
+
+
+def scene_triangles(scene: dict, data: Path, posed: bool, played: dict | None = None, clock: int = 0) -> list:
+    """Every entity's skinned triangles (entity_triangles), whatever the view."""
+    return [triangle for entity in entity_triangles(scene, data, posed, played, clock).values() for triangle in entity]
 
 
 def stage_triangles() -> list:
@@ -452,10 +481,14 @@ def playback_anims(scene: dict, name: str) -> dict:
 
 
 def view_camera(scene: dict, name: str) -> tuple:
+    camera = scene_view(scene, name)["camera"]
+    return tuple(camera[:3]), tuple(camera[3:])
+
+
+def scene_view(scene: dict, name: str) -> dict:
     for view in scene["views"]:
         if view["name"] == name:
-            camera = view["camera"]
-            return tuple(camera[:3]), tuple(camera[3:])
+            return view
     raise ValueError(f"the scene has no view {name}")
 
 
@@ -473,21 +506,26 @@ def main() -> int:
     parser.add_argument("--size", type=int, nargs=2, default=(640, 448), metavar=("WIDTH", "LINES"),
                         help="the reference image's size without --compare")
     parser.add_argument("--min-match", type=float, default=99.5, help="the --compare share (percent) below which it fails")
+    parser.add_argument("--no-depth-hack", action="store_true", help="draw the view weapons as any model (ps2_models weapon NAME 0)")
     args = parser.parse_args()
     scene = load_scene(args.scene)
     camera = view_camera(scene, args.view)
     played = playback_anims(scene, args.play) if args.play else None
-    triangles = stage_triangles() + scene_triangles(scene, args.data, args.posed, played, args.clock)
+    stage = stage_triangles()
+    models, weapon_from = view_triangles(scene, entity_triangles(scene, args.data, args.posed, played, args.clock),
+                                         scene_view(scene, args.view).get("view_id", 0), not args.no_depth_hack)
+    triangles = stage + models
+    weapon_from = None if weapon_from is None else len(stage) + weapon_from
     label = args.view + (f"-{args.play}-{args.clock}" if args.play else "-posed" if args.posed else "-bind")
     if args.images is not None:
         args.images.mkdir(parents=True, exist_ok=True)
     if args.compare is not None:
-        share = world_reference.compare_image(args.compare, triangles, camera, args.bits, (0, 0, 0), args.images, label)
+        share = world_reference.compare_image(args.compare, triangles, camera, args.bits, (0, 0, 0), args.images, label, weapon_from=weapon_from)
         print(f"{args.compare.name} {label} {args.bits}-bit: {share:.2f}% within {renderer_capture.tolerance(args.bits)}")
         return 0 if share >= args.min_match else 1
     if args.images is None:
         parser.error("give --compare or --images")
-    image, _ = world_reference.rasterize(triangles, camera[0], camera[1], args.size[0], args.size[1])
+    image, _ = world_reference.rasterize(triangles, camera[0], camera[1], args.size[0], args.size[1], weapon_from=weapon_from)
     world_reference.write_png(args.images / f"ref-{label}-{args.size[0]}x{args.size[1]}.png", image)
     print(f"wrote {args.images / f'ref-{label}-{args.size[0]}x{args.size[1]}.png'}")
     return 0

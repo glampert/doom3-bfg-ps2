@@ -58,6 +58,9 @@ static u32 s_entityOrder = 0;
 // The pass's view-projection, and the entity draw whose transform the frame constants hold (none:
 // the view-projection itself; from kGuiMatrix on, a GUI's; from kModelMatrix on, a scene model's).
 alignas(16) static math::Mat4 s_viewProjection = {};
+// The frame constants' projection to the GS window (vu::kWindowQwordCount qwords), which every matrix
+// change unpacks again: a view weapon's narrows its depth range (ModelDepth).
+alignas(16) static math::Vec4 s_window[vu::kWindowQwordCount] = {};
 static constexpr u32 kViewMatrix = ~0U;
 static constexpr u32 kGuiMatrix = 0x10000U;
 static constexpr u32 kModelMatrix = 0x20000U;
@@ -165,15 +168,27 @@ static void UseMatrix(dma::DisplayList & list, const Level & level, u32 draw)
 
     if (draw == kViewMatrix)
     {
-        list.SetViewProjection(s_viewProjection);
+        list.SetViewProjection(s_viewProjection, s_window);
         return;
     }
 
     const math::Mat4 & transform = draw >= kModelMatrix ? ModelTransform(draw - kModelMatrix)
                                    : draw >= kGuiMatrix ? level.guis->transforms[draw - kGuiMatrix]
                                                         : level.entities->draws[draw].transform;
-    alignas(16) const math::Mat4 mvp = transform * s_viewProjection;
-    list.SetViewProjection(mvp);
+    alignas(16) math::Mat4 mvp = transform * s_viewProjection;
+    alignas(16) math::Vec4 window[vu::kWindowQwordCount] = { s_window[0], s_window[1] };
+
+    // A scene model's depth hacks (ModelDepth): its window depth squeezed toward the near plane's,
+    // its clip z offset.
+    if (draw >= kModelMatrix)
+    {
+        const ModelDepth & depth = ModelTransformDepth(draw - kModelMatrix);
+        window[1].z += window[0].z * (1.0f - depth.scale);
+        window[0].z *= depth.scale;
+        mvp.m[3][2] += depth.offset;
+    }
+
+    list.SetViewProjection(mvp, window);
 }
 
 // The GUIs' batches (CollectGuis), in their order: each run's once a pass of its material, under its
@@ -800,8 +815,10 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
     BeginTextures(s_passTextures, list, context, gs::WindowScale().x * math::Sqrtf(columnX), s_texturesEnabled, s_lightmapsEnabled, time,
                   viewArea);
 
-    list.SetFrameConstants(MakeFrameConstants(viewProjection, context));
+    const vu::FrameConstants constants = MakeFrameConstants(viewProjection, context);
+    list.SetFrameConstants(constants);
     CopyQwords<sizeof(math::Mat4) / 16>(&s_viewProjection, &viewProjection);
+    CopyQwords<vu::kWindowQwordCount>(s_window, &constants.gsScale);
     s_matrixDraw = kViewMatrix;
 
 #if PS2_D3BFG_GPU_SAMPLER

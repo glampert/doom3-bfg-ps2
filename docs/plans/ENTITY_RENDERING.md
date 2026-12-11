@@ -68,6 +68,8 @@ ps2_models attach NAME HEADDEF JOINT          a second entity posed at a joint o
 ps2_models pose NAME ANIM TIME_MS             joints from an animation at a fixed time
 ps2_models play NAME ANIM                     joints from an animation on the scene clock, origin in place
 ps2_models clock run|stop|MS                  the scene clock: 16 ms a frame while it runs
+ps2_models weapon NAME 0|1                    weaponDepthHack, as idWeapon sets the view weapon's
+ps2_models viewids NAME ALLOW SUPPRESS        allowSurfaceInViewID and suppressSurfaceInViewID
 ps2_models skin cpu|vu                        which path draws (cpu: id's skinning, packed on the EE)
 ps2_models clear | status | dump NAME         status logs a MODELS line; dump logs jointsInverted
 ```
@@ -290,10 +292,24 @@ triangles, the path, joints per palette) the runner checks.
 
 ### E5: the view weapon
 
-- [ ] `weaponDepthHack`/`modelDepthHack`: the weapon's depth scaled into the range nearest the eye in
-      its MVP so walls never cut it; `suppressSurfaceInViewID`/`allowSurfaceInViewID` respected.
-- [ ] In the scene: the pistol in front of the graybox wall closer than its barrel, drawn whole over
-      it; the pistol's fire animation.
+- [x] `weaponDepthHack`/`modelDepthHack` (2026-12-11): a view weapon's window depth squeezed into the
+      quarter of the range nearest the eye (`z / w` to `0.25 z / w + 0.75`, 1 still at the near plane)
+      through `gsScale.z`/`gsOffset.z`, which `DisplayList::SetViewProjection` now unpacks with every
+      matrix (`ModelDepth`, `UseMatrix`): only walls nearer than 4/3 of the near plane cut it. Not in its
+      MVP: VU1's CLIP judges z against |w|, and a vertex behind the eye is outside only because its z
+      exceeds |w|; id's scale of z, or a blend toward w, let the pistol's arms behind the eye through,
+      drawn through a negative w (the first run's 93 % weapon captures). `modelDepthHack` (particles, not
+      drawn yet) adds its offset to clip z. `suppressSurfaceInViewID`/`allowSurfaceInViewID` needed
+      nothing: id's portal walk (`RenderWorld_portals.cpp`, compiled) leaves those entities off the view's
+      list before the model path sees it; `ps2_world viewid` sets the debug view's ID to test it.
+- [x] In the scene (2026-12-11): `viewpistol` 7 units from room 1's +x wall, its barrel and hand
+      reaching 8 units past it, `weapon 1` and allowed only in view 1 as idWeapon sets the view weapon;
+      the marine and its head suppressed in view 1 as idPlayer suppresses its body. The `weapon` view
+      (view 1) draws it whole over the wall (99.99 % of the reference, which tests its depth through the
+      hack), and without the hack (`vu_nohack`) the barrel past the wall is cut (99.99-100 %); the `player`
+      view leaves the marine out (99.81-99.87 %), and every view 0 capture leaves the view pistol out. Its
+      `fire1` plays in the walk sequence: `docs/images/models-scene-view-pistol-wall-ntsc.png` and
+      `models-scene-view-pistol-fire-strip-ntsc.png`.
 
 ### E6: entities in the game
 
@@ -335,6 +351,9 @@ triangles, the path, joints per palette) the runner checks.
 - **Cooked animations** (E4): a translation channel whose 16-bit step would pass 1/16 unit stays a float;
   the tail's checksum is checked only in assertion builds (the head bounds every offset the samplers read,
   so a damaged tail can only bend a pose).
+
+- **A view weapon's depth hack is in its window depth, not its matrix** (E5, 2026-12-11): the clip
+  space stays the view's so VU1's |w| clip test keeps everything behind the eye outside.
 
 - **The marine wears Sarge's head** (`heads/sarge/sarge`, 2026-12-10).
 - **Release builds strip the CPU skinning path** once the VU1 path is settled (2026-12-10): id's

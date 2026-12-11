@@ -7,8 +7,10 @@
 // another and turns with it from the bind pose, as idActor::SetupHead binds a head. 'skin vu' draws the
 // models' cooked D3SK batches (the mesh's .d3sk beside it) through VU1 skinning instead. 'play' poses an
 // entity every frame at its animation on the scene clock (16 ms a Common frame while it runs, wrapped by
-// the animation's length), as the game's idAnimator would at game time. R4's reference scene
-// (docs/plans/ENTITY_RENDERING.md, E1, E3 and E4; model_reference.py models the same).
+// the animation's length), as the game's idAnimator would at game time. 'weapon' sets an entity's
+// weaponDepthHack and 'viewids' its allowSurfaceInViewID and suppressSurfaceInViewID, as idWeapon and
+// idPlayer set the view weapon's and the player's own. R4's reference scene
+// (docs/plans/ENTITY_RENDERING.md, E1, E3 to E5; model_reference.py models the same).
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -443,9 +445,9 @@ PS2_COLD_FUNC void Status()
     idMD5Anim::FrameCacheStats(residentAnims, cacheBytes, cacheLoads, cacheUnloads);
     Log(LogLevel::Info,
         "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
-        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s\n",
+        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
-        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, s_clock, anim.entities, anim.joints,
+        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, s_clock, anim.entities, anim.joints,
         Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
         Microseconds(anim.chainCycles), cacheBytes, strcmp(SIMDProcessor->GetName(), "PS2 VU0 joints") == 0 ? 1 : 0,
         stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
@@ -464,8 +466,8 @@ PS2_COLD_FUNC void Dump(const SceneEntity & entity)
 }
 
 // ps2_models add NAME MESH X Y Z YAW | attach NAME MESH PARENT JOINT | pose NAME ANIM TIME_MS |
-// bind NAME | play NAME ANIM | clock run|stop|MS | skin cpu|vu | clear | status | dump NAME. Every model takes the world ps2_world loaded; clear before
-// unloading it.
+// bind NAME | play NAME ANIM | clock run|stop|MS | weapon NAME 0|1 | viewids NAME ALLOW SUPPRESS | skin cpu|vu | clear | status |
+// dump NAME. Every model takes the world ps2_world loaded; clear before unloading it.
 PS2_COLD_FUNC void Models(const idCmdArgs & args)
 {
     const char * const verb = args.Argc() >= 2 ? args.Argv(1) : "";
@@ -559,6 +561,34 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    if ((strcmp(verb, "weapon") == 0 && args.Argc() == 4) || (strcmp(verb, "viewids") == 0 && args.Argc() == 5))
+    {
+        const int index = Find(args.Argv(2));
+
+        if (index < 0)
+        {
+            Log(LogLevel::Error, "[D3BFG] MODELS %s refused: no %s\n", verb, args.Argv(2));
+            return;
+        }
+
+        SceneEntity & entity = s_entities[index];
+
+        if (verb[0] == 'w')
+        {
+            entity.parms.weaponDepthHack = atoi(args.Argv(3)) != 0;
+        }
+        else
+        {
+            entity.parms.allowSurfaceInViewID = atoi(args.Argv(3));
+            entity.parms.suppressSurfaceInViewID = atoi(args.Argv(4));
+        }
+
+        Update(entity);
+        Log(LogLevel::Info, "[D3BFG] MODELS %s weapon_depth_hack=%d allow_view=%d suppress_view=%d\n", entity.name.c_str(),
+            entity.parms.weaponDepthHack ? 1 : 0, entity.parms.allowSurfaceInViewID, entity.parms.suppressSurfaceInViewID);
+        return;
+    }
+
     if (strcmp(verb, "skin") == 0 && args.Argc() == 3 && (strcmp(args.Argv(2), "cpu") == 0 || strcmp(args.Argv(2), "vu") == 0))
     {
         const auto skinning = args.Argv(2)[0] == 'v' ? ps2::renderer::world::ModelSkinning::Vu : ps2::renderer::world::ModelSkinning::Cpu;
@@ -593,7 +623,7 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     }
 
     ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
-                    "clock run|stop|MS, skin cpu|vu, clear, status or dump NAME");
+                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status or dump NAME");
 }
 
 } // namespace

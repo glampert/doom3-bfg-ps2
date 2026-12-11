@@ -63,6 +63,9 @@ static int s_capturePermille = -1;
 // console and screens. With a map loaded it stands in for the player's view until ps2_world off.
 static bool s_worldView = false;
 static renderView_t s_view;
+// The view's renderView_t::viewID (ps2_world viewid), kept across views: an entity's
+// suppressSurfaceInViewID and allowSurfaceInViewID name it (a player's view is its entity number + 1).
+static int s_viewId = 0;
 
 // The display mode (RENDERING_ARCHITECTURE.md 4.2 and 4.3): the frame-buffer resolution, how each
 // field reads it and the frame-buffer profile. The device starts in the cvars' values, and a change
@@ -247,6 +250,7 @@ void SetView(const idVec3 & eye, const idMat3 & axis)
     s_view.viewaxis = axis;
     s_view.fov_y = 90.0f;
     s_view.fov_x = RAD2DEG(2.0f * idMath::ATan(ps2::system::video::kDisplayAspect, 1.0f));
+    s_view.viewID = s_viewId;
     s_worldView = true;
 }
 
@@ -775,12 +779,13 @@ PS2_COLD_FUNC void StartPath(const char * name, int limit)
     ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD path started file=%s keys=%d frames=%d playing=%d\n", name, s_pathKeys, frames, s_pathLimit);
 }
 
-// ps2_world load MAP | unload | view EX EY EZ TX TY TZ | trace SX SY SZ EX EY EZ |
+// ps2_world load MAP | unload | view EX EY EZ TX TY TZ | viewid ID | trace SX SY SZ EX EY EZ |
 // decal OX OY OZ DX DY DZ SIZE DEPTH MATERIAL | decals | portal HANDLE open|closed | area X Y Z... |
 // connected | sound LX LY LZ SX SY SZ MAX | loader | path FILE [FRAMES] | off | status, and in debug
 // builds fly (the free-flight camera above). The queries (area, connected, sound) answer as the
 // game's would: PointInArea, AreasAreConnected and the sound world's portal walk.
-// A view looks from the eye at the target with a 90-degree vertical field of view; a trace reports
+// A view looks from the eye at the target with a 90-degree vertical field of view, as the view ID
+// viewid sets (0 until then; a player's view is its entity number + 1); a trace reports
 // the first world surface between two points. A decal projects a SIZE square of MATERIAL along
 // the direction D onto the surfaces around O, as the game's idGameLocal::ProjectDecal does it
 // unrotated and parallel; the entities build it the next time a view sees them, and decals
@@ -867,6 +872,14 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         }
 #endif // PS2_D3BFG_DEBUG
 
+        return;
+    }
+
+    if (strcmp(verb, "viewid") == 0 && args.Argc() == 3)
+    {
+        s_viewId = atoi(args.Argv(2));
+        s_view.viewID = s_viewId;
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD view_id=%d\n", s_viewId);
         return;
     }
 

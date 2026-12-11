@@ -107,17 +107,19 @@ void DisplayList::SetFrameConstants(const vu::FrameConstants & constants)
     PACK_GIFTAG((payload + vu::kNullTagQword), GIF_SET_TAG(0, 1, 0, 0, GIF_FLG_PACKED, 0), 0);
 }
 
-void DisplayList::SetViewProjection(const math::Mat4 & mvp)
+void DisplayList::SetViewProjection(const math::Mat4 & mvp, const math::Vec4 * window)
 {
     PS2_AssertMsg(m_programEntry != kNoProgram && m_directTag == nullptr, "a view-projection set without a program or inside DIRECT");
 
     // The running program reads the matrix: the pending batch starts first and the unpack waits
     // for it to end.
     StartPendingBatch();
-    Ensure(2U + vu::kMvpQwords);
+    static constexpr u32 kQwords = vu::kMvpQwords + vu::kWindowQwordCount;
+    Ensure(2U + kQwords);
     Cnt(0U, kVifFlushE, VifStcycl(1U, 1U));
-    qword_t * const payload = Cnt(vu::kMvpQwords, kVifNop, VifUnpack(UnpackFormat::V4_32, vu::kMvpQwords, vu::kFrameConstantsAddr + vu::kMvpQword, false, false));
+    qword_t * const payload = Cnt(kQwords, kVifNop, VifUnpack(UnpackFormat::V4_32, kQwords, vu::kFrameConstantsAddr + vu::kMvpQword, false, false));
     CopyQwords<vu::kMvpQwords>(payload, &mvp);
+    CopyQwords<vu::kWindowQwordCount>(payload + vu::kMvpQwords, window);
 }
 
 void DisplayList::SetProgram(vu::Program program)

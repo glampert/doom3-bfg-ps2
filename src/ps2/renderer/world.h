@@ -147,6 +147,22 @@ static constexpr u32 kMaxModelDraws = 512;
 static constexpr u32 kModelPacketBytes = 256U * 1024U; // a frame's model packets, per drawing context
 static constexpr u32 kMaxModelSkippedNames = 512;
 
+// An entity's depth hacks (id's renderEntity_t). weaponDepthHack (the player's view weapon) squeezes its
+// window depth into the quarter of the range nearest the eye: z / w becomes kWeaponDepthScale x z / w +
+// (1 - kWeaponDepthScale), 1 at the near plane, through the frame constants' gsScale.z and gsOffset.z
+// for its batches, so only walls nearer than 4/3 of the near plane cut it. Its clip space stays the
+// view's: VU1's CLIP compares z with |w|, and only an unchanged z keeps every vertex behind the eye
+// outside (+z); id's scale of clip z let those through, projected through a negative w.
+// modelDepthHack (a particle model's) moves it nearer by an offset in clip z, as id offsets it (nearer
+// is larger here), which only pushes the near plane out.
+static constexpr float kWeaponDepthScale = 0.25f;
+
+struct ModelDepth
+{
+    float scale;  // z / w's step toward 1 at the window: scale x z / w + (1 - scale)
+    float offset; // clip z grows by offset (input w is 1)
+};
+
 // A model batch: its packet, its entity's transform (ModelTransform), and its world material
 // (kNoModelMaterial: none the world names, drawn untextured). A skinned batch (the VU path) also names
 // its palette: 'paletteCount' joints, model joint 'palette[i]' of 'joints' (id's jointsInverted, 12
@@ -193,7 +209,7 @@ struct SceneSkin
 // the vertices of the instantiated surfaces and the cycles R_EntityDefDynamicModel took (the CPU path
 // skins them there; the VU path only builds jointsInverted), and the cycles the packing took, or the VU
 // path's listing of its batches (COP0 Count, 294.912 MHz), and the palette qwords the VU path's batches
-// unpack.
+// unpack; the entities drawn with a depth hack.
 struct ModelStats
 {
     ModelSkinning skinning;
@@ -211,6 +227,7 @@ struct ModelStats
     u32 peakPacketBytes;
     u32 dropped;
     u32 paletteQwords;
+    u32 depthHacks;
     char skippedNames[kMaxModelSkippedNames];
 };
 
@@ -232,6 +249,7 @@ struct SceneModels
     void * packer;
     ModelDraw * draws;
     math::Mat4 * transforms;
+    ModelDepth * depths;
     u32 * stamps;
     u8 * slots;
     u32 drawCount;
@@ -272,9 +290,11 @@ void CollectModels(const Level & level, const viewDef_t & view);
 
 const ModelStats & LastModelStats();
 
-// The coming pass's model batches and their transforms (row vectors, model to world), for EndPass.
+// The coming pass's model batches and their transforms (row vectors, model to world) with their
+// entities' depth hacks, for EndPass.
 const ModelDraw * ModelDraws(u32 & count);
 const math::Mat4 & ModelTransform(u32 index);
+const ModelDepth & ModelTransformDepth(u32 index);
 
 struct Level
 {

@@ -8054,6 +8054,37 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E5: the view weapon (2026-12-11)
+
+A model's `weaponDepthHack` squeezes its window depth into the quarter of the range nearest the eye
+(`z / w` to `0.25 z / w + 0.75`, the near plane still at 1): `DisplayList::SetViewProjection` now unpacks the
+frame constants' `gsScale` and `gsOffset` with every matrix, and a view weapon's batches take their z
+narrowed (`ModelDepth`, `UseMatrix` in `world.cpp`), so only walls nearer than 4/3 of the near plane cut
+it. The first version blended the MVP's clip z toward w instead, which keeps the near plane: the weapon
+view matched its reference at 93 %, with the pistol's upper arms, behind the eye, drawn across the top of
+the screen. VU1's CLIP judges z against |w|, and a vertex behind the eye is outside only because its z
+exceeds |w| there; any change to the z row that squeezes depth (id's scale of z too) gives that up, and
+those vertices project through a negative w. `modelDepthHack` (particle models, not drawn yet) adds its
+offset to clip z, which only grows z. `suppressSurfaceInViewID` and `allowSurfaceInViewID` already worked:
+id's portal walk leaves those entities off the view's list before the model path reads it.
+
+The model scene tests both (`config/models_scene.json`): `viewpistol` stands 7 units from room 1's +x
+wall, its barrel and hand reaching 8 units past it, set as idWeapon sets the player's view weapon
+(`ps2_models weapon viewpistol 1`, `ps2_models viewids viewpistol 1 0`), and the marine and Sarge's head
+are suppressed in view 1 as idPlayer suppresses its body. Views set their ID first (`ps2_world viewid`):
+the `weapon` view (view 1) draws the pistol whole over the wall, 99.99 % of `model_reference.py`, which now
+leaves out what the portal walk leaves out of a view and tests a view weapon's depth through the hack
+(`world_reference.weapon_depth`); with the hack off (`vu_nohack`) the barrel past the wall is cut,
+99.99-100 % of a reference drawing it as any model; the `player` view (view 1 from the lineup's camera)
+leaves out the marine and its head, 99.81-99.87 %; every view 0 capture leaves the view pistol out, and
+each `MODELS` line counts the view weapons it drew (`depth_hacks=`). The pistol's `fire1` plays in the
+walk sequence, 99.99 % at its six stops: `docs/images/models-scene-view-pistol-wall-ntsc.png` and
+`models-scene-view-pistol-fire-strip-ntsc.png`. The textured step now streams from the lineup view, as
+the view before it may leave models out. Debug test-models-retail, test-world and test-map-retail (the rigid
+entities' and GUIs' matrices now carry the window constants too) pass on NTSC and PAL; release and the
+core and game test images build; the script host tests pass (the reference's view rules and a weapon
+triangle over a nearer wall).
+
 ## R4 E4: VU0 joint arithmetic (2026-12-11)
 
 id's SIMD processor on the PS2 (`idSIMD_PS2`, tagged in `Simd.cpp`, selected at the staged startup, which

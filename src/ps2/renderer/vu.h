@@ -122,6 +122,13 @@ static constexpr u32 kFrameConstantsQwords = sizeof(FrameConstants) / 16U;
 static constexpr u32 kWindowStateQword = offsetof(FrameConstants, window) / 16U;
 static constexpr u32 kMvpQword = offsetof(FrameConstants, mvp) / 16U;
 static constexpr u32 kMvpQwords = sizeof(FrameConstants::mvp) / 16U;
+// The projection to the GS window right after the matrix: gsScale and clipShrink, gsOffset and
+// clipDistance, which DisplayList::SetViewProjection unpacks with it.
+static constexpr u32 kWindowQwordCount = 2;
+static_assert(offsetof(FrameConstants, gsScale) == 16U * (kMvpQword + kMvpQwords) && offsetof(FrameConstants, clipShrink) == offsetof(FrameConstants, gsScale) + 12U &&
+                  offsetof(FrameConstants, gsOffset) == offsetof(FrameConstants, gsScale) + 16U &&
+                  offsetof(FrameConstants, clipDistance) == offsetof(FrameConstants, gsOffset) + 12U,
+              "the window constants follow the matrix, two qwords");
 static constexpr u32 kNullTagQword = offsetof(FrameConstants, nullTag) / 16U;
 static constexpr u32 kDrawingTagsQword = offsetof(FrameConstants, stripTag) / 16U;
 static constexpr u32 kListStatsQword = offsetof(FrameConstants, stats) / 16U;

@@ -41,12 +41,13 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     const u32 headBytes = (static_cast<u32>(sizeof(SceneModels)) + 63U) & ~63U;
     const u32 packetsBytes = 2U * kModelPacketBytes;
     const u32 transformsBytes = static_cast<u32>(sizeof(math::Mat4)) * kMaxSceneModels;
+    const u32 depthsBytes = (static_cast<u32>(sizeof(ModelDepth)) * kMaxSceneModels + 15U) & ~15U;
     const u32 drawsBytes = (static_cast<u32>(sizeof(ModelDraw)) * kMaxModelDraws + 15U) & ~15U;
     const u32 stampsBytes = static_cast<u32>(sizeof(u32)) * kMaxSharedVertices;
     const u32 slotsBytes = kMaxSharedVertices;
     const u32 packerBytes = kModelPackerBytes;
     u8 * const block = static_cast<u8 *>(
-        system::heap::TryAlloc(headBytes + packetsBytes + transformsBytes + drawsBytes + stampsBytes + slotsBytes + packerBytes, TAG_RENDER, 64));
+        system::heap::TryAlloc(headBytes + packetsBytes + transformsBytes + depthsBytes + drawsBytes + stampsBytes + slotsBytes + packerBytes, TAG_RENDER, 64));
 
     if (block == nullptr) [[unlikely]]
     {
@@ -60,6 +61,8 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     cursor += packetsBytes;
     models->transforms = static_cast<math::Mat4 *>(static_cast<void *>(cursor));
     cursor += transformsBytes;
+    models->depths = static_cast<ModelDepth *>(static_cast<void *>(cursor));
+    cursor += depthsBytes;
     models->draws = static_cast<ModelDraw *>(static_cast<void *>(cursor));
     cursor += drawsBytes;
     models->stamps = static_cast<u32 *>(static_cast<void *>(cursor));
@@ -279,6 +282,12 @@ const math::Mat4 & ModelTransform(u32 index)
 {
     PS2_AssertMsg(s_models != nullptr && index < s_models->transformCount, "a model transform outside the pass's");
     return s_models->transforms[index];
+}
+
+const ModelDepth & ModelTransformDepth(u32 index)
+{
+    PS2_AssertMsg(s_models != nullptr && index < s_models->transformCount, "a model transform outside the pass's");
+    return s_models->depths[index];
 }
 
 } // namespace ps2::renderer::world

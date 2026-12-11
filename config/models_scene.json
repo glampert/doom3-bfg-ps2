@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "comment": "R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1-E4): md5 models placed in the graybox's room 1 by ps2_models, drawn from fixed cameras in their bind pose and posed. Containers are searched in order for each model and animation file (generated/rendermodels/..., generated/anim/...). An attached entity stands at a joint of the entity it names and turns with it, as idActor::SetupHead binds a head. Times are multiples of 125 ms, so 24 Hz animations land on whole frames. The untextured scene leaves out surfaces whose material deforms or is translucent (R7 draws them): skipped_materials names them, and the target logs the ones it left out. Each playback sequence plays an anim on every entity it names (ps2_models play) on the scene clock, which runs 16 ms a frame: it is stopped every 'frames' frames, 'stops' times, and the views captured at the clock it stopped at (each anim at the clock wrapped by its length), untextured and held to the reference, and the textured views checked by eye.",
+  "comment": "R4's reference scene (docs/plans/ENTITY_RENDERING.md, E1-E5): md5 models placed in the graybox's room 1 by ps2_models, drawn from fixed cameras in their bind pose and posed. Containers are searched in order for each model and animation file (generated/rendermodels/..., generated/anim/...). An attached entity stands at a joint of the entity it names and turns with it, as idActor::SetupHead binds a head. Times are multiples of 125 ms, so 24 Hz animations land on whole frames. The untextured scene leaves out surfaces whose material deforms or is translucent (R7 draws them): skipped_materials names them, and the target logs the ones it left out. Each playback sequence plays an anim on every entity it names (ps2_models play) on the scene clock, which runs 16 ms a frame: it is stopped every 'frames' frames, 'stops' times, and the views captured at the clock it stopped at (each anim at the clock wrapped by its length), untextured and held to the reference, and the textured views checked by eye. A view names its renderView_t::viewID (view_id, 0 when left out; the player's view is 1) and may name the states that capture it (states); an entity's allow_view and suppress_view leave it out of views as id's portal walk does, and weapon_depth_hack makes it a view weapon, drawn through its depth hack: viewpistol stands 7 units from room 1's +x wall with its barrel past it, allowed only in the player's view as idWeapon allows the view weapon, and the marine and its head are suppressed there as idPlayer suppresses its own body.",
   "skipped_materials": ["models/weapons/pistol/pistol_mflash", "models/weapons/pistol/pistol_mflash2", "models/characters/common/leftsarge", "models/characters/common/rightsarge", "models/monsters/hellknight/gob", "models/monsters/hellknight/gob2"],
   "containers": ["_common.resources", "maps/mars_city1.resources", "maps/caverns1.resources", "maps/admin.resources"],
   "entities": [
@@ -16,12 +16,14 @@
       "mesh": "models/md5/chars/marine.md5mesh",
       "origin": [300, -64, 0],
       "yaw": 180,
+      "suppress_view": 1,
       "pose": { "anim": "models/md5/chars/walk_normal.md5anim", "time": 500 }
     },
     {
       "name": "sarge",
       "mesh": "models/md5/heads/sarge/sarge.md5mesh",
       "attach": { "to": "marine", "joint": "Shoulders" },
+      "suppress_view": 1,
       "pose": { "anim": "models/md5/heads/sarge/sargeidle.md5anim", "time": 1000 }
     },
     {
@@ -29,6 +31,15 @@
       "mesh": "models/md5/weapons/pistol_view/viewpistol.md5mesh",
       "origin": [96, 0, 64],
       "yaw": 0,
+      "pose": { "anim": "models/md5/weapons/pistol_view/fire1.md5anim", "time": 125 }
+    },
+    {
+      "name": "viewpistol",
+      "mesh": "models/md5/weapons/pistol_view/viewpistol.md5mesh",
+      "origin": [505, 0, 64],
+      "yaw": 0,
+      "weapon_depth_hack": true,
+      "allow_view": 1,
       "pose": { "anim": "models/md5/weapons/pistol_view/fire1.md5anim", "time": 125 }
     }
   ],
@@ -39,12 +50,13 @@
         "hellknight": "models/md5/monsters/hellknight/walk7.md5anim",
         "marine": "models/md5/chars/walk_normal.md5anim",
         "sarge": "models/md5/heads/sarge/sargeidle.md5anim",
-        "pistol": "models/md5/weapons/pistol_view/fire1.md5anim"
+        "pistol": "models/md5/weapons/pistol_view/fire1.md5anim",
+        "viewpistol": "models/md5/weapons/pistol_view/fire1.md5anim"
       },
       "stops": 6,
       "frames": 15,
-      "views": ["hellknight", "lineup"],
-      "textured_views": ["hellknight"]
+      "views": ["hellknight", "lineup", "weapon"],
+      "textured_views": ["hellknight", "weapon"]
     },
     {
       "name": "idle",
@@ -52,7 +64,8 @@
         "hellknight": "models/md5/monsters/hellknight/idle2.md5anim",
         "marine": "models/md5/chars/stand.md5anim",
         "sarge": "models/md5/heads/sarge/sargeidle.md5anim",
-        "pistol": "models/md5/weapons/pistol_view/idle.md5anim"
+        "pistol": "models/md5/weapons/pistol_view/idle.md5anim",
+        "viewpistol": "models/md5/weapons/pistol_view/idle.md5anim"
       },
       "stops": 3,
       "frames": 40,
@@ -64,6 +77,8 @@
     { "name": "lineup", "camera": [56, 0, 80, 300, 0, 64] },
     { "name": "hellknight", "camera": [180, 40, 96, 330, 72, 72] },
     { "name": "marine", "camera": [200, -40, 72, 300, -64, 52] },
-    { "name": "pistol", "camera": [96, 0, 64, 196, 0, 64] }
+    { "name": "pistol", "camera": [96, 0, 64, 196, 0, 64] },
+    { "name": "weapon", "camera": [505, 0, 64, 605, 0, 64], "view_id": 1 },
+    { "name": "player", "camera": [56, 0, 80, 300, 0, 64], "view_id": 1, "states": ["posed", "vu_posed"] }
   ]
 }

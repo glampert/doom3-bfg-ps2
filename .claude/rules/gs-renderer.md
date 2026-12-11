@@ -227,7 +227,15 @@ coordinates; CLUTs; VRAM and mipmaps.
   the EE writing only each batch's palette from id's `jointsInverted` (`DisplayList::DrawSkinnedBatch`: a
   CNT after the packet's REF). Deform and translucent surfaces are left out and named on the `MODELS` line.
   `world_batch.cpp` holds the store so the core images link `world.cpp` without id's renderer: keep engine
-  calls out of it.
+  calls out of it. **Depth hacks** (E5, 2026-12-11): a model's `weaponDepthHack` squeezes its window depth
+  into the quarter of the range nearest the eye through `gsScale.z`/`gsOffset.z`, which
+  `DisplayList::SetViewProjection` unpacks with every matrix (`ModelDepth`, `UseMatrix`); its clip space
+  stays the view's. **Never change a matrix's z row to move depth:** VU1's CLIP judges z against |w|, and
+  a vertex behind the eye is outside only because z exceeds |w| there; id's scale of z (and any blend
+  toward w) let the view pistol's arms behind the eye through, drawn through a negative w.
+  `modelDepthHack` adds its offset to clip z (nearer is larger here), which keeps that. id's portal walk
+  already drops entities by `suppressSurfaceInViewID`/`allowSurfaceInViewID`; `ps2_world viewid` sets the
+  debug view's ID.
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

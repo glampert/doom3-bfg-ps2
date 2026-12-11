@@ -433,6 +433,8 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                           { axis[1].x, axis[1].y, axis[1].z, 0.0f },
                                           { axis[2].x, axis[2].y, axis[2].z, 0.0f },
                                           { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
+        models.depths[transform] = { parms.weaponDepthHack ? kWeaponDepthScale : 1.0f, parms.modelDepthHack };
+        s_stats.depthHacks += parms.weaponDepthHack || parms.modelDepthHack != 0.0f ? 1U : 0U;
         ++s_stats.entities;
 
         for (int index = 0; index < model->NumSurfaces() && !full; ++index)

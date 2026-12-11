@@ -132,6 +132,34 @@ class ModelReferenceTests(unittest.TestCase):
     def test_skipped_materials_leave(self):
         self.assertEqual(model_reference.skinned_triangles(self.entry(None, 0), frozenset({"textures/test"})), [])
 
+    def test_view_ids_leave_entities_out_as_ids_portal_walk_does(self):
+        self.assertTrue(model_reference.drawn_in({}, 0))
+        self.assertFalse(model_reference.drawn_in({"suppress_view": 1}, 1))
+        self.assertTrue(model_reference.drawn_in({"suppress_view": 1}, 0))
+        self.assertFalse(model_reference.drawn_in({"allow_view": 1}, 0))
+        self.assertTrue(model_reference.drawn_in({"allow_view": 1}, 1))
+        scene = {"entities": [{"name": "gun", "weapon_depth_hack": True, "allow_view": 1}, {"name": "body", "suppress_view": 1}, {"name": "wall"}]}
+        triangles = {"gun": ["g"], "body": ["b1", "b2"], "wall": ["w"]}
+        self.assertEqual(model_reference.view_triangles(scene, triangles, 0), (["b1", "b2", "w"], None))
+        self.assertEqual(model_reference.view_triangles(scene, triangles, 1), (["w", "g"], 1))
+        self.assertEqual(model_reference.view_triangles(scene, triangles, 1, depth_hack=False), (["g", "w"], None))
+
+    def test_a_view_weapon_draws_over_a_nearer_wall(self):
+        world = model_reference.world_reference
+        near = world.NEAR
+        # The hack keeps the near plane and orders depths as distance does, every weapon depth nearer
+        # than a wall past 4/3 of the near plane.
+        self.assertAlmostEqual(world.weapon_depth(near), near, places=3)
+        self.assertLess(world.weapon_depth(10.0), world.weapon_depth(20.0))
+        self.assertLess(world.weapon_depth(1000.0), near * 4.0 / 3.0)
+        wall = ("wall", (([10.0, -100.0, -100.0], [200, 0, 0]), ([10.0, 100.0, -100.0], [200, 0, 0]), ([10.0, 0.0, 100.0], [200, 0, 0])))
+        gun = ("gun", (([20.0, -2.0, -2.0], [0, 0, 200]), ([20.0, 2.0, -2.0], [0, 0, 200]), ([20.0, 0.0, 2.0], [0, 0, 200])))
+        plain, _ = world.rasterize([wall, gun], (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 32, 32)
+        hacked, _ = world.rasterize([wall, gun], (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 32, 32, weapon_from=1)
+        self.assertEqual(plain[16][16], (200, 0, 0))
+        self.assertEqual(hacked[16][16], (0, 0, 200))
+        self.assertEqual(hacked[2][16], (200, 0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()
