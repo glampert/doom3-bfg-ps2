@@ -16,6 +16,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 
 namespace assets
@@ -406,6 +407,15 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
 bool ReadSkin(const std::vector<std::uint8_t> & file, std::vector<SkinBatch> & batches, std::string & error)
 {
     batches.clear();
+
+    // skin::Validate takes a 32-bit size. Bounding it here also keeps GCC 13's -Wrestrict from
+    // assuming a copy of 2^63 bytes (CI's Ubuntu job).
+    if (file.size() < skin::kHeaderBytes || file.size() > std::numeric_limits<std::uint32_t>::max())
+    {
+        error = "file size out of range";
+        return false;
+    }
+
     std::unique_ptr<Block[]> copy(new Block[(file.size() + 15) / 16]);
     std::memcpy(copy.get(), file.data(), file.size());
     skin::Sections sections;
