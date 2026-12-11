@@ -322,9 +322,25 @@ triangles, the path, joints per palette) the runner checks.
       held weapons), cinematic models (the arrival's hangar ship, Campbell, the receptionist), animated
       props and AF bodies; the player's view weapon in the player view. Entities spawned in play too
       (a dropped item, a thrown weapon), which no cooked record covers.
-- [ ] Shading: each entity's diffuse times an ambient colour sampled from the baked light at its
-      origin (8.5); per-vertex dynamic lights are R5. `customSkin`, `shaderParms` colours and the
-      material's translucent and additive stages as passes, as the world draws them.
+- [ ] Ambient probes (decided 2026-12-11, Decisions): the world cook adds a probe grid to each area of the
+      D3WD. Probes sit on a 64-unit grid (the spacing to check against captures), only in cells
+      where an entity can be: up to a body's height above the area's floors (upward-facing triangles and
+      the AAS's areas), cells in solid space dropped. The two outdoor areas would hold 1.4 M probes as a
+      full box grid, and the indoor ones 69 k (mars_city1's area bounds). Each probe holds the light a
+      body receives there from the baker's class A lights: the same projection, falloff, shader colour
+      and occlusion rays, without the surface's N·L, at the lightmaps' exposure so an entity and the floor it
+      stands on match. A probe that a switch group (classes B to D) reaches also lists that layer's
+      contribution. Format: per area, the grid's origin and dimensions, a sparse cell index and a few
+      bytes a probe; resident with the D3WD's tables or streamed with the area's packets, chosen by its
+      measured size.
+- [ ] Shading: each entity's diffuse times its ambient colour, per frame. The colour comes from the probes
+      around its origin in its area, blended trilinearly over the probes that exist, plus each layer's
+      contribution times the level `world::UpdateLayers` set. An area without probes falls back to
+      its nearest probe, then its mean. Per-vertex dynamic lights are R5. `customSkin`,
+      `shaderParms` colours and the material's translucent and additive stages are passes, as the world
+      draws them. The references (`model_reference.py`, `world_reference.py`) read the cooked probes
+      and blend them the same way; a debug `ps2_models`/`ps2_world` command logs an entity's ambient
+      and the probes it blended.
 - [ ] `make test-game` and `test-map` draw their fixtures' entities; `test-map-retail` captures
       mars_city1's arrival with its characters and the view weapon (`give weapon_pistol` in debug, as
       the player has none in section 0).
@@ -354,6 +370,22 @@ triangles, the path, joints per palette) the runner checks.
 
 - **A view weapon's depth hack is in its window depth, not its matrix** (E5, 2026-12-11): the clip
   space stays the view's so VU1's |w| clip test keeps everything behind the eye outside.
+- **Entities take their ambient light from a cooked probe grid** (E6, 2026-12-11), not from the
+  lightmap under their origin as Quake does:
+  - **No data on the EE.** The EE no longer holds the lightmap pages (655 KB for mars_city1's 10, past
+    the section walk's heap headroom). The streamed copies are in the GS's PSMT8 layout, and the chroma
+    is only in the streamed packets' vertex colours.
+  - **Grates have no lightmap.** The 204 alpha-tested surfaces are lit per vertex.
+  - **The trace fails where monsters are.** A trace down misses flying monsters and jumps, and jumps
+    at steps and shadow edges.
+  - **The floor isn't the body.** A floor's light, horizontal and with its N·L, is not what lights a
+    body 70 units tall.
+  - **A texel can't be split by light,** which R5 needs to take out the lights it evaluates per
+    vertex.
+
+  Probes measure light where the body is, in colour, anywhere in the area, and blend without jumps;
+  layers come with each switch group's contribution per probe. They cost a cook stage, probes placed
+  sparsely and dropped in solid space, and they can miss pools of light smaller than the grid.
 
 - **The marine wears Sarge's head** (`heads/sarge/sarge`, 2026-12-10).
 - **Release builds strip the CPU skinning path** once the VU1 path is settled (2026-12-10): id's
@@ -391,8 +423,9 @@ character at arm's length (the view weapon tighter, 1/32), which is under a pixe
 
 ## Open questions
 
-- **Ambient light at an entity.** The lightmap sample under the origin (Quake's way) needs a CPU
-  lookup into the pages the EE no longer keeps whole; a cooked probe grid per area is the alternative.
-  Decide at E6.
+- **Probes and R5.** R5 lights an entity per vertex from its four strongest lights, so the ambient
+  must then leave those out. Whether the probes keep their strongest lights' contributions apart, so
+  R5 can subtract them, and a dominant direction for its shading by normal, is decided with R5. E6's
+  format leaves room for both.
 - **Normals.** Nothing in R4 shades by normal; the vertex format leaves them out until R5's lights
   need them, which changes the batch layout then.

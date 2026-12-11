@@ -1108,8 +1108,9 @@ be measured at gate R5.
   surfaces in its proc): cooked into `.d3md` with baked per-vertex colour from the same
   baker (with occlusion), drawn with layout WC; dynamic lights as above. Movers (doors,
   `func_mover`) take dynamic light sets like characters.
-- **Characters and movers**: ambient from the baked light at the entity's position (the
-  lightmap sample under the entity, as Quake does, or an optional cooked probe grid), plus
+- **Characters and movers**: ambient from the baked light at the entity's position, blended
+  from a cooked probe grid per area (decided 2026-12-11 over Quake's lightmap sample under the
+  entity; reasons and format in [ENTITY_RENDERING.md](ENTITY_RENDERING.md), E6), plus
   the four strongest lights (static and dynamic) per entity evaluated per vertex, plus
   per-vertex Blinn specular for armour and metal (section 10.2). Static lights lighting a
   monster are therefore dynamic per vertex, which is what makes monsters read correctly

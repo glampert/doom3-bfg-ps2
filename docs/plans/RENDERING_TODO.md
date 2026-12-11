@@ -526,7 +526,7 @@ animation, the view weapon and the game's entities.
 
 - [ ] Runtime: four-light per-vertex path in `world_lit.vcl` and the model programs; light
       binding per batch by intensity x falloff; the projected two-pass path; flashlight and
-      muzzle flash; entity light sets with the baked ambient sample; per-vertex Blinn
+      muzzle flash; entity light sets over the probe grid's ambient (R4 E6); per-vertex Blinn
       specular through `HIGHLIGHT2`; alpha ownership per pass sequence (8.4, 8.5, 10.3).
 - [ ] Cook: smooth light images folded into falloff polynomials; patterned images and
       `flashlight5` as `PSMT8` cookies (8.4).
