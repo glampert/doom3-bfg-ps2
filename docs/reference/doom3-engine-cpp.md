@@ -27,8 +27,8 @@ before touching that subsystem.
 - A failed plane/ray intersection leaves its scale output untouched. Surface ray tests
   must check the return value before reading scale. Empty trace models have zero silhouette
   edges; do not read `unsortedSilEdges[0]` in that case.
-- The scalar SIMD processor and PS2 system adapter have virtual destructors on portable
-  builds. Deleting a derived object through an abstract base with a nonvirtual destructor
+- The scalar SIMD processor (host test builds) and PS2 system adapter have virtual destructors on
+  portable builds; the PS2's SIMD processor is a static instance, never deleted. Deleting a derived object through an abstract base with a nonvirtual destructor
   is not made safe by disabling RTTI.
 - `idPolynomial` originally allocated coefficients without a destructor and used a
   shallow implicit copy constructor. Debug `idLib::Init`'s polynomial tests leaked

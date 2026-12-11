@@ -587,7 +587,9 @@ remain unsupported until the campaign filesystem is linked. Unimplemented game/U
 diagnostic. Core `Error` is fatal; lexer fixtures that need to reject malformed input
 without terminating use the engine's `LEXFL_NOERRORS` flag.
 
-`idLib::Init` initializes strings, dictionaries, math and the generic SIMD processor.
+`idLib::Init` initializes strings, dictionaries and math. The PS2's SIMD processor is one static
+`idSIMD_PS2` (`Simd.h`, a final class every `SIMDProcessor` call reaches directly), so `idSIMD`'s
+`Init`, `InitProcessor` and `Shutdown` do nothing there.
 The initial job manager creates no workers. Dependencies complete before their dependent
 list executes, and the original scalar executor handles synchronization points and
 completion bookkeeping. Explicit parallelism requests still run on the caller.
@@ -639,8 +641,8 @@ builds with it, and `src/tools/scripts/run_mapspawn.py --heap N` runs it
 (`PS2_D3BFG_VU0_JOINTS`, 1 by default: id's SIMD processor on the PS2 does
 `ConvertJointQuatsToJointMats` and `TransformJoints` with `ps2/math/joints.h`), for an A/B of the two:
 `run_models_retail.py --build debug-scalarjoints` runs the model scene on it, and its `MODELS` lines'
-`convert_us` and `chain_us` time the two calls. Debug builds can also switch at run time with id's
-`com_forceGenericSIMD`.
+`convert_us` and `chain_us` time the two calls. There is no run-time switch: the PS2 has one SIMD
+processor, and id's `com_forceGenericSIMD` is compiled out.
 
 Per-tag (tracking builds) and total reports track current and peak requested/backing bytes.
 Backing is the slot's class size or the block's size, header included. `GetArenaStats` adds

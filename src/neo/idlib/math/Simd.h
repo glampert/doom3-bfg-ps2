@@ -88,8 +88,9 @@ struct dominantTri_t;
 class idSIMDProcessor {
 public:
 									idSIMDProcessor() { cpuid = CPUID_NONE; }
-#if defined( ID_PS2 ) || defined( ID_HOST_TEST )
-	// [PS2_D3BFG]: Generic processors are destroyed through their abstract base pointer.
+#if defined( ID_HOST_TEST )
+	// [PS2_D3BFG]: Generic processors are destroyed through their abstract base pointer. The PS2's
+	// one processor is a static instance, never deleted, and keeps a trivial destructor.
 	virtual ~idSIMDProcessor() {}
 #endif
 
@@ -115,7 +116,32 @@ public:
 	virtual void VPCALL UntransformJoints( idJointMat *jointMats, const int *parents, const int firstJoint, const int lastJoint ) = 0;
 };
 
+#if defined( ID_PS2 )
+#include "Simd_Generic.h"
+
+/*
+===============================================================================
+
+	[PS2_D3BFG]: The PS2's one SIMD processor: the generic implementation, with the md5 joint
+	arithmetic in VU0 macro mode when PS2_D3BFG_VU0_JOINTS is set (ps2/math/joints.h). It is a
+	static instance, and SIMDProcessor's type is this final class, so every call through it is a
+	direct call the compiler can see, not a virtual one.
+
+===============================================================================
+*/
+class idSIMD_PS2 final : public idSIMD_Generic {
+public:
+	const char * VPCALL GetName() const override;
+#if PS2_D3BFG_VU0_JOINTS
+	void VPCALL ConvertJointQuatsToJointMats( idJointMat *jointMats, const idJointQuat *jointQuats, const int numJoints ) override;
+	void VPCALL TransformJoints( idJointMat *jointMats, const int *parents, const int firstJoint, const int lastJoint ) override;
+#endif
+};
+
+extern idSIMD_PS2 *SIMDProcessor;
+#else
 // pointer to SIMD processor
 extern idSIMDProcessor *SIMDProcessor;
+#endif
 
 #endif /* !__MATH_SIMD_H__ */

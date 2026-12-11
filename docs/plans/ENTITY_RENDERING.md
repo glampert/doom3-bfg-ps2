@@ -263,8 +263,8 @@ triangles, the path, joints per palette) the runner checks.
 - [x] The joint pipeline measured (2026-12-10, PCSX2, debug: id's code at `-Os`), per joint over the
       scene's 261: the frames decoded and blended 1.07 µs (1.4 µs from the `.d3an`), quaternions to
       matrices 0.46 µs, the parent chain 1.02 µs. The last two are now VU0 macro mode (2026-12-11,
-      `ps2/math/joints.h`): id's SIMD processor on the PS2 (`idSIMD_PS2` in `Simd.cpp`, tagged, selected at
-      the staged startup) overrides `ConvertJointQuatsToJointMats` and `TransformJoints`, which the game's
+      `ps2/math/joints.h`): id's SIMD processor on the PS2 (`idSIMD_PS2`, tagged in `Simd.h`, the one static
+      instance `SIMDProcessor` names, a final class so its calls are direct) overrides `ConvertJointQuatsToJointMats` and `TransformJoints`, which the game's
       animator calls, following id's arithmetic operation for operation; `make VU0_JOINTS=0` builds id's
       scalar code (`build/<config>-scalarjoints`) for the A/B. The core gate's `math/vu0-joint-quats` and
       `math/vu0-joint-chain` hold them to id's scalar code (a seeded sign error fails the first). The scene,

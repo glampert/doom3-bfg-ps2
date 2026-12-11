@@ -97,12 +97,6 @@ PS2_COLD_FUNC InitResult Init(idCommon & owner)
     }
 
     idLib::Init();
-
-    // id's Common selects its SIMD processor here (idCommonLocal::InitSIMD): the PS2's does the md5
-    // joint arithmetic in VU0 macro mode (PS2_D3BFG_VU0_JOINTS; generic otherwise). idLib's shutdown
-    // frees it.
-    idSIMD::InitProcessor("doom", false);
-
     if (Complete(Stage::Idlib))
     {
         return InitResult::Stopped;

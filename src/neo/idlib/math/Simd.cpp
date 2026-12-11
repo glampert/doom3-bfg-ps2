@@ -35,25 +35,29 @@ If you have questions concerning this license or the applicable additional terms
 #include "Simd_SSE.h"
 #endif
 
-#if defined( ID_PS2 ) && PS2_D3BFG_VU0_JOINTS
+#if defined( ID_PS2 )
+#if PS2_D3BFG_VU0_JOINTS
 #include "ps2/math/joints.h"
+#endif
 
 /*
 ===============================================================================
 
-	[PS2_D3BFG]: The generic implementation with the md5 joint arithmetic in VU0 macro mode
-	(ps2/math/joints.h): what posing an animated entity spends over half its EE time in. Arrays
-	that are not 16-byte aligned (none of id's are) take the generic code.
+	[PS2_D3BFG]: The PS2's one SIMD processor (Simd.h). Every pointer names the same static
+	instance, so idSIMD has nothing to allocate, select or free. Arrays that are not 16-byte
+	aligned (none of id's are) take the generic code.
 
 ===============================================================================
 */
-class idSIMD_PS2 : public idSIMD_Generic {
-public:
-	virtual const char * VPCALL GetName() const { return "PS2 VU0 joints"; }
-	virtual void VPCALL ConvertJointQuatsToJointMats( idJointMat *jointMats, const idJointQuat *jointQuats, const int numJoints );
-	virtual void VPCALL TransformJoints( idJointMat *jointMats, const int *parents, const int firstJoint, const int lastJoint );
-};
+const char * VPCALL idSIMD_PS2::GetName() const {
+#if PS2_D3BFG_VU0_JOINTS
+	return "PS2 VU0 joints";
+#else
+	return idSIMD_Generic::GetName();
+#endif
+}
 
+#if PS2_D3BFG_VU0_JOINTS
 void VPCALL idSIMD_PS2::ConvertJointQuatsToJointMats( idJointMat *jointMats, const idJointQuat *jointQuats, const int numJoints ) {
 	if ( ( ( (uintptr_t)jointMats | (uintptr_t)jointQuats ) & 15 ) != 0 ) {
 		idSIMD_Generic::ConvertJointQuatsToJointMats( jointMats, jointQuats, numJoints );
@@ -71,9 +75,16 @@ void VPCALL idSIMD_PS2::TransformJoints( idJointMat *jointMats, const int *paren
 }
 #endif
 
+static idSIMD_PS2	simdProcessorPS2;
+
+idSIMD_PS2 *		processor = &simdProcessorPS2;
+idSIMD_PS2 *		generic = &simdProcessorPS2;
+idSIMD_PS2 *		SIMDProcessor = &simdProcessorPS2;
+#else
 idSIMDProcessor	*	processor = NULL;			// pointer to SIMD processor
 idSIMDProcessor *	generic = NULL;				// pointer to generic SIMD implementation
 idSIMDProcessor *	SIMDProcessor = NULL;
+#endif
 
 /*
 ================
@@ -81,10 +92,12 @@ idSIMD::Init
 ================
 */
 void idSIMD::Init() {
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2's one processor is a static instance.
 	generic = new (TAG_MATH) idSIMD_Generic;
 	generic->cpuid = CPUID_GENERIC;
 	processor = NULL;
 	SIMDProcessor = generic;
+#endif
 }
 
 /*
@@ -93,6 +106,7 @@ idSIMD::InitProcessor
 ============
 */
 void idSIMD::InitProcessor( const char *module, bool forceGeneric ) {
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 has one processor, nothing to select.
 	cpuid_t cpuid;
 	idSIMDProcessor *newProcessor;
 
@@ -112,8 +126,6 @@ void idSIMD::InitProcessor( const char *module, bool forceGeneric ) {
 			} else {
 				processor = generic;
 			}
-#elif defined( ID_PS2 ) && PS2_D3BFG_VU0_JOINTS
-			processor = new (TAG_MATH) idSIMD_PS2;	// [PS2_D3BFG]: VU0 joint arithmetic
 #else
 			processor = generic;
 #endif
@@ -137,6 +149,7 @@ void idSIMD::InitProcessor( const char *module, bool forceGeneric ) {
 		idLib::sys->FPU_SetDAZ( true );
 		idLib::common->Printf( "enabled Denormals-Are-Zero mode\n" );
 	}
+#endif
 }
 
 /*
@@ -145,6 +158,7 @@ idSIMD::Shutdown
 ================
 */
 void idSIMD::Shutdown() {
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2's one processor is a static instance.
 	if ( processor != generic ) {
 		delete processor;
 	}
@@ -152,6 +166,7 @@ void idSIMD::Shutdown() {
 	generic = NULL;
 	processor = NULL;
 	SIMDProcessor = NULL;
+#endif
 }
 
 // [PS2_D3BFG]: Disabled

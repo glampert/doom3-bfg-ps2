@@ -76,7 +76,9 @@ idCVar com_smp( "com_smp", "0", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT|CVAR_ROM, "sy
 #else
 idCVar com_smp( "com_smp", "1", CVAR_BOOL|CVAR_SYSTEM|CVAR_NOCHEAT, "run the game and draw code in a separate thread" );
 #endif
-DEV_CVAR( idCVar com_forceGenericSIMD( "com_forceGenericSIMD", "0", CVAR_BOOL | CVAR_SYSTEM | CVAR_NOCHEAT, "force generic platform independent SIMD" ) );	// [PS2_D3BFG]
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 has one SIMD processor (Simd.h).
+idCVar com_forceGenericSIMD( "com_forceGenericSIMD", "0", CVAR_BOOL | CVAR_SYSTEM | CVAR_NOCHEAT, "force generic platform independent SIMD" );
+#endif
 
 #ifdef ID_RETAIL
 idCVar com_allowConsole( "com_allowConsole", "0", CVAR_BOOL | CVAR_SYSTEM | CVAR_INIT, "allow toggling console with the tilde key" );
@@ -871,11 +873,9 @@ idCommonLocal::InitSIMD
 =================
 */
 void idCommonLocal::InitSIMD() {
-#if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG	// [PS2_D3BFG]: Developer cvars are debug-only on the PS2.
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 has one SIMD processor (Simd.h).
 	idSIMD::InitProcessor( "doom", com_forceGenericSIMD.GetBool() );
 	com_forceGenericSIMD.ClearModified();
-#else
-	idSIMD::InitProcessor( "doom", false );
 #endif
 }
 

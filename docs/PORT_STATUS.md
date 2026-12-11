@@ -8073,6 +8073,12 @@ core gate passes with both new checks; debug test-models-retail (PAL 99.78-99.88
 ended on a host SIGILL in PCSX2's startup, then passed), test-map-retail (four sessions) and test-game
 pass on the VU0 build; release and the scalar variants of both configurations build.
 
+Later the same day the PS2 kept one SIMD processor: `processor`, `generic` and `SIMDProcessor` are
+`idSIMD_PS2 *` and all name one static instance (tagged in `Simd.h`/`Simd.cpp`), a final class, so the
+compiler calls its methods directly (the production `Anim_Blend.o`'s 15 sites link `idSIMD_PS2::` and
+`idSIMD_Generic::` methods, no vtable loads). `idSIMD::Init`, `InitProcessor` and `Shutdown` do nothing on
+the PS2, which no longer allocates a processor, and `com_forceGenericSIMD` is compiled out there.
+
 ## R4 E4: animation (2026-12-10)
 
 `ps2_models play NAME ANIM` poses an entity every Common frame at its animation on a scene clock

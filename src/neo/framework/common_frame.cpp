@@ -401,7 +401,9 @@ void idCommonLocal::ProcessGameReturn( const gameReturn_t & ret ) {
 	}
 }
 
-DEV_CVAR( extern idCVar com_forceGenericSIMD );	// [PS2_D3BFG]
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 has one SIMD processor (Simd.h).
+extern idCVar com_forceGenericSIMD;
+#endif
 
 /*
 =================
@@ -429,7 +431,7 @@ void idCommonLocal::Frame() {
 		// This is the only place this is incremented
 		idLib::frameNumber++;
 
-#if !defined( ID_PS2 ) || PS2_D3BFG_DEBUG	// [PS2_D3BFG]: Developer cvars are debug-only on the PS2.
+#if !defined( ID_PS2 )	// [PS2_D3BFG]: The PS2 has one SIMD processor (Simd.h).
 		// allow changing SIMD usage on the fly
 		if ( com_forceGenericSIMD.IsModified() ) {
 			idSIMD::InitProcessor( "doom", com_forceGenericSIMD.GetBool() );
