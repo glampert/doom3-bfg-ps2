@@ -99,6 +99,7 @@ struct SceneState
     LoadedSkin skins[kMaxEntities];
     alignas(16) idJointQuat frame[kMaxModelJoints];
     int allJoints[kMaxModelJoints];
+    int parents[kMaxModelJoints];
 };
 
 static SceneState * s_state = nullptr;
@@ -106,6 +107,7 @@ static SceneEntity * s_entities = nullptr;
 static LoadedSkin * s_skins = nullptr;
 static idJointQuat * s_frame = nullptr;
 static int * s_allJoints = nullptr;
+static int * s_parents = nullptr;
 
 // Allocates the scene's state for its first model; false, logged, when there is no memory for it.
 PS2_COLD_FUNC bool AcquireState()
@@ -128,6 +130,7 @@ PS2_COLD_FUNC bool AcquireState()
     s_skins = s_state->skins;
     s_frame = s_state->frame;
     s_allJoints = s_state->allJoints;
+    s_parents = s_state->parents;
     return true;
 }
 
@@ -145,6 +148,7 @@ PS2_COLD_FUNC void ReleaseState()
     s_skins = nullptr;
     s_frame = nullptr;
     s_allJoints = nullptr;
+    s_parents = nullptr;
 }
 
 // The cycles as microseconds: COP0 Count runs at 294.912 MHz.
@@ -439,11 +443,11 @@ PS2_COLD_FUNC void Status()
     idMD5Anim::FrameCacheStats(residentAnims, cacheBytes, cacheLoads, cacheUnloads);
     Log(LogLevel::Info,
         "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
-        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d path=%s skipped_materials=%s\n",
+        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
         stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, s_clock, anim.entities, anim.joints,
         Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
-        Microseconds(anim.chainCycles), cacheBytes,
+        Microseconds(anim.chainCycles), cacheBytes, strcmp(SIMDProcessor->GetName(), "PS2 VU0 joints") == 0 ? 1 : 0,
         stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
 }
 
@@ -616,7 +620,8 @@ void UpdateModelScene()
         }
 
         // ANIM_CreateAnimFrame's steps, each timed: the frame for the time (looped, as a cycling animation
-        // plays), the quaternions as matrices, then the parent chain. The origin joint keeps no
+        // plays), the quaternions as matrices, then the parent chain, through id's SIMD processor as
+        // idAnimator::CreateFrame chains them (VU0 macro mode under PS2_D3BFG_VU0_JOINTS). The origin joint keeps no
         // translation, as an actor's animator removes it (idAnimator::RemoveOriginOffset): the entity stands
         // where it was placed.
         const idMD5Anim & anim = *entity.playing;
@@ -625,9 +630,17 @@ void UpdateModelScene()
         int * const all = s_allJoints;
         idJointQuat * const frame = s_frame;
 
+        const idMD5Joint * const md5 = entity.model->GetJoints();
+        s_parents[0] = -1;
+
         for (int joint = 0; joint < count; ++joint)
         {
             all[joint] = joint;
+
+            if (joint > 0)
+            {
+                s_parents[joint] = static_cast<int>(md5[joint].parent - md5);
+            }
         }
 
         const u32 start = ps2::renderer::gs::ReadCycles();
@@ -638,12 +651,7 @@ void UpdateModelScene()
         SIMDProcessor->ConvertJointQuatsToJointMats(entity.joints, frame, count);
         entity.joints[0].SetTranslation(vec3_origin);
         const u32 converted = ps2::renderer::gs::ReadCycles();
-        const idMD5Joint * const md5 = entity.model->GetJoints();
-
-        for (int joint = 1; joint < count; ++joint)
-        {
-            entity.joints[joint] *= entity.joints[md5[joint].parent - md5];
-        }
+        SIMDProcessor->TransformJoints(entity.joints, s_parents, 1, count - 1);
 
         const u32 chained = ps2::renderer::gs::ReadCycles();
         cost.decodeCycles += decoded - start;

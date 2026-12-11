@@ -634,6 +634,14 @@ is N MB, for measuring a map that does not fit yet in PCSX2 with `ExtraMemory` o
 builds with it, and `src/tools/scripts/run_mapspawn.py --heap N` runs it
 ([production.md](testing/production.md#measuring-a-map-that-does-not-fit-run_mapspawnpy)).
 
+`make VU0_JOINTS=0` (debug or release, production only) builds a variant in
+`build/<config>-scalarjoints` whose md5 joint arithmetic is id's scalar code instead of VU0 macro mode
+(`PS2_D3BFG_VU0_JOINTS`, 1 by default: id's SIMD processor on the PS2 does
+`ConvertJointQuatsToJointMats` and `TransformJoints` with `ps2/math/joints.h`), for an A/B of the two:
+`run_models_retail.py --build debug-scalarjoints` runs the model scene on it, and its `MODELS` lines'
+`convert_us` and `chain_us` time the two calls. Debug builds can also switch at run time with id's
+`com_forceGenericSIMD`.
+
 Per-tag (tracking builds) and total reports track current and peak requested/backing bytes.
 Backing is the slot's class size or the block's size, header included. `GetArenaStats` adds
 the tiers: commitment (the arena less the gap between them), free pages, borrowed pages, the

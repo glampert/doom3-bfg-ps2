@@ -10,6 +10,7 @@
 # Game:
 #   make                         # production d3bfg.elf, debug
 #   make release                 # production d3bfg.elf, release
+#   make VU0_JOINTS=0            # production with id's scalar md5 joint arithmetic (build/<config>-scalarjoints), for an A/B
 #
 # Test images (build/<config>/tests/<image>/d3bfg_tests.elf):
 #   make build-core              # scalar Doom foundation and integration tests
@@ -184,7 +185,18 @@ ifneq ($(HEAP_ARENA_MB),32)
     $(error HEAP_ARENA_MB cannot be combined with SCRIPT_CHECK or SCRIPT_PROBE)
   endif
 endif
-OUTPUT_DIR = build/$(BUILD)$(if $(filter 1,$(SCRIPT_PROBE)),-script,)$(if $(filter 1,$(SCRIPT_CHECK)),-scriptcheck,)$(if $(filter-out 32,$(HEAP_ARENA_MB)),-heap$(HEAP_ARENA_MB),)
+# VU0_JOINTS=0 builds a production variant (build/<config>-scalarjoints) whose md5 joint arithmetic is
+# id's scalar code instead of VU0 macro mode (ps2/math/joints.h), for an A/B of the two.
+VU0_JOINTS ?= 1
+ifneq ($(filter $(VU0_JOINTS),0 1),$(VU0_JOINTS))
+  $(error VU0_JOINTS must be 0 or 1)
+endif
+ifeq ($(VU0_JOINTS),0)
+  ifneq ($(filter-out all release,$(or $(MAKECMDGOALS),all)),)
+    $(error VU0_JOINTS=0 builds production only: make VU0_JOINTS=0)
+  endif
+endif
+OUTPUT_DIR = build/$(BUILD)$(if $(filter 1,$(SCRIPT_PROBE)),-script,)$(if $(filter 1,$(SCRIPT_CHECK)),-scriptcheck,)$(if $(filter-out 32,$(HEAP_ARENA_MB)),-heap$(HEAP_ARENA_MB),)$(if $(filter 0,$(VU0_JOINTS)),-scalarjoints,)
 # Select the core-stage provider without another test-enable compiler define.
 ifeq ($(CORE_BOOT),0)
 	CORE_TEST_DRIVER_CXX_SRC += $(PLATFORM_TEST_CXX_SRC)
@@ -228,7 +240,10 @@ endif
 # "Profile build").
 INSTRUMENT_DEFS = -DPS2_D3BFG_FRAME_LOG=1 -DPS2_D3BFG_GPU_SAMPLER=1
 
-COMMON_DEFS = -DPS2_D3BFG $(CONFIG_DEFS) $(INSTRUMENT_DEFS)$(if $(filter 1,$(SCRIPT_CHECK)), -DID_SCRIPT_COMPILER -DID_SCRIPT_CHECK,)$(if $(filter-out 32,$(HEAP_ARENA_MB)), -DPS2_D3BFG_HEAP_ARENA_MB=$(HEAP_ARENA_MB),)
+# Features with a compile-time A/B: the VU0 joint arithmetic (VU0_JOINTS).
+FEATURE_DEFS = -DPS2_D3BFG_VU0_JOINTS=$(VU0_JOINTS)
+
+COMMON_DEFS = -DPS2_D3BFG $(CONFIG_DEFS) $(INSTRUMENT_DEFS) $(FEATURE_DEFS)$(if $(filter 1,$(SCRIPT_CHECK)), -DID_SCRIPT_COMPILER -DID_SCRIPT_CHECK,)$(if $(filter-out 32,$(HEAP_ARENA_MB)), -DPS2_D3BFG_HEAP_ARENA_MB=$(HEAP_ARENA_MB),)
 LANGFLAGS = -std=gnu++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-strict-aliasing
 SDK_INCS = -isystem $(PS2SDK)/ee/include -isystem $(PS2SDK)/common/include
 # build/vu holds the VU programs' generated headers (VU_HEADERS), which ps2/renderer/vu.h

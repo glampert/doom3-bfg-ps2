@@ -34,6 +34,12 @@ Detailed acceptance for the core and platform test images (`make build-core`, `b
   `ps2/math/vec_mat.h` with scalar EE references on xorshift inputs: guarded buffers for the
   copies, exact results where the arithmetic is exact (identity transforms, t = 0), a 1e-4
   relative tolerance elsewhere, and matching cull verdicts away from the plane (2026-11-03).
+  `math/vu0-joint-quats` and `math/vu0-joint-chain` (2026-12-11) compare `ps2/math/joints.h` with id's
+  scalar joint arithmetic copied operation for operation: 64 random unit rotations and translations
+  (the identity exactly), then a chain of 64 joints under random earlier parents, within the same
+  tolerance; each logs a `MATH` line with its largest difference and the floats that came out
+  bit-identical (6e-8 and 705 of 768 for the conversion, 2.3e-5 and 134 of 768 for the chain, whose
+  sums round in VU0's accumulator). A sign error seeded into one row fails the conversion's.
   `math/transcendentals` compares the polynomial `Sinf`/`Cosf`/`SinCosf`/`Tanf`/`ATanf`/
   `ATan2f`/`ASinf`/`ACosf` of `ps2/math/math.h` (which `idMath` forwards to under `ID_PS2`)
   with newlib on 4,096 xorshift inputs plus the axes and clamp edges, logging each function's

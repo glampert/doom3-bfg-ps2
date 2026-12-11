@@ -814,7 +814,9 @@ for the host's reference comparisons.
   `model_reference.py` at that clock (each anim at the clock wrapped by its length, its origin joint in
   place) at 99.5 % or more. The textured stops make `references/strip-<view>-<sequence>.png`. The `MODELS`
   line also reports the posing's EE cost (`anim_us`, split into `decode_us`, `convert_us`, `chain_us`
-  over `anim_joints`) and the frame cache's bytes (`anim_cache_bytes`).
+  over `anim_joints`), the frame cache's bytes (`anim_cache_bytes`) and whether id's SIMD processor is
+  the PS2's VU0 one (`vu0_joints`; `--build debug-scalarjoints` runs `make VU0_JOINTS=0`'s build for an
+  A/B).
 - **Results (2026-12-10):** 99.78-99.91 % on both standards; a frame's model packets are 242,064 bytes.
   The VU path (2026-12-10): 100.00 % of the CPU path's untextured captures, 99.97-100 % of its
   textured ones, 99.78-99.91 % of the reference; 141 batches, 5,489 vertices and 2,925 palette qwords a

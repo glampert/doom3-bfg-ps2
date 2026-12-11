@@ -8054,6 +8054,25 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E4: VU0 joint arithmetic (2026-12-11)
+
+id's SIMD processor on the PS2 (`idSIMD_PS2`, tagged in `Simd.cpp`, selected at the staged startup, which
+had never selected one) does `ConvertJointQuatsToJointMats` and `TransformJoints` in VU0 macro mode
+(`ps2/math/joints.h`), following id's arithmetic operation for operation: the conversion takes id's
+products from three broadcast multiplies of the quaternion by its double, the chain is three
+multiply-accumulates a row. The game's animator and the model scene call them. `PS2_D3BFG_VU0_JOINTS` (1)
+switches them; `make VU0_JOINTS=0` builds id's scalar code into `build/<config>-scalarjoints`, which
+`run_models_retail.py --build debug-scalarjoints` runs, for the A/B. The core gate's
+`math/vu0-joint-quats` and `math/vu0-joint-chain` compare them with id's scalar code on target (largest
+differences 6e-8 and 2.3e-5 over 64-joint chains; a seeded sign error fails the first).
+
+The A/B (NTSC, debug, the scene's nine playback stops, 261 joints): the conversion 120 to 42 µs a frame,
+the chain 263 to 37 µs, posing 0.60-0.77 ms to 0.30-0.47 ms, and the same captures against the reference
+on both builds (99.80-99.85 %). What is left is mostly decoding the cooked frames. The
+core gate passes with both new checks; debug test-models-retail (PAL 99.78-99.88 %; its first PAL run
+ended on a host SIGILL in PCSX2's startup, then passed), test-map-retail (four sessions) and test-game
+pass on the VU0 build; release and the scalar variants of both configurations build.
+
 ## R4 E4: animation (2026-12-10)
 
 `ps2_models play NAME ANIM` poses an entity every Common frame at its animation on a scene clock

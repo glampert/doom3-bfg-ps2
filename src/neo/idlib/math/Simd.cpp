@@ -35,6 +35,42 @@ If you have questions concerning this license or the applicable additional terms
 #include "Simd_SSE.h"
 #endif
 
+#if defined( ID_PS2 ) && PS2_D3BFG_VU0_JOINTS
+#include "ps2/math/joints.h"
+
+/*
+===============================================================================
+
+	[PS2_D3BFG]: The generic implementation with the md5 joint arithmetic in VU0 macro mode
+	(ps2/math/joints.h): what posing an animated entity spends over half its EE time in. Arrays
+	that are not 16-byte aligned (none of id's are) take the generic code.
+
+===============================================================================
+*/
+class idSIMD_PS2 : public idSIMD_Generic {
+public:
+	virtual const char * VPCALL GetName() const { return "PS2 VU0 joints"; }
+	virtual void VPCALL ConvertJointQuatsToJointMats( idJointMat *jointMats, const idJointQuat *jointQuats, const int numJoints );
+	virtual void VPCALL TransformJoints( idJointMat *jointMats, const int *parents, const int firstJoint, const int lastJoint );
+};
+
+void VPCALL idSIMD_PS2::ConvertJointQuatsToJointMats( idJointMat *jointMats, const idJointQuat *jointQuats, const int numJoints ) {
+	if ( ( ( (uintptr_t)jointMats | (uintptr_t)jointQuats ) & 15 ) != 0 ) {
+		idSIMD_Generic::ConvertJointQuatsToJointMats( jointMats, jointQuats, numJoints );
+		return;
+	}
+	ps2::math::ConvertJointQuatsToJointMats( jointMats->ToFloatPtr(), jointQuats->q.ToFloatPtr(), numJoints );
+}
+
+void VPCALL idSIMD_PS2::TransformJoints( idJointMat *jointMats, const int *parents, const int firstJoint, const int lastJoint ) {
+	if ( ( (uintptr_t)jointMats & 15 ) != 0 ) {
+		idSIMD_Generic::TransformJoints( jointMats, parents, firstJoint, lastJoint );
+		return;
+	}
+	ps2::math::TransformJoints( jointMats->ToFloatPtr(), parents, firstJoint, lastJoint );
+}
+#endif
+
 idSIMDProcessor	*	processor = NULL;			// pointer to SIMD processor
 idSIMDProcessor *	generic = NULL;				// pointer to generic SIMD implementation
 idSIMDProcessor *	SIMDProcessor = NULL;
@@ -76,6 +112,8 @@ void idSIMD::InitProcessor( const char *module, bool forceGeneric ) {
 			} else {
 				processor = generic;
 			}
+#elif defined( ID_PS2 ) && PS2_D3BFG_VU0_JOINTS
+			processor = new (TAG_MATH) idSIMD_PS2;	// [PS2_D3BFG]: VU0 joint arithmetic
 #else
 			processor = generic;
 #endif

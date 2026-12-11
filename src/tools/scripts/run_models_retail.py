@@ -53,7 +53,7 @@ MIN_MATCH = 99.5
 MODELS_RE = re.compile(r"\[D3BFG\] MODELS scene=(\d+) entities=(\d+) surfaces=(\d+) skipped=(\d+) batches=(\d+) textured=(\d+) "
                        r"triangles=(\d+) vertices=(\d+) skinned=(\d+) skin_us=(\d+) pack_us=(\d+) packet_bytes=(\d+) peak_bytes=(\d+) "
                        r"dropped=(\d+) palette_qwords=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
-                       r"chain_us=(\d+) anim_cache_bytes=(\d+) path=(cpu|vu) skipped_materials=(\S+)")
+                       r"chain_us=(\d+) anim_cache_bytes=(\d+) vu0_joints=([01]) path=(cpu|vu) skipped_materials=(\S+)")
 ADDED_RE = re.compile(r"\[D3BFG\] MODELS added (\S+) mesh=(\S+) joints=(\d+) surfaces=(\d+) handle=(\d+)")
 POSED_RE = re.compile(r"\[D3BFG\] MODELS posed (\S+)")
 BOUND_RE = re.compile(r"\[D3BFG\] MODELS bound (\S+)")
@@ -62,7 +62,7 @@ SKIN_RE = re.compile(r"\[D3BFG\] MODELS skin (\S+) surfaces=(\d+) batches=(\d+) 
 TEXTURES_RE = re.compile(r"\[D3BFG\] WORLD textures enabled=1 .*? resident=(\d+) .*? fallbacks=(\d+) .*? stream_failures=(\d+) ")
 MODELS_FIELDS = ("scene", "entities", "surfaces", "skipped", "batches", "textured", "triangles", "vertices", "skinned", "skin_us", "pack_us",
                  "packet_bytes", "peak_bytes", "dropped", "palette_qwords", "clock", "animated", "anim_joints", "anim_us", "decode_us",
-                 "convert_us", "chain_us", "anim_cache_bytes")
+                 "convert_us", "chain_us", "anim_cache_bytes", "vu0_joints")
 PLAYING_RE = re.compile(r"\[D3BFG\] MODELS playing (\S+) (\S+) length=(\d+) cooked=([01])")
 
 
@@ -415,7 +415,7 @@ def verify_captures(output: Path, scene: dict, data: Path, details: dict) -> dic
 def run(args: argparse.Namespace, standard: str, version: str) -> bool:
     if not args.world.is_file():
         raise ValueError(f"missing cooked world {args.world}; run make world-cook-models")
-    if args.build != "debug":
+    if not args.build.startswith("debug"):
         raise ValueError("ps2_models exists in debug builds only")
     scene = model_reference.load_scene(args.scene)
     found = {}
@@ -433,7 +433,8 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", choices=("debug",), default="debug")
+    parser.add_argument("--build", choices=("debug", "debug-scalarjoints"), default="debug",
+                        help="debug-scalarjoints: make VU0_JOINTS=0's build, id's scalar joint arithmetic for an A/B")
     parser.add_argument("--catalog", type=Path, default=REPO_ROOT / "build/ui-retail",
                         help="the cooked retail UI (make ui-cook) the visible console draws its charset from")
     parser.add_argument("--world", type=Path, default=REPO_ROOT / "build/world-models/graybox.d3wd",

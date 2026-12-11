@@ -8,7 +8,7 @@ declarations read their text on demand, the world's textures stream and transluc
 the R2 gate's emulator checks, the frame log and its first console run are done, load-game remains).
 Status as of **2026-12-10**: R3's switchable-light layers and R7's in-world GUIs are done; R4 is
 under way in [ENTITY_RENDERING.md](ENTITY_RENDERING.md) (E0-E4 done: the reference scene, cooked skins,
-VU1 skinning and animation, its VU0 joint math pending a decision); R5, R6, R8 and R9 not started.
+VU1 skinning and animation with VU0 joint math); R5, R6, R8 and R9 not started.
 Tick items as they land; move a step's measurements into the plan's decision log
 (section 20) and its acceptance into [PORT_STATUS.md](../PORT_STATUS.md). Every step keeps
 the headless and 2D gates green (`make test-headless`, `test-renderer`, `test-ui`) and the

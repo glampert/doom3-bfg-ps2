@@ -260,14 +260,18 @@ triangles, the path, joints per palette) the runner checks.
       capture to `model_reference.py` at the clock the stop logged, each anim wrapped as the target wraps
       it, so it samples between frames: 99.78-99.88 % on NTSC and PAL. Strip:
       `docs/images/models-scene-hellknight-walk-strip-ntsc.png`.
-- [ ] The joint pipeline measured (2026-12-10, PCSX2, debug: id's code at `-Os`), per joint over the
+- [x] The joint pipeline measured (2026-12-10, PCSX2, debug: id's code at `-Os`), per joint over the
       scene's 261: the frames decoded and blended 1.07 µs (1.4 µs from the `.d3an`), quaternions to
-      matrices 0.46 µs, the parent chain 1.02 µs; about 2.6 µs (2.9 cooked) a joint, 0.68 ms (0.77) a
-      frame for the four entities. The conversion and the chain are over half of it and VU0 macro mode's best
-      case (a 3x4 multiply is about a dozen FMACs); a map's animated actors (60 to 110 joints each)
-      would spend about 0.2 ms each a frame. Decision pending: the PS2 SIMD processor's
-      `ConvertJointQuatsToJointMats` and `TransformJoints` in VU0, proven against the scalar ones by the
-      core gate's math checks.
+      matrices 0.46 µs, the parent chain 1.02 µs. The last two are now VU0 macro mode (2026-12-11,
+      `ps2/math/joints.h`): id's SIMD processor on the PS2 (`idSIMD_PS2` in `Simd.cpp`, tagged, selected at
+      the staged startup) overrides `ConvertJointQuatsToJointMats` and `TransformJoints`, which the game's
+      animator calls, following id's arithmetic operation for operation; `make VU0_JOINTS=0` builds id's
+      scalar code (`build/<config>-scalarjoints`) for the A/B. The core gate's `math/vu0-joint-quats` and
+      `math/vu0-joint-chain` hold them to id's scalar code (a seeded sign error fails the first). The scene,
+      same stops on both builds: the conversion 120 to 42 µs a frame (2.9x), the chain 263 to 37 µs (7.1x),
+      posing 0.60-0.77 to 0.30-0.47 ms for 261 joints, captures identical against the reference
+      (99.80-99.85 %). Decoding the cooked frames is now four fifths of what is left. The debug scalar code
+      is id's at `-Os`: a release A/B on a console would price it against `-O2`.
 - [x] `.d3an` (2026-12-10, `ps2/game/anim_format.h`, `asset_reexport anims`, `make anim-cook-models`): the
       cook quantizes every animation a scene names, beside its generated file
       (`generated/anim/<anim>.d3an`): each rotating joint's whole quaternion as its smallest three at 16
@@ -326,6 +330,8 @@ triangles, the path, joints per palette) the runner checks.
 
 - **Playback keeps the origin in place and loops** (E4, 2026-12-10): `ps2_models play` removes the origin
   joint's translation, as an actor's animator does, and wraps the scene clock by the animation's length.
+- **VU0 joint arithmetic** (E4, 2026-12-11): `PS2_D3BFG_VU0_JOINTS` (on; `make VU0_JOINTS=0` for an A/B)
+  gives id's SIMD processor VU0 macro-mode joint conversion and chains.
 - **Cooked animations** (E4): a translation channel whose 16-bit step would pass 1/16 unit stays a float;
   the tail's checksum is checked only in assertion builds (the head bounds every offset the samplers read,
   so a damaged tail can only bend a pose).

@@ -11,6 +11,7 @@
 // ================================================================================================
 
 #include "tests/smoketests/math_tests.h"
+#include "ps2/math/joints.h"
 #include "ps2/math/math.h"
 #include "ps2/math/vec_mat.h"
 #include "ps2/qwords.h"
@@ -254,6 +255,156 @@ bool CheckMatrixMultiply()
     return passed;
 }
 
+// A unit quaternion (w >= 0, as id's frames keep it) and a translation, laid out as an idJointQuat.
+void RandomJointQuat(Random & random, float * out)
+{
+    float q[4] = { random.Float(), random.Float(), random.Float(), random.Float() };
+    const float length = math::Sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    const float sign = q[3] < 0.0f ? -1.0f : 1.0f;
+
+    for (int axis = 0; axis < 4; ++axis)
+    {
+        out[axis] = q[axis] * sign / length;
+    }
+
+    out[4] = random.Float();
+    out[5] = random.Float();
+    out[6] = random.Float();
+    out[7] = 0.0f;
+}
+
+// id's idQuat::ToMat3 stored by idJointMat::SetRotation (transposed) and SetTranslation, operation for
+// operation.
+void ScalarJointMat(const float * jq, float * m)
+{
+    const float x = jq[0];
+    const float y = jq[1];
+    const float z = jq[2];
+    const float w = jq[3];
+    const float x2 = x + x;
+    const float y2 = y + y;
+    const float z2 = z + z;
+    const float xx = x * x2;
+    const float xy = x * y2;
+    const float xz = x * z2;
+    const float yy = y * y2;
+    const float yz = y * z2;
+    const float zz = z * z2;
+    const float wx = w * x2;
+    const float wy = w * y2;
+    const float wz = w * z2;
+    const float r[3][3] = { { 1.0f - (yy + zz), xy - wz, xz + wy }, { xy + wz, 1.0f - (xx + zz), yz - wx }, { xz - wy, yz + wx, 1.0f - (xx + yy) } };
+
+    for (int row = 0; row < 3; ++row)
+    {
+        for (int col = 0; col < 3; ++col)
+        {
+            m[row * 4 + col] = r[col][row];
+        }
+
+        m[row * 4 + 3] = jq[4 + row];
+    }
+}
+
+// id's idJointMat::operator*=: this = parent x this, as affine 3x4 rows.
+void ScalarJointMultiply(float * m, const float * a)
+{
+    float result[12];
+
+    for (int row = 0; row < 3; ++row)
+    {
+        for (int col = 0; col < 4; ++col)
+        {
+            result[row * 4 + col] = m[0 * 4 + col] * a[row * 4 + 0] + m[1 * 4 + col] * a[row * 4 + 1] + m[2 * 4 + col] * a[row * 4 + 2];
+        }
+
+        result[row * 4 + 3] += a[row * 4 + 3];
+    }
+
+    std::memcpy(m, result, sizeof(result));
+}
+
+static constexpr int kTestJoints = 64;
+
+// Compares 'count' joint matrices with their scalar references within the gate's tolerance, logging the
+// largest difference and how many floats came out bit-identical.
+bool CompareJointMats(const char * name, const float * actual, const float * expected, int count)
+{
+    bool passed = true;
+    float largest = 0.0f;
+    int identical = 0;
+
+    for (int index = 0; index < count * math::kJointMatFloats; ++index)
+    {
+        passed = passed && Near(actual[index], expected[index]);
+        largest = math::Maxf(largest, math::Fabsf(actual[index] - expected[index]));
+        identical += std::memcmp(&actual[index], &expected[index], sizeof(float)) == 0 ? 1 : 0;
+    }
+
+    Log(LogLevel::Info, "[D3BFG] MATH %s largest_difference=%.9f identical=%d/%d\n", name, static_cast<double>(largest), identical,
+        count * math::kJointMatFloats);
+    return passed;
+}
+
+// VU0's joint quaternions to joint matrices against id's scalar arithmetic: random unit rotations and
+// translations, and the identity exactly.
+bool CheckJointQuats()
+{
+    Random random;
+    alignas(16) static float quats[kTestJoints * math::kJointQuatFloats];
+    alignas(16) static float mats[kTestJoints * math::kJointMatFloats];
+    static float expected[kTestJoints * math::kJointMatFloats];
+
+    for (int joint = 0; joint < kTestJoints; ++joint)
+    {
+        RandomJointQuat(random, quats + joint * math::kJointQuatFloats);
+    }
+
+    // The identity rotation: every product 0 or 1, exact on both units.
+    quats[0] = quats[1] = quats[2] = 0.0f;
+    quats[3] = 1.0f;
+
+    math::ConvertJointQuatsToJointMats(mats, quats, kTestJoints);
+
+    for (int joint = 0; joint < kTestJoints; ++joint)
+    {
+        ScalarJointMat(quats + joint * math::kJointQuatFloats, expected + joint * math::kJointMatFloats);
+    }
+
+    return CompareJointMats("vu0-joint-quats", mats, expected, kTestJoints) &&
+           std::memcmp(mats, expected, math::kJointMatFloats * sizeof(float)) == 0;
+}
+
+// VU0's parent chain against id's: random rotations under random parents, each joint's below it, so
+// errors compound down chains as long as the tree's.
+bool CheckJointChain()
+{
+    Random random;
+    alignas(16) static float quats[kTestJoints * math::kJointQuatFloats];
+    alignas(16) static float mats[kTestJoints * math::kJointMatFloats];
+    static float expected[kTestJoints * math::kJointMatFloats];
+    static int parents[kTestJoints];
+
+    for (int joint = 0; joint < kTestJoints; ++joint)
+    {
+        RandomJointQuat(random, quats + joint * math::kJointQuatFloats);
+        ScalarJointMat(quats + joint * math::kJointQuatFloats, expected + joint * math::kJointMatFloats);
+
+        // Mostly the previous joint (a limb), sometimes any earlier one (a branch).
+        parents[joint] = joint == 0 ? -1 : (random.Next() % 4U == 0 ? static_cast<int>(random.Next() % static_cast<u32>(joint)) : joint - 1);
+    }
+
+    std::memcpy(mats, expected, sizeof(mats));
+    math::TransformJoints(mats, parents, 1, kTestJoints - 1);
+
+    for (int joint = 1; joint < kTestJoints; ++joint)
+    {
+        ScalarJointMultiply(expected + joint * math::kJointMatFloats, expected + parents[joint] * math::kJointMatFloats);
+    }
+
+    return CompareJointMats("vu0-joint-chain", mats, expected, kTestJoints);
+}
+
 bool CheckBackFaceCull()
 {
     Random random;
@@ -420,6 +571,8 @@ bool RunMathTests()
     passed = Check("vu0-lerp", CheckLerp()) && passed;
     passed = Check("vu0-matrix-multiply", CheckMatrixMultiply()) && passed;
     passed = Check("vu0-backface-cull", CheckBackFaceCull()) && passed;
+    passed = Check("vu0-joint-quats", CheckJointQuats()) && passed;
+    passed = Check("vu0-joint-chain", CheckJointChain()) && passed;
     passed = Check("transcendentals", CheckTranscendentals()) && passed;
     return passed;
 }

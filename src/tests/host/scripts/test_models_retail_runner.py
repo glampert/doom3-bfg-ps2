@@ -38,7 +38,7 @@ def models_line(dropped: int = 0, skipped: str = "flash", textured: int = 0, vu:
     return (f"[D3BFG] MODELS scene=2 entities=2 surfaces=3 skipped=1 batches=9 textured={textured} triangles={triangles} vertices=120 skinned=110 "
             f"skin_us=500 pack_us=300 packet_bytes={packets} peak_bytes=5000 dropped={dropped} palette_qwords={palette} clock={clock} "
             f"animated={animated} anim_joints={60 * animated} anim_us={150 * animated} decode_us={90 * animated} convert_us={30 * animated} "
-            f"chain_us={30 * animated} anim_cache_bytes=40000 path={'vu' if vu else 'cpu'} skipped_materials={skipped}\n")
+            f"chain_us={30 * animated} anim_cache_bytes=40000 vu0_joints=1 path={'vu' if vu else 'cpu'} skipped_materials={skipped}\n")
 
 
 def textures_line(fallbacks: int) -> str:
