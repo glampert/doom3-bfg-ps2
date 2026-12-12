@@ -8054,6 +8054,18 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Debug: weapons in mars_city1, forgiving console commands (2026-12-12)
+
+mars_city1 holds no weapons: its worldspawn sets `no_Weapons`, and id's `PerformImpulse` drops every weapon
+impulse (selects, next, previous) on any map named mars_city1. Debug `ps2_models weapons [WEAPON]` clears the
+key for the map, sends the player's `enableWeapon` and, with a weapon def the player carries, its
+`selectWeapon`, inside a HUD scope of its own (the events update the HUD's weapon states, whose movie runs
+only in one; without it the first version stopped on "resource-only SWF cannot advance a timeline"). With
+`give all` it puts the pistol, shotgun or machine gun in the player's hands, to fire them and see their
+muzzle flashes. A wrong `ps2_models` or `ps2_world` usage now logs `MODELS refused` or `WORLD refused` with the
+usage instead of stopping the session (a typo ended one). id's `spawn CLASS origin "X Y Z" angle A animate_z 1`
+puts a character where the section has no floor for it (Betruger, Swann and Campbell in the start room).
+
 ## R4 E6: muzzle flashes (2026-12-12)
 
 A translucent material with `deform sprite` or `deform tube` (the weapons' muzzle flashes) now cooks its

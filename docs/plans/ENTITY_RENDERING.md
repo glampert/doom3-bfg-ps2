@@ -74,6 +74,7 @@ ps2_models skin cpu|vu                        which path draws (cpu: id's skinni
 ps2_models clear | status | dump NAME         status logs a MODELS line; dump logs jointsInverted
 ps2_models game [NAME]                        the game's md5 entities: place, anims, pose hash, hands (MODELPLACE)
 ps2_models fire NAME                          a game entity's parm4 at the game time, as firing sets it
+ps2_models weapons [WEAPON]                   clears the map's no_Weapons, enables the player's weapon, selects WEAPON
 ```
 
 Joints come from id's code: the bind pose from the model's default pose, a frame from

@@ -586,7 +586,8 @@ PS2_COLD_FUNC void Fly(const idCmdArgs & args)
     {
         if (!s_worldView) [[unlikely]]
         {
-            ps2::FatalError("ps2_world fly on starts from a view: set one with ps2_world view first");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world fly on starts from a view: set one with ps2_world view first\n");
+            return;
         }
 
         StartFly();
@@ -623,7 +624,8 @@ PS2_COLD_FUNC void Fly(const idCmdArgs & args)
 
         if (!s_fly || !sticksValid || buttons < 0 || buttons > 0xFFFF || frames < 1 || frames > 600) [[unlikely]]
         {
-            ps2::FatalError("ps2_world fly input needs flight on, sticks from -128 to 127, a 16-bit button mask and 1 to 600 frames");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world fly input needs flight on, sticks from -128 to 127, a 16-bit button mask and 1 to 600 frames\n");
+            return;
         }
 
         s_flyScript.leftX = sticks[0];
@@ -635,7 +637,7 @@ PS2_COLD_FUNC void Fly(const idCmdArgs & args)
         return;
     }
 
-    ps2::FatalError("ps2_world fly needs on, off, status or input LX LY RX RY BUTTONS FRAMES");
+    ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world fly needs on, off, status or input LX LY RX RY BUTTONS FRAMES\n");
 }
 
 #else // PS2_D3BFG_DEBUG
@@ -718,7 +720,8 @@ PS2_COLD_FUNC void LogSoundPath(const idVec3 & listener, const idVec3 & source, 
 {
     if (!(maxDistance > 0.0f)) [[unlikely]]
     {
-        ps2::FatalError("ps2_world sound needs a positive maximum distance");
+        ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world sound needs a positive maximum distance\n");
+        return;
     }
 
     // The one idSoundWorld; an emitter of its own on the stack holds the walk's result alone.
@@ -796,7 +799,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 {
     if (!ps2::system::runtime::HasPresentation() || args.Argc() < 2) [[unlikely]]
     {
-        ps2::FatalError("ps2_world requires a visible console and a subcommand");
+        ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world requires a visible console and a subcommand\n");
+        return;
     }
 
     const char * verb = args.Argv(1);
@@ -858,7 +862,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (forward.Normalize() < 1.0f || left.Normalize() < 0.001f) [[unlikely]]
         {
-            ps2::FatalError("ps2_world view needs a target at least one unit away and not straight up or down");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world view needs a target at least one unit away and not straight up or down\n");
+            return;
         }
 
         // id's camera looks down its forward axis, with left and up completing it.
@@ -913,7 +918,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (direction.Normalize() < 0.001f || !(half > 0.0f) || !(depth > 0.0f) || material == nullptr) [[unlikely]]
         {
-            ps2::FatalError("ps2_world decal needs a direction, a positive size and depth, and a declared material");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world decal needs a direction, a positive size and depth, and a declared material\n");
+            return;
         }
 
         idVec3 across;
@@ -951,7 +957,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (portal < 1 || portal > world->NumPortals() || (!closed && strcmp(args.Argv(3), "open") != 0)) [[unlikely]]
         {
-            ps2::FatalError("ps2_world portal needs a handle from 1 to %d and open or closed", world->NumPortals());
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world portal needs a handle from 1 to %d and open or closed\n", world->NumPortals());
+            return;
         }
 
         // A closed door blocks everything (idMover_Binary, func_portal): the view, locations and air.
@@ -1010,7 +1017,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (!on && strcmp(args.Argv(2), "off") != 0 && strcmp(args.Argv(2), "status") != 0) [[unlikely]]
         {
-            ps2::FatalError("ps2_world textures needs on, off or status");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world textures needs on, off or status\n");
+            return;
         }
 
         if (strcmp(args.Argv(2), "status") != 0)
@@ -1058,7 +1066,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (mode == 3) [[unlikely]]
         {
-            ps2::FatalError("ps2_world lod needs auto, base or coarse");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world lod needs auto, base or coarse\n");
+            return;
         }
 
         ps2::renderer::world::SetLodMode(mode);
@@ -1073,7 +1082,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
         {
-            ps2::FatalError("ps2_world lightmaps needs on or off");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world lightmaps needs on or off\n");
+            return;
         }
 
         ps2::renderer::world::SetLightmapsEnabled(on);
@@ -1108,7 +1118,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
         {
-            ps2::FatalError("ps2_world guis needs on, off, status or list");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world guis needs on, off, status or list\n");
+            return;
         }
 
         ps2::renderer::world::SetGuisEnabled(on);
@@ -1123,7 +1134,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
         {
-            ps2::FatalError("ps2_world models needs on or off");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world models needs on or off\n");
+            return;
         }
 
         ps2::renderer::world::SetModelsEnabled(on);
@@ -1138,7 +1150,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         if (!on && strcmp(args.Argv(2), "off") != 0 && strcmp(args.Argv(2), "status") != 0) [[unlikely]]
         {
-            ps2::FatalError("ps2_world fill needs on, off or status");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world fill needs on, off or status\n");
+            return;
         }
 
         if (strcmp(args.Argv(2), "status") != 0)
@@ -1151,7 +1164,7 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
     }
 #endif // PS2_D3BFG_GPU_SAMPLER
 
-    ps2::FatalError("unknown ps2_world use: %s", args.Args());
+    ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: unknown ps2_world use: %s\n", args.Args());
 }
 
 ps2::system::video::Standard PolicyStandard()

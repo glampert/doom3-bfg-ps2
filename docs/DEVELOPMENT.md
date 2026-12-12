@@ -267,7 +267,7 @@ draw and before UI/device shutdown. Visible `ps2_status` also reports presentati
 and redraw-request counts. These three controls are available only in visible mode;
 `ps2_maxFrames` and the ordinary command stream work in either mode.
 
-`ps2_world` (visible mode too) drives Common's render world without a game map:
+`ps2_world` (visible mode too; a wrong usage logs `WORLD refused` with it) drives Common's render world without a game map:
 `load maps/NAME` takes `base/maps/NAME.d3wd` (from `make world-cook` or `world-cook-retail`, with
 `base/maps/NAME.d3tx` beside it drawing its textures when there is one;
 its materials must be declared in `base/materials/`, or id's declaration manager loads images

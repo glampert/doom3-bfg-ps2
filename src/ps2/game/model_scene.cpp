@@ -23,6 +23,7 @@
 #include "ps2/renderer/world.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/log.h"
+#include "ps2/ui/hud.h"
 
 #include <kernel.h>
 
@@ -674,6 +675,34 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    // A map without weapons (mars_city1's worldspawn no_Weapons) lets the player hold them: the key
+    // cleared for this map, then the player's enableWeapon, and with NAME (a weapon def the player
+    // carries) its selectWeapon: id ignores the weapon impulses on any map named mars_city1.
+    if (strcmp(verb, "weapons") == 0 && (args.Argc() == 2 || args.Argc() == 3))
+    {
+        idPlayer * const player = gameLocal.GetLocalPlayer();
+
+        if (player == nullptr || gameLocal.world == nullptr)
+        {
+            Log(LogLevel::Error, "[D3BFG] MODELS weapons refused: no map with a player\n");
+            return;
+        }
+
+        // The events update the HUD's weapon states: its movie runs in the HUD's scope, which a console
+        // command outside the game frame opens itself.
+        const ps2::ui::HudScope hudScope;
+        gameLocal.world->spawnArgs.SetBool("no_Weapons", false);
+        player->ProcessEvent(&EV_Player_EnableWeapon);
+
+        if (args.Argc() == 3)
+        {
+            player->ProcessEvent(&EV_Player_SelectWeapon, args.Argv(2));
+        }
+
+        Log(LogLevel::Info, "[D3BFG] MODELS weapons enabled%s%s\n", args.Argc() == 3 ? ", selected " : "", args.Argc() == 3 ? args.Argv(2) : "");
+        return;
+    }
+
     // As a weapon's firing does: the game entity's SHADERPARM_TIMEOFFSET at the game time, which a
     // muzzle flash's stages compare with the material time.
     if (strcmp(verb, "fire") == 0 && args.Argc() == 3)
@@ -697,8 +726,8 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
-    ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
-                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME] or fire NAME");
+    Log(LogLevel::Error, "[D3BFG] MODELS refused: ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
+                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME], fire NAME or weapons [WEAPON]\n");
 }
 
 } // namespace
