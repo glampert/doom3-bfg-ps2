@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+# ================================================================================================
+# File: run_map_characters.py
+# Brief: The walk past mars_city1's characters (ENTITY_RENDERING.md E6): the map's first section loaded
+# under the visible console on the 128 MB debug heap (make HEAP_ARENA_MB=128), the game's md5 entities
+# listed (ps2_models game), then a stop in front of each one shown: two captures half a second apart
+# with the entity's pose logged at each, so the pair shows it drawn and its animation playing.
+# This source code is released under the GNU GPL-3.0-or-later license.
+# ================================================================================================
+
+"""Walk past every shown md5 character of mars_city1's first section, capturing each one twice."""
+
+import argparse
+import math
+import re
+from pathlib import Path
+
+import run_headless
+import run_map_retail
+import run_mapspawn
+import run_pcsx2_test as smoke
+import run_world
+import renderer_capture
+from run_models_retail import MODELS_FIELDS, MODELS_RE
+from stage_headless import REPO_ROOT
+
+MAP = run_map_retail.MAP
+HEAP_MB = 128
+MAP_FRAMES = 20
+# Frames after the load before the list: the skipped cinematics have handed the player control.
+SETTLE_FRAMES = 120
+MODELPLACE_RE = re.compile(r"\[D3BFG\] MODELPLACE entity=(\S+) class=(\S+) model=(\S+) hidden=([01]) bounds=(\S+) yaw=(\S+) "
+                           r"anims=(\S+) pose=([0-9a-f]{8}) time=(-?\d+)")
+TRACE_RE = re.compile(r"\[D3BFG\] WORLD trace hit=([01]) fraction=(\S+) ")
+MODELPLACES_RE = re.compile(r"\[D3BFG\] MODELPLACES listed=(\d+) time=(-?\d+)")
+CAPTURE_RE = re.compile(r"\[D3BFG\] CONSOLE capture=(\S+) frame=")
+# A stop stands in front of its character along the way it faces, far enough for the player's view to
+# hold it whole, the eye at three quarters of its height; it waits for the streamed textures and the
+# character's cooked skin, then captures it twice ANIMATION_FRAMES apart.
+STOP_MIN_DISTANCE = 56.0
+STOP_DISTANCE_PER_SIZE = 1.3
+STOP_EYE_HEIGHT = 0.75
+STOP_FRAMES = 40
+ANIMATION_FRAMES = 30
+# The walk stops at the characters (the game's AI); their heads and the props they hold draw with them.
+CHARACTER_CLASSES = ("idAI",)
+
+
+def capture_name(standard: str, index: int, phase: str) -> str:
+    return f"character_{index:02d}_{phase}_{standard}.tga"
+
+
+def places(log: str) -> list:
+    """The first listing's shown entities, each once: name, class, model, bounds, yaw, anims, pose."""
+    end = log.find("[D3BFG] MODELPLACES ")
+    listed = {}
+    for entity, cls, model, hidden, bounds, yaw, anims, pose, time in MODELPLACE_RE.findall(log[:end] if end >= 0 else log):
+        if hidden == "1" or cls not in CHARACTER_CLASSES or entity in listed:
+            continue
+        numbers = tuple(map(float, bounds.split(",")))
+        listed[entity] = {"entity": entity, "class": cls, "model": model, "mins": numbers[0:3], "maxs": numbers[3:6], "yaw": float(yaw),
+                          "anims": anims, "pose": pose}
+    return list(listed.values())
+
+
+def candidates(place: dict) -> list:
+    """The stops tried in front of a character, best first: eight ways round it from the way it faces,
+    at the full distance and nearer, each its eye and yaw (degrees, facing the character)."""
+    mins, maxs = place["mins"], place["maxs"]
+    centre = tuple((low + high) * 0.5 for low, high in zip(mins, maxs))
+    size = max(maxs[0] - mins[0], maxs[1] - mins[1], maxs[2] - mins[2])
+    distance = max(STOP_MIN_DISTANCE, size * STOP_DISTANCE_PER_SIZE)
+    height = mins[2] + (maxs[2] - mins[2]) * STOP_EYE_HEIGHT
+    result = []
+    for scale in (1.0, 0.6):
+        for turn in (0, 45, -45, 90, -90, 135, -135, 180):
+            yaw = math.radians(place["yaw"] + turn)
+            eye = (centre[0] + math.cos(yaw) * distance * scale, centre[1] + math.sin(yaw) * distance * scale, height)
+            result.append((eye, (place["yaw"] + turn + 180.0) % 360.0))
+    return result
+
+
+def trace_commands(place: dict) -> list:
+    """A world trace from the character (at the eye's height) to each candidate eye."""
+    mins, maxs = place["mins"], place["maxs"]
+    commands = []
+    for eye, _ in candidates(place):
+        origin = ((mins[0] + maxs[0]) * 0.5, (mins[1] + maxs[1]) * 0.5, eye[2])
+        commands.append("ps2_world trace " + " ".join(f"{value:.2f}" for value in origin + eye))
+    return commands
+
+
+def choose_stops(order: list, log: str) -> None:
+    """Gives each place the first candidate its trace reached unblocked (else the farthest reaching)."""
+    fractions = [(int(hit), float(fraction)) for hit, fraction in TRACE_RE.findall(log)]
+    count = len(candidates(order[0])) if order else 0
+    if len(fractions) != count * len(order):
+        raise ValueError(f"{len(fractions)} traces for {len(order)} characters")
+    for index, place in enumerate(order):
+        mine = fractions[index * count:(index + 1) * count]
+        clear = [k for k, (hit, _) in enumerate(mine) if hit == 0]
+        pick = clear[0] if clear else max(range(count), key=lambda k: mine[k][1])
+        place["stop"] = candidates(place)[pick]
+        place["clear"] = bool(clear)
+
+
+def stop(place: dict) -> tuple:
+    """The eye and yaw (degrees) of the stop in front of a character, facing it: the chosen candidate,
+    else the first."""
+    return place.get("stop") or candidates(place)[0]
+
+
+def walk_order(stops: list, start: tuple) -> list:
+    """The characters in the order a walk takes: each the nearest stop to the last."""
+    remaining = list(stops)
+    ordered = []
+    here = start
+    while remaining:
+        nearest = min(remaining, key=lambda place: math.dist(stop(place)[0], here))
+        remaining.remove(nearest)
+        ordered.append(nearest)
+        here = stop(nearest)[0]
+    return ordered
+
+
+def walk_commands(standard: str, order: list) -> list:
+    commands = ["noclip", "wait 2"]
+    for index, place in enumerate(order):
+        eye, yaw = stop(place)
+        commands += [f'echo "character {place["entity"]}"', f"setviewpos {eye[0]:.2f} {eye[1]:.2f} {eye[2]:.2f} {yaw:.2f}",
+                     f"wait {STOP_FRAMES}", f"ps2_models game {place['entity']}", f"ps2_capture {capture_name(standard, index, 'a')}",
+                     "wait 1", "ps2_models status", f"wait {ANIMATION_FRAMES}", f"ps2_models game {place['entity']}",
+                     f"ps2_capture {capture_name(standard, index, 'b')}", "wait 2"]
+    return commands + ["noclip", "wait 2"]
+
+
+def driver(identity: str, standard: str):
+    seen = {}
+
+    def traced(log: str) -> bool:
+        if run_world.echoed(log, run_world.barrier(identity, "traced")):
+            seen["log"] = log
+            return True
+        return False
+
+    def listed(log: str) -> bool:
+        if run_world.echoed(log, run_world.barrier(identity, "places")):
+            seen["log"] = log
+            return True
+        return False
+
+    yield [f"map {MAP}", f"wait {MAP_FRAMES + SETTLE_FRAMES}", "g_showHud 0", "ps2_world models on", "ps2_models game",
+           f'echo "{run_world.barrier(identity, "places")}"'], listed
+    order = sorted(places(seen["log"]), key=lambda place: place["entity"])
+    yield [command for place in order for command in trace_commands(place)] + [f'echo "{run_world.barrier(identity, "traced")}"'], traced
+    order = planned_walk(seen["log"], identity)
+    yield (walk_commands(standard, order) + ["disconnect", "wait 2", f'echo "{run_world.barrier(identity, "left")}"'],
+           lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
+    yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
+
+
+def planned_walk(log: str, identity: str) -> list:
+    """The listed characters with their traced stops, in walk order."""
+    order = sorted(places(log), key=lambda place: place["entity"])
+    choose_stops(order, log[log.find(run_world.barrier(identity, "places") + " "):])
+    return walk_order(order, PLAYER_START)
+
+
+# Where the walk begins: near the player start, the reception's guards' camera (run_map_retail.NPCS_VIEW).
+PLAYER_START = run_map_retail.NPCS_VIEW[:3]
+
+
+# A stop's echo as it runs (HostFs logs the submitted lines up front, prefixed "]").
+STOP_RE = re.compile(r"\] character (\S+) *\r?$", re.MULTILINE)
+
+
+def stop_logs(log: str) -> dict:
+    """Each stop's log, from its echo to the next stop's, by character."""
+    marks = list(STOP_RE.finditer(log))
+    return {mark.group(1): log[mark.end():marks[index + 1].start() if index + 1 < len(marks) else len(log)] for index, mark in enumerate(marks)}
+
+
+def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
+    if f"{identity}_ready" not in log:
+        return False, "stale or missing run identity", {}
+    if not places(log):
+        return False, "the listing found no shown md5 character", {}
+    results = []
+    chunks = stop_logs(log)
+    for index, place in enumerate(planned_walk(log, identity)):
+        chunk = chunks.get(place["entity"])
+        if chunk is None:
+            return False, f"the walk never reached {place['entity']}", {}
+        poses = [match for match in MODELPLACE_RE.findall(chunk) if match[0] == place["entity"]]
+        models = MODELS_RE.findall(chunk)
+        if len(poses) != 2 or not models:
+            return False, f"{place['entity']}: {len(poses)} pose lines and {len(models)} MODELS lines at its stop", {}
+        line = dict(zip(MODELS_FIELDS, (int(value) for value in models[0][:len(MODELS_FIELDS)])))
+        results.append({"entity": place["entity"], "class": place["class"], "model": place["model"], "anims": [poses[0][6], poses[1][6]],
+                        "animated": poses[0][7] != poses[1][7], "game_entities": line["game_entities"], "batches": line["batches"],
+                        "textured": line["textured"], "dropped": line["dropped"], "game_skins": line["game_skins"], "clear": place["clear"],
+                        "captures": [capture_name(standard, index, "a"), capture_name(standard, index, "b")]})
+    undrawn = [result["entity"] for result in results if result["game_entities"] < 1 or result["textured"] < 1 or result["dropped"] != 0]
+    still = [result["entity"] for result in results if not result["animated"]]
+    details = {"characters": results, "undrawn": undrawn, "still": still}
+    memory = run_headless.MEMORY_RE.findall(log)
+    if len(memory) != 1 or tuple(map(int, memory[0][:3])) != (0, 0, 0):
+        return False, "production shutdown did not recover the startup allocation ledger", details
+    if undrawn:
+        return False, f"no game model drew textured at the stops of {undrawn}", details
+    return True, f"walked past {len(results)} characters; {len(results) - len(still)} animated between their captures", details
+
+
+def verify(output: Path, standard: str) -> dict:
+    """Each stop's pair of captures: how many pixels changed (the animation, and anything time drives)."""
+    pairs = {}
+    for path in sorted(output.glob(f"character_*_a_{standard}.tga")):
+        other = path.with_name(path.name.replace("_a_", "_b_"))
+        if not other.is_file():
+            continue
+        first, second = renderer_capture.read_tga(path), renderer_capture.read_tga(other)
+        changed = sum(1 for index in range(0, len(first[2]), 3)
+                      if max(abs(first[2][index + channel] - second[2][index + channel]) for channel in range(3)) > 24)
+        pairs[path.name] = changed
+    return {"changed_pixels": pairs}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--catalog", type=Path, default=REPO_ROOT / "build/ui-retail")
+    parser.add_argument("--data", type=Path, default=REPO_ROOT / "gamedata/d3_bfg", help="the retail installation")
+    parser.add_argument("--standard", choices=("ntsc", "pal"), help="default: both")
+    parser.add_argument("--emulator", type=Path, default=smoke.DEFAULT_EMULATOR)
+    parser.add_argument("--config", type=Path, default=smoke.DEFAULT_CONFIG)
+    parser.add_argument("--timeout-scale", type=float, default=2.5, help="multiplies the watchdogs")
+    args = parser.parse_args()
+    args.build, args.heap = "debug", HEAP_MB
+    original = None
+    try:
+        if smoke.emulator_is_running(args.emulator):
+            raise ValueError("an emulator is already running; close it before starting the characters' walk")
+        smoke.check_config(args.config)
+        version = smoke.emulator_version(args.emulator)
+        original = run_mapspawn.set_extra_memory(args.config, True)
+        for standard in (args.standard,) if args.standard else ("ntsc", "pal"):
+            if not run_world.run_session(args, standard, version, "map_characters",
+                                         lambda output, standard=standard: run_map_retail.stage_package(args, output, standard),
+                                         lambda identity, standard=standard: driver(identity, standard),
+                                         lambda log, identity, standard=standard: classify(log, identity, standard),
+                                         lambda output, standard=standard: verify(output, standard), run_map_retail.PICTURE):
+                return 1
+    except (OSError, ValueError) as error:
+        print(f"FAIL map-characters: {error}", flush=True)
+        return 1
+    finally:
+        if original is not None:
+            args.config.write_text(original)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

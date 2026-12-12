@@ -443,9 +443,65 @@ PS2_COLD_FUNC void Dump(const SceneEntity & entity)
     }
 }
 
+// Logs each spawned game entity drawn by an md5 model (or only 'only'): where it stands (its model's
+// bounds in the world), whether it is hidden, the animations its channels play and a hash of its joints
+// this frame, so two lines frames apart tell an animating entity from a still one.
+PS2_COLD_FUNC void GameEntities(const char * only)
+{
+    int listed = 0;
+
+    for (idEntity * entity = gameLocal.spawnedEntities.Next(); entity != nullptr; entity = entity->spawnNode.Next())
+    {
+        const renderEntity_t * const parms = entity->GetRenderEntity();
+        const idRenderModel * const model = parms != nullptr ? parms->hModel : nullptr;
+
+        if (model == nullptr || model->IsDynamicModel() != DM_CACHED || model->NumJoints() == 0)
+        {
+            continue;
+        }
+
+        if (only != nullptr && idStr::Icmp(entity->GetName(), only) != 0)
+        {
+            continue;
+        }
+
+        // FNV-1a over the joints' bytes: the pose this frame.
+        u32 pose = 2166136261U;
+        const u8 * const bytes = static_cast<const u8 *>(static_cast<const void *>(parms->joints));
+        const int byteCount = parms->joints != nullptr ? parms->numJoints * static_cast<int>(sizeof(idJointMat)) : 0;
+
+        for (int index = 0; index < byteCount; ++index)
+        {
+            pose = (pose ^ bytes[index]) * 16777619U;
+        }
+
+        idAnimator * const animator = entity->GetAnimator();
+        idStr anims;
+
+        for (int channel = ANIMCHANNEL_ALL; channel <= ANIMCHANNEL_EYELIDS && animator != nullptr; ++channel)
+        {
+            const idAnimBlend * const blend = animator->CurrentAnim(channel);
+            const char * const name = blend != nullptr ? blend->AnimName() : "";
+            anims += va(channel == ANIMCHANNEL_ALL ? "%s" : ",%s", name[0] != '\0' ? name : "-");
+        }
+
+        idBounds bounds;
+        bounds.FromTransformedBounds(parms->bounds, parms->origin, parms->axis);
+        Log(LogLevel::Info,
+            "[D3BFG] MODELPLACE entity=%s class=%s model=%s hidden=%d bounds=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f yaw=%.1f anims=%s pose=%08x time=%d\n",
+            entity->GetName(), entity->GetClassname(), model->Name(), entity->IsHidden() ? 1 : 0, static_cast<double>(bounds[0].x),
+            static_cast<double>(bounds[0].y), static_cast<double>(bounds[0].z), static_cast<double>(bounds[1].x), static_cast<double>(bounds[1].y),
+            static_cast<double>(bounds[1].z), static_cast<double>(parms->axis.ToAngles().yaw), anims.IsEmpty() ? "-" : anims.c_str(), pose,
+            gameLocal.time);
+        ++listed;
+    }
+
+    Log(LogLevel::Info, "[D3BFG] MODELPLACES listed=%d time=%d\n", listed, gameLocal.time);
+}
+
 // ps2_models add NAME MESH X Y Z YAW | attach NAME MESH PARENT JOINT | pose NAME ANIM TIME_MS |
 // bind NAME | play NAME ANIM | clock run|stop|MS | weapon NAME 0|1 | viewids NAME ALLOW SUPPRESS | skin cpu|vu | clear | status |
-// dump NAME. Every model takes the world ps2_world loaded; clear before unloading it.
+// dump NAME | game [NAME] (the game's md5 entities, GameEntities). Every model takes the world ps2_world loaded; clear before unloading it.
 PS2_COLD_FUNC void Models(const idCmdArgs & args)
 {
     const char * const verb = args.Argc() >= 2 ? args.Argv(1) : "";
@@ -594,6 +650,12 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    if (strcmp(verb, "game") == 0 && (args.Argc() == 2 || args.Argc() == 3))
+    {
+        GameEntities(args.Argc() == 3 ? args.Argv(2) : nullptr);
+        return;
+    }
+
     if (strcmp(verb, "dump") == 0 && args.Argc() == 3 && Find(args.Argv(2)) >= 0)
     {
         Dump(s_entities[Find(args.Argv(2))]);
@@ -601,7 +663,7 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     }
 
     ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
-                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status or dump NAME");
+                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME or game [NAME]");
 }
 
 } // namespace

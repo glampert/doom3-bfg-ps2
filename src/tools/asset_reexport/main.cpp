@@ -1246,6 +1246,27 @@ static void AddTriangleAreas(const float (&a)[5], const float (&b)[5], const flo
     total[1] += 0.5 * std::fabs(du1 * dv2 - dv1 * du2);
 }
 
+// Adds an md5 mesh's bind-pose triangles' world and UV areas to 'total'.
+static void AddMeshAreas(const Md5Mesh & mesh, std::array<double, 2> & total)
+{
+    for (std::size_t corner = 0; corner + 2 < mesh.indices.size(); corner += 3)
+    {
+        float points[3][5];
+
+        for (std::size_t k = 0; k < 3; ++k)
+        {
+            const Md5Vertex & vertex = mesh.vertices[mesh.indices[corner + k]];
+            points[k][0] = vertex.position[0];
+            points[k][1] = vertex.position[1];
+            points[k][2] = vertex.position[2];
+            points[k][3] = vertex.uv[0];
+            points[k][4] = vertex.uv[1];
+        }
+
+        AddTriangleAreas(points[0], points[1], points[2], total);
+    }
+}
+
 // The job's md5 models (R4's model scene): each mesh's material joins the world's extra materials, and
 // its bind-pose triangles' world and UV areas go into 'totals', from which its UV density (the mip LOD)
 // is set as an area surface's is. Read from the material catalog's generated/rendermodels/.
@@ -1284,37 +1305,20 @@ static bool AddModelMaterials(ResourceCatalog & catalog, const JsonValue * model
                 extraMaterials.push_back(material);
             }
 
-            std::array<double, 2> & total = totals[material];
-
-            for (std::size_t corner = 0; corner + 2 < mesh.indices.size(); corner += 3)
-            {
-                float points[3][5];
-
-                for (std::size_t k = 0; k < 3; ++k)
-                {
-                    const Md5Vertex & vertex = mesh.vertices[mesh.indices[corner + k]];
-                    points[k][0] = vertex.position[0];
-                    points[k][1] = vertex.position[1];
-                    points[k][2] = vertex.position[2];
-                    points[k][3] = vertex.uv[0];
-                    points[k][4] = vertex.uv[1];
-                }
-
-                AddTriangleAreas(points[0], points[1], points[2], total);
-            }
+            AddMeshAreas(mesh, totals[material]);
         }
     }
 
     return true;
 }
 
-// log2 of each material's UV units per world unit over the map's area surfaces (and the job's models'
-// triangles, 'modelTotals'): the square root of its total UV area over its total world area (0 for a
+// log2 of each material's UV units per world unit over the map's area surfaces (for a material no area
+// draws, over the models' triangles, 'modelTotals'): the square root of its total UV area over its total world area (0 for a
 // material without area).
 static std::vector<float> MaterialUvDensity(const ProcFile & proc, const std::vector<std::string> & materials,
                                             const std::map<std::string, std::array<double, 2> > & modelTotals)
 {
-    std::map<std::string, std::array<double, 2> > totals = modelTotals;
+    std::map<std::string, std::array<double, 2> > totals;
 
     for (const ProcModel & model : proc.models)
     {
@@ -1344,6 +1348,12 @@ static std::vector<float> MaterialUvDensity(const ProcFile & proc, const std::ve
                 AddTriangleAreas(points[0], points[1], points[2], total);
             }
         }
+    }
+
+    // A material the areas draw keeps their density; the models' set the rest.
+    for (const auto & [material, total] : modelTotals)
+    {
+        totals.emplace(material, total);
     }
 
     std::vector<float> density;
@@ -1499,7 +1509,8 @@ static bool ScanCatalogModelDefs(ResourceCatalog & catalog, ModelDefs & models)
 // and materials no file declares are reported and left out. Writes <stem>.skins.json.
 static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const EntityDefs & defs,
                              const std::map<std::string, MaterialInfo> & declared, const std::map<std::string, Skin> & skinDecls,
-                             std::vector<std::string> & extraMaterials, const fs::path & output, const std::string & stem)
+                             std::vector<std::string> & extraMaterials, std::map<std::string, std::array<double, 2> > & totals,
+                             const fs::path & output, const std::string & stem)
 {
     ModelDefs models;
 
@@ -1594,6 +1605,8 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
         {
             const std::string material = Lowercase(surface.material);
             meshMaterials.insert(material);
+            // Its UV density (the mip LOD) comes from the meshes' triangles as an area surface's does.
+            AddMeshAreas(surface, totals[material]);
 
             // id makes an implicit material of an undeclared name; the D3TX cooks only declared ones.
             if (declared.count(material) == 0)
@@ -1647,6 +1660,23 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
             if (remap.first.empty() || meshMaterials.count(remap.first) != 0)
             {
                 kept.push_back(remap);
+
+                // A replacement draws on the surfaces it replaces, at their UV density; "*" on all of them.
+                std::array<double, 2> replaced = {};
+
+                for (const std::string & material : meshMaterials)
+                {
+                    if (remap.first.empty() || remap.first == material)
+                    {
+                        const std::array<double, 2> & mesh = totals[material];
+                        replaced[0] += mesh[0];
+                        replaced[1] += mesh[1];
+                    }
+                }
+
+                std::array<double, 2> & target = totals[remap.second];
+                target[0] += replaced[0];
+                target[1] += replaced[1];
 
                 if (declared.count(remap.second) != 0 && std::find(extraMaterials.begin(), extraMaterials.end(), remap.second) == extraMaterials.end())
                 {
@@ -3069,7 +3099,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
             return false;
         }
 
-        if (!CookEntityMeshes(materialCatalog, entities, defs, declared, skins, policy.extraMaterials, output, stem))
+        if (!CookEntityMeshes(materialCatalog, entities, defs, declared, skins, policy.extraMaterials, modelTotals, output, stem))
         {
             return false;
         }

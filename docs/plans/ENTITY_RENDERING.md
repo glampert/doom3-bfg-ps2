@@ -72,6 +72,7 @@ ps2_models weapon NAME 0|1                    weaponDepthHack, as idWeapon sets 
 ps2_models viewids NAME ALLOW SUPPRESS        allowSurfaceInViewID and suppressSurfaceInViewID
 ps2_models skin cpu|vu                        which path draws (cpu: id's skinning, packed on the EE)
 ps2_models clear | status | dump NAME         status logs a MODELS line; dump logs jointsInverted
+ps2_models game [NAME]                        the game's md5 entities: place, anims, a hash of the pose (MODELPLACE)
 ```
 
 Joints come from id's code: the bind pose from the model's default pose, a frame from
@@ -363,6 +364,15 @@ triangles, the path, joints per palette) the runner checks.
       guards from a fixed camera, and the player's view with the flashlight's depth hack; each `MODELS`
       line must count game entities, textured batches and probe-lit entities. Everywhere else the gate's
       reference-held captures run with `ps2_world models off`.
+- [x] The characters' walk (2026-12-12, `make test-map-characters-retail`, production.md): on the 128 MB
+      heap, a stop in front of each of section 0's 18 shown characters (`ps2_models game` lists them, a
+      world trace picks a stop with the character in sight), captured twice 30 frames apart with its pose
+      hashed at each: all draw textured, 15 animate (Sarge's held cinematic pose and the two folded
+      sentries stand still). It found the characters' textures drawn at their smallest mips: a material's
+      LOD comes from its UV density, which the cook measured only on the areas' surfaces and the scene's
+      models, so every entity material had the default 0, about six levels too coarse. The cook now
+      measures the entity meshes' bind-pose triangles too, a skin's replacement at the density of the
+      surfaces it replaces; a material the areas draw keeps their density.
 - [ ] `make test-game` and `test-map` draw their fixtures' entities (the authored maps have no cooked
       skins yet).
 

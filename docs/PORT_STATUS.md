@@ -8054,6 +8054,26 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E6: the walk past the characters (2026-12-12)
+
+`make test-map-characters-retail` (`run_map_characters.py`, 128 MB debug heap) loads mars_city1's first
+section with the cinematics skipped, lists the game's md5 entities (`ps2_models game`, debug: each one's
+bounds, the animations its channels play and a hash of its joints) and stops in front of each shown
+character, the stop picked by world traces from the character so nothing stands between. Each stop is
+captured twice 30 frames apart with the pose logged at each. On NTSC and PAL all 18 characters draw
+textured, and 15 animate between their captures; Sarge (held at the end of his skipped cinematic's
+animation) and the two folded sentries stand still. `docs/images/game-characters-walk-ntsc.png` shows the
+stops.
+
+The first run showed every character's textures at their smallest mips. A material's LOD comes from its
+cooked UV density, which the world cook measured only on the areas' surfaces and the model scene's
+meshes: every entity material had the default 0, about six levels too coarse. The cook now measures the
+entity meshes' bind-pose triangles too, gives a skin's replacement material the density of the surfaces it
+replaces, and lets a material the areas draw keep their density.
+
+Gates (debug): the new walk, `test-world-retail` and `test-models-retail` pass on NTSC and PAL; release
+builds; `test-host` and the 487 script tests pass.
+
 ## R4 E6b: a map's skins cooked (2026-12-12)
 
 Registering the 650 `.skin` declarations (E6) cost 95 KB at startup and 178 KB after mars_city1's

@@ -42,6 +42,7 @@
 #   make test-headless-retail    # retail startup ledgers, three loads of mars_city1's first section through Common, 120 frames and shutdown
 #   make test-map-retail         # visible: mars_city1's first section under its loading screen, from a console command and from the menu's New Game (needs make ui-cook; debug on the 128 MB heap)
 #   make test-map-retail-guis    # the console session on the 128 MB debug heap, walking past every in-world GUI of section 0 (ledgers per stop)
+#   make test-map-characters-retail # the 128 MB debug heap: a stop at each of section 0's characters, captured twice (pose logged at each)
 #   make test-script-image       # the host-cooked retail program equals an EE compile's, byte for byte
 #   make test-ui                 # every UI screen: one retail session per standard (boot menu, console, fonts, movies, dialog, shell, menu screens, quit dialog) and the invalid-resource cases
 #   make test-world              # the cooked graybox through id's render world: portal culling and captures, one production session per standard
@@ -422,7 +423,7 @@ $(SCRIPT_OBJS): $(OUTPUT_DIR)/script/src/%.o: src/%.cpp $(OUTPUT_DIR)/.script-fl
 $(OUTPUT_DIR)/src/tests/smoketests/script_boot.o: CXX_VENDOR_INCS_FOR = $(ENGINE_BRIDGE_INCS) -UID_PS2_CORE $(SCRIPT_COMPILER_FLAGS)
 endif
 
-.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail test-map-retail test-map-retail-guis test-models-retail world-cook-models skin-cook-models anim-cook-models stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail model-census-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
+.PHONY: texture-fixture all release stage-headless run-headless test-headless stage-headless-retail run-headless-retail test-headless-retail test-map-retail test-map-retail-guis test-map-characters-retail test-models-retail world-cook-models skin-cook-models anim-cook-models stage-console run-console test-ui test-world test-world-retail stage-world-retail run-world-retail stage-perf-world-retail run-perf-world-retail ui-inventory ui-cook resource-unpack asset-reexport world-cook world-cook-retail map-cook-retail sections-retail model-census-retail script-cook script-cook-retail test-script-image build-platform build-core build-game test-map test-game test-renderer run-renderer audit-sources compiledb tools run build-script test-script test-common test-host test-core test-platform core-test-image vu clean FORCE
 
 release: all
 build-platform: core-test-image
@@ -658,6 +659,11 @@ endif
 test-map-retail-guis: script-cook-retail sections-retail
 	$(MAKE) BUILD=debug HEAP_ARENA_MB=128
 	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build debug --heap 128 --screens --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
+
+# The walk past mars_city1's characters (R4 E6): each one captured twice, its pose logged at each.
+test-map-characters-retail: script-cook-retail sections-retail
+	$(MAKE) BUILD=debug HEAP_ARENA_MB=128
+	$(PYTHON) $(SCRIPTS)/run_map_characters.py --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
 
 stage-console: all script-cook
 	$(PYTHON) $(SCRIPTS)/stage_headless.py --build $(BUILD) --presentation $(CONSOLE_STANDARD) --catalog "$(UI_COOK_OUTPUT)"
