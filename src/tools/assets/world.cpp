@@ -41,7 +41,7 @@ static constexpr std::size_t kMirrorIndexBytes = 2;
 
 static constexpr std::size_t kRecordBytes[kD3wdSectionCount] = {
     0, kMaterialRecordBytes, kAreaRecordBytes, kSurfaceRecordBytes, kPortalRecordBytes, kPointRecordBytes,
-    kNodeRecordBytes, kBatchRecordBytes, kMirrorPositionBytes, kMirrorIndexBytes, 0, 0, 0, 0
+    kNodeRecordBytes, kBatchRecordBytes, kMirrorPositionBytes, kMirrorIndexBytes, 0, 0, 0, 0, 0
 };
 
 constexpr std::uint32_t VifCode(std::uint32_t command, std::uint32_t num, std::uint32_t immediate)
@@ -654,6 +654,13 @@ public:
             }
 
             m_world.layers = m_lighting->layers;
+
+            if (!m_lighting->probes.empty() && m_lighting->probes.size() != static_cast<std::size_t>(proc.areaCount))
+            {
+                return Fail("probe grids do not match the areas");
+            }
+
+            m_world.probes = m_lighting->probes;
         }
 
         m_stats.batchesPerLayer.assign(m_world.layers.size(), 0);
@@ -1871,6 +1878,96 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
         counts[static_cast<int>(D3wdSection::Guis)] = static_cast<std::uint32_t>(world.guiSurfaces.size());
     }
 
+    {
+        Writer & out = sections[static_cast<int>(D3wdSection::Probes)];
+        Writer probes;
+        Writer shares;
+        std::uint32_t probeCount = 0;
+        std::uint32_t shareCount = 0;
+
+        if (!world.probes.empty() && world.probes.size() != world.areas.size())
+        {
+            error = "probe grids do not match the areas";
+            return false;
+        }
+
+        for (const WorldProbeGrid & grid : world.probes)
+        {
+            if (!(grid.spacing > 0.0f) || !std::isfinite(grid.spacing) || !std::isfinite(grid.origin[0]) || !std::isfinite(grid.origin[1]) ||
+                !std::isfinite(grid.origin[2]))
+            {
+                error = "a probe grid without a spacing or origin";
+                return false;
+            }
+
+            std::uint32_t previous = 0;
+
+            for (std::size_t index = 0; index < grid.probes.size(); ++index)
+            {
+                const WorldProbe & probe = grid.probes[index];
+                const std::uint32_t key = ProbeCellKey(probe.cell);
+
+                if (probe.cell[0] >= kD3wdProbeCellXY || probe.cell[1] >= kD3wdProbeCellXY || probe.cell[2] >= kD3wdProbeCellZ ||
+                    (index != 0 && key <= previous) || probe.layers.size() > 0xFFU)
+                {
+                    error = "probes out of their grid or order";
+                    return false;
+                }
+
+                previous = key;
+                probes.U32(key);
+                probes.U8(probe.color[0]);
+                probes.U8(probe.color[1]);
+                probes.U8(probe.color[2]);
+                probes.U8(static_cast<std::uint8_t>(probe.layers.size()));
+                probes.U32(shareCount);
+
+                for (const WorldProbeShare & share : probe.layers)
+                {
+                    if (share.layer >= world.layers.size())
+                    {
+                        error = "a probe's share of a layer the world lacks";
+                        return false;
+                    }
+
+                    shares.U16(share.layer);
+                    shares.U8(share.color[0]);
+                    shares.U8(share.color[1]);
+                    shares.U8(share.color[2]);
+                    shares.Zero(3);
+                    ++shareCount;
+                }
+            }
+
+            probeCount += static_cast<std::uint32_t>(grid.probes.size());
+        }
+
+        out.U32(static_cast<std::uint32_t>(world.probes.size()));
+        out.U32(probeCount);
+        out.U32(shareCount);
+        out.Zero(4);
+        std::uint32_t firstProbe = 0;
+
+        for (const WorldProbeGrid & grid : world.probes)
+        {
+            out.F32(grid.origin[0]);
+            out.F32(grid.origin[1]);
+            out.F32(grid.origin[2]);
+            out.F32(grid.spacing);
+            out.U32(firstProbe);
+            out.U32(static_cast<std::uint32_t>(grid.probes.size()));
+            out.U8(grid.fallback[0]);
+            out.U8(grid.fallback[1]);
+            out.U8(grid.fallback[2]);
+            out.Zero(5);
+            firstProbe += static_cast<std::uint32_t>(grid.probes.size());
+        }
+
+        out.bytes.insert(out.bytes.end(), probes.bytes.begin(), probes.bytes.end());
+        out.bytes.insert(out.bytes.end(), shares.bytes.begin(), shares.bytes.end());
+        counts[static_cast<int>(D3wdSection::Probes)] = probeCount;
+    }
+
     for (int section = 1; section <= static_cast<int>(D3wdSection::MirrorIndices); ++section)
     {
         counts[section] = static_cast<std::uint32_t>(sections[section].bytes.size() / kRecordBytes[section]);
@@ -2332,6 +2429,93 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
         if (nameEnd != guiBytes.size())
         {
             return fail("unused GUI surface bytes");
+        }
+    }
+
+    // The probes: the head, a grid per area, the probes and their layer shares.
+    {
+        const std::span<const std::uint8_t> probeBytes = sections[static_cast<int>(D3wdSection::Probes)];
+
+        if (probeBytes.size() < kD3wdProbeHeadBytes)
+        {
+            return fail("truncated probes");
+        }
+
+        Reader head(probeBytes);
+        const std::size_t gridCount = head.U32();
+        const std::size_t probeCount = head.U32();
+        const std::size_t shareCount = head.U32();
+
+        if (!head.Zero(4) || (gridCount != 0 && gridCount != areaCount) || probeCount != counts[static_cast<int>(D3wdSection::Probes)] ||
+            probeBytes.size() != kD3wdProbeHeadBytes + kD3wdProbeGridBytes * gridCount + kD3wdProbeBytes * probeCount + kD3wdProbeShareBytes * shareCount)
+        {
+            return fail("bad probe counts");
+        }
+
+        Reader grids(probeBytes.subspan(kD3wdProbeHeadBytes));
+        Reader probes(probeBytes.subspan(kD3wdProbeHeadBytes + kD3wdProbeGridBytes * gridCount));
+        Reader shares(probeBytes.subspan(kD3wdProbeHeadBytes + kD3wdProbeGridBytes * gridCount + kD3wdProbeBytes * probeCount));
+        std::size_t nextProbe = 0;
+        std::size_t nextShare = 0;
+
+        for (std::size_t index = 0; index < gridCount; ++index)
+        {
+            WorldProbeGrid grid;
+            grid.origin = { grids.F32(), grids.F32(), grids.F32() };
+            grid.spacing = grids.F32();
+            const std::uint32_t firstProbe = grids.U32();
+            const std::uint32_t count = grids.U32();
+            grid.fallback = { grids.U8(), grids.U8(), grids.U8() };
+
+            if (!grids.Zero(5) || firstProbe != nextProbe || count > probeCount - nextProbe || !(grid.spacing > 0.0f) || !std::isfinite(grid.spacing) ||
+                !std::isfinite(grid.origin[0]) || !std::isfinite(grid.origin[1]) || !std::isfinite(grid.origin[2]))
+            {
+                return fail("bad probe grid");
+            }
+
+            nextProbe += count;
+            std::uint32_t previous = 0;
+
+            for (std::uint32_t probeIndex = 0; probeIndex < count; ++probeIndex)
+            {
+                WorldProbe probe;
+                const std::uint32_t key = probes.U32();
+                probe.cell = { static_cast<std::uint16_t>(key & 0x7FFU), static_cast<std::uint16_t>((key >> 11) & 0x7FFU), static_cast<std::uint16_t>(key >> 22) };
+                probe.color = { probes.U8(), probes.U8(), probes.U8() };
+                const std::size_t layers = probes.U8();
+                const std::uint32_t firstShare = probes.U32();
+
+                if ((probeIndex != 0 && key <= previous) || firstShare != nextShare || layers > shareCount - nextShare)
+                {
+                    return fail("bad probe");
+                }
+
+                previous = key;
+
+                for (std::size_t share = 0; share < layers; ++share)
+                {
+                    WorldProbeShare record;
+                    record.layer = shares.U16();
+                    record.color = { shares.U8(), shares.U8(), shares.U8() };
+
+                    if (!shares.Zero(3) || record.layer >= world.layers.size())
+                    {
+                        return fail("bad probe layer share");
+                    }
+
+                    probe.layers.push_back(record);
+                }
+
+                nextShare += layers;
+                grid.probes.push_back(std::move(probe));
+            }
+
+            world.probes.push_back(std::move(grid));
+        }
+
+        if (nextProbe != probeCount || nextShare != shareCount)
+        {
+            return fail("unused probes");
         }
     }
 

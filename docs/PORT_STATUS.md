@@ -8054,6 +8054,37 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E6: the game's entities and their ambient light (2026-12-12)
+
+The map cook (`entity_meshes` in `config/world_mars_city1.json`) writes a D3SK for every md5 mesh
+mars_city1's entities draw: their models, the heads their `def_head` names, their attachments and the
+player's weapons, 71 meshes and 1,636,208 bytes under `build/world/skins/` (`mars_city1.skins.json`),
+staged beside each mesh's name. Their materials and those their 52 skins swap in join the world, which
+now names 1,027 materials (902 textures in the streamed D3TX). The game's md5 entities draw through the
+VU path: each skin loads at its model's first draw and is freed with the map; the entity's `customSkin`
+remaps its materials.
+
+Each area of the D3WD (v10) carries ambient probes, baked with the lightmaps: a 64-unit grid up to 96
+units above the floors, every fourth column only under the open sky. mars_city1 has 5,351 probes (263
+layer shares), about 68 KB resident. Each entity's colour block is the light blended from the probes
+around the centre of its bounds, layers at their levels; the retail world gate holds 138 points'
+`AMBIENT` lines to the host's model (`d3wd.World.ambient_light`): 89 blended, 27 from the nearest probe,
+22 an area's fallback, every RGB within one level.
+
+Two bugs kept the characters `_default` until found: production's staged startup never registered the
+skins declarations (id's `Init2`), and the cook's GUI material gathering replaced the world's extra
+materials. With both fixed, the window guards behind the start room's reception draw textured and lit
+(`docs/images/game-models-window-guards-ntsc.png`). mars_city1 keeps the pistol lowered (`no_Weapons`),
+so the player's view shows BFG's shoulder flashlight through the depth hack and no held weapon.
+
+Gates (debug): `test-models-retail`, `test-world`, `test-world-retail`, `test-headless-retail` and the 128
+MB `test-map-retail-guis` (which now captures the guards and the player's view with models on) pass on
+NTSC and PAL. **`test-map-retail` on the 32 MB debug heap fails:** registering the skins costs 95 KB at
+startup and 178 KB once the map is loaded (measured with and without in `test-headless-retail`), and
+the walk, which had kept at most 100 KB free, now runs out (first at the briefing's animation frames;
+with the frame cache now giving way when no block holds a read, at the pistol's model declaration after
+`give`). Release, the core and the game test images build; 481 script tests pass.
+
 ## R4 E5: the view weapon (2026-12-11)
 
 A model's `weaponDepthHack` squeezes its window depth into the quarter of the range nearest the eye

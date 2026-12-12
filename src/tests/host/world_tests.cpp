@@ -1828,6 +1828,113 @@ static bool GuiSurfaces()
     return Check(passed, "entity GUI surfaces round trip through the world file");
 }
 
+// Rewrites section 'section' of a world file through 'edit' with its checksum and the header's made
+// good again, so only the edit is wrong.
+template<typename Edit>
+static std::vector<std::uint8_t> PatchSection(const std::vector<std::uint8_t> & file, D3wdSection section, Edit edit)
+{
+    std::vector<std::uint8_t> patched = file;
+    const std::size_t directory = kD3wdHeaderBytes + kD3wdDirectoryRecordBytes * static_cast<std::size_t>(section);
+    const auto Read32 = [&patched](std::size_t at)
+    {
+        return static_cast<std::uint32_t>(patched[at]) | (static_cast<std::uint32_t>(patched[at + 1]) << 8) |
+               (static_cast<std::uint32_t>(patched[at + 2]) << 16) | (static_cast<std::uint32_t>(patched[at + 3]) << 24);
+    };
+
+    const std::uint32_t at = Read32(directory);
+    const std::uint32_t bytes = Read32(directory + 4);
+    edit(std::span<std::uint8_t>(patched).subspan(at, bytes));
+    WriteLe32(patched.data() + directory + 12, Fnv1a32(std::span<const std::uint8_t>(patched).subspan(at, bytes)));
+    std::vector<std::uint8_t> header(patched.begin(), patched.begin() + static_cast<std::ptrdiff_t>(kD3wdHeaderBytes + kD3wdDirectoryRecordBytes * kD3wdSectionCount));
+    WriteLe32(header.data() + 16, 0);
+    WriteLe32(patched.data() + 16, Fnv1a32(header));
+    return patched;
+}
+
+// The graybox with a layer and a probe grid per area (the first two with probes, one with a layer
+// share): the grids round trip, the target finds them where the writer put them, and the writer
+// refuses probes out of order, past their cells' range or sharing a layer the world lacks; probes out
+// of order written by hand are refused by both readers.
+static bool ProbeGrids()
+{
+    std::string text;
+    ProcFile proc;
+    std::string error;
+
+    if (!ReadText(kGrayboxProc, text) || !ParseProc(text, proc, error))
+    {
+        return Check(false, "graybox proc parses for probes");
+    }
+
+    World world;
+    WorldCookStats stats;
+    bool passed = CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error);
+    WorldLightLayer layer;
+    layer.lights = { "lamp" };
+    layer.colors = { { 1.0f, 0.5f, 0.25f } };
+    world.layers.push_back(layer);
+    world.probes.assign(world.areas.size(), WorldProbeGrid{});
+    world.probes[0].origin = { -128.0f, -64.0f, 0.0f };
+    world.probes[0].spacing = 64.0f;
+    world.probes[0].fallback = { 10, 20, 30 };
+
+    WorldProbe probe;
+    probe.cell = { 1, 2, 1 };
+    probe.color = { 40, 50, 60 };
+    world.probes[0].probes.push_back(probe);
+    probe.cell = { 2, 2, 1 };
+    probe.color = { 255, 0, 7 };
+    probe.layers.push_back({ 0, { 9, 8, 7 } });
+    world.probes[0].probes.push_back(probe);
+    probe.layers.clear();
+    probe.cell = { 2047, 2047, 1023 };
+    world.probes[1].probes.push_back(probe);
+
+    std::vector<std::uint8_t> file;
+    World read;
+    passed = passed && WriteD3wd(world, file, error) && ReadD3wd(file, read, error) && read.probes.size() == world.areas.size() &&
+             read.probes[0].origin == world.probes[0].origin && read.probes[0].fallback == world.probes[0].fallback && read.probes[0].probes.size() == 2 &&
+             read.probes[0].probes[1].cell == world.probes[0].probes[1].cell && read.probes[0].probes[1].color == world.probes[0].probes[1].color &&
+             read.probes[0].probes[1].layers.size() == 1 && read.probes[0].probes[1].layers[0].color == world.probes[0].probes[1].layers[0].color &&
+             read.probes[1].probes.size() == 1 && read.probes[1].probes[0].cell == probe.cell;
+
+    ps2::renderer::world::Sections sections = {};
+    passed = passed && TargetValidate(file, sections) == nullptr && sections.probeGrids != nullptr && sections.probeCount == 3 &&
+             sections.probeShareCount == 1 && sections.probeGrids[0].probeCount == 2 && sections.probeGrids[1].firstProbe == 2 &&
+             sections.probes[1].cell == ProbeCellKey({ 2, 2, 1 }) && sections.probes[1].shareCount == 1 && sections.probeShares[0].color[0] == 9 &&
+             sections.probeGrids[0].fallback[2] == 30;
+
+    // A world without probes keeps an empty section the target accepts.
+    World bare = world;
+    bare.probes.clear();
+    passed = passed && WriteD3wd(bare, file, error) && ReadD3wd(file, read, error) && read.probes.empty() && TargetValidate(file, sections) == nullptr &&
+             sections.probeGrids == nullptr && sections.probeCount == 0;
+
+    World unordered = world;
+    std::swap(unordered.probes[0].probes[0], unordered.probes[0].probes[1]);
+    World outside = world;
+    outside.probes[0].probes[0].cell[2] = 1024;
+    World unshared = world;
+    unshared.probes[0].probes[1].layers[0].layer = 1;
+    World fewer = world;
+    fewer.probes.pop_back();
+    passed = passed && !WriteD3wd(unordered, file, error) && !WriteD3wd(outside, file, error) && !WriteD3wd(unshared, file, error) &&
+             !WriteD3wd(fewer, file, error);
+
+    // The first two probes' cells swapped by hand (bytes 16 + 32 x areas on): both readers refuse them.
+    passed = passed && WriteD3wd(world, file, error);
+    const std::size_t probesAt = 16U + 32U * world.areas.size();
+    const std::vector<std::uint8_t> swapped = PatchSection(file, D3wdSection::Probes,
+                                                           [probesAt](std::span<std::uint8_t> bytes)
+                                                           {
+                                                               std::swap_ranges(bytes.begin() + static_cast<std::ptrdiff_t>(probesAt),
+                                                                                bytes.begin() + static_cast<std::ptrdiff_t>(probesAt + 4U),
+                                                                                bytes.begin() + static_cast<std::ptrdiff_t>(probesAt + 12U));
+                                                           });
+    passed = passed && !ReadD3wd(swapped, read, error) && error.find("probe") != std::string::npos && TargetValidate(swapped, sections) != nullptr;
+    return Check(passed, "probe grids round trip through the world file");
+}
+
 // One surface drawn twice, once with a merged entity's parms: two materials of one name, the
 // variant's vertex colours tinted by its diffuse stage colour, both accepted by the target.
 static bool ParmVariants()
@@ -2006,7 +2113,7 @@ static bool SectionWorlds()
 
 int main()
 {
-    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LayeredGraybox() && GuiSurfaces() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants() &&
+    const bool passed = Strips() && Procs() && BinaryProcs() && BinaryModels() && Graybox() && LitGraybox() && LayeredGraybox() && GuiSurfaces() && ProbeGrids() && LargeWorlds() && Corruption() && StreamedValidation() && ParmVariants() &&
                         SectionWorlds();
 
     if (passed)

@@ -47,6 +47,20 @@ struct LightmapPolicy
     // interpolate by more than 'chromaError' (the sine of the angle between them). 0 turns it off.
     float chromaEdge = 0.0f;
     float chromaError = 0.1f;
+    // Ambient probes (WorldProbeGrid, ENTITY_RENDERING.md E6), on a grid of 'probeSpacing' units (0:
+    // none), in the cells up to 'probeHeight' above a floor (an upward-facing lit or shadowing
+    // triangle) that lie in their area. A probe takes each light as a surface facing it would, times
+    // 'probeFacing' (a body's sides face it at an angle; ambient lights whole), seen by four shadow
+    // rays from points 'probeSpread' units around it.
+    float probeSpacing = 64.0f;
+    // Under the open sky (nothing overhead within 'probeCeiling' units) probes stand only in every
+    // 'probeOutdoorStride'th column across: an exterior's light is even, and its terrain would
+    // otherwise hold most of a map's probes.
+    float probeCeiling = 1024.0f;
+    int probeOutdoorStride = 4;
+    float probeHeight = 96.0f;
+    float probeFacing = 0.5f;
+    float probeSpread = 12.0f;
 };
 
 // What the bake reads from a surface's material.
@@ -133,11 +147,23 @@ struct LightmapStats
         std::size_t triangles = 0;
     };
     std::vector<Layer> layers;
+    // The probes, their layer shares and rays; the floor cells left out as outside their area (in
+    // solid or another area), and the areas left with none (lit by their grid's fallback).
+    std::size_t probes = 0;
+    std::size_t probeShares = 0;
+    std::size_t probeRays = 0;
+    std::size_t probeCellsOutside = 0;
+    std::size_t probeEmptyAreas = 0;
+    // The probes kept under the open sky.
+    std::size_t probeOutdoor = 0;
+    // Floor cells under the open sky left out between the outdoor stride's.
+    std::size_t probeOutdoorSkipped = 0;
 };
 
 // Bakes every area model of the scene's proc: 'lighting' gets one entry per area surface (lit or
 // not), 'pages' the Light8 pages its triangles name, the layers' after the static light's. With
-// chroma subdivision, its surfaces hold the subdivided triangles, which replace the proc's.
+// chroma subdivision, its surfaces hold the subdivided triangles, which replace the proc's. With a
+// probe spacing, 'lighting.probes' gets a probe grid per area.
 bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, WorldLighting & lighting, std::vector<LightmapPage> & pages,
                    LightmapStats & stats, std::string & error);
 

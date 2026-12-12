@@ -27,7 +27,7 @@ namespace assets
 // valid encoding. Packets come last, so the PS2 reads everything before them as one block and
 // streams each area's packets on its own.
 //
-// Header:    u32 magic 'D3WD', u16 version 9, u16 header bytes 32, u16 section count 14, u16 flags 0,
+// Header:    u32 magic 'D3WD', u16 version 10, u16 header bytes 32, u16 section count 15, u16 flags 0,
 //            u32 file bytes, u32 FNV-1a of header and directory with this field read as zero,
 //            u32 converter version, u32 lightmap pages (the map's D3TX holds them), 4 zero bytes.
 // Directory: per section u32 offset, u32 bytes, u32 record count, u32 FNV-1a of its bytes.
@@ -69,6 +69,14 @@ namespace assets
 //                   offset into the section, u32 the entity's GUI 1-3, f32 rows[4][3] from the GUI's
 //                   640x480 to the entity's model, 8 zero bytes), then the entities' names,
 //                   NUL-terminated and packed in record order.
+//   Probes          The ambient probes (WorldProbeGrid, ENTITY_RENDERING.md E6); the count is the
+//                   probes'. A 16-byte head (u32 grids: the area count, or 0 for a world without
+//                   probes; u32 probes; u32 layer shares; 4 zero), then per area a 32-byte grid (f32
+//                   origin[3], f32 spacing, u32 first probe, u32 probe count, u8 fallback rgb, 5
+//                   zero), then 12-byte probes (u32 cell: x in bits 0-10, y 11-21, z 22-31, cells of
+//                   'spacing' from the origin, strictly ascending within a grid; u8 rgb, 128 = 1.0;
+//                   u8 layer share count; u32 first layer share), then 8-byte layer shares (u16
+//                   layer, u8 rgb, 3 zero), contiguous per probe in probe order.
 //   Packets         VIF packets; the count is the qword total.
 //
 // An area's surfaces and batches, and a surface's batches, are contiguous; surfaces are ordered by
@@ -76,8 +84,8 @@ namespace assets
 // them, unless it keeps none: a section's world (assets/sections.h) keeps the surfaces and mirror of
 // the areas it plays in only, and every area's batches.
 static constexpr std::uint32_t kD3wdMagic = 0x44573344;
-static constexpr std::uint16_t kD3wdVersion = 9;
-static constexpr std::uint32_t kD3wdConverterVersion = 9;
+static constexpr std::uint16_t kD3wdVersion = 10;
+static constexpr std::uint32_t kD3wdConverterVersion = 10;
 static constexpr std::uint32_t kD3wdMaxLightmapPages = 256;
 static constexpr std::size_t kD3wdHeaderBytes = 32;
 static constexpr std::size_t kD3wdDirectoryRecordBytes = 16;
@@ -98,11 +106,20 @@ enum class D3wdSection : std::uint8_t
     Entities,
     Layers,
     Guis,
+    Probes,
     Packets,
     Count
 };
 
 static constexpr std::size_t kD3wdGuiRecordBytes = 64;
+
+static constexpr std::size_t kD3wdProbeHeadBytes = 16;
+static constexpr std::size_t kD3wdProbeGridBytes = 32;
+static constexpr std::size_t kD3wdProbeBytes = 12;
+static constexpr std::size_t kD3wdProbeShareBytes = 8;
+// A probe's cell: x and y below 2048, z below 1024.
+static constexpr std::uint32_t kD3wdProbeCellXY = 2048;
+static constexpr std::uint32_t kD3wdProbeCellZ = 1024;
 
 static constexpr std::size_t kD3wdLayerRecordBytes = 16;
 static constexpr std::size_t kD3wdLayerLightRecordBytes = 16;
@@ -235,6 +252,39 @@ struct WorldLightLayer
     std::vector<std::array<float, 3>> colors;
 };
 
+// A switch group's share of a probe's light (its layer's level scales it).
+struct WorldProbeShare
+{
+    std::uint16_t layer = 0;
+    std::array<std::uint8_t, 3> color = {};
+};
+
+// An ambient probe: the light a body receives at its cell's corner, 128 = 1.0 (as an entity's
+// vertex colour multiplies its diffuse), from the static lights, and its switch groups' shares.
+struct WorldProbe
+{
+    std::array<std::uint16_t, 3> cell = {};
+    std::array<std::uint8_t, 3> color = {};
+    std::vector<WorldProbeShare> layers;
+};
+
+// An area's probes: cell (x, y, z) stands at origin + spacing x (x, y, z); probes sorted by cell
+// (z, then y, then x), only where an entity can be. 'fallback' lights an entity in an area without
+// probes.
+struct WorldProbeGrid
+{
+    std::array<float, 3> origin = {};
+    float spacing = 64.0f;
+    std::array<std::uint8_t, 3> fallback = { 128, 128, 128 };
+    std::vector<WorldProbe> probes;
+};
+
+// The key a probe's cell sorts and is found by.
+inline std::uint32_t ProbeCellKey(const std::array<std::uint16_t, 3> & cell)
+{
+    return static_cast<std::uint32_t>(cell[0]) | static_cast<std::uint32_t>(cell[1]) << 11 | static_cast<std::uint32_t>(cell[2]) << 22;
+}
+
 struct World
 {
     // A name may appear more than once, once per parm set its surfaces draw with.
@@ -254,6 +304,8 @@ struct World
     std::vector<ProcMergedEntity> entities;
     std::vector<WorldLightLayer> layers;
     std::vector<ProcGuiSurface> guiSurfaces;
+    // One grid per area, or none (a world baked without probes).
+    std::vector<WorldProbeGrid> probes;
 };
 
 enum class WorldTopology : std::uint8_t
@@ -311,6 +363,8 @@ struct WorldLighting
     std::vector<std::vector<WorldLitSurface> > areas;
     std::uint32_t pages = 0;
     std::vector<WorldLightLayer> layers;
+    // The areas' ambient probes (BakeProbes), empty when not baked.
+    std::vector<WorldProbeGrid> probes;
 };
 
 // Without lighting the vertex colour is the material's base colour shaded by one fixed direction:

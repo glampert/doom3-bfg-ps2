@@ -137,6 +137,16 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   stop (2026-12-10; 44 before inline GUI-only entities had a model to cull by, RENDERING_TODO R7 G4);
   requested bytes run 27.23-27.91 MB (debug) along the walk; the stop nearest the corridor is the
   office's console (`tim_func_static_2627`), 52,590 / 59,779 pixels changed (NTSC / PAL), none outside.
+  Before the walk past the screens (2026-12-12, ENTITY_RENDERING E6), the game's md5 models, which every
+  other capture of the map gate leaves out (`ps2_world models off` at its start, since the references
+  draw the world alone), are turned on, textured and lit: a camera from the player start on the security
+  guards behind the reception window (`ps2_world view -3629 -3440 250 -3613 -3612 222`,
+  `models_npcs_<standard>.tga`; it logs no `PLAYERVIEW`), then the player's view
+  (`models_player_<standard>.tga`). In debug builds each `MODELS` line (`ps2_models status`) must count
+  game entities, textured batches, none dropped, and entities lit by the probes; the player's view must
+  draw one through the weapon depth hack (BFG's shoulder flashlight: mars_city1's `no_Weapons` keeps the
+  pistol lowered). 2026-12-12: 5 entities and 91 textured batches from the camera, 3 entities and 78
+  batches in the player's view. On 32 MB the debug heap has no room for the characters' skins this late.
 - The vertical slice (2026-12-06), the menu session: after New Game loads the map, cinematics skipped
   (`ps2_skipCinematics`, on by default; the console session sets it to 0 to follow the arrival
   camera), the player plays within `SLICE_START_FRAMES` (240) and walks the console session's route
@@ -720,7 +730,13 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   `PointInArea` for 438 points (six inside each area's bounds, both sides of every portal 4 units off
   its centre, the map bounds' corners 512 units out), each away from every plane its walk tests by
   0.05 units; every answer must equal the walk over the `.bproc`'s nodes (75 land in solid, every
-  area gets some). `ps2_world connected` must give each area the group the open portals join it to,
+  area gets some). `ps2_world ambient` (2026-12-11, ENTITY_RENDERING E6) asks the light an entity takes
+  from the cooked world's probes at points inside the cells of every 97th probe (offset 17.25, 29.5,
+  21.75 into the cell) and at every fourth of the samples above that lies in an area; each `AMBIENT`
+  line must give the area, the corners blended and whether it took the nearest probe or the area's
+  fallback as `d3wd.World.ambient_light` works them out from the D3WD, and its RGB within one level
+  (the EE blends in single precision); all three paths must appear (no layer has a level here: the
+  viewer binds no light). `ps2_world connected` must give each area the group the open portals join it to,
   for the view, location and air attributes alike (five groups); with portal 55 closed
   (`blocking=7`) area 2 must stand alone, and reopened (`blocking=0`) the groups come back.
   `ps2_world sound` from the start's eye to a sound in the corridor (-3772, -3000, 260), 4,096 units

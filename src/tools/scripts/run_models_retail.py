@@ -58,7 +58,7 @@ NOHACK_STATE = "vu_nohack"
 MIN_MATCH = 99.5
 MODELS_RE = re.compile(r"\[D3BFG\] MODELS scene=(\d+) entities=(\d+) surfaces=(\d+) skipped=(\d+) batches=(\d+) textured=(\d+) "
                        r"triangles=(\d+) vertices=(\d+) skinned=(\d+) skin_us=(\d+) pack_us=(\d+) packet_bytes=(\d+) peak_bytes=(\d+) "
-                       r"dropped=(\d+) palette_qwords=(\d+) depth_hacks=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
+                       r"dropped=(\d+) palette_qwords=(\d+) depth_hacks=(\d+) ambient_probed=(\d+) ambient_fallbacks=(\d+) game_entities=(\d+) game_skins=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
                        r"chain_us=(\d+) anim_cache_bytes=(\d+) vu0_joints=([01]) path=(cpu|vu) skipped_materials=(\S+)")
 ADDED_RE = re.compile(r"\[D3BFG\] MODELS added (\S+) mesh=(\S+) joints=(\d+) surfaces=(\d+) handle=(\d+)")
 POSED_RE = re.compile(r"\[D3BFG\] MODELS posed (\S+)")
@@ -67,7 +67,8 @@ SKIN_RE = re.compile(r"\[D3BFG\] MODELS skin (\S+) surfaces=(\d+) batches=(\d+) 
 # The world's texture counters (cumulative since the load): fallbacks and stream failures.
 TEXTURES_RE = re.compile(r"\[D3BFG\] WORLD textures enabled=1 .*? resident=(\d+) .*? fallbacks=(\d+) .*? stream_failures=(\d+) ")
 MODELS_FIELDS = ("scene", "entities", "surfaces", "skipped", "batches", "textured", "triangles", "vertices", "skinned", "skin_us", "pack_us",
-                 "packet_bytes", "peak_bytes", "dropped", "palette_qwords", "depth_hacks", "clock", "animated", "anim_joints", "anim_us", "decode_us",
+                 "packet_bytes", "peak_bytes", "dropped", "palette_qwords", "depth_hacks", "ambient_probed", "ambient_fallbacks", "game_entities",
+                 "game_skins", "clock", "animated", "anim_joints", "anim_us", "decode_us",
                  "convert_us", "chain_us", "anim_cache_bytes", "vu0_joints")
 PLAYING_RE = re.compile(r"\[D3BFG\] MODELS playing (\S+) (\S+) length=(\d+) cooked=([01])")
 FLAGS_RE = re.compile(r"\[D3BFG\] MODELS (\S+) weapon_depth_hack=([01]) allow_view=(-?\d+) suppress_view=(-?\d+)")
@@ -366,6 +367,9 @@ def classify(log: str, identity: str, scene: dict) -> tuple[bool, str, dict]:
         line = dict(zip(MODELS_FIELDS, (int(value) for value in lines[0][:len(MODELS_FIELDS)])))
         if line["scene"] != len(scene["entities"]) or line["entities"] < 1 or line["dropped"] != 0 or line["batches"] < 1:
             return False, f"{name}: the pass drew {line}", {}
+        # The graybox has no probes and no game: every entity takes 1.0 and none is the game's.
+        if line["ambient_probed"] != 0 or line["ambient_fallbacks"] != 0 or line["game_entities"] != 0 or line["game_skins"] != 0:
+            return False, f"{name}: the scene took probe light or game entities: {line}", {}
         # The view's ID, and the view weapons it let draw through their depth hack.
         scene_view = view_named(scene, view)
         view_ids = VIEW_ID_RE.findall(span)

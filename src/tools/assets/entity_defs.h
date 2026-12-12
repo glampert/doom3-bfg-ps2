@@ -1,8 +1,9 @@
 // ================================================================================================
 // File: entity_defs.h
-// Brief: Read the entityDef declarations of Doom 3's .def files: each class's own pairs and its
-// parent, enough for the host cooks to ask what a map entity's class sets (whether it has a model)
-// without id's declaration manager. Other declarations in the files are skipped whole.
+// Brief: Read the entityDef and model declarations of Doom 3's .def files: each class's own pairs and
+// its parent, and each modelDef's mesh and parent, enough for the host cooks to ask what a map
+// entity's class sets (whether it has a model, which md5 meshes it draws) without id's declaration
+// manager. Other declarations in the files are skipped whole.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -11,6 +12,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace assets
 {
@@ -32,5 +34,40 @@ bool ParseEntityDefs(std::string_view text, EntityDefs & defs, std::string & err
 // The value 'key' (lowercase) takes for 'className': the class's own, else its parents' through
 // "inherit". Null when no class in the chain sets it, or the class is unknown.
 const std::string * FindEntityDefKey(const EntityDefs & defs, std::string_view className, std::string_view key);
+
+// Every key 'className' sets, its own over its parents' (lowercase keys); empty for an unknown class.
+std::map<std::string, std::string> EntityDefKeys(const EntityDefs & defs, std::string_view className);
+
+// A model declaration (idDeclModelDef): its mesh and parent, as the file spells them.
+struct ModelDef
+{
+    std::string mesh;
+    std::string inherit;
+    std::string skin;
+};
+
+// Names lowercase.
+using ModelDefs = std::map<std::string, ModelDef>;
+
+// Adds every model declaration of a .def file's text (as ParseEntityDefs finds declarations): the
+// mesh, inherit and skin words of its block; anims, channels and their frame blocks are skipped.
+bool ParseModelDefs(std::string_view text, ModelDefs & defs, std::string & error);
+
+// The md5 mesh (lowercase) a model value draws: the value itself when it names an .md5mesh, else the
+// mesh of the modelDef it names, through its parents; empty for anything else (a brush model, an
+// .lwo or .ase, a particle).
+std::string ModelMesh(const ModelDefs & models, std::string_view value);
+
+// The skin a model value draws with (idDeclModelDef's default skin), through its parents; empty when
+// none sets one.
+std::string ModelSkin(const ModelDefs & models, std::string_view value);
+
+// The md5 meshes a class draws and those of the classes it names to draw with it, as the game spawns
+// them: its model, view and world models (model, model_view, model_world), its head (def_head names
+// the head's model) and, through the classes in its def_attach* and def_weapon* keys, theirs. 'keys'
+// overrides the class's own (a map entity's). Adds them to 'meshes' (lowercase, each once), and to
+// 'skins' the skins they may draw with: their models' default skins and every skin* key's value.
+void AddClassMeshes(const EntityDefs & defs, const ModelDefs & models, const std::map<std::string, std::string> & keys, std::vector<std::string> & meshes,
+                    std::vector<std::string> & skins);
 
 } // namespace assets

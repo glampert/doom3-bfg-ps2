@@ -23,6 +23,7 @@
     1.0
   ],
   "material_tint": 0.0,
+  "entity_meshes": true,
   "textures": {
     "material_containers": [
       "_common.resources",

@@ -7,7 +7,9 @@
 
 #include "assets/entity_defs.h"
 
+#include <algorithm>
 #include <cctype>
+#include <set>
 #include <vector>
 
 namespace assets
@@ -216,6 +218,256 @@ bool ParseEntityDefs(std::string_view text, EntityDefs & defs, std::string & err
     }
 
     return true;
+}
+
+bool ParseModelDefs(std::string_view text, ModelDefs & defs, std::string & error)
+{
+    std::vector<DeclToken> tokens;
+
+    if (!TokenizeDecls(text, tokens, error))
+    {
+        return false;
+    }
+
+    const auto SkipBlock = [&tokens](std::size_t at)
+    {
+        int depth = 0;
+
+        do
+        {
+            depth += IsBrace(tokens[at], '{') ? 1 : IsBrace(tokens[at], '}') ? -1 : 0;
+            ++at;
+        } while (at < tokens.size() && depth > 0);
+
+        return at;
+    };
+
+    std::size_t at = 0;
+
+    // The same walk as ParseEntityDefs: [type] name { ... }.
+    while (at < tokens.size())
+    {
+        if (IsBrace(tokens[at], '{'))
+        {
+            at = SkipBlock(at);
+            continue;
+        }
+
+        const std::string word = tokens[at].quoted ? std::string() : Lower(tokens[at].text);
+        bool known = false;
+
+        for (const char * type : kDeclTypes)
+        {
+            known = known || word == type;
+        }
+
+        const std::string type = known ? word : "entitydef";
+        at += known ? 1U : 0U;
+
+        if (at >= tokens.size())
+        {
+            break;
+        }
+
+        if (IsBrace(tokens[at], '{'))
+        {
+            at = SkipBlock(at);
+            continue;
+        }
+
+        const std::string name = Lower(tokens[at].text);
+        ++at;
+
+        if (at >= tokens.size() || !IsBrace(tokens[at], '{'))
+        {
+            continue;
+        }
+
+        const std::size_t end = SkipBlock(at);
+
+        if (type == "model")
+        {
+            // idDeclModelDef::Parse: 'mesh' and 'inherit' at the block's own depth.
+            ModelDef def;
+            int depth = 0;
+
+            for (std::size_t token = at; token < end; ++token)
+            {
+                depth += IsBrace(tokens[token], '{') ? 1 : IsBrace(tokens[token], '}') ? -1 : 0;
+
+                if (depth != 1 || tokens[token].quoted || token + 1 >= end)
+                {
+                    continue;
+                }
+
+                const std::string key = Lower(tokens[token].text);
+
+                if (key == "mesh" || key == "inherit" || key == "skin")
+                {
+                    (key == "mesh" ? def.mesh : key == "inherit" ? def.inherit : def.skin) = tokens[token + 1].text;
+                    ++token;
+                }
+            }
+
+            defs.emplace(name, std::move(def));
+        }
+
+        at = end;
+    }
+
+    return true;
+}
+
+std::string ModelMesh(const ModelDefs & models, std::string_view value)
+{
+    std::string name = Lower(value);
+
+    for (int depth = 0; depth < kMaxInheritDepth; ++depth)
+    {
+        if (name.size() > 8 && name.compare(name.size() - 8, 8, ".md5mesh") == 0)
+        {
+            return name;
+        }
+
+        const auto found = models.find(name);
+
+        if (found == models.end())
+        {
+            return {};
+        }
+
+        name = Lower(!found->second.mesh.empty() ? found->second.mesh : found->second.inherit);
+    }
+
+    return {};
+}
+
+std::string ModelSkin(const ModelDefs & models, std::string_view value)
+{
+    std::string name = Lower(value);
+
+    for (int depth = 0; depth < kMaxInheritDepth; ++depth)
+    {
+        const auto found = models.find(name);
+
+        if (found == models.end())
+        {
+            return {};
+        }
+
+        if (!found->second.skin.empty())
+        {
+            return Lower(found->second.skin);
+        }
+
+        name = Lower(found->second.inherit);
+    }
+
+    return {};
+}
+
+std::map<std::string, std::string> EntityDefKeys(const EntityDefs & defs, std::string_view className)
+{
+    // Parents first, so each child's keys replace theirs.
+    std::vector<const EntityDef *> chain;
+    std::string name = Lower(className);
+
+    for (int depth = 0; depth < kMaxInheritDepth; ++depth)
+    {
+        const auto found = defs.find(name);
+
+        if (found == defs.end())
+        {
+            break;
+        }
+
+        chain.push_back(&found->second);
+        const auto parent = found->second.keys.find("inherit");
+
+        if (parent == found->second.keys.end())
+        {
+            break;
+        }
+
+        name = Lower(parent->second);
+    }
+
+    std::map<std::string, std::string> keys;
+
+    for (auto def = chain.rbegin(); def != chain.rend(); ++def)
+    {
+        for (const auto & [key, value] : (*def)->keys)
+        {
+            keys[key] = value;
+        }
+    }
+
+    return keys;
+}
+
+void AddClassMeshes(const EntityDefs & defs, const ModelDefs & models, const std::map<std::string, std::string> & keys, std::vector<std::string> & meshes,
+                    std::vector<std::string> & skins)
+{
+    std::set<std::string> visited;
+
+    const auto AddSkin = [&skins](const std::string & skin)
+    {
+        if (!skin.empty() && std::find(skins.begin(), skins.end(), skin) == skins.end())
+        {
+            skins.push_back(skin);
+        }
+    };
+
+    const auto Visit = [&](const auto & self, const std::map<std::string, std::string> & own, int depth) -> void
+    {
+        // def_head names the head's model (idActor::SetupHead), the rest models outright.
+        for (const char * key : { "model", "model_view", "model_world", "def_head" })
+        {
+            const auto found = own.find(key);
+            const std::string mesh = found != own.end() ? ModelMesh(models, found->second) : std::string();
+
+            if (!mesh.empty() && std::find(meshes.begin(), meshes.end(), mesh) == meshes.end())
+            {
+                meshes.push_back(mesh);
+            }
+
+            if (!mesh.empty())
+            {
+                AddSkin(ModelSkin(models, found->second));
+            }
+        }
+
+        // The skin key and its variants the game swaps in (skin_*).
+        for (const auto & [key, value] : own)
+        {
+            if (key.rfind("skin", 0) == 0)
+            {
+                AddSkin(Lower(value));
+            }
+        }
+
+        if (depth >= 4)
+        {
+            return;
+        }
+
+        for (const auto & [key, value] : own)
+        {
+            if (key.rfind("def_head", 0) != 0 && key.rfind("def_attach", 0) != 0 && key.rfind("def_weapon", 0) != 0)
+            {
+                continue;
+            }
+
+            const std::string className = Lower(value);
+
+            if (!className.empty() && defs.count(className) != 0 && visited.insert(className).second)
+            {
+                self(self, EntityDefKeys(defs, className), depth + 1);
+            }
+        }
+    };
+
+    Visit(Visit, keys, 0);
 }
 
 const std::string * FindEntityDefKey(const EntityDefs & defs, std::string_view className, std::string_view key)

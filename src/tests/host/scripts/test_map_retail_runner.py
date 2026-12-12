@@ -109,7 +109,21 @@ def screens(standard="ntsc") -> str:
     return text
 
 
-def completed(standard="ntsc", permille=516, walked=False):
+def models_line(entities=3, textured=40, probed=3, depth_hacks=0) -> str:
+    return (f"[D3BFG] MODELS scene=0 entities={entities} surfaces=9 skipped=0 batches=60 textured={textured} triangles=3000 vertices=2400 "
+            f"skinned=2000 skin_us=300 pack_us=200 packet_bytes=0 peak_bytes=0 dropped=0 palette_qwords=900 depth_hacks={depth_hacks} "
+            f"ambient_probed={probed} ambient_fallbacks=0 game_entities={entities} game_skins=4 clock=0 animated=0 anim_joints=0 anim_us=0 "
+            "decode_us=0 convert_us=0 chain_us=0 anim_cache_bytes=0 vu0_joints=1 path=vu skipped_materials=-\n")
+
+
+def models(standard="ntsc", npcs=None, player=None) -> str:
+    """The game's models' views (the guards, then the player's) with their MODELS lines."""
+    return (f"[D3BFG] CONSOLE capture=models_npcs_{standard}.tga frame=9297 presents=9348 redraws=169 bits=32\n" +
+            (npcs if npcs is not None else models_line()) +
+            player_view(f"models_player_{standard}.tga", "64.3664,50.5340") + (player if player is not None else models_line(1, 9, 1, 1)))
+
+
+def completed(standard="ntsc", permille=516, walked=False, model_views=None):
     return (f'{IDENTITY}_ready\n'
             f"[D3BFG] LOADSCREEN capture=loading_{standard}.tga permille={permille} picture=1\n"
             "[D3BFG] LOADSCREEN map=game/mars_city1 picture=1 presents=58 present_ms=569 ms=10248 begin=143 world=598 game=1773 "
@@ -133,6 +147,7 @@ def completed(standard="ntsc", permille=516, walked=False):
             "[D3BFG] SWF material left out name=maps/game/mars_city1/textures/objective2\n"
             f"{player_view(f'hud_weapon_{standard}.tga', '64.3664,50.5340', 250)}"
             f"{player_view(f'hud_weapon_textured_{standard}.tga', '64.3664,50.5340', 260)}"
+            f"{(model_views if model_views is not None else models(standard)) if walked else ''}"
             f"{screens(standard) if walked else ''}"
             "[D3BFG] MAP left map=game/mars_city1 game_nomap=1\n"
             "[D3BFG] MEMORY mapleft requested=7071714 backing=7119232 allocations=35108\n"
@@ -147,6 +162,19 @@ class MapLog(unittest.TestCase):
         self.assertIsNone(details["screen_walk"])
         self.assertEqual(details["loading"]["stages"]["spawn"], 5390)
         self.assertEqual(details["player_views"]["player_ntsc.tga"]["fov"], [53.13, 41.112])
+
+    def test_models(self):
+        passed, reason, details = runner.classify(completed(walked=True), IDENTITY, "ntsc", True, True)
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["models"]["player"]["depth_hacks"], 1)
+        for words, model_views in (("textured", models(npcs=models_line(textured=0))), ("probes", models(npcs=models_line(probed=0))),
+                                   ("depth hack", models(player=models_line(1, 9, 1, 0))), ("MODELS", models(npcs=""))):
+            with self.subTest(words=words):
+                passed, reason, _ = runner.classify(completed(walked=True, model_views=model_views), IDENTITY, "ntsc", True, True)
+                self.assertFalse(passed)
+                self.assertIn(words, reason)
+        # Release builds have no ps2_models: the captures alone.
+        self.assertTrue(runner.classify(completed(walked=True, model_views=models(npcs="", player="")), IDENTITY, "ntsc", True)[0])
 
     def test_rejects(self):
         cases = {

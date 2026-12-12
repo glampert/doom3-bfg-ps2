@@ -732,6 +732,66 @@ public:
         return Light(point, normal, chart, lights, m_policy.shadowSamples);
     }
 
+    // Whether anything that casts shadows lies over 'point' within 'reach' units (a ceiling).
+    bool Covered(const Vec3 & point, float reach) const
+    {
+        return m_bvh.Occluded(point, { point[0], point[1], point[2] + reach });
+    }
+
+    // The light a body at 'point' receives (LightmapPolicy's probes): each light as a surface facing it
+    // takes it, times 'probeFacing' unless it is an ambient light, seen by four rays from points
+    // 'probeSpread' around the point; the static lights' into 'base', each layer's into 'layers'.
+    void ProbeLight(const Vec3 & point, const std::vector<std::size_t> & lights, Vec3 & base, std::map<int, Vec3> & layers)
+    {
+        base = {};
+        layers.clear();
+
+        for (const std::size_t index : lights)
+        {
+            const LightSource & source = m_scene.lights[index];
+            const LightVolume & volume = source.volume;
+            bool inside = true;
+
+            for (std::size_t axis = 0; axis < 3 && inside; ++axis)
+            {
+                inside = point[axis] >= volume.boundsMin[axis] - 1.0f && point[axis] <= volume.boundsMax[axis] + 1.0f;
+            }
+
+            if (!inside)
+            {
+                continue;
+            }
+
+            const Vec3 toward = Normalize(Subtract(volume.origin, point), { 0.0f, 0.0f, 1.0f });
+            const Vec3 color = Scale(EvaluateLight(source, point, toward), source.ambient ? 1.0f : m_policy.probeFacing);
+
+            if (MaxChannel(color) <= 1e-5f)
+            {
+                continue;
+            }
+
+            float visible = 1.0f;
+
+            if (source.castsShadows)
+            {
+                static constexpr float kOffsets[4][2] = { { 1.0f, 0.0f }, { -1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, -1.0f } };
+                int lit = 0;
+
+                for (const auto & offset : kOffsets)
+                {
+                    const Vec3 from = { point[0] + offset[0] * m_policy.probeSpread, point[1] + offset[1] * m_policy.probeSpread, point[2] };
+                    ++m_stats.probeRays;
+                    lit += m_bvh.Occluded(from, volume.origin) ? 0 : 1;
+                }
+
+                visible = static_cast<float>(lit) / 4.0f;
+            }
+
+            Vec3 & target = source.layer < 0 ? base : layers[source.layer];
+            target = Add(target, Scale(color, visible));
+        }
+    }
+
     // Lights the chart's texels and its vertices; texels end as intensity over exposure.
     void Bake(const ProcSurface & surface, const std::vector<std::size_t> & lights, Chart & chart)
     {
@@ -1748,6 +1808,232 @@ private:
 
 } // namespace
 
+// ------------------------------------------------------------------------------------------------
+// Ambient probes
+// ------------------------------------------------------------------------------------------------
+
+// A floor: a triangle facing up within about 45 degrees.
+static constexpr float kFloorNormal = 0.7f;
+
+// A light as a probe stores it: 128 = 1.0, clipped to a byte.
+static std::array<std::uint8_t, 3> ProbeColor(const Vec3 & light)
+{
+    std::array<std::uint8_t, 3> color = {};
+
+    for (std::size_t channel = 0; channel < 3; ++channel)
+    {
+        color[channel] = static_cast<std::uint8_t>(std::clamp(std::lround(light[channel] * 128.0f), 0L, 255L));
+    }
+
+    return color;
+}
+
+// The floor cells of an area model: per column a floor triangle's plane covers (its column centres
+// inside the triangle's footprint, and the columns its corners fall in), the cells above it up to
+// 'height'. Keys are ProbeCellKey's; cells past the key's range are left out.
+static std::set<std::uint32_t> FloorCells(const ProcModel & model, const LightmapScene & scene, const std::array<float, 3> & origin, float spacing,
+                                          float height)
+{
+    std::set<std::uint32_t> cells;
+
+    const auto AddColumn = [&](long x, long y, const Vec3 & a, const Vec3 & normal)
+    {
+        if (x < 0 || y < 0 || x >= static_cast<long>(kD3wdProbeCellXY) || y >= static_cast<long>(kD3wdProbeCellXY))
+        {
+            return;
+        }
+
+        // The plane's height at the column.
+        const float px = origin[0] + static_cast<float>(x) * spacing;
+        const float py = origin[1] + static_cast<float>(y) * spacing;
+        const float floor = a[2] - (normal[0] * (px - a[0]) + normal[1] * (py - a[1])) / normal[2];
+        const long first = static_cast<long>(std::floor((floor - origin[2]) / spacing)) + 1;
+        const long last = static_cast<long>(std::floor((floor + height - origin[2]) / spacing));
+
+        for (long z = std::max(first, 0L); z <= last && z < static_cast<long>(kD3wdProbeCellZ); ++z)
+        {
+            cells.insert(ProbeCellKey({ static_cast<std::uint16_t>(x), static_cast<std::uint16_t>(y), static_cast<std::uint16_t>(z) }));
+        }
+    };
+
+    for (const ProcSurface & surface : model.surfaces)
+    {
+        const auto found = scene.materials.find(surface.material);
+
+        // Drawn entities' surfaces move with the game.
+        if (surface.entity != 0 || found == scene.materials.end() || (!found->second.lit && !found->second.castsShadow))
+        {
+            continue;
+        }
+
+        for (std::size_t index = 0; index + 2 < surface.indices.size(); index += 3)
+        {
+            const Vec3 & a = surface.vertices[surface.indices[index]].position;
+            const Vec3 & b = surface.vertices[surface.indices[index + 1]].position;
+            const Vec3 & c = surface.vertices[surface.indices[index + 2]].position;
+            float area = 0.0f;
+            const Vec3 normal = FaceNormal(surface, { surface.indices[index], surface.indices[index + 1], surface.indices[index + 2] }, area);
+
+            if (normal[2] < kFloorNormal || area <= 0.0f)
+            {
+                continue;
+            }
+
+            const Vec3 * corners[3] = { &a, &b, &c };
+            float low[2] = { a[0], a[1] };
+            float high[2] = { a[0], a[1] };
+
+            for (const Vec3 * corner : corners)
+            {
+                for (std::size_t axis = 0; axis < 2; ++axis)
+                {
+                    low[axis] = std::min(low[axis], (*corner)[axis]);
+                    high[axis] = std::max(high[axis], (*corner)[axis]);
+                }
+
+                AddColumn(std::lround(((*corner)[0] - origin[0]) / spacing), std::lround(((*corner)[1] - origin[1]) / spacing), a, normal);
+            }
+
+            // Column centres inside the footprint, whichever way the corners wind seen from above.
+            const long x0 = static_cast<long>(std::ceil((low[0] - origin[0]) / spacing));
+            const long x1 = static_cast<long>(std::floor((high[0] - origin[0]) / spacing));
+            const long y0 = static_cast<long>(std::ceil((low[1] - origin[1]) / spacing));
+            const long y1 = static_cast<long>(std::floor((high[1] - origin[1]) / spacing));
+
+            for (long y = y0; y <= y1; ++y)
+            {
+                for (long x = x0; x <= x1; ++x)
+                {
+                    const float px = origin[0] + static_cast<float>(x) * spacing;
+                    const float py = origin[1] + static_cast<float>(y) * spacing;
+                    bool front = true;
+                    bool back = true;
+
+                    for (std::size_t edge = 0; edge < 3; ++edge)
+                    {
+                        const Vec3 & from = *corners[edge];
+                        const Vec3 & to = *corners[(edge + 1) % 3];
+                        const float side = (to[0] - from[0]) * (py - from[1]) - (to[1] - from[1]) * (px - from[0]);
+                        front = front && side >= 0.0f;
+                        back = back && side <= 0.0f;
+                    }
+
+                    if (front || back)
+                    {
+                        AddColumn(x, y, a, normal);
+                    }
+                }
+            }
+        }
+    }
+
+    return cells;
+}
+
+// One probe grid per area: its floor cells inside the area, each lit by the lights that reach the
+// area, in cell order; an area left without probes keeps the light at its centre as its fallback.
+static void BakeProbes(const ProcFile & proc, const LightmapScene & scene, const LightmapPolicy & policy, const std::vector<const ProcModel *> & models,
+                       const std::vector<AreaBounds> & areaBounds, const std::vector<std::vector<std::size_t> > & areaLights, Baker & baker,
+                       std::vector<WorldProbeGrid> & grids, LightmapStats & stats)
+{
+    grids.assign(models.size(), WorldProbeGrid{});
+    std::map<int, Vec3> layers;
+
+    for (std::size_t area = 0; area < models.size(); ++area)
+    {
+        WorldProbeGrid & grid = grids[area];
+        const AreaBounds & bounds = areaBounds[area];
+        const float spacing = policy.probeSpacing;
+        grid.spacing = spacing;
+
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            grid.origin[axis] = bounds.empty ? 0.0f : std::floor(bounds.min[axis] / spacing) * spacing;
+        }
+
+        const std::set<std::uint32_t> cells = FloorCells(*models[area], scene, grid.origin, spacing, policy.probeHeight);
+
+        for (const std::uint32_t key : cells)
+        {
+            WorldProbe probe;
+            probe.cell = { static_cast<std::uint16_t>(key & 0x7FFU), static_cast<std::uint16_t>((key >> 11) & 0x7FFU), static_cast<std::uint16_t>(key >> 22) };
+            const Vec3 point = { grid.origin[0] + static_cast<float>(probe.cell[0]) * spacing, grid.origin[1] + static_cast<float>(probe.cell[1]) * spacing,
+                                 grid.origin[2] + static_cast<float>(probe.cell[2]) * spacing };
+
+            if (PointInArea(proc, point) != static_cast<int>(area))
+            {
+                ++stats.probeCellsOutside;
+                continue;
+            }
+
+            // Under the open sky only the outdoor stride's columns (every level of the floor's band).
+            if (!baker.Covered(point, policy.probeCeiling))
+            {
+                const int stride = std::max(policy.probeOutdoorStride, 1);
+
+                if (probe.cell[0] % stride != 0 || probe.cell[1] % stride != 0)
+                {
+                    ++stats.probeOutdoorSkipped;
+                    continue;
+                }
+
+                ++stats.probeOutdoor;
+            }
+
+            Vec3 base = {};
+            baker.ProbeLight(point, areaLights[area], base, layers);
+            probe.color = ProbeColor(base);
+
+            for (const auto & [layer, light] : layers)
+            {
+                const std::array<std::uint8_t, 3> color = ProbeColor(light);
+
+                if (color[0] != 0 || color[1] != 0 || color[2] != 0)
+                {
+                    probe.layers.push_back({ static_cast<std::uint16_t>(layer), color });
+                }
+            }
+
+            stats.probeShares += probe.layers.size();
+            grid.probes.push_back(std::move(probe));
+        }
+
+        stats.probes += grid.probes.size();
+
+        if (!grid.probes.empty())
+        {
+            // The mean of its probes (an entity only takes it in an area without probes).
+            std::array<std::size_t, 3> sum = {};
+
+            for (const WorldProbe & probe : grid.probes)
+            {
+                for (std::size_t channel = 0; channel < 3; ++channel)
+                {
+                    sum[channel] += probe.color[channel];
+                }
+            }
+
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                grid.fallback[channel] = static_cast<std::uint8_t>((sum[channel] + grid.probes.size() / 2U) / grid.probes.size());
+            }
+        }
+        else
+        {
+            ++stats.probeEmptyAreas;
+            Vec3 base = {};
+
+            if (!bounds.empty)
+            {
+                const Vec3 centre = { (bounds.min[0] + bounds.max[0]) * 0.5f, (bounds.min[1] + bounds.max[1]) * 0.5f, (bounds.min[2] + bounds.max[2]) * 0.5f };
+                baker.ProbeLight(centre, areaLights[area], base, layers);
+            }
+
+            grid.fallback = ProbeColor(base);
+        }
+    }
+}
+
 bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, WorldLighting & lighting, std::vector<LightmapPage> & pages,
                    LightmapStats & stats, std::string & error)
 {
@@ -2388,6 +2674,11 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                 output.layers.push_back(std::move(lit));
             }
         }
+    }
+
+    if (policy.probeSpacing > 0.0f)
+    {
+        BakeProbes(proc, scene, policy, models, areaBounds, areaLights, baker, lighting.probes, stats);
     }
 
     return true;

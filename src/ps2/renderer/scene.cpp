@@ -271,7 +271,7 @@ void RenderView(const viewDef_t & view)
         world::CollectGuis(*level, view, viewProjection);
         stats.guis = level->guis != nullptr ? level->guis->drawn : 0U;
 
-        // The scene's md5 models (ps2_models) pack their skinned surfaces into batches of their own.
+        // The md5 models (the scene's and the game's) list their skinned batches (the CPU path packs them).
         world::CollectModels(*level, view);
 
         // World surfaces are time group 0 (renderEntity_t::timeGroup), in milliseconds.
@@ -382,6 +382,23 @@ PS2_COLD_FUNC void LogLayers(const idRenderWorld & world, const char * capture)
     }
 
     Log(LogLevel::Info, "[D3BFG] LAYERS capture=%s batches=%u levels=%s\n", capture, level->lights->orderCount, levels.IsEmpty() ? "-" : levels.c_str());
+}
+
+PS2_COLD_FUNC void LogAmbient(const idRenderWorld & world, const float (&point)[3])
+{
+    const world::Level * const level = static_cast<const idRenderWorldLocal &>(world).cookedLevel;
+
+    if (level == nullptr)
+    {
+        return;
+    }
+
+    const int area = world.PointInArea(idVec3(point[0], point[1], point[2]));
+    const world::Ambient ambient = world::AmbientLight(*level, area, point);
+    Log(LogLevel::Info, "[D3BFG] AMBIENT point=%.1f,%.1f,%.1f area=%d rgb=%u,%u,%u corners=%u nearest=%d fallback=%d probes=%u\n",
+        static_cast<double>(point[0]), static_cast<double>(point[1]), static_cast<double>(point[2]), area, static_cast<u32>(ambient.rgb[0]),
+        static_cast<u32>(ambient.rgb[1]), static_cast<u32>(ambient.rgb[2]), static_cast<u32>(ambient.corners), ambient.nearest ? 1 : 0,
+        ambient.fallback ? 1 : 0, static_cast<u32>(level->sections.probeCount));
 }
 
 PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture)

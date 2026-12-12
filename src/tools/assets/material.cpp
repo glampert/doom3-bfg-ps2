@@ -10,6 +10,8 @@
 
 #include "assets/material.h"
 
+#include <algorithm>
+
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -1300,7 +1302,10 @@ bool ScanSkins(std::string_view text, std::map<std::string, Skin> & skins, std::
             return false;
         }
 
-        const std::string name = Lower(tokens[at].text);
+        // Keyed as id names declarations (MakeNameCanonical): forward slashes; retail spells many with
+        // backslashes.
+        std::string name = Lower(tokens[at].text);
+        std::replace(name.begin(), name.end(), '\\', '/');
         at += 2;
         Skin skin;
 

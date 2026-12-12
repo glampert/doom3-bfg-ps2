@@ -604,12 +604,15 @@ PS2_COLD_FUNC idImage * idImageManager::ImageFromFile(const char * name, texture
         ps2::FatalError("idImageManager::ImageFromFile");
     }
 
-    // A name the console and the UI catalog do not draw is a game image: a material's stage.
+    // A name the console and the UI catalog do not draw is a game image: a material's stage. So is an
+    // intrinsic a game material samples otherwise than the UI does (a repeating _white): the world
+    // pass draws its material from the cook, never this image.
     ps2::ui::ImageRecord retail;
     const bool intrinsic = s_initialized && (IsWhiteName(name) || IsCharsetName(name));
     const bool catalogued = s_initialized && ps2::ui::IsCatalogInitialized() && ps2::ui::GetCatalog().FindImage(name, retail);
+    const bool profiled = intrinsic && GetImageWithParameters(name, tf, tr, tu, cube) != nullptr;
 
-    if (!intrinsic && !catalogued)
+    if (!profiled && !catalogued)
     {
         const int key = idStr::IHash(name);
 

@@ -165,28 +165,6 @@ int JointBytes(int count)
     return SIMD_ROUND_JOINTS(count) * static_cast<int>(sizeof(idJointMat));
 }
 
-// Each batch's vertex colours: the joint each vertex weights most (its first palette offset), as the
-// CPU path colours it (ModelJointColor), alpha 0x80; zero after the last vertex.
-PS2_COLD_FUNC void WriteJointColors(const ps2::renderer::skin::Sections & sections, u32 * colors)
-{
-    namespace world = ps2::renderer::world;
-    memset(colors, 0, sections.batchCount * world::kMaxBatchColorWords * sizeof(u32));
-
-    for (u32 index = 0; index < sections.batchCount; ++index)
-    {
-        const ps2::renderer::skin::BatchRecord & batch = sections.batches[index];
-        const u8 * const joints = sections.packets + batch.packetOffset + 4U * ps2::renderer::skin::PacketJointWords(batch);
-
-        for (u32 vertex = 0; vertex < batch.vertexCount; ++vertex)
-        {
-            const u32 slot = joints[4U * vertex] / ps2::renderer::skin::kPaletteJointQwords;
-            u8 rgb[3] = {};
-            world::ModelJointColor(sections.palette[batch.firstPalette + slot], rgb);
-            colors[index * world::kMaxBatchColorWords + vertex] = rgb[0] | (static_cast<u32>(rgb[1]) << 8) | (static_cast<u32>(rgb[2]) << 16) | (0x80U << 24);
-        }
-    }
-}
-
 // The cooked skin of 'mesh' (its .d3sk), loaded once per model; null, logged, when there is none.
 PS2_COLD_FUNC const ps2::renderer::world::SceneSkin * LoadSkin(const idRenderModel & model, const char * mesh)
 {
@@ -243,7 +221,7 @@ PS2_COLD_FUNC const ps2::renderer::world::SceneSkin * LoadSkin(const idRenderMod
         return nullptr;
     }
 
-    WriteJointColors(loaded.skin.sections, loaded.colors);
+    ps2::renderer::world::WriteSkinJointColors(loaded.skin.sections, loaded.colors);
     SyncDCache(storage, static_cast<u8 *>(storage) + length);
     SyncDCache(loaded.colors, reinterpret_cast<u8 *>(loaded.colors) + colorBytes);
     loaded.model = &model;
@@ -445,9 +423,9 @@ PS2_COLD_FUNC void Status()
     idMD5Anim::FrameCacheStats(residentAnims, cacheBytes, cacheLoads, cacheUnloads);
     Log(LogLevel::Info,
         "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
-        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s\n",
+        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u ambient_probed=%u ambient_fallbacks=%u game_entities=%u game_skins=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
-        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, s_clock, anim.entities, anim.joints,
+        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, stats.ambientProbed, stats.ambientFallbacks, stats.gameEntities, stats.gameSkins, s_clock, anim.entities, anim.joints,
         Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
         Microseconds(anim.chainCycles), cacheBytes, strcmp(SIMDProcessor->GetName(), "PS2 VU0 joints") == 0 ? 1 : 0,
         stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");

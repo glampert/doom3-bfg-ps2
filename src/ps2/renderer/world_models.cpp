@@ -16,6 +16,7 @@
 #include "ps2/renderer/world.h"
 #include "ps2/renderer/world_batch.h"
 #include "ps2/renderer/world_textures.h"
+#include "ps2/system/heap.h"
 #include "ps2/system/log.h"
 
 #include <kernel.h>
@@ -35,6 +36,9 @@ namespace
 // The world materials of recently drawn idMaterials, direct mapped by pointer.
 static constexpr u32 kMaterialCache = 32;
 
+// The vertex and colour block alpha: 0x80 is 1.0.
+static constexpr u8 kAlpha = 0x80;
+
 // The CPU path (id's skinning, packed here) is the debug and test builds' reference; release builds
 // skin on VU1 alone (ENTITY_RENDERING.md's decisions).
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
@@ -50,9 +54,6 @@ static constexpr u32 kMaxPacketBytes = 4U * ListPacketWords(kBatchVertices, kBat
 // 1/4096 steps.
 static constexpr float kMaxPositionUnits = 4096.0f;
 
-// The vertex alpha, and a textured vertex's colour: 0x80 is 1.0.
-static constexpr u8 kAlpha = 0x80;
-static constexpr u8 kTexturedColor = 0x80;
 
 // The batch the packer is filling.
 struct Packer
@@ -61,8 +62,9 @@ struct Packer
     u32 entryCount;
     u16 transform;
     u16 material;
-    bool textured; // the open surface draws its texture: its vertices take kTexturedColor
+    bool textured; // the open surface draws its texture: its vertices take its entity's ambient light
     bool full;
+    u8 ambient[3];
     float positions[kBatchVertices][3];
     float uvs[kBatchVertices][2];
     u8 colors[kBatchVertices][4];
@@ -77,6 +79,28 @@ static ModelStats s_stats = {};
 static const idMaterial * s_cachedMaterials[kMaterialCache] = {};
 static u16 s_cachedIndices[kMaterialCache] = {};
 static const Level * s_cachedLevel = nullptr;
+
+// The game entities' cooked skins (GameSkin), one per md5 model, from its first draw to the map's
+// unload: the file (64-byte aligned, written back from the data cache since the DMA reads it) and in
+// debug and test builds the batches' joint colours; a refused model is remembered, so it is read once.
+static constexpr u32 kMaxGameSkins = 128;
+
+struct GameSkinEntry
+{
+    const idRenderModel * model;
+    void * file;
+    u32 * colors;
+    bool refused;
+    u32 retryFrame; // refused for want of memory: read again from this renderer frame (0: never)
+    SceneSkin skin;
+};
+
+// Frames before a skin refused for want of memory is read again.
+static constexpr u32 kSkinRetryFrames = 60;
+
+static GameSkinEntry * s_gameSkins = nullptr;
+static u32 s_gameSkinCount = 0;
+static u32 s_gameSkinsLoaded = 0;
 
 // The world material named like 'material' (the D3WD's names are lowercase), or kNoModelMaterial.
 u16 FindMaterial(const Level & level, const idMaterial * material)
@@ -227,7 +251,7 @@ void AddSurface(Packer & packer, SceneModels & models, const srfTriangles_t & tr
                 packer.positions[local][2] = vertex.xyz.z;
                 packer.uvs[local][0] = st.x;
                 packer.uvs[local][1] = st.y;
-                u8 rgb[3] = { kTexturedColor, kTexturedColor, kTexturedColor };
+                u8 rgb[3] = { packer.ambient[0], packer.ambient[1], packer.ambient[2] };
 
                 if (!packer.textured)
                 {
@@ -294,7 +318,7 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
                                              static_cast<u16>(skin::PaletteBase(batch)),
                                              joints,
                                              sections.palette + batch.firstPalette,
-                                             textured ? nullptr : skin.colors + index * kMaxBatchColorWords,
+                                             textured || skin.colors == nullptr ? nullptr : skin.colors + index * kMaxBatchColorWords,
                                              static_cast<u16>(skin::kHeaderQwords + entryQwords + vu::kSkinColorQword),
                                              batch.paletteCount,
                                              batch.vertexCount };
@@ -329,7 +353,220 @@ void SkipSurface(const idMaterial & material)
     idStr::snPrintf(s_stats.skippedNames + used, static_cast<int>(kMaxModelSkippedNames - used), "%s%s", used != 0 ? "," : "", name);
 }
 
+// The probe of 'grid' at cell key 'key', or null: its probes are sorted by key.
+const ProbeRecord * FindProbe(const Sections & sections, const ProbeGridRecord & grid, u32 key)
+{
+    const ProbeRecord * low = sections.probes + grid.firstProbe;
+    const ProbeRecord * high = low + grid.probeCount;
+
+    while (low < high)
+    {
+        const ProbeRecord * const middle = low + (high - low) / 2;
+
+        if (middle->cell < key)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+
+    return low != sections.probes + grid.firstProbe + grid.probeCount && low->cell == key ? low : nullptr;
+}
+
+// Adds 'weight' of a probe's light, its layers' shares at their levels this view, to 'sum' (128 = 1.0).
+void AddProbe(const Level & level, const ProbeRecord & probe, float weight, float (&sum)[3])
+{
+    float rgb[3] = { static_cast<float>(probe.color[0]), static_cast<float>(probe.color[1]), static_cast<float>(probe.color[2]) };
+    const u8 * const levels = level.lights != nullptr ? level.lights->levels : nullptr;
+
+    for (u32 index = 0; levels != nullptr && index < probe.shareCount; ++index)
+    {
+        const ProbeShareRecord & share = level.sections.probeShares[probe.firstShare + index];
+        const float scale = static_cast<float>(levels[share.layer]) * (1.0f / static_cast<float>(kLayerSteps));
+
+        for (u32 channel = 0; channel < 3; ++channel)
+        {
+            rgb[channel] += scale * static_cast<float>(share.color[channel]);
+        }
+    }
+
+    for (u32 channel = 0; channel < 3; ++channel)
+    {
+        sum[channel] += weight * rgb[channel];
+    }
+}
+
 } // namespace
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+
+PS2_COLD_FUNC void WriteSkinJointColors(const skin::Sections & sections, u32 * colors)
+{
+    std::memset(colors, 0, sections.batchCount * kMaxBatchColorWords * sizeof(u32));
+
+    for (u32 index = 0; index < sections.batchCount; ++index)
+    {
+        const skin::BatchRecord & batch = sections.batches[index];
+        const u8 * const joints = sections.packets + batch.packetOffset + 4U * skin::PacketJointWords(batch);
+
+        for (u32 vertex = 0; vertex < batch.vertexCount; ++vertex)
+        {
+            const u32 slot = joints[4U * vertex] / skin::kPaletteJointQwords;
+            u8 rgb[3] = {};
+            ModelJointColor(sections.palette[batch.firstPalette + slot], rgb);
+            colors[index * kMaxBatchColorWords + vertex] = rgb[0] | (static_cast<u32>(rgb[1]) << 8) | (static_cast<u32>(rgb[2]) << 16) | (0x80U << 24);
+        }
+    }
+}
+
+#endif // PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+
+const SceneSkin * GameSkin(const idRenderModel & model)
+{
+    GameSkinEntry * retry = nullptr;
+
+    for (u32 index = 0; index < s_gameSkinCount; ++index)
+    {
+        GameSkinEntry & known = s_gameSkins[index];
+
+        if (known.model == &model)
+        {
+            if (!known.refused)
+            {
+                return &known.skin;
+            }
+
+            if (known.retryFrame == 0 || renderer::FrameCount() < known.retryFrame)
+            {
+                return nullptr;
+            }
+
+            retry = &known;
+            break;
+        }
+    }
+
+    if (s_gameSkins == nullptr)
+    {
+        s_gameSkins = static_cast<GameSkinEntry *>(system::heap::TryAlloc(sizeof(GameSkinEntry) * kMaxGameSkins, TAG_RENDER));
+
+        if (s_gameSkins == nullptr) [[unlikely]]
+        {
+            return nullptr;
+        }
+    }
+
+    if (retry == nullptr && s_gameSkinCount == kMaxGameSkins) [[unlikely]]
+    {
+        return nullptr;
+    }
+
+    GameSkinEntry & entry = retry != nullptr ? *retry : s_gameSkins[s_gameSkinCount++];
+    std::memset(static_cast<void *>(&entry), 0, sizeof(entry));
+    entry.model = &model;
+    entry.refused = true;
+
+    // The mesh's cooked skin beside its name (the map cook's skins/ tree, staged under base/).
+    idStrStatic<MAX_OSPATH> path = model.Name();
+    path.SetFileExtension(".d3sk");
+    idFile * const file = fileSystem->OpenFileRead(path.c_str());
+
+    if (file == nullptr)
+    {
+        Log(LogLevel::Warning, "[D3BFG] MODELS no cooked skin %s: %s draws nothing\n", path.c_str(), model.Name());
+        return nullptr;
+    }
+
+    const int length = file->Length();
+    void * const storage =
+        length > 0 && static_cast<u32>(length) <= skin::kMaxFileBytes ? system::heap::TryAlloc(static_cast<size_t>(length), TAG_RENDER, skin::kPacketAlignment) : nullptr;
+    const bool read = storage != nullptr && file->Read(storage, length) == length;
+    delete file;
+    const char * const refused = read              ? skin::Validate(static_cast<const u8 *>(storage), static_cast<u32>(length), entry.skin.sections)
+                                 : storage == nullptr && length > 0 && static_cast<u32>(length) <= skin::kMaxFileBytes ? "no memory for it"
+                                                                                                                       : "unreadable";
+
+    if (refused != nullptr || entry.skin.sections.jointCount != static_cast<u32>(model.NumJoints())) [[unlikely]]
+    {
+        Log(LogLevel::Error, "[D3BFG] MODELS skin %s refused: %s\n", path.c_str(), refused != nullptr ? refused : "not the mesh's joints");
+
+        if (storage != nullptr)
+        {
+            system::heap::Free(storage);
+        }
+
+        // Memory may come back (streamed copies leave); a bad file stays refused.
+        entry.retryFrame = storage == nullptr && !read && length > 0 && static_cast<u32>(length) <= skin::kMaxFileBytes
+                               ? renderer::FrameCount() + kSkinRetryFrames
+                               : 0U;
+        entry.skin = {};
+        return nullptr;
+    }
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+    // The joint colours an untextured view draws (release draws the ambient colour there).
+    const u32 colorBytes = entry.skin.sections.batchCount * kMaxBatchColorWords * static_cast<u32>(sizeof(u32));
+    entry.colors = static_cast<u32 *>(system::heap::TryAlloc(colorBytes, TAG_RENDER, 64));
+
+    if (entry.colors != nullptr)
+    {
+        WriteSkinJointColors(entry.skin.sections, entry.colors);
+        SyncDCache(entry.colors, reinterpret_cast<u8 *>(entry.colors) + colorBytes);
+    }
+#endif
+
+    SyncDCache(storage, static_cast<u8 *>(storage) + length);
+    entry.file = storage;
+    entry.skin.colors = entry.colors;
+    entry.refused = false;
+    ++s_gameSkinsLoaded;
+    Log(LogLevel::Info, "[D3BFG] MODELS skin %s surfaces=%u batches=%u bytes=%d\n", path.c_str(), static_cast<u32>(entry.skin.sections.surfaceCount),
+        static_cast<u32>(entry.skin.sections.batchCount), length);
+    return &entry.skin;
+}
+
+PS2_COLD_FUNC void FreeGameModels()
+{
+    // A chain in flight may still read the skins' packets.
+    if (s_gameSkinCount != 0 && dma::IsInitialized())
+    {
+        dma::WaitIdle();
+    }
+
+    for (u32 index = 0; index < s_gameSkinCount; ++index)
+    {
+        if (s_gameSkins[index].file != nullptr)
+        {
+            system::heap::Free(s_gameSkins[index].file);
+        }
+
+        if (s_gameSkins[index].colors != nullptr)
+        {
+            system::heap::Free(s_gameSkins[index].colors);
+        }
+    }
+
+    if (s_gameSkins != nullptr)
+    {
+        system::heap::Free(s_gameSkins);
+    }
+
+    s_gameSkins = nullptr;
+    s_gameSkinCount = 0;
+    s_gameSkinsLoaded = 0;
+    s_cachedLevel = nullptr;
+
+    u32 handleCount = 0;
+    SceneModelHandles(handleCount);
+
+    if (handleCount == 0)
+    {
+        FreeModels();
+    }
+}
 
 void ModelJointColor(u32 joint, u8 (&rgb)[3])
 {
@@ -337,6 +574,111 @@ void ModelJointColor(u32 joint, u8 (&rgb)[3])
     rgb[0] = static_cast<u8>(64U + (h >> 8) % 160U);
     rgb[1] = static_cast<u8>(64U + (h >> 16) % 160U);
     rgb[2] = static_cast<u8>(64U + (h >> 24) % 160U);
+}
+
+Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
+{
+    Ambient result = { { 128, 128, 128 }, 0, false, true };
+    const Sections & sections = level.sections;
+
+    if (sections.probeGrids == nullptr || area < 0 || static_cast<u32>(area) >= sections.areaCount)
+    {
+        return result;
+    }
+
+    const ProbeGridRecord & grid = sections.probeGrids[area];
+
+    if (grid.probeCount == 0)
+    {
+        result.rgb[0] = grid.fallback[0];
+        result.rgb[1] = grid.fallback[1];
+        result.rgb[2] = grid.fallback[2];
+        return result;
+    }
+
+    result.fallback = false;
+
+    // The cell the point lies in and where in it: the corners' weights.
+    const float inverse = 1.0f / grid.spacing;
+    s32 base[3] = {};
+    float fraction[3] = {};
+
+    for (u32 axis = 0; axis < 3; ++axis)
+    {
+        const float cell = (point[axis] - grid.origin[axis]) * inverse;
+        const float floor = math::Floorf(cell);
+        base[axis] = static_cast<s32>(floor);
+        fraction[axis] = cell - floor;
+    }
+
+    float sum[3] = {};
+    float weights = 0.0f;
+
+    for (u32 corner = 0; corner < 8; ++corner)
+    {
+        const s32 x = base[0] + static_cast<s32>(corner & 1U);
+        const s32 y = base[1] + static_cast<s32>((corner >> 1) & 1U);
+        const s32 z = base[2] + static_cast<s32>(corner >> 2);
+
+        if (x < 0 || y < 0 || z < 0 || x >= static_cast<s32>(kProbeCellXYLimit) || y >= static_cast<s32>(kProbeCellXYLimit) ||
+            z >= static_cast<s32>(kProbeCellZLimit))
+        {
+            continue;
+        }
+
+        const u32 key = static_cast<u32>(x) | static_cast<u32>(y) << kProbeCellXBits | static_cast<u32>(z) << (kProbeCellXBits + kProbeCellYBits);
+        const ProbeRecord * const probe = FindProbe(sections, grid, key);
+
+        if (probe == nullptr)
+        {
+            continue;
+        }
+
+        const float weight = ((corner & 1U) != 0 ? fraction[0] : 1.0f - fraction[0]) * ((corner & 2U) != 0 ? fraction[1] : 1.0f - fraction[1]) *
+                             ((corner & 4U) != 0 ? fraction[2] : 1.0f - fraction[2]);
+
+        // A corner the point sits on still counts, however little it weighs.
+        AddProbe(level, *probe, weight, sum);
+        weights += weight;
+        ++result.corners;
+    }
+
+    if (result.corners == 0 || weights <= 0.0f)
+    {
+        // The area's nearest probe, in cells.
+        const ProbeRecord * nearest = nullptr;
+        float best = 0.0f;
+
+        for (u32 index = 0; index < grid.probeCount; ++index)
+        {
+            const ProbeRecord & probe = sections.probes[grid.firstProbe + index];
+            const float dx = static_cast<float>(probe.cell & (kProbeCellXYLimit - 1U)) - (static_cast<float>(base[0]) + fraction[0]);
+            const float dy = static_cast<float>((probe.cell >> kProbeCellXBits) & (kProbeCellXYLimit - 1U)) - (static_cast<float>(base[1]) + fraction[1]);
+            const float dz = static_cast<float>(probe.cell >> (kProbeCellXBits + kProbeCellYBits)) - (static_cast<float>(base[2]) + fraction[2]);
+            const float distance = dx * dx + dy * dy + dz * dz;
+
+            if (nearest == nullptr || distance < best)
+            {
+                nearest = &probe;
+                best = distance;
+            }
+        }
+
+        sum[0] = sum[1] = sum[2] = 0.0f;
+        AddProbe(level, *nearest, 1.0f, sum);
+        weights = 1.0f;
+        result.nearest = true;
+    }
+
+    const float scale = 1.0f / weights;
+
+    for (u32 channel = 0; channel < 3; ++channel)
+    {
+        const float value = sum[channel] * scale + 0.5f;
+        result.rgb[channel] = static_cast<u8>(value >= 255.0f ? 255U : static_cast<u32>(value));
+    }
+
+    return result;
 }
 
 void CollectModels(const Level & level, const viewDef_t & view)
@@ -349,65 +691,142 @@ void CollectModels(const Level & level, const viewDef_t & view)
 #else
     const ModelSkinning skinning = ModelSkinning::Vu;
 #endif
-    s_stats.skinning = skinning;
-
     u32 handleCount = 0;
     SceneModelHandles(handleCount);
-    SceneModels * const store = handleCount != 0 ? AcquireSceneModels() : nullptr;
-
-    if (store == nullptr)
-    {
-        return;
-    }
-
-    SceneModels & models = *store;
-    models.drawCount = 0;
-    models.transformCount = 0;
-
-    // A frame's packets fill the buffer of its drawing context: the chain in flight reads the other's.
-    const u32 frame = renderer::FrameCount();
-    const u32 context = renderer::DrawingContext() == gs::DrawContext::Ctx1 ? 1U : 0U;
-
-    if (models.packetFrame != frame || models.packetContext != context)
-    {
-        models.packetFrame = frame;
-        models.packetContext = context;
-        models.packetBytes = 0;
-    }
-
-    const u32 start = models.packetBytes;
     const SceneSkin * const * const skins = SceneModelSkins();
+
+    // Without the scene's models every entity draws through the VU path.
+    s_stats.skinning = handleCount != 0 ? skinning : ModelSkinning::Vu;
+
+    // The store exists from the first pass with a model; a pass without one lists nothing.
+    SceneModels * models = CurrentSceneModels();
+    u32 context = 0;
+    u32 start = 0;
     bool full = false;
 
+    if (models != nullptr)
+    {
+        models->drawCount = 0;
+        models->transformCount = 0;
+    }
+
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
-    // The packer is the store's (only debug and test builds have it), after arrays of whole qwords.
-    Packer & packer = *static_cast<Packer *>(models.packer);
-    packer.full = false;
-    packer.vertexCount = packer.entryCount = 0;
+    Packer * packer = nullptr;
 #endif
 
-    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && !full; entity = entity->next)
+    // Readies the store for this pass at its first model: a frame's packets and colour blocks fill
+    // its drawing context's buffers, since the chain in flight reads the other's.
+    const auto Begin = [&]() -> bool
+    {
+        if (models == nullptr)
+        {
+            models = AcquireSceneModels();
+
+            if (models == nullptr)
+            {
+                return false;
+            }
+        }
+
+        if (models->transformCount != 0 || models->drawCount != 0)
+        {
+            return true;
+        }
+
+        const u32 frame = renderer::FrameCount();
+        context = renderer::DrawingContext() == gs::DrawContext::Ctx1 ? 1U : 0U;
+
+        if (models->packetFrame != frame || models->packetContext != context)
+        {
+            models->packetFrame = frame;
+            models->packetContext = context;
+            models->packetBytes = 0;
+        }
+
+        start = models->packetBytes;
+        return true;
+    };
+
+    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && !full && ModelsEnabled(); entity = entity->next)
     {
         idRenderEntityLocal * const def = entity->entityDef;
+
+        if (entity->scissorRect.IsEmpty())
+        {
+            continue;
+        }
+
+        // A scene entity draws through the scene's path with its registered skin; a game entity's md5
+        // model through the VU path with its cooked skin (a pass on the scene's CPU path leaves those out:
+        // id's skinning then leaves no jointsInverted).
         const int scene = SceneModel(def->index);
+        const idRenderModel * const hModel = def->parms.hModel;
+        const SceneSkin * skin = nullptr;
 
-        if (entity->scissorRect.IsEmpty() || scene < 0 || models.transformCount == kMaxSceneModels)
+        if (scene >= 0)
         {
+            skin = skins[scene];
+
+            if (skinning == ModelSkinning::Vu && skin == nullptr)
+            {
+                continue;
+            }
+        }
+        else
+        {
+            if (hModel == nullptr || hModel->IsDynamicModel() != DM_CACHED || hModel->NumJoints() == 0 ||
+                (skinning == ModelSkinning::Cpu && handleCount != 0))
+            {
+                continue;
+            }
+
+            skin = GameSkin(*hModel);
+
+            if (skin == nullptr)
+            {
+                continue;
+            }
+
+            ++s_stats.gameEntities;
+        }
+
+        const bool vu = scene < 0 || skinning == ModelSkinning::Vu;
+
+        if (!Begin())
+        {
+            break;
+        }
+
+        if (models->transformCount == kMaxModelTransforms)
+        {
+            ++s_stats.dropped;
             continue;
         }
 
-        const SceneSkin * const skin = skins[scene];
-
-        if (skinning == ModelSkinning::Vu && skin == nullptr)
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+        if (!vu && packer == nullptr)
         {
-            continue;
+            // The packer is the CPU path's (only debug and test builds have it).
+            if (!AcquireCpuPacking(*models))
+            {
+                continue;
+            }
+
+            packer = static_cast<Packer *>(models->packer);
+            packer->full = false;
+            packer->vertexCount = packer->entryCount = 0;
         }
+#endif
 
         // The CPU path: InstantiateDynamicModel's joints and id's TransformVertsAndTangents. The VU
         // path: the joints alone (r_useGPUSkinning), the surfaces left in the bind pose. id keeps a
-        // snapshot until its entity changes; the scene instantiates every pass, as an animating entity
-        // would, so the cost is a playing animation's.
-        R_ClearEntityDefDynamicModel(def);
+        // snapshot until its entity changes (the game's update clears it); the scene instantiates every
+        // pass, as an animating entity would, so the cost is a playing animation's.
+        if (scene >= 0)
+        {
+            R_ClearEntityDefDynamicModel(def);
+        }
+
         const u32 skinStart = gs::ReadCycles();
         const idRenderModel * const model = R_EntityDefDynamicModel(def);
         const u32 packStart = gs::ReadCycles();
@@ -419,28 +838,54 @@ void CollectModels(const Level & level, const viewDef_t & view)
         }
 
         // The VU path draws from the snapshot's jointsInverted (16-byte aligned, three qwords a joint).
-        const idRenderModelStatic * const snapshot = skinning == ModelSkinning::Vu ? ps2::DynCast<const idRenderModelStatic *>(model) : nullptr;
+        const idRenderModelStatic * const snapshot = vu ? ps2::DynCast<const idRenderModelStatic *>(model) : nullptr;
 
-        if (skinning == ModelSkinning::Vu && (snapshot == nullptr || snapshot->jointsInverted == nullptr))
+        if (vu && (snapshot == nullptr || snapshot->jointsInverted == nullptr))
         {
             continue;
         }
 
         const renderEntity_t & parms = def->parms;
-        const u32 transform = models.transformCount++;
+        const u32 transform = models->transformCount++;
         const idMat3 & axis = parms.axis;
-        models.transforms[transform] = {{ { axis[0].x, axis[0].y, axis[0].z, 0.0f },
-                                          { axis[1].x, axis[1].y, axis[1].z, 0.0f },
-                                          { axis[2].x, axis[2].y, axis[2].z, 0.0f },
-                                          { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
-        models.depths[transform] = { parms.weaponDepthHack ? kWeaponDepthScale : 1.0f, parms.modelDepthHack };
+        models->transforms[transform] = {{ { axis[0].x, axis[0].y, axis[0].z, 0.0f },
+                                           { axis[1].x, axis[1].y, axis[1].z, 0.0f },
+                                           { axis[2].x, axis[2].y, axis[2].z, 0.0f },
+                                           { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
+        models->depths[transform] = { parms.weaponDepthHack ? kWeaponDepthScale : 1.0f, parms.modelDepthHack };
         s_stats.depthHacks += parms.weaponDepthHack || parms.modelDepthHack != 0.0f ? 1U : 0U;
         ++s_stats.entities;
+
+        // The ambient light at the centre of its bounds, in the area there (or the first it is in).
+        const idVec3 centre = parms.origin + parms.bounds.GetCenter() * parms.axis;
+        int area = def->world != nullptr ? def->world->PointInArea(centre) : -1;
+
+        if (area < 0 && def->entityRefs != nullptr && def->entityRefs->area != nullptr)
+        {
+            area = def->entityRefs->area->areaNum;
+        }
+
+        const float point[3] = { centre.x, centre.y, centre.z };
+        const Ambient ambient = AmbientLight(level, area, point);
+        const u32 color[4] = { ambient.rgb[0], ambient.rgb[1], ambient.rgb[2], kAlpha };
+        WriteColorBlock(models->colors + (context * kMaxModelTransforms + transform) * kModelColorQwords, color);
+        s_stats.ambientProbed += ambient.corners != 0 ? 1U : 0U;
+        s_stats.ambientFallbacks += ambient.nearest || (ambient.fallback && level.sections.probeGrids != nullptr) ? 1U : 0U;
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+        if (packer != nullptr)
+        {
+            packer->ambient[0] = ambient.rgb[0];
+            packer->ambient[1] = ambient.rgb[1];
+            packer->ambient[2] = ambient.rgb[2];
+        }
+#endif
 
         for (int index = 0; index < model->NumSurfaces() && !full; ++index)
         {
             const modelSurface_t * const surface = model->Surface(index);
-            const idMaterial * const material = surface->shader;
+
+            // The entity's skin (customSkin, customShader) replaces the model's materials, as id draws it.
+            const idMaterial * const material = R_RemapShaderBySkin(surface->shader, parms.customSkin, parms.customShader);
 
             if (surface->geometry != nullptr)
             {
@@ -459,15 +904,23 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 continue;
             }
 
-            ++s_stats.surfaces;
             const u16 drawMaterial = level.textures != nullptr ? FindMaterial(level, material) : kNoModelMaterial;
             const bool textured = drawMaterial != kNoModelMaterial && TexturesEnabled() && BaseTextured(level.textures, drawMaterial);
+
+            // A game entity's surface the map's D3TX has no texture for draws nothing in a textured pass.
+            if (scene < 0 && !textured && level.textures != nullptr && TexturesEnabled())
+            {
+                SkipSurface(*material);
+                continue;
+            }
+
+            ++s_stats.surfaces;
 
             if (snapshot != nullptr)
             {
                 PS2_AssertMsg((reinterpret_cast<uiptr>(snapshot->jointsInverted) & 15U) == 0, "jointsInverted is not qword aligned");
 
-                if (!AddSkinnedSurface(models, *skin, surface->id, snapshot->jointsInverted->ToFloatPtr(), static_cast<u16>(transform), drawMaterial,
+                if (!AddSkinnedSurface(*models, *skin, surface->id, snapshot->jointsInverted->ToFloatPtr(), static_cast<u16>(transform), drawMaterial,
                                        textured))
                 {
                     SkipSurface(*material);
@@ -477,26 +930,39 @@ void CollectModels(const Level & level, const viewDef_t & view)
             }
 
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
-            packer.transform = static_cast<u16>(transform);
-            packer.material = drawMaterial;
-            packer.textured = textured;
-            AddSurface(packer, models, *surface->geometry);
-            CloseBatch(packer, models);
-            full = packer.full;
+            packer->transform = static_cast<u16>(transform);
+            packer->material = drawMaterial;
+            packer->textured = textured;
+            AddSurface(*packer, *models, *surface->geometry);
+            CloseBatch(*packer, *models);
+            full = packer->full;
 #endif
         }
 
         s_stats.packCycles += gs::ReadCycles() - packStart;
     }
 
-    // The DMA reads the packets: written back from the data cache.
-    if (models.packetBytes != start)
+    s_stats.gameSkins = s_gameSkinsLoaded;
+
+    if (models == nullptr)
     {
-        u8 * const buffer = models.packets + context * kModelPacketBytes;
-        SyncDCache(buffer + start, buffer + models.packetBytes);
+        return;
     }
 
-    s_stats.packetBytes = models.packetBytes - start;
+    // The DMA reads the packets and the colour blocks: written back from the data cache.
+    if (models->packetBytes != start)
+    {
+        u8 * const buffer = models->packets + context * kModelPacketBytes;
+        SyncDCache(buffer + start, buffer + models->packetBytes);
+    }
+
+    if (models->transformCount != 0)
+    {
+        qword_t * const colors = models->colors + context * kMaxModelTransforms * kModelColorQwords;
+        SyncDCache(colors, colors + models->transformCount * kModelColorQwords);
+    }
+
+    s_stats.packetBytes = models->packetBytes - start;
     s_stats.peakPacketBytes = s_stats.packetBytes > s_stats.peakPacketBytes ? s_stats.packetBytes : s_stats.peakPacketBytes;
 }
 

@@ -152,7 +152,9 @@ have not been re-measured.
   D3TX 7,621,568 (808 textures, 6,602,240 bytes of VRAM over the map, streamed; 61 matrix passes), `maploaded`
   29 KB more (the 40-byte pass records and 839 more expression nodes). A walk past section 0's 57 GUIs
   (G4, 2026-12-08; all drawing since 2026-12-10: 27.23-27.91 MB) holds about 27.9 MB requested (debug) with 0-100 KB of the 32 MB heap's gap left, which
-  their page-outs overrun: it is measured on the 128 MB build (`make test-map-retail-guis`).
+  their page-outs overrun: it is measured on the 128 MB build (`make test-map-retail-guis`). Since R4 E6
+  (2026-12-12: the skins' declarations 95 KB at startup and 178 KB after the spawn, the probes 68 KB) the
+  32 MB debug `test-map-retail` walk no longer fits either; a memory pass is planned.
 - Measured map baseline (authored map, 2026-10-11): fixed `PT_LOAD` 10.9 MB, three 60-frame
   reloads about 2.22 MB requested; no retail map transition peak is established. mars_city1
   `.map` is 5.48 MB (4.85 MB brush/patch text), its container holds 5.4 MB of binary

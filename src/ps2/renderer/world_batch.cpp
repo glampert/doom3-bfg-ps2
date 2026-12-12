@@ -35,19 +35,18 @@ static u32 s_handleCount = 0;
 static ModelSkinning s_skinning = ModelSkinning::Cpu;
 static SceneModels * s_models = nullptr;
 static bool s_allocationFailed = false;
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+static bool s_packingFailed = false;
+#endif
 
 PS2_COLD_FUNC SceneModels * CreateSceneModels()
 {
     const u32 headBytes = (static_cast<u32>(sizeof(SceneModels)) + 63U) & ~63U;
-    const u32 packetsBytes = 2U * kModelPacketBytes;
-    const u32 transformsBytes = static_cast<u32>(sizeof(math::Mat4)) * kMaxSceneModels;
-    const u32 depthsBytes = (static_cast<u32>(sizeof(ModelDepth)) * kMaxSceneModels + 15U) & ~15U;
+    const u32 colorsBytes = 2U * kMaxModelTransforms * kModelColorQwords * 16U;
+    const u32 transformsBytes = static_cast<u32>(sizeof(math::Mat4)) * kMaxModelTransforms;
+    const u32 depthsBytes = (static_cast<u32>(sizeof(ModelDepth)) * kMaxModelTransforms + 15U) & ~15U;
     const u32 drawsBytes = (static_cast<u32>(sizeof(ModelDraw)) * kMaxModelDraws + 15U) & ~15U;
-    const u32 stampsBytes = static_cast<u32>(sizeof(u32)) * kMaxSharedVertices;
-    const u32 slotsBytes = kMaxSharedVertices;
-    const u32 packerBytes = kModelPackerBytes;
-    u8 * const block = static_cast<u8 *>(
-        system::heap::TryAlloc(headBytes + packetsBytes + transformsBytes + depthsBytes + drawsBytes + stampsBytes + slotsBytes + packerBytes, TAG_RENDER, 64));
+    u8 * const block = static_cast<u8 *>(system::heap::TryAlloc(headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes, TAG_RENDER, 64));
 
     if (block == nullptr) [[unlikely]]
     {
@@ -57,23 +56,16 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     auto * const models = static_cast<SceneModels *>(static_cast<void *>(block));
     std::memset(static_cast<void *>(models), 0, sizeof(SceneModels));
     u8 * cursor = block + headBytes;
-    models->packets = cursor;
-    cursor += packetsBytes;
+    models->colors = static_cast<qword_t *>(static_cast<void *>(cursor));
+    cursor += colorsBytes;
     models->transforms = static_cast<math::Mat4 *>(static_cast<void *>(cursor));
     cursor += transformsBytes;
     models->depths = static_cast<ModelDepth *>(static_cast<void *>(cursor));
     cursor += depthsBytes;
     models->draws = static_cast<ModelDraw *>(static_cast<void *>(cursor));
-    cursor += drawsBytes;
-    models->stamps = static_cast<u32 *>(static_cast<void *>(cursor));
-    cursor += stampsBytes;
-    models->slots = cursor;
-    cursor += slotsBytes;
-    models->packer = packerBytes != 0 ? cursor : nullptr;
     models->packetFrame = ~0U;
-    std::fill_n(models->stamps, kMaxSharedVertices, 0U);
     models->serial = 1;
-    Log(LogLevel::Info, "[D3BFG] world models: packets=%u\n", packetsBytes);
+    Log(LogLevel::Info, "[D3BFG] world models: store=%u\n", headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes);
     return models;
 }
 
@@ -251,21 +243,71 @@ SceneModels * AcquireSceneModels()
     return s_models;
 }
 
+SceneModels * CurrentSceneModels()
+{
+    return s_models;
+}
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+
+bool AcquireCpuPacking(SceneModels & models)
+{
+    if (models.packets != nullptr)
+    {
+        return true;
+    }
+
+    if (s_packingFailed)
+    {
+        return false;
+    }
+
+    const u32 packetsBytes = 2U * kModelPacketBytes;
+    const u32 stampsBytes = static_cast<u32>(sizeof(u32)) * kMaxSharedVertices;
+    const u32 slotsBytes = kMaxSharedVertices;
+    u8 * const block = static_cast<u8 *>(system::heap::TryAlloc(packetsBytes + stampsBytes + slotsBytes + kModelPackerBytes, TAG_RENDER, 64));
+
+    if (block == nullptr) [[unlikely]]
+    {
+        s_packingFailed = true;
+        Log(LogLevel::Error, "scene models' CPU path left out: no memory for its packets\n");
+        return false;
+    }
+
+    models.packets = block;
+    models.stamps = static_cast<u32 *>(static_cast<void *>(block + packetsBytes));
+    models.slots = block + packetsBytes + stampsBytes;
+    models.packer = block + packetsBytes + stampsBytes + slotsBytes;
+    std::fill_n(models.stamps, kMaxSharedVertices, 0U);
+    Log(LogLevel::Info, "[D3BFG] world models: packets=%u\n", packetsBytes);
+    return true;
+}
+
+#endif // PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+
 PS2_COLD_FUNC void FreeModels()
 {
     s_handleCount = 0;
     s_skinning = ModelSkinning::Cpu;
     s_allocationFailed = false;
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+    s_packingFailed = false;
+#endif
 
     if (s_models == nullptr)
     {
         return;
     }
 
-    // A chain in flight may still read the packets.
+    // A chain in flight may still read the packets and colour blocks.
     if (dma::IsInitialized())
     {
         dma::WaitIdle();
+    }
+
+    if (s_models->packets != nullptr)
+    {
+        system::heap::Free(s_models->packets);
     }
 
     system::heap::Free(s_models);
@@ -288,6 +330,12 @@ const ModelDepth & ModelTransformDepth(u32 index)
 {
     PS2_AssertMsg(s_models != nullptr && index < s_models->transformCount, "a model transform outside the pass's");
     return s_models->depths[index];
+}
+
+const void * ModelColorBlock(u32 index)
+{
+    PS2_AssertMsg(s_models != nullptr && index < s_models->transformCount, "a model transform outside the pass's");
+    return s_models->colors + (s_models->packetContext * kMaxModelTransforms + index) * kModelColorQwords;
 }
 
 } // namespace ps2::renderer::world

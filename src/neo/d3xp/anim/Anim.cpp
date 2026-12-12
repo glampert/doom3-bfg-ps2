@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #if defined( ID_PS2 )
 #include "ps2/game/anim_format.h"
+#include "ps2/system/heap.h"
 #include "ps2/system/streamed_file.h"
 #endif
 
@@ -799,13 +800,24 @@ void idMD5Anim::UseFrames() const {
 idMD5Anim::ReadFrames
 
 [PS2_D3BFG]: the bounds (stored big-endian) and the frames with the delta after them (little-endian,
-as the EE) straight into their lists, after unloading the oldest frames past the cache's budget.
+as the EE) straight into their lists, after unloading the oldest frames past the cache's budget, and
+while the heap has no block for them: the frames are elastic, so they give way before the last free
+block runs out (a block of all of them, probed, stands for their two lists').
 ========================
 */
 void idMD5Anim::ReadFrames() {
 	const int bytes = FrameBytes();
 	const int budget = ps2_animCache.GetInteger() * 1024;
 	while ( cacheOldest != NULL && cacheBytes + bytes > budget ) {
+		cacheOldest->UnloadFrames();
+	}
+
+	while ( cacheOldest != NULL ) {
+		void * const probe = ps2::system::heap::TryAlloc( (size_t)bytes, TAG_MD5_ANIM, 16 );
+		if ( probe != NULL ) {
+			ps2::system::heap::Free( probe );
+			break;
+		}
 		cacheOldest->UnloadFrames();
 	}
 

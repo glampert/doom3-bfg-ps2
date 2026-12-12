@@ -211,8 +211,9 @@ struct Skin
     std::vector<std::pair<std::string, std::string> > remaps;
 };
 
-// Adds the skins of one .skin file to 'skins', keyed by lowercase name; a name already present keeps
-// its first definition. Material names are lowercased.
+// Adds the skins of one .skin file to 'skins', keyed by lowercase name with forward slashes (as id's
+// MakeNameCanonical names them); a name already present keeps its first definition. Material names are
+// lowercased.
 bool ScanSkins(std::string_view text, std::map<std::string, Skin> & skins, std::string & error);
 
 // The material a surface of 'material' draws with under 'skin' (idDeclSkin::RemapShader).

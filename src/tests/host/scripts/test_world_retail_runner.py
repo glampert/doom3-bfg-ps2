@@ -36,14 +36,27 @@ REPORT = {"areas": 56, "surfaces": 1791, "batches": 2138, "portals": 55, "nodes"
 OPEN_GROUPS = [0] * 56
 CLOSED_GROUPS = [2 if area == 2 else 0 for area in range(56)]
 SOUNDS = [{"listener_area": 2, "source_area": 50, "direct": 438.93, "spatialized": spatialized} for spatialized in (438.93, 588.93, 438.93)]
+# The ambient points: one blended from 8 probes, one taking the nearest, one an area's fallback.
+AMBIENT = [((10.0, 20.0, 30.0), 2, ((40, 50, 60), 8, False, False)), ((11.0, 21.0, 31.0), 2, ((7, 8, 9), 0, True, False)),
+           ((12.0, 22.0, 32.0), 50, ((1, 2, 3), 0, False, True))]
 PROBES = {"areas": 56, "portals": 55, "nodes": 9783, "samples": [((1.0, 2.0, 3.0), 2), ((9000.0, 0.0, 0.0), -1), ((4.0, 5.0, 6.0), 50)],
-          "groups": [OPEN_GROUPS, CLOSED_GROUPS, OPEN_GROUPS], "sounds": SOUNDS}
+          "groups": [OPEN_GROUPS, CLOSED_GROUPS, OPEN_GROUPS], "sounds": SOUNDS, "ambient": AMBIENT}
 
 
-def probe_step(areas=None, groups=None, portals=None, sounds=None, loader=True):
+def ambient_lines(ambient=None):
+    """The AMBIENT lines a good session logs (each point's light as the probes give it), with overrides."""
+    log = ""
+    for point, area, (rgb, corners, nearest, fallback) in ambient or AMBIENT:
+        log += (f"[D3BFG] AMBIENT point={point[0]:.1f},{point[1]:.1f},{point[2]:.1f} area={area} rgb={rgb[0]},{rgb[1]},{rgb[2]} "
+                f"corners={corners} nearest={int(nearest)} fallback={int(fallback)} probes=2820\n")
+    return log
+
+
+def probe_step(areas=None, groups=None, portals=None, sounds=None, loader=True, ambient=None):
     """The probe step as a good session logs it, with overrides."""
     found = areas or [area for _, area in PROBES["samples"]]
     log = f"[D3BFG] WORLD area points={len(found)} areas={','.join(str(area) for area in found)}\n"
+    log += ambient_lines(ambient)
     states = groups or PROBES["groups"]
     blocking = portals or [7, 0]
     walks = sounds or [sound["spatialized"] for sound in SOUNDS]
@@ -360,6 +373,7 @@ class R2GateTests(unittest.TestCase):
         passed, reason, details = classify(session())
         self.assertTrue(passed, reason)
         self.assertEqual(details["probes"]["samples"], 3)
+        self.assertEqual(details["probes"]["ambient"], {"blended": 1, "nearest": 1, "fallback": 1})
         self.assertEqual(details["probes"]["sound"], [438.93, 588.93, 438.93])
         self.assertEqual(details["tour"]["rows"], runner.TOUR_FRAMES)
         self.assertEqual(details["cycles"]["ledger"], {"requested": 5000000, "backing": 5200000, "allocations": 22000})
@@ -373,7 +387,10 @@ class R2GateTests(unittest.TestCase):
         for change, words in (({"areas": [2, -1, 51]}, "PointInArea"), ({"areas": [2, -1]}, "PointInArea"),
                               ({"groups": [OPEN_GROUPS, OPEN_GROUPS, OPEN_GROUPS]}, "AreasAreConnected"),
                               ({"portals": [1, 0]}, "doorway"), ({"sounds": [438.93, 438.93, 438.93]}, "sound"),
-                              ({"loader": False}, "loader")):
+                              ({"loader": False}, "loader"),
+                              ({"ambient": [AMBIENT[0], (AMBIENT[1][0], 2, ((7, 8, 11), 0, True, False)), AMBIENT[2]]}, "ambient"),
+                              ({"ambient": [AMBIENT[0], (AMBIENT[1][0], 2, ((7, 8, 9), 1, False, False)), AMBIENT[2]]}, "ambient"),
+                              ({"ambient": AMBIENT[:2]}, "AMBIENT")):
             with self.subTest(change=change):
                 passed, reason, _ = classify(session(probes=change))
                 self.assertFalse(passed)

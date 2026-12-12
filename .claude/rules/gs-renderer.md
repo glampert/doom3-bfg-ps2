@@ -235,7 +235,12 @@ coordinates; CLUTs; VRAM and mipmaps.
   toward w) let the view pistol's arms behind the eye through, drawn through a negative w.
   `modelDepthHack` adds its offset to clip z (nearer is larger here), which keeps that. id's portal walk
   already drops entities by `suppressSurfaceInViewID`/`allowSurfaceInViewID`; `ps2_world viewid` sets the
-  debug view's ID.
+  debug view's ID. **The game's md5 entities** (E6, 2026-12-12) draw through the VU path too: each skin
+  (`<mesh>.d3sk`, the map cook's `entity_meshes`) loads at its model's first draw (`world::GameSkin`) and is
+  freed at the map's unload; the entity's `customSkin` remaps its materials, and a surface the D3TX has no
+  base texture for is left out. Each entity's colour block is its ambient light from the D3WD's probes
+  (v10, `world::AmbientLight`, `ps2_world ambient`). `ps2_world models off` leaves them out (the map gate's
+  reference-held captures).
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

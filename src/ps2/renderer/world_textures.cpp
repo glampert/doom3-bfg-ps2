@@ -234,6 +234,14 @@ static void WritePage(qword_t * block, gs::DrawContext context, u64 tex0, bool l
 // A pass's colour block, in the page block's place: the colour every vertex takes, and the flag.
 static void WriteColor(qword_t * block, const u32 (&color)[4])
 {
+    WriteColorBlock(block, color);
+    SyncDCache(block, block + kPageStrideQwords);
+}
+
+} // namespace
+
+void WriteColorBlock(qword_t * block, const u32 (&color)[4])
+{
     block[0].sw[0] = static_cast<s32>(dma::kVifNop);
     block[0].sw[1] = static_cast<s32>(dma::kVifNop);
     block[0].sw[2] = static_cast<s32>(dma::VifStcycl(1U, 1U));
@@ -246,9 +254,10 @@ static void WriteColor(qword_t * block, const u32 (&color)[4])
     block[2].sw[1] = 0;
     block[2].sw[2] = 0;
     block[2].sw[3] = kConstantColorFlag;
-
-    SyncDCache(block, block + kPageStrideQwords);
 }
+
+namespace
+{
 
 // The LOD for a texture of 'image' at the material's UV density: LOD = log2(w) + K, the texels a
 // pixel spans at depth w, the material's UV density times the texture's size over the pixels a
@@ -274,8 +283,6 @@ alignas(64) static qword_t s_skyDepth[2][kStateStrideQwords];
 static bool s_skyDepthWritten[2] = {};
 alignas(64) static qword_t s_unlit[kPageStrideQwords];
 static bool s_unlitWritten = false;
-alignas(64) static qword_t s_modelColor[kPageStrideQwords];
-static bool s_modelColorWritten = false;
 
 // The pass in progress, for worlds without textures too.
 static gs::DrawContext s_context = gs::DrawContext::Ctx0;
@@ -2351,18 +2358,6 @@ const void * BatchState(Textures * textures, dma::DisplayList & list, u32 materi
     }
 
     return current;
-}
-
-const void * ModelColorState()
-{
-    if (!s_modelColorWritten)
-    {
-        static constexpr u32 kGrey[4] = { 0x80U, 0x80U, 0x80U, 0x80U };
-        WriteColor(s_modelColor, kGrey);
-        s_modelColorWritten = true;
-    }
-
-    return s_modelColor;
 }
 
 const void * PageState(Textures * textures, dma::DisplayList & list, u32 page)

@@ -35,6 +35,7 @@ namespace
 static bool s_texturesEnabled = true;
 static bool s_lightmapsEnabled = true;
 static bool s_guisEnabled = true;
+static bool s_modelsEnabled = true;
 #if PS2_D3BFG_GPU_SAMPLER
 static bool s_fillEnabled = true;
 #endif // PS2_D3BFG_GPU_SAMPLER
@@ -294,7 +295,7 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
         {
             // The batch colour unless the vertices bring theirs. Each joint is three qwords of
             // jointsInverted, copied whole.
-            const void * const color = draw.colors != nullptr ? unlit : ModelColorState();
+            const void * const color = draw.colors != nullptr ? unlit : ModelColorBlock(draw.transform);
             const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
             qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, draw.colors,
                                                       draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords);
@@ -630,6 +631,16 @@ bool LightmapsEnabled()
 void SetGuisEnabled(bool enabled)
 {
     s_guisEnabled = enabled;
+}
+
+void SetModelsEnabled(bool enabled)
+{
+    s_modelsEnabled = enabled;
+}
+
+bool ModelsEnabled()
+{
+    return s_modelsEnabled;
 }
 
 bool GuisEnabled()

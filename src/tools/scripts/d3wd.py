@@ -3,19 +3,20 @@
 # File: d3wd.py
 # Brief: Read the records of a cooked D3WD world (src/tools/assets/world.h) that scripts need: the
 # areas' batch ranges, each batch's header and VIF packet, the vertices and triangles a packet
-# draws, and the switchable lights' layers. The C++ readers validate the file; this one only checks the magic and the section table.
+# draws, the switchable lights' layers and the ambient probes. The C++ readers validate the file; this one only checks the magic and the section table.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
 from collections import namedtuple
+import math
 from pathlib import Path
 import struct
 
 MAGIC = 0x44573344
 HEADER_BYTES = 32
-SECTION_COUNT = 14
+SECTION_COUNT = 15
 # Section order (world.h's D3wdSection).
-STRINGS, MATERIALS, AREAS, SURFACES, BATCHES, ENTITIES, LAYERS, GUIS, PACKETS = 0, 1, 2, 3, 7, 10, 11, 12, 13
+STRINGS, MATERIALS, AREAS, SURFACES, BATCHES, ENTITIES, LAYERS, GUIS, PROBES, PACKETS = 0, 1, 2, 3, 7, 10, 11, 12, 13, 14
 ENTITY_DRAWN = 2
 FLAG_INDEXED_STRIPS = 1 << 4
 FLAG_LAYER = 1 << 5
@@ -38,6 +39,11 @@ Layer = namedtuple("Layer", "light_class lights colors")
 # An entity GUI's surface: its entity, which of its GUIs (1-3) and the rows from the GUI's 640x480 to
 # the entity's model (a GUI point (x, y) lands at x * rows[0] + y * rows[1] + rows[3]).
 Gui = namedtuple("Gui", "entity gui rows")
+# An area's ambient probes: cell (x, y, z) stands at origin + spacing x (x, y, z); each probe's cell,
+# its static light (RGB bytes, 128 = 1.0) and its layers' shares ((layer, RGB) pairs). 'fallback'
+# lights an entity in an area without probes.
+ProbeGrid = namedtuple("ProbeGrid", "origin spacing fallback probes")
+Probe = namedtuple("Probe", "cell color layers")
 
 
 class World:
@@ -94,6 +100,64 @@ class World:
             offset, gui, *values = struct.unpack_from("<II12f", section, 64 * index)
             name = section[offset:section.index(b"\0", offset)].decode("latin1")
             self.guis.append(Gui(name, gui, tuple(tuple(values[row * 3:row * 3 + 3]) for row in range(4))))
+        section = data[directory[PROBES][0]:directory[PROBES][0] + directory[PROBES][1]]
+        grids, probes, _, _ = struct.unpack_from("<4I", section, 0)
+        probes_at = 16 + 32 * grids
+        shares_at = probes_at + 12 * probes
+        self.probes = []
+        for index in range(grids):
+            *origin, spacing, first, count = struct.unpack_from("<4f2I", section, 16 + 32 * index)
+            fallback = tuple(section[16 + 32 * index + 24:16 + 32 * index + 27])
+            records = []
+            for probe in range(first, first + count):
+                key, r, g, b, shares, first_share = struct.unpack_from("<I4BI", section, probes_at + 12 * probe)
+                layers = []
+                for share in range(first_share, first_share + shares):
+                    layer, *color = struct.unpack_from("<H3B", section, shares_at + 8 * share)
+                    layers.append((layer, tuple(color)))
+                records.append(Probe((key & 0x7FF, (key >> 11) & 0x7FF, key >> 22), (r, g, b), layers))
+            self.probes.append(ProbeGrid(tuple(origin), spacing, fallback, records))
+
+    def ambient_light(self, area: int | None, point: tuple, levels: dict | None = None) -> tuple:
+        """world.h's AmbientLight: the probes of 'area' around 'point' blended trilinearly over the
+        corners that have one (each with its layers' shares at 'levels', layer: 0-32 steps), else the
+        area's nearest probe, else its fallback; 1.0 without probes. Returns (rgb, corners, nearest,
+        fallback), rgb in 128 = 1.0 clipped to 255 (the EE rounds in single precision: allow one)."""
+        if not self.probes or area is None or not 0 <= area < len(self.probes):
+            return (128, 128, 128), 0, False, True
+        grid = self.probes[area]
+        if not grid.probes:
+            return grid.fallback, 0, False, True
+        by_cell = {probe.cell: probe for probe in grid.probes}
+
+        def light(probe):
+            rgb = list(map(float, probe.color))
+            for layer, color in probe.layers:
+                scale = (levels or {}).get(layer, 0) / 32.0
+                rgb = [value + scale * share for value, share in zip(rgb, color)]
+            return rgb
+
+        cell = [(point[axis] - grid.origin[axis]) / grid.spacing for axis in range(3)]
+        base = [math.floor(value) for value in cell]
+        fraction = [value - floor for value, floor in zip(cell, base)]
+        total, weights, corners = [0.0, 0.0, 0.0], 0.0, 0
+        for corner in range(8):
+            at = tuple(base[axis] + ((corner >> axis) & 1) for axis in range(3))
+            probe = by_cell.get(at)
+            if probe is None:
+                continue
+            weight = 1.0
+            for axis in range(3):
+                weight *= fraction[axis] if (corner >> axis) & 1 else 1.0 - fraction[axis]
+            total = [value + weight * channel for value, channel in zip(total, light(probe))]
+            weights += weight
+            corners += 1
+        nearest = False
+        if corners == 0 or weights <= 0.0:
+            best = min(grid.probes, key=lambda probe: sum((probe.cell[axis] - cell[axis]) ** 2 for axis in range(3)))
+            total, weights, nearest = light(best), 1.0, True
+        rgb = tuple(min(255, int(value / weights + 0.5)) for value in total)
+        return rgb, corners, nearest, False
 
     def packet(self, batch: Batch) -> bytes:
         return self.packets[batch.packet_offset:batch.packet_offset + 16 * batch.packet_qwords]

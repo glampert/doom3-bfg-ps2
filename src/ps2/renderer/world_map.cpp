@@ -304,6 +304,8 @@ PS2_COLD_FUNC void idRenderWorldLocal::FreeCookedMap()
         ps2::renderer::dma::WaitIdle();
     }
 
+    // The game entities' skins and the models' store go with the map.
+    ps2::renderer::world::FreeGameModels();
     ps2::renderer::world::Unload(*cookedLevel);
     delete cookedLevel;
     cookedLevel = nullptr;

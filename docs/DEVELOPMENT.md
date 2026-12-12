@@ -277,7 +277,10 @@ target under the console and screens (90-degree vertical field of view on the 4:
 same framing in every display mode), `viewid ID` sets the view's `renderView_t::viewID` for the views
 after it (0 until then; a player's view is its entity number + 1), which entities'
 `suppressSurfaceInViewID` and `allowSurfaceInViewID` name, `trace SX SY SZ EX
-EY EZ` logs the first world surface between two points, `decal OX OY OZ DX DY DZ SIZE DEPTH
+EY EZ` logs the first world surface between two points, `ambient X Y Z` logs the light an entity
+there takes from the cooked world's ambient probes (an `AMBIENT` line: area, RGB with 128 = 1.0, the
+probes it blended, whether it took the nearest or the area's fallback), `models on|off` draws or leaves
+out the md5 models (the game's entities and `ps2_models`'), `decal OX OY OZ DX DY DZ SIZE DEPTH
 MATERIAL` projects a SIZE square along D onto the surfaces around O as the game's `ProjectDecal`
 does (built when a view next sees them; materials without stages need `forceOverlays`), `decals`
 logs what the entities hold (count, triangles, area, bounds), `portal HANDLE open|closed` opens a

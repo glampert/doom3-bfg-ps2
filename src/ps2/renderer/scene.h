@@ -76,6 +76,10 @@ PS2_COLD_FUNC void LogRigidEntities(const idRenderWorld & world, const char * ca
 // world::kLayerSteps). Nothing before the game binds a light.
 PS2_COLD_FUNC void LogLayers(const idRenderWorld & world, const char * capture);
 
+// Logs an AMBIENT line: the probe light an entity at 'point' takes (world::AmbientLight), its area and
+// how it found it.
+PS2_COLD_FUNC void LogAmbient(const idRenderWorld & world, const float (&point)[3]);
+
 // Logs the in-world GUIs the last pass over 'world''s cooked world drew, for a capture: a GUIS line
 // with the GUIs redrawn, their batches, the draws left out and the frame's packet bytes.
 PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture);

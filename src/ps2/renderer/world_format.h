@@ -18,10 +18,10 @@ namespace ps2::renderer::world
 
 // The layout is defined by src/tools/assets/world.h, which writes it.
 static constexpr std::uint32_t kMagic = 0x44573344;
-static constexpr std::uint32_t kVersion = 9;
-static constexpr std::uint32_t kConverterVersion = 9;
+static constexpr std::uint32_t kVersion = 10;
+static constexpr std::uint32_t kConverterVersion = 10;
 static constexpr std::uint32_t kHeaderBytes = 32;
-static constexpr std::uint32_t kSectionCount = 14;
+static constexpr std::uint32_t kSectionCount = 15;
 static constexpr std::uint32_t kDirectoryBytes = kHeaderBytes + kSectionCount * 16U;
 static constexpr std::uint32_t kPacketAlignment = 64;
 static constexpr std::uint32_t kMaxFileBytes = 16U * 1024U * 1024U;
@@ -63,6 +63,7 @@ enum class Section : std::uint32_t
     Entities,
     Layers,
     Guis,
+    Probes,
     Packets
 };
 
@@ -176,6 +177,39 @@ struct GuiRecord
     std::uint32_t reserved[2];
 };
 
+// The ambient probes (ENTITY_RENDERING.md E6): per area a grid, cell (x, y, z) at origin + spacing x
+// (x, y, z), its probes sorted by cell key (x in bits 0-10, y 11-21, z 22-31) and each probe's light
+// (RGB, 128 = 1.0, the static lights') and its layers' shares, which a layer's level scales.
+struct ProbeGridRecord
+{
+    float origin[3];
+    float spacing;
+    std::uint32_t firstProbe;
+    std::uint32_t probeCount;
+    std::uint8_t fallback[3]; // the light of an entity in an area without probes
+    std::uint8_t reserved[5];
+};
+
+struct ProbeRecord
+{
+    std::uint32_t cell;
+    std::uint8_t color[3];
+    std::uint8_t shareCount;
+    std::uint32_t firstShare;
+};
+
+struct ProbeShareRecord
+{
+    std::uint16_t layer;
+    std::uint8_t color[3];
+    std::uint8_t reserved[3];
+};
+
+static constexpr std::uint32_t kProbeCellXBits = 11;
+static constexpr std::uint32_t kProbeCellYBits = 11;
+static constexpr std::uint32_t kProbeCellXYLimit = 2048;
+static constexpr std::uint32_t kProbeCellZLimit = 1024;
+
 static constexpr std::uint32_t kEntityPartial = 1U;
 static constexpr std::uint32_t kEntityDrawn = 2U;
 // Merged whole and named by nothing: the game keeps only its collision, on the world entity.
@@ -185,7 +219,8 @@ static_assert(sizeof(MaterialRecord) == 8  && sizeof(AreaRecord)   == 64 &&
               sizeof(SurfaceRecord)  == 64 && sizeof(PortalRecord) == 16 &&
               sizeof(NodeRecord)     == 24 && sizeof(BatchRecord)  == 64 &&
               sizeof(EntityRecord)   == 80 && sizeof(LayerRecord)  == 16 &&
-              sizeof(LayerLightRecord) == 16 && sizeof(GuiRecord) == 64);
+              sizeof(LayerLightRecord) == 16 && sizeof(GuiRecord) == 64 &&
+              sizeof(ProbeGridRecord) == 32 && sizeof(ProbeRecord) == 12 && sizeof(ProbeShareRecord) == 8);
 
 // Views into a validated file. Names are NUL-terminated inside 'strings'.
 struct Sections
@@ -212,6 +247,10 @@ struct Sections
     // The entity GUIs' surfaces, their names in the same section after the records.
     const GuiRecord * guis;
     const char * guiNames;
+    // The probes: a grid per area (null for a world without probes), the probes and their shares.
+    const ProbeGridRecord * probeGrids;
+    const ProbeRecord * probes;
+    const ProbeShareRecord * probeShares;
     std::uint32_t materialCount;
     std::uint32_t areaCount;
     std::uint32_t surfaceCount;
@@ -228,6 +267,8 @@ struct Sections
     std::uint32_t layerCount;
     std::uint32_t layerLightCount;
     std::uint32_t guiCount;
+    std::uint32_t probeCount;
+    std::uint32_t probeShareCount;
     // The map's D3TX holds this many Light8 pages; a batch names one or kNoLightmap.
     std::uint32_t lightmapPages;
     // Every batch has the strip index stream (world_lm.vusl), or none has (world_strips.vusl).

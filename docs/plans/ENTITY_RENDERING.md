@@ -313,37 +313,68 @@ triangles, the path, joints per palette) the runner checks.
 
 ### E6: entities in the game
 
-- [ ] The map cook writes the `.d3sk` of every md5 mesh the map's entities and their defs name (heads,
-      attachments and the player's weapons from `_common` included) and puts their materials in the
-      map's D3TX, streamed with the rest. Residency from the census: the whole map's set at load if it
-      fits (11.1 estimated 1.7 MiB for mars_city1 and `_common`), otherwise on first use as collision
-      models are.
-- [ ] md5 entities the game spawns draw through the model path: characters, attachments (heads,
-      held weapons), cinematic models (the arrival's hangar ship, Campbell, the receptionist), animated
-      props and AF bodies; the player's view weapon in the player view. Entities spawned in play too
-      (a dropped item, a thrown weapon), which no cooked record covers.
-- [ ] Ambient probes (decided 2026-12-11, Decisions): the world cook adds a probe grid to each area of the
-      D3WD. Probes sit on a 64-unit grid (the spacing to check against captures), only in cells
-      where an entity can be: up to a body's height above the area's floors (upward-facing triangles and
-      the AAS's areas), cells in solid space dropped. The two outdoor areas would hold 1.4 M probes as a
-      full box grid, and the indoor ones 69 k (mars_city1's area bounds). Each probe holds the light a
-      body receives there from the baker's class A lights: the same projection, falloff, shader colour
-      and occlusion rays, without the surface's N·L, at the lightmaps' exposure so an entity and the floor it
-      stands on match. A probe that a switch group (classes B to D) reaches also lists that layer's
-      contribution. Format: per area, the grid's origin and dimensions, a sparse cell index and a few
-      bytes a probe; resident with the D3WD's tables or streamed with the area's packets, chosen by its
-      measured size.
-- [ ] Shading: each entity's diffuse times its ambient colour, per frame. The colour comes from the probes
-      around its origin in its area, blended trilinearly over the probes that exist, plus each layer's
-      contribution times the level `world::UpdateLayers` set. An area without probes falls back to
-      its nearest probe, then its mean. Per-vertex dynamic lights are R5. `customSkin`,
-      `shaderParms` colours and the material's translucent and additive stages are passes, as the world
-      draws them. The references (`model_reference.py`, `world_reference.py`) read the cooked probes
-      and blend them the same way; a debug `ps2_models`/`ps2_world` command logs an entity's ambient
-      and the probes it blended.
-- [ ] `make test-game` and `test-map` draw their fixtures' entities; `test-map-retail` captures
-      mars_city1's arrival with its characters and the view weapon (`give weapon_pistol` in debug, as
-      the player has none in section 0).
+- [x] The map cook writes the `.d3sk` of every md5 mesh the map's entities draw (2026-12-12, world job key
+      `entity_meshes`, `CookEntityMeshes`): each entity's model over its class's, the head its `def_head`
+      names (a model declaration, as `idActor::SetupHead` reads it), the classes in its `def_attach*` and
+      `def_weapon*` keys, and the player's (worldspawn's `def_player`, else `player_doommarine`) with its
+      weapons' view and world models; model declarations are read with their `mesh`, `inherit` and
+      `skin` (`ParseModelDefs`). mars_city1: 71 meshes, 1,497 batches, 1,636,208 bytes under
+      `build/world/skins/`, staged beside each mesh's name under `base/` (`<stem>.skins.json` lists them).
+      Their materials and those their skins swap in (52 skins, 51 materials) join the world's table, so
+      the D3TX cooks them (1,027 materials, 902 textures, streamed by area as the rest). Materials no
+      file declares are reported and left out (the flashlight's beams and flares); so are six flashlight
+      skins declared inside material files, which the cook's skin scan does not read. Residency: each
+      skin loads at its model's first draw (`world::GameSkin`) and stays until the map unloads
+      (`FreeGameModels`); one refused for want of memory is read again 60 frames later.
+- [x] md5 entities the game spawns draw through the VU path (2026-12-12): every view entity whose model is
+      an md5 one with a cooked skin, the scene's `ps2_models` entities beside them (a pass on the scene's
+      CPU path leaves the game's out). id's snapshot is kept until the game changes the entity. The entity's
+      `customSkin`/`customShader` remap its materials as id draws them; a surface the D3TX has no base
+      texture for draws nothing in a textured pass. Up to 64 entities and 1,024 batches a pass. In
+      mars_city1 the security guards behind the reception window draw textured, seated and standing
+      (`docs/images/game-models-window-guards-ntsc.png`). The view weapon: BFG's shoulder flashlight draws
+      in the player's view through its weapon depth hack; mars_city1's `no_Weapons` keeps the pistol
+      lowered (it shows only while it lowers after `give`), so a held view weapon waits for a map that
+      allows weapons (the E5 scene covers its drawing).
+- [x] Ambient probes (decided 2026-12-11, Decisions; built 2026-12-11, D3WD v10): the world cook bakes a
+      probe grid per area (`BakeProbes`, inside the lightmap bake, sharing its BVH and the areas' light
+      lists). Probes stand on a 64-unit grid in the cells up to 96 units above a floor (an upward-facing
+      lit or shadowing triangle, oriented by its vertex normals) that lie in their area; under the open
+      sky (nothing overhead within 1,024 units) only every fourth column across stands, since the exterior's
+      terrain would otherwise hold most of the map's probes. Each holds the light a body receives there
+      from the class A lights (projection, falloff, stage colours, the surface's N·L taken as 1, times
+      `probe_facing` 0.5 unless the light is ambient), seen by four shadow rays from points 12 units around
+      it, in 128 = 1.0 like the entity's vertex colour; a probe a switch group reaches lists that layer's
+      share. An area without probes keeps the light at its centre as its fallback, one with probes their
+      mean. mars_city1: 5,351 probes (263 layer shares; 366 outdoor columns kept, 22,639 left out; 7 areas
+      without), the D3WD 66 KB larger, resident with its tables. Format in `assets/world.h` (Probes section).
+- [x] Shading by the probes (2026-12-11): each entity's colour block is its ambient light, from the probes
+      around the centre of its bounds in its area (`PointInArea`, else the first area it is in), blended
+      trilinearly over the corners that have a probe, each with its layers' shares at their levels this
+      view; with no corner, the area's nearest probe; in an area without probes, its fallback; in a world
+      without probes, 1.0. Debug `ps2_world ambient X Y Z` logs the light at a point (`AMBIENT`), and each
+      `MODELS` line counts the entities lit by probes and by fallbacks. `d3wd.World.ambient_light` is the
+      host's twin; the retail world gate holds 138 points to it (production.md).
+- [ ] Shading still to do: `shaderParms` colours (a stage colour the entity's parms drive), and the
+      material's translucent and additive stages as passes, as the world draws them (eyes, muzzle flashes,
+      glass are left out by name today).
+- [x] `test-map-retail-guis` (the 128 MB heap: on 32 MB the debug heap's edge refuses the characters'
+      skins late in the session) captures the game's models textured and lit after the walk: the window
+      guards from a fixed camera, and the player's view with the flashlight's depth hack; each `MODELS`
+      line must count game entities, textured batches and probe-lit entities. Everywhere else the gate's
+      reference-held captures run with `ps2_world models off`.
+- [ ] `make test-game` and `test-map` draw their fixtures' entities (the authored maps have no cooked
+      skins yet).
+
+Found on the way (2026-12-12): the PS2's staged startup never registered the `skins` declaration folder
+(id's `Init2`), so every skin an entity names was an implicit default that put `_default` on all its
+surfaces; production now registers it (sound shaders stay out with `s_noSound`). A game material that
+samples an intrinsic (`_white`) with another sampler than the UI's is a game image now, not a fatal
+error. The cook's GUI material gathering replaced the world's extra materials (it now adds to them), and
+its skin scan kept backslashes in skin names, so no backslash-declared skin ever matched (static models
+included). The skins' declarations cost 95 KB at startup and 178 KB after the spawn (debug): the 32 MB
+debug `test-map-retail` walk no longer fits (it had kept at most 100 KB free); E6b cooks each map's skins
+into a table of its own instead.
 
 ### E7: memory, cost and the R4 gate
 

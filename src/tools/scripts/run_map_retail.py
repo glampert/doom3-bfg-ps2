@@ -60,6 +60,7 @@ import ui_gstx
 import world_reference
 from run_world_retail import MIN_MATCH as PLAYER_MIN_MATCH
 from run_console import BASELINE
+from run_models_retail import MODELS_FIELDS, MODELS_RE
 from stage_headless import REPO_ROOT, stage
 from stage_retail_ui import stage_retail
 
@@ -335,6 +336,28 @@ def hud_weapon_capture_name(standard: str, given: bool, textured: bool = False) 
     return f"hud_{'weapon' if given else 'end'}_{'textured_' if textured else ''}{standard}.tga"
 
 
+def models_capture_name(standard: str, view: str) -> str:
+    return f"models_{view}_{standard}.tga"
+
+
+# The game's md5 entities (ENTITY_RENDERING.md E6) draw in every view but those held to the world's
+# references, which run with them off (ps2_world models off). On the 128 MB heap (the walk past the
+# screens' session: the debug heap's edge leaves no room for the characters' skins on 32 MB), after the
+# walk they are turned on, textured and lit, each view with its MODELS line in debug builds
+# (ps2_models): a camera from the player start on the security guards behind the reception window
+# (marscity_sec_window_1 and _2, NPCS_VIEW: a body on its chair, a head, the other standing), then the
+# player's own view, where BFG's shoulder flashlight draws through its weapon depth hack (mars_city1's
+# no_Weapons keeps the pistol lowered: it shows only while it lowers after its pickup).
+NPCS_VIEW = (-3629.0, -3440.0, 250.0, -3613.0, -3612.0, 222.0)
+
+
+def model_commands(standard: str, debug: bool) -> list:
+    status = ["ps2_models status"] if debug else []
+    return ["g_showHud 0", "ps2_world models on", "ps2_world view " + " ".join(f"{value:g}" for value in NPCS_VIEW), f"wait {TEXTURED_SETTLE_FRAMES}",
+            f"ps2_capture {models_capture_name(standard, 'npcs')}", "wait 1", *status, "ps2_world off", "wait 2",
+            f"ps2_capture {models_capture_name(standard, 'player')}", "wait 1", *status, "ps2_world models off", "g_showHud 1", "wait 2"]
+
+
 def walk_capture_name(standard: str, leg: str) -> str:
     return f"walk_{leg}_{standard}.tga"
 
@@ -356,7 +379,7 @@ def walk_commands(standard: str, sound: bool) -> list:
     return commands
 
 
-def control_commands(standard: str, debug: bool) -> list:
+def control_commands(standard: str, debug: bool, models: bool = False, models_debug: bool = False) -> list:
     """After the cinematics: the player start with its HUD, textured (for inspection), then untextured
     and unlit with the HUD and without it; with the HUD hidden (g_showHud), the walk through the door
     with its captures, then each control held and released; last, the HUD shown again before and
@@ -380,6 +403,9 @@ def control_commands(standard: str, debug: bool) -> list:
                  f"give {WEAPON_GIVEN}", f"wait {round(WEAPON_SECONDS * hz)}", f"ps2_capture {hud_weapon_capture_name(standard, True)}", "wait 2",
                  "ps2_world textures on", "ps2_world lightmaps on", "wait 2", f"ps2_capture {hud_weapon_capture_name(standard, True, True)}",
                  "wait 2"]
+    # The game's models (on the 128 MB heap): the guards behind the window, then the player's view.
+    if models:
+        commands += model_commands(standard, models_debug)
     return commands
 
 
@@ -648,12 +674,12 @@ def rigid_views(log: str) -> dict:
     return views
 
 
-def driver(identity: str, standard: str, screens: bool):
+def driver(identity: str, standard: str, screens: bool, debug: bool = False):
     """One map change under the loading screen's capture, then the quit; with 'screens' (debug builds,
     whose setviewpos and noclip it needs) the walk past every GUI before leaving."""
     # This session follows the cinematics (the arrival camera's view, then the player's at their end).
-    head = ["ps2_skipCinematics 0", f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}", f"wait {MAP_FRAMES}",
-            "ps2_memory maploaded", *player_view_commands(standard), *control_commands(standard, screens)]
+    head = ["ps2_skipCinematics 0", "ps2_world models off", f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}",
+            f"wait {MAP_FRAMES}", "ps2_memory maploaded", *player_view_commands(standard), *control_commands(standard, screens, screens, debug)]
     tail = ["disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"']
     left = lambda log: run_world.echoed(log, run_world.barrier(identity, "left"))
     if screens:
@@ -690,9 +716,33 @@ def check_screens(log: str, standard: str) -> tuple[str | None, dict]:
                   "requested": {"min": min(requested), "max": max(requested)}, "backing_max": max(ledger[1] for ledger in ledgers)}
 
 
-def classify(log: str, identity: str, standard: str, screens: bool) -> tuple[bool, str, dict]:
+def check_models(log: str, standard: str) -> tuple[str | None, dict]:
+    """The game's models (debug builds): the guards' view draws game entities, textured, lit by the
+    probes; the player's view draws the shoulder flashlight through its weapon depth hack."""
+    details = {}
+    views = ("npcs", "player")
+    for index, view in enumerate(views):
+        name = models_capture_name(standard, view)
+        at = log.find(f"capture={name}")
+        end = log.find(f"capture={models_capture_name(standard, views[index + 1])}") if index + 1 < len(views) else -1
+        lines = MODELS_RE.findall(log[at:end if end >= 0 else len(log)]) if at >= 0 else []
+        if not lines:
+            return f"no MODELS line after {name}", {}
+        line = dict(zip(MODELS_FIELDS, (int(value) for value in lines[0][:len(MODELS_FIELDS)])))
+        details[view] = line
+        if line["game_entities"] < 1 or line["batches"] < 1 or line["textured"] < 1 or line["dropped"] != 0:
+            return f"{name}: the game's models did not draw textured: {line}", {}
+        if line["ambient_probed"] + line["ambient_fallbacks"] < 1:
+            return f"{name}: no model took its light from the probes: {line}", {}
+    if details["player"]["depth_hacks"] < 1:
+        return f"the player's view drew nothing through the weapon depth hack: {details['player']}", {}
+    return None, details
+
+
+def classify(log: str, identity: str, standard: str, screens: bool, debug: bool = False) -> tuple[bool, str, dict]:
     """The loading screen's capture and summary lines, the section played with its player and left,
-    and the startup ledger recovered at shutdown; with 'screens' the walk past the GUIs."""
+    and the startup ledger recovered at shutdown; with 'screens' the walk past the GUIs; with 'debug'
+    the game's models' MODELS lines."""
     if f"{identity}_ready" not in log:
         return False, "stale or missing run identity", {}
     captures = LOADING_CAPTURE_RE.findall(log)
@@ -708,10 +758,13 @@ def classify(log: str, identity: str, standard: str, screens: bool) -> tuple[boo
                 hud_weapon_capture_name(standard, True), hud_weapon_capture_name(standard, True, True),
                 layer_capture_name(standard, False), layer_capture_name(standard, True), layer_capture_name(standard, True, True)} | \
                {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]} | \
-               ({gui_capture_name(standard, True), gui_capture_name(standard, False)} if screens else set())
+               ({gui_capture_name(standard, True), gui_capture_name(standard, False), models_capture_name(standard, "player")} if screens else set())
     if set(views) != expected:
         return False, "the player's view was not captured unlit, lit by its lightmaps, textured, at the player start with and without " \
             "its HUD, along the walk and with the pistol's pickup", {}
+    # The guards' camera (ps2_world view, no player view) logs its capture alone.
+    if screens and f"capture={models_capture_name(standard, 'npcs')} " not in log:
+        return False, "the game's models were not captured from the guards' camera", {}
     if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
         return False, "a player view capture drew no world area", {}
     if abs(views[player_start_capture_name(standard)]["fov"][1] - PLAYER_FOV_Y) > 0.01:
@@ -728,6 +781,11 @@ def classify(log: str, identity: str, standard: str, screens: bool) -> tuple[boo
     failure, controls = check_controls(log, standard)
     if failure is not None:
         return False, failure, {}
+    models = None
+    if screens and debug:
+        failure, models = check_models(log, standard)
+        if failure is not None:
+            return False, failure, {}
     screen_walk = None
     if screens:
         failure, screen_walk = check_screens(log, standard)
@@ -757,7 +815,7 @@ def classify(log: str, identity: str, standard: str, screens: bool) -> tuple[boo
     return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, walked through the " \
         "office's door with the pad as the game opened it, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "hud": hud, "walk": walk, "door": door, "controls": controls,
                         "map": changes[0],
-                        "ledgers": ledgers, "screen_walk": screen_walk}
+                        "ledgers": ledgers, "screen_walk": screen_walk, "models": models}
 
 
 def pixel(pixels: bytes, width: int, x: int, y: int) -> tuple:
@@ -1085,7 +1143,8 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
 
     if args.session in (None, "console") and not run_world.run_session(
             args, standard, version, "map_retail", lambda output: stage_package(args, output, standard),
-            lambda identity: driver(identity, standard, screens), lambda log, identity: classify(log, identity, standard, screens),
+            lambda identity: driver(identity, standard, screens, args.build == "debug"),
+            lambda log, identity: classify(log, identity, standard, screens, args.build == "debug"),
             verify(capture_name(standard), True), PICTURE):
         return False
     return args.session == "console" or run_world.run_session(

@@ -17,6 +17,7 @@
 #include "ps2/renderer/world_format.h"
 #include "ps2/renderer/world_packets.h"
 
+class idRenderModel;
 class idRenderWorld;
 struct renderEntity_s;
 struct renderView_s;
@@ -142,9 +143,10 @@ struct GameGuis
 // EE writing only each batch's joint palette from id's jointsInverted. Untextured, each vertex takes the
 // colour of the joint it weights most (ModelJointColor). Surfaces whose material deforms or is
 // translucent are left out.
-static constexpr u32 kMaxSceneModels = 16;
-static constexpr u32 kMaxModelDraws = 512;
-static constexpr u32 kModelPacketBytes = 256U * 1024U; // a frame's model packets, per drawing context
+static constexpr u32 kMaxSceneModels = 16;     // the scene's registered entities
+static constexpr u32 kMaxModelTransforms = 64; // the entities a pass draws (the scene's and the game's)
+static constexpr u32 kMaxModelDraws = 1024;
+static constexpr u32 kModelPacketBytes = 256U * 1024U; // the CPU path's packets a frame, per drawing context
 static constexpr u32 kMaxModelSkippedNames = 512;
 
 // An entity's depth hacks (id's renderEntity_t). weaponDepthHack (the player's view weapon) squeezes its
@@ -228,12 +230,21 @@ struct ModelStats
     u32 dropped;
     u32 paletteQwords;
     u32 depthHacks;
+    // The entities lit by the probes (AmbientLight): those with a probe around them, and those that
+    // took their area's fallback or the nearest probe.
+    u32 ambientProbed;
+    u32 ambientFallbacks;
+    // The game's entities among 'entities' (the rest are the scene's), and the skins the map has loaded
+    // for them so far.
+    u32 gameEntities;
+    u32 gameSkins;
     char skippedNames[kMaxModelSkippedNames];
 };
 
-// The scene models' store (world_batch.cpp): the registered render entities, and from the first pass
-// with one, per drawing context kModelPacketBytes of packets, the pass's draws and transforms and the
-// packer's per-vertex stamps (a surface's vertex staged in the open batch).
+// The models' store (world_batch.cpp), from the first pass with a model: the pass's draws, transforms,
+// depth hacks and colour blocks. The CPU path's part (debug and test builds, from its first pass): per
+// drawing context kModelPacketBytes of packets, the packer and its per-vertex stamps (a surface's vertex
+// staged in the open batch); null until then.
 static constexpr u32 kMaxSharedVertices = 8192;
 
 // The CPU path's packer (world_models.cpp) lives in the store too: only debug and test builds have it.
@@ -243,9 +254,14 @@ static constexpr u32 kModelPackerBytes = 2560;
 static constexpr u32 kModelPackerBytes = 0;
 #endif
 
+// Each entity's colour block (the VU path's batches take it in PageState's place): kModelColorQwords
+// qwords per transform (kMaxModelTransforms), per drawing context, so the chain in flight keeps its own.
+static constexpr u32 kModelColorQwords = 4;
+
 struct SceneModels
 {
     u8 * packets;
+    qword_t * colors;
     void * packer;
     ModelDraw * draws;
     math::Mat4 * transforms;
@@ -266,8 +282,23 @@ const int * SceneModelHandles(u32 & count);
 // The store, allocated at the first call (null, logged once, when there is no memory for it).
 SceneModels * AcquireSceneModels();
 
+// The store if a pass has allocated it, else null.
+SceneModels * CurrentSceneModels();
+
+// The CPU path's packets and packer in 'models', allocated at the first call (false, logged once, when
+// there is no memory for them). Debug and test builds only.
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+bool AcquireCpuPacking(SceneModels & models);
+#endif
+
 // The colour bytes of a vertex weighting 'joint' most (model_reference.py's joint_color).
 void ModelJointColor(u32 joint, u8 (&rgb)[3]);
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+// Each batch's vertex colours for an untextured view (kMaxBatchColorWords a batch): the joint each
+// vertex weights most (ModelJointColor), alpha 0x80; zero after the last vertex.
+PS2_COLD_FUNC void WriteSkinJointColors(const skin::Sections & sections, u32 * colors);
+#endif
 
 // Adds (or with 'drawn' false removes) the render entity 'entityDefHandle' to the scene's models, with
 // its model's cooked skin (null: the VU path leaves it out). The caller keeps 'skin' until FreeModels.
@@ -280,8 +311,17 @@ const SceneSkin * const * SceneModelSkins();
 PS2_COLD_FUNC void SetModelSkinning(ModelSkinning skinning);
 ModelSkinning GetModelSkinning();
 
-// Removes every scene model and frees the packets (no chain may read them: it waits for the DMA).
+// Removes every scene model and frees the store (no chain may read it: it waits for the DMA).
 PS2_COLD_FUNC void FreeModels();
+
+// The cooked skin of a game entity's md5 model (ENTITY_RENDERING.md E6): its mesh's .d3sk (the name
+// with the extension replaced), read and validated at its first draw and kept until FreeGameModels;
+// null, logged once, when there is none or it does not fit the model.
+const SceneSkin * GameSkin(const idRenderModel & model);
+
+// Frees the game entities' skins, and the store when the scene registers none: at a map's unload,
+// after the DMA is idle (no chain reads them).
+PS2_COLD_FUNC void FreeGameModels();
 
 // Lists the scene models among 'view''s entities for the coming pass, before BeginPass (the CPU path
 // packs their skinned surfaces): a surface whose material the world's D3TX textures draws textured in a
@@ -295,6 +335,24 @@ const ModelStats & LastModelStats();
 const ModelDraw * ModelDraws(u32 & count);
 const math::Mat4 & ModelTransform(u32 index);
 const ModelDepth & ModelTransformDepth(u32 index);
+
+// The colour block of transform 'index''s entity for the coming pass (its ambient light).
+const void * ModelColorBlock(u32 index);
+
+// The ambient light an entity takes from the world's probes (D3WD v10, ENTITY_RENDERING.md E6): the
+// probes of 'area' around 'point', blended trilinearly over the corners that have one, each with its
+// layers' shares at their levels this view. Without a probe around it, the area's nearest probe;
+// in an area without probes, its fallback; in a world without probes (or area -1), 1.0. RGB in
+// 128 = 1.0, clipped to 255.
+struct Ambient
+{
+    u8 rgb[3];
+    u8 corners;  // the corners that had a probe (0 to 8)
+    bool nearest; // no corner had one: the area's nearest probe
+    bool fallback; // the area has none (or the world)
+};
+
+Ambient AmbientLight(const Level & level, int area, const float (&point)[3]);
 
 struct Level
 {
@@ -409,6 +467,11 @@ bool LightmapsEnabled();
 // The in-world GUIs (on by default; off, CollectGuis collects none).
 void SetGuisEnabled(bool enabled);
 bool GuisEnabled();
+
+// The md5 models (on by default; off, CollectModels lists none: the gate's captures held to references
+// of the world alone).
+void SetModelsEnabled(bool enabled);
+bool ModelsEnabled();
 
 #if PS2_D3BFG_GPU_SAMPLER
 // The GS fill A/B: off, a pass draws everything as usual into a one-pixel scissor (its sky box too),

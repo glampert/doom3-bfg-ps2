@@ -104,8 +104,9 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
     its cooked entities and its cooked AAS files (make map-cook-retail), which the PS2's idMapFile
     and idAASFileLocal read instead of text, its loading screen's picture (the same cook) when the
     map has one, its cooked render world (make world-cook-retail) when
-    there is one, and its sections' entities, collision, AAS and render worlds when it has a section
-    plan (make sections-retail)."""
+    there is one with its entities' cooked md5 skins (<stem>.skins.json lists them; each beside its
+    mesh's name under base/, where the PS2 reads it at the model's first draw), and its sections'
+    entities, collision, AAS and render worlds when it has a section plan (make sections-retail)."""
     for name in maps:
         stem = Path(name).name
         cooked = MAP_COOK_ROOT / f"{stem}.d3me"
@@ -123,6 +124,13 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
         pictures = [picture for picture in (MAP_COOK_ROOT / f"{stem}.loadscreen.gstx",) if picture.is_file()]
         for source in aas + sections + worlds + pictures:
             shutil.copy2(source, target.parent / source.name)
+        skins = WORLD_COOK_ROOT / f"{stem}.skins.json"
+        if skins.is_file():
+            for mesh in json.loads(skins.read_text())["meshes"]:
+                cooked_skin = WORLD_COOK_ROOT / "skins" / Path(mesh["mesh"]).with_suffix(".d3sk")
+                staged = base / Path(mesh["mesh"]).with_suffix(".d3sk")
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(cooked_skin, staged)
 
 
 def stage(build: str, output: Path, presentation: str = "headless", retail_data: Path | None = None,

@@ -473,6 +473,107 @@ static bool Bake()
     return Check(passed, "lightmaps bake intensity, chroma, shadows and pages");
 }
 
+// Ambient probes over Bake()'s floor: one level of probes 64 units above it, each taking the light as
+// a surface facing it would, times the facing share; a wall between the light and the floor's far
+// strip leaves its probes dark; a layer's light over one corner adds a share to the probes it reaches
+// alone; under the open sky only every fourth column stands; no spacing, no probes.
+static bool Probes()
+{
+    ProcFile proc;
+    proc.areaCount = 1;
+    ProcModel model;
+    model.name = "_area0";
+    ProcSurface floor;
+    floor.material = "floor";
+    AddQuad(floor, { -256.0f, -256.0f, 0.0f }, { 256.0f, -256.0f, 0.0f }, { 256.0f, 256.0f, 0.0f }, { -256.0f, 256.0f, 0.0f }, { 0.0f, 0.0f, 1.0f });
+    ProcSurface roof;
+    roof.material = "roof";
+    AddQuad(roof, { 64.0f, 64.0f, 64.0f }, { 96.0f, 64.0f, 64.0f }, { 96.0f, 96.0f, 64.0f }, { 64.0f, 96.0f, 64.0f }, { 0.0f, 0.0f, -1.0f });
+    model.surfaces = { floor, roof };
+    proc.models.push_back(model);
+
+    const LightImage white = Flat(4, 1.0f);
+    LightmapScene scene;
+    scene.proc = &proc;
+    scene.materials["floor"] = { true, true, false };
+    scene.materials["roof"] = { true, true, false };
+    scene.lights.push_back(PointSource({ 0.0f, 0.0f, 128.0f }, 512.0f, { 0.5f, 0.75f, 1.0f }, &white, &white));
+    LightSource layered = PointSource({ -224.0f, -224.0f, 96.0f }, 96.0f, { 1.0f, 1.0f, 1.0f }, &white, &white);
+    layered.name = "corner";
+    layered.layer = 0;
+    scene.lights.push_back(layered);
+    LightmapLayer layer;
+    layer.lights = { "corner" };
+    layer.colors = { { 1.0f, 1.0f, 1.0f } };
+    scene.layers.push_back(layer);
+
+    // A wall at x 160, between the light and the probes beyond it.
+    scene.occluders.push_back({ Vec3{ 160.0f, -400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, 400.0f } });
+    scene.occluders.push_back({ Vec3{ 160.0f, -400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, 400.0f }, Vec3{ 160.0f, -400.0f, 400.0f } });
+
+    // A ceiling at z 300 over y below 160 (rows 0 to 6); rows 7 and 8 lie under the open sky.
+    scene.occluders.push_back({ Vec3{ -400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, 160.0f, 300.0f } });
+    scene.occluders.push_back({ Vec3{ -400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, 160.0f, 300.0f }, Vec3{ -400.0f, 160.0f, 300.0f } });
+
+    LightmapPolicy policy;
+    WorldLighting lighting;
+    std::vector<LightmapPage> pages;
+    LightmapStats stats;
+    std::string error;
+    bool passed = BakeLightmaps(scene, policy, lighting, pages, stats, error) && lighting.probes.size() == 1;
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "probes: %s\n", error.c_str());
+        return Check(false, "probes bake the light a body receives above the floors");
+    }
+
+    const WorldProbeGrid & grid = lighting.probes[0];
+    const auto Find = [&grid](std::uint16_t x, std::uint16_t y, std::uint16_t z) -> const WorldProbe *
+    {
+        for (const WorldProbe & probe : grid.probes)
+        {
+            if (probe.cell == std::array<std::uint16_t, 3>{ x, y, z })
+            {
+                return &probe;
+            }
+        }
+
+        return nullptr;
+    };
+
+    // The grid starts at the area's corner: cells 0..8 across, one level at z 64 (cell 1); under the
+    // ceiling every column (rows 0 to 6), under the open sky only every fourth across (row 8's 0, 4, 8).
+    passed = grid.origin == std::array<float, 3>{ -256.0f, -256.0f, 0.0f } && grid.spacing == 64.0f && grid.probes.size() == 66 &&
+             stats.probes == 66 && stats.probeOutdoor == 3 && stats.probeOutdoorSkipped == 15 && stats.probeEmptyAreas == 0 &&
+             Find(4, 8, 1) != nullptr && Find(5, 8, 1) == nullptr && Find(4, 7, 1) == nullptr;
+
+    for (std::size_t index = 0; passed && index < grid.probes.size(); ++index)
+    {
+        passed = grid.probes[index].cell[2] == 1 && (index == 0 || ProbeCellKey(grid.probes[index - 1].cell) < ProbeCellKey(grid.probes[index].cell));
+    }
+
+    // Under the light, 64 units below it: the light's colour, as a surface facing it takes it, times
+    // the facing share 0.5: (0.25, 0.375, 0.5) as bytes.
+    const WorldProbe * centre = Find(4, 4, 1);
+    passed = passed && centre != nullptr && centre->color == std::array<std::uint8_t, 3>{ 32, 48, 64 } && centre->layers.empty();
+
+    // Beyond the wall (x 192): dark. Before it (x 128): lit.
+    const WorldProbe * shadowed = Find(7, 4, 1);
+    const WorldProbe * lit = Find(6, 4, 1);
+    passed = passed && shadowed != nullptr && shadowed->color == std::array<std::uint8_t, 3>{ 0, 0, 0 } && lit != nullptr && lit->color[2] > 20;
+
+    // The corner's layer light reaches the corner probe alone; it adds a share, the static light stays.
+    const WorldProbe * corner = Find(0, 0, 1);
+    passed = passed && corner != nullptr && corner->layers.size() == 1 && corner->layers[0].layer == 0 && corner->layers[0].color[0] > 0 &&
+             stats.probeShares >= 1 && Find(4, 0, 1) != nullptr && Find(4, 0, 1)->layers.empty();
+
+    // No spacing: no probes.
+    policy.probeSpacing = 0.0f;
+    passed = passed && BakeLightmaps(scene, policy, lighting, pages, stats, error) && lighting.probes.empty() && stats.probes == 0;
+    return Check(passed, "probes bake the light a body receives above the floors");
+}
+
 // The floor and grate of Bake() under the static light, with a switched layer's light over the
 // floor's far corner: the static bake stays as it was, the layer gets its own page and charts, the
 // floor's triangles there sample the layer's light, the grate takes it per vertex, and the panel
@@ -1113,6 +1214,7 @@ int main()
     passed = Evaluation() && passed;
     passed = Bake() && passed;
     passed = LayerBake() && passed;
+    passed = Probes() && passed;
     passed = ChromaSubdivision() && passed;
     passed = StaticModels() && passed;
     passed = GuiAndSkinnedModels() && passed;

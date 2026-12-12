@@ -879,7 +879,8 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
     {
         if (key != "script" && key != "light_scale" && key != "luxel_size" && key != "shadow_samples" && key != "chart_angle" &&
             key != "ray_offset" && key != "min_exposure" && key != "flat_steps" && key != "shadows" && key != "static_models" &&
-            key != "mesh_models" && key != "chroma_edge" && key != "chroma_error")
+            key != "mesh_models" && key != "chroma_edge" && key != "chroma_error" && key != "probe_spacing" && key != "probe_height" &&
+            key != "probe_facing" && key != "probe_spread" && key != "probe_ceiling")
         {
             return Fail("unknown lighting field: " + key);
         }
@@ -911,6 +912,11 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
         { "min_exposure", 0.01, 1.99, &output.policy.minExposure },
         { "chroma_edge", 0.0, 4096.0, &output.policy.chromaEdge },
         { "chroma_error", 0.001, 1.0, &output.policy.chromaError },
+        { "probe_spacing", 0.0, 512.0, &output.policy.probeSpacing },
+        { "probe_height", 1.0, 1024.0, &output.policy.probeHeight },
+        { "probe_facing", 0.0, 1.0, &output.policy.probeFacing },
+        { "probe_spread", 0.0, 64.0, &output.policy.probeSpread },
+        { "probe_ceiling", 1.0, 65536.0, &output.policy.probeCeiling },
     };
 
     for (const Range & range : ranges)
@@ -924,6 +930,11 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
 
             *range.target = static_cast<float>(number->number);
         }
+    }
+
+    if (output.policy.probeSpacing != 0.0f && output.policy.probeSpacing < 8.0f)
+    {
+        return Fail("lighting.probe_spacing must be 0 (no probes) or at least 8");
     }
 
     if (const JsonValue * samples = value.Find("shadow_samples"))
@@ -994,7 +1005,7 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     {
         if (key != "version" && key != "map" && key != "containers" && key != "topology" && key != "shading" && key != "default_color" &&
             key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
-            key != "extra_materials" && key != "models")
+            key != "extra_materials" && key != "models" && key != "entity_meshes")
         {
             return Fail("unknown world job field: " + key);
         }
@@ -1005,6 +1016,11 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     if (const JsonValue * proc = root.Find("proc"); proc != nullptr && (proc->type != JsonValue::Type::String || proc->text.empty()))
     {
         return Fail("proc must name a .proc file relative to the job");
+    }
+
+    if (const JsonValue * meshes = root.Find("entity_meshes"); meshes != nullptr && meshes->type != JsonValue::Type::Boolean)
+    {
+        return Fail("entity_meshes must be true or false");
     }
 
     if (const JsonValue * models = root.Find("models"))
@@ -1452,6 +1468,170 @@ static std::string Lowercase(std::string text)
     return text;
 }
 
+// Adds every model declaration of the catalog's def/*.def files.
+static bool ScanCatalogModelDefs(ResourceCatalog & catalog, ModelDefs & models)
+{
+    std::string error;
+    std::vector<std::uint8_t> bytes;
+
+    for (const auto & [name, entry] : catalog.Entries())
+    {
+        if (name.rfind("def/", 0) != 0 || name.size() < 8 || name.compare(name.size() - 4, 4, ".def") != 0)
+        {
+            continue;
+        }
+
+        if (!catalog.Read(name, bytes, error) || !ParseModelDefs(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), models, error))
+        {
+            return Fail(entry.name + ": " + error);
+        }
+    }
+
+    return true;
+}
+
+// The md5 meshes the map's entities draw (ENTITY_RENDERING.md E6): each entity's (its keys over its
+// class's), the classes they name to draw with them (heads, attachments, weapons) and the player's
+// (worldspawn's def_player, else player_doommarine, with its weapons' view and world models). Each
+// mesh's D3SK goes to 'output'/skins/<mesh>.d3sk, beside the name the game loads it by, and its
+// declared materials join 'extraMaterials' so the map's D3TX cooks them. Meshes the containers lack
+// and materials no file declares are reported and left out. Writes <stem>.skins.json.
+static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const EntityDefs & defs,
+                             const std::map<std::string, MaterialInfo> & declared, const std::map<std::string, Skin> & skinDecls,
+                             std::vector<std::string> & extraMaterials, const fs::path & output, const std::string & stem)
+{
+    ModelDefs models;
+
+    if (!ScanCatalogModelDefs(catalog, models))
+    {
+        return false;
+    }
+
+    std::vector<std::string> meshes;
+    std::vector<std::string> skins;
+    std::string playerClass = "player_doommarine";
+
+    for (const MapEntity & entity : entities)
+    {
+        const std::string className = Lowercase(entity.String("classname"));
+        std::map<std::string, std::string> keys = EntityDefKeys(defs, className);
+
+        for (const auto & [key, value] : entity.keys)
+        {
+            keys[Lowercase(key)] = value;
+        }
+
+        if (className == "worldspawn")
+        {
+            playerClass = Lowercase(entity.String("def_player", playerClass));
+            continue;
+        }
+
+        AddClassMeshes(defs, models, keys, meshes, skins);
+    }
+
+    AddClassMeshes(defs, models, EntityDefKeys(defs, playerClass), meshes, skins);
+    std::sort(meshes.begin(), meshes.end());
+
+    // The materials the skins put on them (idDeclSkin's targets), when declared.
+    std::size_t skinMaterials = 0;
+    std::string missingSkins;
+
+    for (const std::string & skin : skins)
+    {
+        const auto found = skinDecls.find(CanonicalDeclName(skin));
+
+        if (found == skinDecls.end())
+        {
+            missingSkins += std::string(missingSkins.empty() ? "" : ", ") + JsonString(skin);
+            continue;
+        }
+
+        for (const auto & [from, to] : found->second.remaps)
+        {
+            if (declared.count(to) != 0 && std::find(extraMaterials.begin(), extraMaterials.end(), to) == extraMaterials.end())
+            {
+                extraMaterials.push_back(to);
+                ++skinMaterials;
+            }
+        }
+    }
+
+    std::string report = "{\n  \"version\": 1,\n  \"player\": " + JsonString(playerClass) + ",\n  \"skins\": " + std::to_string(skins.size()) +
+                         ",\n  \"skin_materials\": " + std::to_string(skinMaterials) + ",\n  \"missing_skins\": [" + missingSkins + "],\n  \"meshes\": [";
+    std::string missing;
+    std::string undeclared;
+    std::size_t cooked = 0;
+    std::size_t totalBytes = 0;
+    std::size_t totalVertices = 0;
+    std::size_t totalBatches = 0;
+
+    for (const std::string & mesh : meshes)
+    {
+        const std::string name = "generated/rendermodels/" + fs::path(mesh).replace_extension(".bmd5mesh").generic_string();
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        Md5Model model;
+        std::vector<std::uint8_t> file;
+        SkinStats stats;
+
+        if (catalog.Find(name) == nullptr)
+        {
+            missing += std::string(missing.empty() ? "" : ", ") + JsonString(mesh);
+            continue;
+        }
+
+        if (!catalog.Read(name, bytes, error) || !ParseMd5Mesh(bytes, model, error) || !CookSkin(model, file, stats, error))
+        {
+            return Fail(name + ": " + error);
+        }
+
+        for (const Md5Mesh & surface : model.meshes)
+        {
+            const std::string material = Lowercase(surface.material);
+
+            // id makes an implicit material of an undeclared name; the D3TX cooks only declared ones.
+            if (declared.count(material) == 0)
+            {
+                if (undeclared.find(JsonString(material)) == std::string::npos)
+                {
+                    undeclared += std::string(undeclared.empty() ? "" : ", ") + JsonString(material);
+                }
+
+                continue;
+            }
+
+            if (std::find(extraMaterials.begin(), extraMaterials.end(), material) == extraMaterials.end())
+            {
+                extraMaterials.push_back(material);
+            }
+        }
+
+        const fs::path target = output / "skins" / fs::path(mesh).replace_extension(".d3sk");
+        std::error_code status;
+        fs::create_directories(target.parent_path(), status);
+
+        if (status || !WriteFile(target, file.data(), file.size()))
+        {
+            return Fail("cannot write " + target.string());
+        }
+
+        report += std::string(cooked == 0 ? "" : ",") + "\n    { \"mesh\": " + JsonString(mesh) + ", \"surfaces\": " + std::to_string(stats.surfaces) +
+                  ", \"batches\": " + std::to_string(stats.batches) + ", \"vertices\": " + std::to_string(stats.vertices) + ", \"triangles\": " +
+                  std::to_string(stats.triangles) + ", \"file_bytes\": " + std::to_string(stats.fileBytes) + " }";
+        ++cooked;
+        totalBytes += stats.fileBytes;
+        totalVertices += stats.vertices;
+        totalBatches += stats.batches;
+    }
+
+    report += "\n  ],\n  \"missing\": [" + missing + "],\n  \"undeclared_materials\": [" + undeclared + "],\n  \"vertices\": " + std::to_string(totalVertices) + ",\n  \"batches\": " +
+              std::to_string(totalBatches) + ",\n  \"file_bytes\": " + std::to_string(totalBytes) + "\n}\n";
+    std::cout << stem << ".skins.json: " << cooked << " of " << meshes.size() << " entity meshes cooked (" << totalBatches << " batches, " << totalBytes
+              << " bytes)\n";
+    return WriteFile(output / (stem + ".skins.json"), report.data(), report.size());
+}
+
 // An image as the GS will sample it, back out of the cooked file, for the preview PNGs.
 static bool WritePreviewPair(const fs::path & previews, const std::string & base, const RgbaImage & original, const GstxV2Texture & check)
 {
@@ -1704,7 +1884,15 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
         return false;
     }
 
-    materials.assign(names.begin(), names.end());
+    // Added to the materials already named (the entities' meshes' among them).
+    for (const std::string & name : names)
+    {
+        if (std::find(materials.begin(), materials.end(), name) == materials.end())
+        {
+            materials.push_back(name);
+        }
+    }
+
     return true;
 }
 
@@ -2625,13 +2813,19 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
                                ",\n  \"chroma_vertices\": " + std::to_string(stats.chromaVertices) + ",\n  \"chroma_rays\": " +
                                std::to_string(stats.chromaRays) + ",\n  \"lit_texels\": " + std::to_string(stats.litTexels) +
                                ",\n  \"off_color_texels\": " + std::to_string(stats.offColorTexels) +
+                               ",\n  \"probes\": " + std::to_string(stats.probes) + ",\n  \"probe_shares\": " + std::to_string(stats.probeShares) +
+                               ",\n  \"probe_rays\": " + std::to_string(stats.probeRays) + ",\n  \"probe_cells_outside\": " +
+                               std::to_string(stats.probeCellsOutside) + ",\n  \"probe_empty_areas\": " + std::to_string(stats.probeEmptyAreas) +
+                               ",\n  \"probe_outdoor\": " + std::to_string(stats.probeOutdoor) + ",\n  \"probe_outdoor_skipped\": " +
+                               std::to_string(stats.probeOutdoorSkipped) +
                                ",\n  \"seconds\": " + Number(seconds) + ",\n  \"reasons\": {" + reasonReport + "\n  },\n  \"layers\": [" + layerReport +
                                "\n  ],\n  \"light_list\": [" + lightList +
                                "\n  ]\n}\n";
     std::cout << stem << ".lights.json: " << lights << " lights, " << scene.lights.size() - layerLights << " baked (" << shadowed << " shadowed) into "
               << stats.pages << " pages of " << stats.charts << " charts, " << scene.layers.size() << " layers of " << layerLights << " lights on "
               << stats.layerPages << " pages of " << stats.layerCharts << " charts, " << stats.rays << " rays, " << stats.chromaTriangles
-              << " triangles added for chroma, " << Number(seconds) << " s\n";
+              << " triangles added for chroma, " << stats.probes << " probes (" << stats.probeShares << " layer shares, " << stats.probeEmptyAreas
+              << " areas without), " << Number(seconds) << " s\n";
     return WriteFile(output / (stem + ".lights.json"), report.data(), report.size());
 }
 
@@ -2808,12 +3002,37 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         MarkFoldedEntities(proc, entities, context, staticModels);
     }
 
+    // The md5 meshes the game's entities draw, and their materials in the D3TX.
+    if (const JsonValue * entityMeshes = root.Find("entity_meshes"); entityMeshes != nullptr && entityMeshes->boolean)
+    {
+        if (!textures.enabled || !lightingJob.enabled)
+        {
+            return Fail("entity_meshes needs textures and lighting sections (the map's entities)");
+        }
+
+        if (defs.empty() && !ScanCatalogEntityDefs(materialCatalog, defs))
+        {
+            return false;
+        }
+
+        if (skins.empty() && !ScanCatalogSkins(materialCatalog, skins))
+        {
+            return false;
+        }
+
+        if (!CookEntityMeshes(materialCatalog, entities, defs, declared, skins, policy.extraMaterials, output, stem))
+        {
+            return false;
+        }
+    }
+
     // What the in-world GUIs draw, named by the world so its D3TX cooks them; their fonts follow
     // the language file's aliases (a loose file, like the game's).
     std::size_t guiFiles = 0;
     std::size_t guiFilesMissing = 0;
     std::size_t guiFonts = 0;
     std::map<std::string, std::string> fontAliases;
+    const std::size_t namedMaterials = policy.extraMaterials.size();
 
     if (textures.enabled && lightingJob.staticModels)
     {
@@ -2931,7 +3150,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) + ", \"gui_surfaces\": " +
                   std::to_string(staticModels.guiSurfaces) + ", \"gui_surfaces_left_out\": " + std::to_string(staticModels.guiSurfacesLeftOut) +
                   ", \"gui_files\": " + std::to_string(guiFiles) + ", \"gui_files_missing\": " + std::to_string(guiFilesMissing) +
-                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size()) + ", \"gui_fonts\": " + std::to_string(guiFonts) +
+                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size() - namedMaterials) + ", \"gui_fonts\": " + std::to_string(guiFonts) +
                   ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) +
                   ", \"folded_entities\": " + std::to_string(staticModels.foldedEntities) + ", \"fold_kept\": { " + foldKept + " } },\n";
 

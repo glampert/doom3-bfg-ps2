@@ -135,7 +135,8 @@ file keeps only what most engine edits need.
   keeps a `.bMD5anim`'s header, joints and base frame; `UseFrames` reads the bounds and frames when a
   pose, origin or bounds needs them, and `ps2_animCache` (KB) unloads the least recently used. Only
   an `idMD5Anim` method may touch `bounds` or `componentFrames`, and none may keep a pointer into
-  them past its call: the next load can unload them. The file must still be mounted when a frame is
+  them past its call: the next load can unload them. A read the heap has no block for unloads the oldest
+  frames first (2026-12-12, a probe allocation in `ReadFrames`). The file must still be mounted when a frame is
   read (a map's container holds its animations); `ps2_mapspawn MAP N verifyanims` compares them all
   with id's whole read. A cooked `.d3an` beside the generated file (2026-12-10, `ps2/game/anim_format.h`)
   is read instead: quantized frames, `componentFrames` empty, the samplers decoding each joint from
@@ -218,6 +219,11 @@ file keeps only what most engine edits need.
   it frees it; a layer's level follows its lights' shader colours, so On/Off, levels and fades show
   with no other call. A light the game never spawns leaves its layer dark. mars_city1's start-room
   lights stay off in section 0: the hangar cinematic that switches them lies in section 2 (M3_TODO).
+- **Production registers declaration folders itself** (`InitProduction`): id's `Init2` (skins, sound
+  shaders) never ran on the PS2 until 2026-12-12, so every skin an entity named was an implicit default
+  mapping all its surfaces to `_default`. Skins are registered now; sound shaders stay out (`s_noSound`). A
+  declaration type that reads as defaulted everywhere may simply not be registered: check `listSkins all`
+  and its kin (debug).
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the

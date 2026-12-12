@@ -40,6 +40,7 @@ from pathlib import Path
 import re
 import shutil
 
+import d3wd
 import frame_log
 import renderer_capture
 import run_headless
@@ -282,6 +283,13 @@ SOUND_MAX = 4096.0
 SOUND_TOLERANCE = 1.0
 CONNECTED_KINDS = ("view", "location", "air")
 AREA_RE = re.compile(r"\[D3BFG\] WORLD area points=(\d+) areas=(-?\d+(?:,-?\d+)*)")
+AMBIENT_RE = re.compile(r"\[D3BFG\] AMBIENT point=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+) area=(-?\d+) rgb=(\d+),(\d+),(\d+) corners=(\d+) "
+                        r"nearest=(\d) fallback=(\d) probes=(\d+)")
+# Ambient points: inside the cells of probes spread over the areas (offsets that keep them off the
+# cells' planes), and every PointInArea sample whose area has a probe grid (most take the nearest
+# probe); no game binds a light here, so no layer shares.
+AMBIENT_OFFSET = (17.25, 29.5, 21.75)
+AMBIENT_PROBE_STRIDE = 97
 CONNECTED_RE = re.compile(r"\[D3BFG\] WORLD connected kind=(\w+) first=(\d+) groups=(\d+(?:,\d+)*)")
 SOUND_RE = re.compile(r"\[D3BFG\] WORLD sound listener_area=(-?\d+) source_area=(-?\d+) direct=([\d.]+) spatialized=([\d.]+) "
                       r"origin=(-?[\d.]+),(-?[\d.]+),(-?[\d.]+) door_add=([\d.]+)")
@@ -292,9 +300,23 @@ LOADER_FIELDS = ("bytes", "chunks", "seeks", "io_us", "kib_per_s", "queue")
 BLOCK_ALL = 7
 
 
-def expected_probes(data: Path) -> dict:
+def ambient_points(world: Path, nodes: list, samples: list) -> list:
+    """The ambient points with their areas (the .bproc's nodes; points too near a plane left out) and
+    the light the cooked world's probes give each (d3wd.World.ambient_light)."""
+    cooked = d3wd.load(world)
+    points = []
+    for area, grid in enumerate(cooked.probes):
+        for probe in grid.probes[::AMBIENT_PROBE_STRIDE]:
+            point = tuple(round(grid.origin[axis] + grid.spacing * probe.cell[axis] + AMBIENT_OFFSET[axis], 2) for axis in range(3))
+            if world_probes.point_in_area(nodes, point) == area:
+                points.append((point, area))
+    points += [(point, area) for point, area in samples[::4] if area >= 0]
+    return [(point, area, cooked.ambient_light(area, point)) for point, area in points]
+
+
+def expected_probes(data: Path, world: Path) -> dict:
     """The probes' answers from the retail .bproc: its counts, the samples with their areas, each
-    portal state's groups and the sound walk."""
+    portal state's groups and the sound walk; and the cooked world's ambient light at its points."""
     bproc = world_reference.retail_bproc(data, json.loads(JOB.read_text()))
     samples = world_probes.sample_points(bproc.areas, bproc.portals, bproc.nodes)
     closed = frozenset({DOORWAY_PORTAL[0]})
@@ -302,13 +324,15 @@ def expected_probes(data: Path) -> dict:
     return {"areas": bproc.area_count, "portals": len(bproc.portals), "nodes": len(bproc.nodes), "samples": samples,
             "groups": [world_probes.connected_groups(bproc.area_count, bproc.portals, state) for state in states],
             "sounds": [world_probes.sound_distance(bproc.portals, bproc.nodes, START[:3], SOUND_SOURCE, SOUND_MAX, state)
-                       for state in states]}
+                       for state in states],
+            "ambient": ambient_points(world, bproc.nodes, samples)}
 
 
 def probe_commands(identity: str, probes: dict) -> list[str]:
     sound = "ps2_world sound " + " ".join(str(value) for value in START[:3] + SOUND_SOURCE) + f" {SOUND_MAX:g}"
     handle = DOORWAY_PORTAL[0]
-    return [*world_probes.area_commands(probes["samples"]), "ps2_world connected", sound, f"ps2_world portal {handle} closed",
+    ambient = [f"ps2_world ambient {point[0]:.2f} {point[1]:.2f} {point[2]:.2f}" for point, _, _ in probes["ambient"]]
+    return [*world_probes.area_commands(probes["samples"]), *ambient, "ps2_world connected", sound, f"ps2_world portal {handle} closed",
             "ps2_world connected", sound, f"ps2_world portal {handle} open", "ps2_world connected", sound, "ps2_world loader",
             f'echo "{run_world.barrier(identity, "probes")}"']
 
@@ -328,6 +352,18 @@ def check_probes(span: str, probes: dict) -> tuple[bool, str, dict]:
     wrong = [(point, area, got) for (point, area), got in zip(probes["samples"], found) if area != got]
     if wrong:
         return False, f"PointInArea differs from the .bproc's nodes at {len(wrong)} samples, first {wrong[0]}", {}
+    ambient = AMBIENT_RE.findall(span)
+    if len(ambient) != len(probes["ambient"]):
+        return False, f"{len(ambient)} AMBIENT lines for {len(probes['ambient'])} points", {}
+    ambient_kinds = {"blended": 0, "nearest": 0, "fallback": 0}
+    for line, (point, area, (rgb, corners, nearest, fallback)) in zip(ambient, probes["ambient"]):
+        got = tuple(int(value) for value in line[4:7])
+        if (int(line[3]) != area or int(line[7]) != corners or int(line[8]) != int(nearest) or int(line[9]) != int(fallback)
+                or max(abs(a - b) for a, b in zip(got, rgb)) > 1):
+            return False, f"the ambient light at {point} (area {area}) is {line}; the probes give {rgb}, {corners} corners", {}
+        ambient_kinds["fallback" if fallback else "nearest" if nearest else "blended"] += 1
+    if not ambient_kinds["blended"] or not ambient_kinds["nearest"]:
+        return False, f"the ambient points miss a path: {ambient_kinds}", {}
     groups = {}
     for kind, first, values in CONNECTED_RE.findall(span):
         groups.setdefault(kind, []).append((int(first), [int(value) for value in values.split(",")]))
@@ -364,7 +400,7 @@ def check_probes(span: str, probes: dict) -> tuple[bool, str, dict]:
     loader = LOADER_RE.findall(span)
     if len(loader) != 1:
         return False, "missing loader totals", {}
-    return True, "", {"samples": len(expected), "solid": expected.count(-1), "areas_hit": len(set(expected) - {-1}),
+    return True, "", {"samples": len(expected), "solid": expected.count(-1), "areas_hit": len(set(expected) - {-1}), "ambient": ambient_kinds,
                       "groups": len(set(states[0])), "sound": walks, "door_add": door,
                       "loader": dict(zip(LOADER_FIELDS, map(int, loader[0][:6])), device=loader[0][6])}
 
@@ -769,7 +805,7 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
     if not args.world.is_file():
         raise ValueError(f"missing cooked world {args.world}; run make world-cook-retail")
     report = world_report(args.world)
-    probes = expected_probes(args.data)
+    probes = expected_probes(args.data, args.world)
     # The free-flight camera exists in debug builds only.
     fly = args.build == "debug"
 

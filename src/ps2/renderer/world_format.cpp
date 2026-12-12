@@ -723,6 +723,82 @@ PS2_COLD_FUNC const char * ValidateResident(const std::uint8_t * file, std::uint
         return "unused world GUI bytes";
     }
 
+    // The probes: the head (grids, probes, shares), a grid per area, the probes, their shares.
+    const std::uint8_t * const probes = sections[at(Section::Probes)];
+    const std::uint32_t probeBytes = sizes[at(Section::Probes)];
+
+    if (probeBytes < 16U) [[unlikely]]
+    {
+        output = {};
+        return "truncated world probes";
+    }
+
+    const std::uint32_t gridCount = Word(probes);
+    output.probeCount = Word(probes + 4);
+    output.probeShareCount = Word(probes + 8);
+
+    if ((gridCount != 0 && gridCount != output.areaCount) || output.probeCount != counts[at(Section::Probes)] || Word(probes + 12) != 0 ||
+        output.probeCount > probeBytes / sizeof(ProbeRecord) || output.probeShareCount > probeBytes / sizeof(ProbeShareRecord) ||
+        probeBytes != 16U + gridCount * sizeof(ProbeGridRecord) + output.probeCount * sizeof(ProbeRecord) + output.probeShareCount * sizeof(ProbeShareRecord))
+        [[unlikely]]
+    {
+        output = {};
+        return "bad world probe counts";
+    }
+
+    const std::uint32_t probesAt = 16U + gridCount * static_cast<std::uint32_t>(sizeof(ProbeGridRecord));
+    output.probeGrids = gridCount != 0 ? Records<ProbeGridRecord>(probes + 16) : nullptr;
+    output.probes = Records<ProbeRecord>(probes + probesAt);
+    output.probeShares = Records<ProbeShareRecord>(probes + probesAt + output.probeCount * static_cast<std::uint32_t>(sizeof(ProbeRecord)));
+    std::uint32_t nextProbe = 0;
+    std::uint32_t nextShare = 0;
+
+    for (std::uint32_t index = 0; index < gridCount; ++index)
+    {
+        const ProbeGridRecord & grid = output.probeGrids[index];
+
+        if (grid.firstProbe != nextProbe || grid.probeCount > output.probeCount - nextProbe || !Finite(grid.spacing) || !(grid.spacing > 0.0f) ||
+            !Finite(grid.origin[0]) || !Finite(grid.origin[1]) || !Finite(grid.origin[2]) || grid.reserved[0] != 0 || grid.reserved[1] != 0 ||
+            grid.reserved[2] != 0 || grid.reserved[3] != 0 || grid.reserved[4] != 0) [[unlikely]]
+        {
+            output = {};
+            return "bad world probe grid";
+        }
+
+        for (std::uint32_t probe = grid.firstProbe; probe < grid.firstProbe + grid.probeCount; ++probe)
+        {
+            const ProbeRecord & record = output.probes[probe];
+
+            if ((probe != grid.firstProbe && record.cell <= output.probes[probe - 1U].cell) || record.firstShare != nextShare ||
+                record.shareCount > output.probeShareCount - nextShare) [[unlikely]]
+            {
+                output = {};
+                return "bad world probe";
+            }
+
+            nextShare += record.shareCount;
+        }
+
+        nextProbe += grid.probeCount;
+    }
+
+    if (nextProbe != output.probeCount || nextShare != output.probeShareCount) [[unlikely]]
+    {
+        output = {};
+        return "unused world probes";
+    }
+
+    for (std::uint32_t index = 0; index < output.probeShareCount; ++index)
+    {
+        const ProbeShareRecord & share = output.probeShares[index];
+
+        if (share.layer >= output.layerCount || share.reserved[0] != 0 || share.reserved[1] != 0 || share.reserved[2] != 0) [[unlikely]]
+        {
+            output = {};
+            return "bad world probe share";
+        }
+    }
+
     // The merged entities: records, then their names packed in record order, name before model.
     const std::uint8_t * const entities = sections[at(Section::Entities)];
     const std::uint32_t entityBytes = sizes[at(Section::Entities)];

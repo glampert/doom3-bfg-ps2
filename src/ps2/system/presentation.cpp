@@ -779,14 +779,15 @@ PS2_COLD_FUNC void StartPath(const char * name, int limit)
     ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD path started file=%s keys=%d frames=%d playing=%d\n", name, s_pathKeys, frames, s_pathLimit);
 }
 
-// ps2_world load MAP | unload | view EX EY EZ TX TY TZ | viewid ID | trace SX SY SZ EX EY EZ |
+// ps2_world load MAP | unload | view EX EY EZ TX TY TZ | viewid ID | trace SX SY SZ EX EY EZ | ambient X Y Z | models on|off |
 // decal OX OY OZ DX DY DZ SIZE DEPTH MATERIAL | decals | portal HANDLE open|closed | area X Y Z... |
 // connected | sound LX LY LZ SX SY SZ MAX | loader | path FILE [FRAMES] | off | status, and in debug
 // builds fly (the free-flight camera above). The queries (area, connected, sound) answer as the
 // game's would: PointInArea, AreasAreConnected and the sound world's portal walk.
 // A view looks from the eye at the target with a 90-degree vertical field of view, as the view ID
 // viewid sets (0 until then; a player's view is its entity number + 1); a trace reports
-// the first world surface between two points. A decal projects a SIZE square of MATERIAL along
+// the first world surface between two points, ambient the light an entity there takes from the
+// world's probes (an AMBIENT line). A decal projects a SIZE square of MATERIAL along
 // the direction D onto the surfaces around O, as the game's idGameLocal::ProjectDecal does it
 // unrotated and parallel; the entities build it the next time a view sees them, and decals
 // reports what they hold. While the game holds a map the viewer shares its render world: it views and
@@ -880,6 +881,14 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         s_viewId = atoi(args.Argv(2));
         s_view.viewID = s_viewId;
         ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD view_id=%d\n", s_viewId);
+        return;
+    }
+
+    if (strcmp(verb, "ambient") == 0 && args.Argc() == 5)
+    {
+        const idVec3 point = Point(args, 2);
+        const float at[3] = { point.x, point.y, point.z };
+        ps2::renderer::scene::LogAmbient(*world, at);
         return;
     }
 
@@ -1079,6 +1088,21 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         }
 
         ps2::renderer::world::SetGuisEnabled(on);
+        return;
+    }
+
+    // The md5 models, drawn by default: off, a pass lists none (the gate's captures held to references
+    // of the world alone).
+    if (strcmp(verb, "models") == 0 && args.Argc() == 3)
+    {
+        const bool on = strcmp(args.Argv(2), "on") == 0;
+
+        if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
+        {
+            ps2::FatalError("ps2_world models needs on or off");
+        }
+
+        ps2::renderer::world::SetModelsEnabled(on);
         return;
     }
 
