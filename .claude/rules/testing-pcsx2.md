@@ -36,6 +36,8 @@ memory figures in [memory-budget.md](memory-budget.md).
   exit fail even if PASS was printed. Negative cases require their specific first fatal.
   Count native markers from one stream (PCSX2 mirrors IOP lines into stdout and emulog)
   while checking both for crashes.
+- Runner packages boot with `ps2_fixedTic 1` (one game tick a frame), so a map plays the same ticks
+  every run; play runs the elapsed time's ticks (docs/CVARS.md).
 - HostFs `console.txt` lines are logged on submission, before `wait` delays execute: only
   actual native `echo` output is a barrier. A key or command issued in the frame of a
   `ps2_capture` runs before that frame draws; put `wait 1` between them.

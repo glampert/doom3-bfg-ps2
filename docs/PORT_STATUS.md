@@ -8054,6 +8054,22 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Game time follows the clock (2026-12-13)
+
+Production ran one game tick (1/60 s) each Common frame, so game time followed the frame rate: a manual
+debug session on the 128 MB heap ran at about 17 fps and played at 0.28× (3.78 s of game time in 13.56 s;
+the EE's clock ran at 0.94 of the host's, so not the emulator), animations and AI in slow motion. Each
+frame now runs the elapsed EE time's ticks as id's `Common_frame.cpp` does (`GameTicks` in
+`common_production.cpp`): at most 50 ms a frame (`com_deltaTimeClamp`'s default), the remainder carried,
+none when a frame came sooner than a tick, one after a map change or a game's sync request; each tick
+takes its own user command, and a map change ends the frame's ticks. Measured over 300 frames on the same
+build: 0.79× of the EE's clock at 14.9 fps (every frame clamped at three ticks), against 0.35× at 20 fps
+with one tick a frame; the clamp keeps a frame slower than 20 fps slowed, as on the PC. `ps2_fixedTic 1`
+keeps one tick a frame: the runners that load maps set it (`run_world.run_session`, `run_headless.py`,
+`run_mapspawn.py`), so their frame-counted waits land on the same game times every run. Debug
+`test-headless-retail`, `test-map-retail` (both sessions), `test-map-retail-guis` and
+`test-map-characters-retail` pass on NTSC and PAL; release and the game image build; 491 script tests pass.
+
 ## Debug: weapons in mars_city1, forgiving console commands (2026-12-12)
 
 mars_city1 holds no weapons: its worldspawn sets `no_Weapons`, and id's `PerformImpulse` drops every weapon

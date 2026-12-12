@@ -458,7 +458,8 @@ def run_session(args: argparse.Namespace, standard: str, version: str, kind: str
     for name in report["flag_stamps"]:
         shutil.copy2(REPO_ROOT / name, output / Path(name).name)
     shutil.copy2(args.config, output / "PCSX2.ini.snapshot")
-    (output / "base/d3bfg.cfg").write_text(f'echo "{identity}_ready"\nps2_maxFrames 0\n')
+    # One game tick a frame (ps2_fixedTic): the session's waits and captures land on the same ticks every run.
+    (output / "base/d3bfg.cfg").write_text(f'echo "{identity}_ready"\nps2_maxFrames 0\nps2_fixedTic 1\n')
     (output / "console.txt").write_bytes(b"")
     (output / "boot-data.json").write_text(json.dumps(boot_data(output), indent=2) + "\n")
     command = [str(args.emulator), "-batch", "-elf", str(output / "d3bfg.elf"), "-logfile", str(output / "emulog.txt")]

@@ -130,7 +130,8 @@ def main() -> int:
         before = "ps2_cmLeafItems 0\n" + before
     if args.no_fold:
         before = "ps2_foldStatics 0\n" + before
-    (output / "base/d3bfg.cfg").write_text(f"{before}\nps2_mapspawn {args.map} {args.frames}{mode}\n{after}\nps2_maxFrames 2\n")
+    # One game tick a frame (ps2_fixedTic): the spawn's frames play the same ticks every run.
+    (output / "base/d3bfg.cfg").write_text(f"ps2_fixedTic 1\n{before}\nps2_mapspawn {args.map} {args.frames}{mode}\n{after}\nps2_maxFrames 2\n")
     (output / "console.txt").write_bytes(b"")
 
     original = set_extra_memory(args.config, True) if args.heap > 32 else None

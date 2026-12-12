@@ -198,6 +198,11 @@ file keeps only what most engine edits need.
   trigger axes, sticks as axes, y downwards) and boot binds id's console layout. A command's turning
   is timed by the game frame, not the wall clock. The console and `game->InhibitControls()` hold
   commands. The core images keep `usercmd_stub.cpp`; the game test images poll no device.
+- **Game time follows the clock** (2026-12-12, `GameTicks` in `common_production.cpp`): each Common frame
+  runs the elapsed EE time's game ticks (1/60 s each, at most 50 ms a frame, as id's `Common_frame.cpp`),
+  so animation and AI keep real speed at a low frame rate (one tick a frame played a 15 fps debug session
+  at a quarter speed). `ps2_fixedTic 1` gives one tick a frame: every test runner that loads a map sets it,
+  and a new runner must too, or its frame-counted waits land on varying game times.
 - **The player's HUD draws over the view** (2026-12-05, `ps2/ui/hud.cpp`, reference "The player's
   HUD"): `hud.bswf` is the UI profile's third movie, staged in every visible game package; headless
   players have no HUD. `idGameLocal::RunFrame` and `Draw` run its frames and scripts in its execution

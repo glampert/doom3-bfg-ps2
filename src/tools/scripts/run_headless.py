@@ -314,7 +314,8 @@ def run(args: argparse.Namespace, case: str, version: str) -> bool:
     for name in report["flag_stamps"]:
         shutil.copy2(REPO_ROOT / name, output / Path(name).name)
     shutil.copy2(args.config, output / "PCSX2.ini.snapshot")
-    config = f'echo "{identity}_begin"\n'
+    # One game tick a frame (ps2_fixedTic), so the map's frames play the same ticks every run.
+    config = f'echo "{identity}_begin"\nps2_fixedTic 1\n'
     config += (f"ps2_verifyDeclText\nps2_mapdata {MAP_DATA_MAP}\nps2_mapdata {MAP_DATA_MAP}\nps2_verifyAAS {MAP_DATA_MAP}\n"
                if verify_decls else "")
     if change_maps:

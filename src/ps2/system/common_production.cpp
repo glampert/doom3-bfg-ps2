@@ -48,6 +48,17 @@ static bool s_discardConsoleLine = false;
 static usercmd_t s_lastCommand;
 static u32 s_commands = 0;
 
+// The game's ticks a Common frame, as id's frame counts them (Common_frame.cpp, which production does
+// not build): the elapsed EE time, at most com_deltaTimeClamp's default, in whole ticks of
+// com_engineHz, its remainder carried. A slower frame plays slowed rather than piling ticks up. The
+// test runners set ps2_fixedTic for one tick a frame, so every run plays the same ticks.
+static constexpr int kTickClampMilliseconds = 50;
+static idCVar s_fixedTic("ps2_fixedTic", "0", CVAR_SYSTEM | CVAR_BOOL,
+                         "one game tick a frame (the test runners' frame-exact play) instead of the elapsed time's");
+static int s_lastTickTime = 0;
+static int s_tickResidual = 0;
+static bool s_tickClock = false; // the last frame ran a map's ticks by the clock
+
 // ps2_usercmd: the last game frame's command and the player it drove, for checking the pad's and
 // keyboard's bindings: the eye, the view angles and whether the player stands, crouches or jumps.
 PS2_COLD_FUNC void LogUsercmd(const idCmdArgs &)
@@ -373,31 +384,78 @@ void idCommonLocal::FrameProduction()
     }
 }
 
-void idCommonLocal::RunGameFrame()
+int idCommonLocal::GameTicks()
 {
-    // One game frame a Common frame, with the usercmd generator's command from the pad (and the
-    // debug keyboard). As id's frame does, the console and the game's own screens (InhibitControls)
-    // hold it. A NOMAP game returns without advancing simulation.
-    if (mapSpawned)
+    const int now = Sys_Milliseconds();
+    const int elapsed = now - s_lastTickTime;
+    s_lastTickTime = now;
+
+    // A NOMAP game, the test runners' fixed tick, and the frame after a map change or a game's request
+    // (id's syncNextGameFrame) run one tick and restart the clock.
+    if (!mapSpawned || s_fixedTic.GetBool() || syncNextGameFrame || !s_tickClock)
     {
-        usercmdGen->InhibitUsercmd(INHIBIT_SESSION, console->Active() || game->InhibitControls());
-        usercmdGen->BuildCurrentUsercmd(0);
-        usercmd_t command = usercmdGen->GetCurrentUsercmd();
-        s_lastCommand = command;
-        ++s_commands;
-        command.serverGameMilliseconds = game->GetServerGameTimeMs();
-        command.clientGameMilliseconds = FRAME_TO_MSEC(++gameFrame);
-        userCmdMgr.MakeReadPtrCurrentForPlayer(game->GetLocalClientNum());
-        userCmdMgr.PutUserCmdForPlayer(game->GetLocalClientNum(), command);
+        syncNextGameFrame = false;
+        s_tickClock = mapSpawned && !s_fixedTic.GetBool();
+        s_tickResidual = 0;
+        return 1;
     }
 
-    gameReturn_t result{};
-    // The native constructor omits this array, and NOMAP returns without filling the result.
-    result.sessionCommand[0] = '\0';
-    game->RunFrame(userCmdMgr, result);
+    s_tickResidual += elapsed < kTickClampMilliseconds ? elapsed : kTickClampMilliseconds;
+    int ticks = 0;
 
-    // Map changes, the player's death and disconnects, as id's frame handles them.
-    ProcessGameReturn(result);
+    for (;;)
+    {
+        const int delay = FRAME_TO_MSEC(gameFrame + ticks + 1) - FRAME_TO_MSEC(gameFrame + ticks);
+
+        if (s_tickResidual < delay)
+        {
+            break;
+        }
+
+        s_tickResidual -= delay;
+        ++ticks;
+    }
+
+    return ticks;
+}
+
+void idCommonLocal::RunGameFrame()
+{
+    // The elapsed time's game ticks (GameTicks; none when the frame came sooner than a tick), each with
+    // the usercmd generator's command from the pad (and the debug keyboard). As id's frame does, the
+    // console and the game's own screens (InhibitControls) hold it, and a map change or a sync request
+    // ends the frame's ticks. A NOMAP game returns without advancing simulation.
+    const int ticks = GameTicks();
+
+    for (int tick = 0; tick < ticks; ++tick)
+    {
+        if (mapSpawned)
+        {
+            usercmdGen->InhibitUsercmd(INHIBIT_SESSION, console->Active() || game->InhibitControls());
+            usercmdGen->BuildCurrentUsercmd(0);
+            usercmd_t command = usercmdGen->GetCurrentUsercmd();
+            s_lastCommand = command;
+            ++s_commands;
+            command.serverGameMilliseconds = game->GetServerGameTimeMs();
+            command.clientGameMilliseconds = FRAME_TO_MSEC(++gameFrame);
+            userCmdMgr.MakeReadPtrCurrentForPlayer(game->GetLocalClientNum());
+            userCmdMgr.PutUserCmdForPlayer(game->GetLocalClientNum(), command);
+        }
+
+        gameReturn_t result{};
+        // The native constructor omits this array, and NOMAP returns without filling the result.
+        result.sessionCommand[0] = '\0';
+        game->RunFrame(userCmdMgr, result);
+
+        // Map changes, the player's death and disconnects, as id's frame handles them.
+        ProcessGameReturn(result);
+
+        if (result.syncNextGameFrame || result.sessionCommand[0] != '\0')
+        {
+            syncNextGameFrame = true;
+            break;
+        }
+    }
 }
 
 PS2_COLD_FUNC void idCommonLocal::FlushUnusedAnimations()
