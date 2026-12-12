@@ -8054,6 +8054,18 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E6: eyes' texture matrices at run time (2026-12-12)
+
+The eyes' `centerScale` was baked into each eye material's pass texture, which left out the three whose
+matrix moves with time (Betruger's, Campbell's and Swann's: `eye_table`, `eye_movement_table`). Now the
+pass keeps its cooked matrix nodes and the model pass evaluates them each frame: a matrix that scales both
+axes alike without turning folds into the batch's UV dequantisation, which `DrawSkinnedBatch` sends again
+after the packet (header qword 1: position scale, UV scale, UV offset). All 24 eye materials cook, their
+textures repeat as id samples them, and Sarge's eyes match the baked version.
+
+Debug `test-models-retail` and `test-map-characters-retail` pass on NTSC and PAL; release builds;
+`test-host` and the script tests pass.
+
 ## R4 E6: the characters' eyes, hair and lenses (2026-12-12)
 
 A game entity's surface whose material is translucent now draws its cooked passes in the world's pass
@@ -8062,8 +8074,8 @@ tested and unwritten, a lit diffuse taking the entity's ambient block; state and
 GUIs' pool). Eyes use `deform eyeBall`: the entity mesh cook bakes id's `R_EyeballDeform` at the bind pose
 (28 eye surfaces) and flags the surface in the D3SK, now version 2 (`u16 mesh, u16 flags`); the runtime
 draws an eyeball deform only on a flagged surface. A skin swaps eye materials on the same UVs, so the eye
-stage's constant `centerScale` is baked into its pass texture, clamped: 18 of the 24 eye materials cook;
-Betruger's, Campbell's and Swann's move their texture matrix with time and stay out. Every MODELS line
+stage's constant `centerScale` is baked into its pass texture, clamped (since replaced by the run-time
+matrix, above): 18 of the 24 eye materials cook. Every MODELS line
 counts these surfaces (`translucent=`, 2 to 4 in the walk's views).
 
 Found on the way: the pool's colour blocks were sized for the fixed pass slots only, so a pooled pass wrote

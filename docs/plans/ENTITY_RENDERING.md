@@ -363,12 +363,14 @@ triangles, the path, joints per palette) the runner checks.
       eyeBall`): the entity mesh cook bakes id's `R_EyeballDeform` at the bind pose (`BakeEyeballDeform`:
       the eye's UVs projected from its origin triangle towards its focus, the two mark triangles dropped,
       28 eye surfaces in mars_city1) and flags the D3SK surface (v2, `kSurfaceEyeball`); the runtime draws
-      an eyeball deform only on a flagged surface. A skin swaps eye materials on the same UVs, so the eye
-      stage's constant `centerScale` is baked into its pass texture, clamped. The `MODELS` line counts the
-      surfaces drawn so (`translucent=`). Teeth already drew (alpha-tested diffuse).
+      an eyeball deform only on a flagged surface. An eye stage's texture matrix (`centerScale`, `translate`,
+      constant or moving with time) is evaluated per frame and folded into each batch's UV dequantisation:
+      `DrawSkinnedBatch` sends the header's second qword again (position scale, UV scale and offset), so a
+      matrix that scales both axes alike without turning draws; any other is left out. The `MODELS` line
+      counts the surfaces drawn so (`translucent=`). Teeth already drew (alpha-tested diffuse).
 - [ ] Shading still to do: `shaderParms` colours (a stage colour the entity's parms drive); muzzle flashes
-      (`deform sprite`, stages shown for a moment after `parm4`); eyes whose texture matrix moves with time
-      (`leftbet`'s tables); the scene's models (`ps2_models`) still leave translucent surfaces out.
+      (`deform sprite`, stages shown for a moment after `parm4`); the scene's models (`ps2_models`) still
+      leave translucent surfaces out.
 - [x] `test-map-retail-guis` (the 128 MB heap: on 32 MB the debug heap's edge refuses the characters'
       skins late in the session) captures the game's models textured and lit after the walk: the window
       guards from a fixed camera, and the player's view with the flashlight's depth hack; each `MODELS`

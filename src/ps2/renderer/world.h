@@ -23,6 +23,11 @@ struct renderEntity_s;
 struct renderView_s;
 struct viewDef_t;
 
+namespace ps2::renderer::skin
+{
+struct BatchRecord;
+}
+
 namespace ps2::renderer::world
 {
 
@@ -188,6 +193,8 @@ struct ModelDraw
     // A translucent material's surface (an eye, hair): it draws its material's passes with the
     // areas', phase by phase, not with the opaque models.
     bool passes;
+    // The cooked batch's record (the VU path): its header, which a pass's texture matrix folds into.
+    const skin::BatchRecord * record;
 };
 
 // The paths a scene model draws through.

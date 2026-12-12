@@ -17,7 +17,6 @@
 #include <array>
 #include <cstdint>
 #include <map>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,15 +41,12 @@ enum class PassImage : std::uint8_t
 
 // A pass before its texture is cooked: 'image' is the stage's map, cooked as 'source' says. Table
 // nodes name their table in 'nodeTables' (b and count are set when the pack places the values);
-// every other entry is empty. Node operands index 'nodes'. 'bakedMatrix' is the constant texture
-// matrix of an eyeball deform's stage (s' = m0 s + m1 t + m2, t' = m3 s + m4 t + m5), which the cook
-// bakes into the pass's texture, clamped: a skin swaps eye materials on the same UVs.
+// every other entry is empty. Node operands index 'nodes'.
 struct PlannedPass
 {
     int stage = -1;
     std::string image;
     PassImage source = PassImage::Opaque;
-    std::optional<std::array<float, 6>> bakedMatrix;
     D3txPass pass;
     std::vector<D3txNode> nodes;
     std::vector<std::string> nodeTables;

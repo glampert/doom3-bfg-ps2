@@ -11,6 +11,7 @@
 #include "ps2/renderer/dma.h"
 #include "ps2/renderer/dma_list.h"
 #include "ps2/renderer/render_system.h"
+#include "ps2/renderer/skin_format.h"
 #include "ps2/renderer/texture_format.h"
 #include "ps2/renderer/world_textures.h"
 #include "ps2/system/aio.h"
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -48,6 +50,8 @@ static const Level * s_passLevel = nullptr;
 
 // The batches of the coming pass (Level::passOrder holds them), planned by PlanArea.
 static u32 s_passCount = 0;
+// The pass's time (BeginPass), for the models' texture matrices.
+static float s_passTime = 0.0f;
 
 // PlanArea has begun the next pass's plan.
 static bool s_planning = false;
@@ -331,7 +335,9 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
 
 // The models' translucent surfaces (eyes, hair, lenses) in 'phase': each batch again per pass of its
 // material in the phase, in the plan's order (BeginPass), under its entity's matrix through model_skin;
-// a lit diffuse takes the entity's ambient block. Depth tested, unwritten, as the areas' passes.
+// a lit diffuse takes the entity's ambient block. Depth tested, unwritten, as the areas' passes. A
+// pass's texture matrix folds into the batch's UV dequantisation (a header qword sent per draw), so it
+// must scale both axes alike without turning (an eye's centerScale and translate); another is left out.
 static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::DrawContext context, PassPhase phase, bool & blending)
 {
     u32 count = 0;
@@ -345,18 +351,37 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
 
         for (u32 pass = 0; pass < passes; ++pass)
         {
-            if (PassPhaseOf(s_passTextures, draw.material, pass) != phase || !AreaPass(s_passTextures, draw.material, pass))
+            if (PassPhaseOf(s_passTextures, draw.material, pass) != phase)
             {
                 continue;
             }
 
             AdvanceBatch(s_passTextures);
+            float matrix[6];
+            const bool transformed = PassMatrixAt(s_passTextures, draw.material, pass, s_passTime, matrix);
+
+            if (transformed && (matrix[1] != 0.0f || matrix[3] != 0.0f || matrix[0] != matrix[4]))
+            {
+                continue;
+            }
+
             const void * color = nullptr;
             const void * const state = GuiState(s_passTextures, list, draw.material, pass, &color);
 
             if (state == nullptr)
             {
                 continue;
+            }
+
+            // s' = a (raw x scale + offset) + translation, as one dequantisation.
+            alignas(16) qword_t header;
+
+            if (transformed)
+            {
+                const skin::BatchRecord & record = *draw.record;
+                const float values[4] = { record.positionScale, matrix[0] * record.uvScale, matrix[0] * record.uvOffset[0] + matrix[2],
+                                          matrix[4] * record.uvOffset[1] + matrix[5] };
+                memcpy(&header, values, sizeof(values));
             }
 
             if (!blending)
@@ -375,7 +400,8 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
             const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
             qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords,
                                                       color != nullptr ? color : ModelColorBlock(draw.transform), kPageStateBlockQwords, nullptr,
-                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords);
+                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords,
+                                                      transformed ? &header : nullptr);
 
             for (u32 slot = 0; slot < draw.paletteCount; ++slot)
             {
@@ -748,6 +774,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
 {
     s_passTextures = level.textures;
     s_passLevel = &level;
+    s_passTime = time;
     s_planning = false;
 
     // The planned areas' packets resident first (a wait for any missing); an area refused draws
@@ -896,7 +923,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
 
             for (u32 pass = 0; models[index].passes && pass < PassCount(level.textures, material); ++pass)
             {
-                if (PassPhaseOf(level.textures, material, pass) == static_cast<PassPhase>(phase) && AreaPass(level.textures, material, pass))
+                if (PassPhaseOf(level.textures, material, pass) == static_cast<PassPhase>(phase))
                 {
                     PlanGuiPass(level.textures, material, pass);
                 }

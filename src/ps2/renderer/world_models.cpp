@@ -197,7 +197,7 @@ void CloseBatch(Packer & packer, SceneModels & models)
                               units };
     u32 * const start = static_cast<u32 *>(static_cast<void *>(models.packets + models.packetContext * kModelPacketBytes + models.packetBytes));
     const u32 qwords = WriteListPacket(start, batch);
-    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0, false };
+    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0, false, nullptr };
     models.packetBytes += qwords * 16U;
     ++s_stats.batches;
     s_stats.textured += packer.textured ? 1U : 0U;
@@ -324,7 +324,8 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
                                              static_cast<u16>(skin::kHeaderQwords + entryQwords + vu::kSkinColorQword),
                                              batch.paletteCount,
                                              batch.vertexCount,
-                                             passes };
+                                             passes,
+                                             &batch };
         ++s_stats.batches;
         s_stats.textured += textured ? 1U : 0U;
         s_stats.triangles += batch.entryCount / 3U;

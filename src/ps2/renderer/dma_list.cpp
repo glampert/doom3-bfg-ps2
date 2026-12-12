@@ -165,17 +165,24 @@ void DisplayList::DrawBatch(const void * packet, u32 qwords, const void * state,
 
 qword_t * DisplayList::DrawSkinnedBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * colorState,
                                         u32 colorQwords, const void * vertexColors, u32 colorAddress, u32 vertexCount, u32 paletteAddress,
-                                        u32 paletteQwords)
+                                        u32 paletteQwords, const qword_t * header)
 {
     PS2_AssertMsg(m_programEntry != kNoProgram && m_directTag == nullptr && paletteQwords >= 1U && paletteQwords <= 0xFFU &&
                       paletteAddress + paletteQwords <= vu::kBatchLightmapOffset && vertexCount >= 1U && vertexCount <= 0xFFU,
                   "skinned batch drawn without a program, inside DIRECT or past its half");
 
     // As DrawBatch: the previous batch's MSCAL swaps TOPS first, so every unpack lands in this half.
-    Ensure(5U + paletteQwords);
+    Ensure(7U + paletteQwords);
     Ref(colorState, colorQwords, kVifNop, m_pendingStart);
     Ref(state, stateQwords, kVifNop, kVifNop);
     Ref(packet, qwords, kVifNop, kVifNop);
+
+    // After the packet's own header, so this one lands last.
+    if (header != nullptr)
+    {
+        qword_t * const patch = Cnt(1U, VifStcycl(1U, 1U), VifUnpack(UnpackFormat::V4_32, 1U, 1U, true, false));
+        *patch = *header;
+    }
 
     if (vertexColors != nullptr)
     {
