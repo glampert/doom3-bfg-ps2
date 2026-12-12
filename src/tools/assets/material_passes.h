@@ -47,6 +47,8 @@ struct PlannedPass
     int stage = -1;
     std::string image;
     PassImage source = PassImage::Opaque;
+    // A deform pass's parms stay Parm nodes (the entity's, each view), not the surface's constants.
+    bool keepParms = false;
     D3txPass pass;
     std::vector<D3txNode> nodes;
     std::vector<std::string> nodeTables;

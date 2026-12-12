@@ -118,8 +118,18 @@ private:
                 output.constant = entry.value;
                 return true;
             case ExpressionOp::Parm:
-                output.constant = m_parms[static_cast<std::size_t>(entry.index)];
-                return true;
+            {
+                if (!m_pass.keepParms || entry.index < 0 || entry.index >= kD3txMaxParms)
+                {
+                    output.constant = m_pass.keepParms ? 0.0f : m_parms[static_cast<std::size_t>(entry.index)];
+                    return true;
+                }
+
+                D3txNode node;
+                node.op = static_cast<std::uint8_t>(ExpressionOp::Parm);
+                node.a = static_cast<std::uint16_t>(entry.index);
+                return Emit(node, "", output);
+            }
             case ExpressionOp::Global:
             case ExpressionOp::Sound:
                 // The world's views carry no global parms, and no sound drives world surfaces.
@@ -280,7 +290,7 @@ static const char * TranslucentBlend(const MaterialStage & stage, PlannedPass & 
 
     if (blend == "diffusemap")
     {
-        planned.pass.flags = kD3txPassVertexColor;
+        planned.pass.flags = static_cast<std::uint8_t>(planned.pass.flags | kD3txPassVertexColor);
         planned.source = PassImage::Diffuse;
     }
     else if (blend == "filter" || blend == "gl_dst_color,gl_zero" || blend == "gl_zero,gl_src_color")
@@ -419,10 +429,13 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
     const bool translucent = material.translucent && !material.alphaTest;
 
     // An eyeball deform's UVs are the mesh cook's (BakeEyeballDeform), its texture matrix the model
-    // pass's at run time; every other deform rebuilds geometry the PS2 does not.
+    // pass's at run time; the EE builds a sprite's and a tube's quads each view, their parms the
+    // entity's (a muzzle flash's parm4, the time it fired). Every other deform rebuilds geometry the
+    // PS2 does not.
     const bool eyeball = material.deform == "eyeball";
+    const std::uint8_t deform = material.deform == "sprite" ? kD3txPassSprite : material.deform == "tube" ? kD3txPassTube : 0;
 
-    if (translucent && (material.mirror || (!material.deform.empty() && !eyeball)))
+    if (translucent && (material.mirror || (!material.deform.empty() && !eyeball && deform == 0)))
     {
         plan.skipped.push_back(material.mirror ? "a mirror" : "a deform (" + material.deform + ")");
         return plan;
@@ -445,6 +458,8 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
         PlannedPass planned;
         planned.stage = static_cast<int>(index);
         planned.image = stage.map;
+        planned.keepParms = translucent && deform != 0;
+        planned.pass.flags = translucent ? deform : 0;
         const char * refusal = PassRefusal(stage, translucent, planned);
 
         if (refusal != nullptr)
@@ -601,7 +616,7 @@ void AddPlannedPass(TexturePack & pack, const PlannedPass & planned, std::uint32
             entry.a = static_cast<std::uint16_t>(entry.a + base);
             entry.b = offset->second;
         }
-        else if (op != ExpressionOp::Constant && op != ExpressionOp::Time)
+        else if (op != ExpressionOp::Constant && op != ExpressionOp::Time && op != ExpressionOp::Parm)
         {
             entry.a = static_cast<std::uint16_t>(entry.a + base);
             entry.b = static_cast<std::uint16_t>(entry.b + base);

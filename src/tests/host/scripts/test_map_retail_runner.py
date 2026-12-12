@@ -112,7 +112,7 @@ def screens(standard="ntsc") -> str:
 def models_line(entities=3, textured=40, probed=3, depth_hacks=0) -> str:
     return (f"[D3BFG] MODELS scene=0 entities={entities} surfaces=9 skipped=0 batches=60 textured={textured} triangles=3000 vertices=2400 "
             f"skinned=2000 skin_us=300 pack_us=200 packet_bytes=0 peak_bytes=0 dropped=0 palette_qwords=900 depth_hacks={depth_hacks} "
-            f"ambient_probed={probed} ambient_fallbacks=0 game_entities={entities} game_skins=4 translucent=0 clock=0 animated=0 anim_joints=0 anim_us=0 "
+            f"ambient_probed={probed} ambient_fallbacks=0 game_entities={entities} game_skins=4 translucent=0 sprites=0 clock=0 animated=0 anim_joints=0 anim_us=0 "
             "decode_us=0 convert_us=0 chain_us=0 anim_cache_bytes=0 vu0_joints=1 path=vu skipped_materials=-\n")
 
 

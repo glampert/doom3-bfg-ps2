@@ -281,10 +281,15 @@ cinematics skipped, the HUD hidden and the game's models on. About two minutes p
   in front of its head (its `NAME_head` attachment's bounds) and `character_NN_hands` 30 units in front of
   the hand nearer the stop (`hands=`, the `Rhand` and `Lhand` joints in the listing's pose). After each
   capture `ps2_world textures status` logs the arena, kept per stop in the summary (`textures`).
+- **Flash stops:** after the characters, each shown prop with muzzle flashes (`FLASH_MODELS`, the
+  machine guns) from its holder's stop (the nearest character): `flash_NN_off`, `ps2_models fire NAME`,
+  two frames, `flash_NN_on`, then `ps2_models status`, whose `MODELS` line must count sprite batches
+  (`sprites=`). A prop whose holder the listing shows walking is left out (`walking_holders`): the stop
+  would find him gone. 2026-12-12: one prop per standard (the p90 marine's), the other's holder walks.
 - **`--lod auto|base|coarse`:** `ps2_world lod` (debug) for the run: `base` pins every area and model
   texture to its base level, `coarse` to its smallest (the check that the GS honours `TEX1`).
 - **Pass:** every listed character's stop ran, with two pose lines and a `MODELS` line counting a game
-  entity, textured batches and nothing dropped; production shutdown recovers the startup ledger. The
+  entity, textured batches and nothing dropped, and every flash stop drew its flash; production shutdown recovers the startup ledger. The
   summary lists the characters whose pose hash did not change (`still`) and the pixels changed between
   each pair; both are reported, not required.
 - **2026-12-12, NTSC and PAL:** 18 characters, every stop unblocked, all drawn textured; 15 animate between

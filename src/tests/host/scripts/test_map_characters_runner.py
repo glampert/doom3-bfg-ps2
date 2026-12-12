@@ -19,15 +19,16 @@ IDENTITY = "run"
 MEMORY = "Memory baseline=0/0/0 final=0/0/0 peak=1/1 arena=1\n"
 
 
-def place(name: str, x: float, y: float, cls: str = "idAI", hidden: int = 0, pose: str = "00000001", hands: str = "-") -> str:
-    return (f"[D3BFG] MODELPLACE entity={name} class={cls} model=models/md5/chars/suit.md5mesh hidden={hidden} "
+def place(name: str, x: float, y: float, cls: str = "idAI", hidden: int = 0, pose: str = "00000001", hands: str = "-",
+          model: str = "models/md5/chars/suit.md5mesh") -> str:
+    return (f"[D3BFG] MODELPLACE entity={name} class={cls} model={model} hidden={hidden} "
             f"bounds={x - 16:.1f},{y - 16:.1f},100.0,{x + 16:.1f},{y + 16:.1f},172.0 yaw=0.0 anims=-,stand,stand,-,- pose={pose} "
             f"hands={hands} time=4000\n")
 
 
-def models(game: int = 1, textured: int = 10, dropped: int = 0) -> str:
+def models(game: int = 1, textured: int = 10, dropped: int = 0, sprites: int = 0) -> str:
     values = {field: 0 for field in runner.MODELS_FIELDS}
-    values.update({"game_entities": game, "textured": textured, "batches": textured, "dropped": dropped})
+    values.update({"game_entities": game, "textured": textured, "batches": textured, "dropped": dropped, "sprites": sprites})
     return "[D3BFG] MODELS " + " ".join(f"{field}={values[field]}" for field in runner.MODELS_FIELDS) + " path=vu skipped_materials=-\n"
 
 
@@ -36,9 +37,11 @@ def traces(count: int, blocked: int = 0) -> str:
                    f"normal=0.000,0.000,0.000 material=-\n" for index in range(count))
 
 
-def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str | None = None, blocked: int = 0) -> str:
+def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str | None = None, blocked: int = 0, flash: int | None = None) -> str:
     log = f"{IDENTITY}_ready\n" + "".join(place(name, 100.0 * index, 0.0) for index, name in enumerate(names))
     log += place("chair", 50.0, 0.0, cls="idAnimated") + place("hidden_one", 900.0, 0.0, hidden=1)
+    if flash is not None:
+        log += place("gun", 70.0, 0.0, cls="idAnimated", model=runner.FLASH_MODELS[0])
     log += "[D3BFG] MODELPLACES listed=5 time=4000\n" + f"[   1.0] {run_world.barrier(IDENTITY, 'places')} \n"
     log += traces(len(runner.candidates({"mins": (0, 0, 0), "maxs": (1, 1, 1), "yaw": 0.0})) * len(names), blocked)
     lines = {}
@@ -49,7 +52,10 @@ def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str |
         lines[name] = (f"[   2.0] character {name} \n" + place(name, 100.0 * index, 0.0) + models(textured=0 if name == undrawn else 10) +
                        place(name, 100.0 * index, 0.0, pose=second))
     order = runner.planned_walk(log, IDENTITY)
-    return log + "".join(lines.get(entry["entity"], "") for entry in order) + MEMORY
+    log += "".join(lines.get(entry["entity"], "") for entry in order)
+    if flash is not None:
+        log += "[   3.0] flash gun \n[D3BFG] MODELS fired gun time=5000\n" + models(sprites=flash)
+    return log + MEMORY
 
 
 class CharacterWalkTests(unittest.TestCase):
@@ -88,6 +94,29 @@ class CharacterWalkTests(unittest.TestCase):
         self.assertAlmostEqual(eye[1], -8.0)
         self.assertAlmostEqual(eye[2], 140.0)
         self.assertEqual(yaw, 180.0)
+
+    def test_fired_flash_passes_and_an_unseen_one_fails(self):
+        passed, reason, details = runner.classify(walk(["a"], flash=2), IDENTITY, "ntsc")
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["flashes"][0]["entity"], "gun")
+        self.assertEqual(details["flashes"][0]["sprites"], 2)
+        passed, reason, _ = runner.classify(walk(["a"], flash=0), IDENTITY, "ntsc")
+        self.assertFalse(passed)
+        self.assertIn("no muzzle flash drew", reason)
+
+    def test_walking_holders_flash_is_left_out(self):
+        log = walk(["a"], flash=1).replace("anims=-,stand,stand,-,-", "anims=-,walk,walk,-,-")
+        walking = []
+        self.assertEqual(runner.flash_stops(log, IDENTITY, walking), [])
+        self.assertEqual(walking, ["gun"])
+
+    def test_flash_props_stop_with_their_holder(self):
+        log = walk(["a", "b"], flash=1)
+        self.assertEqual({entry["entity"] for entry in runner.planned_walk(log, IDENTITY)}, {"a", "b"})
+        stops = runner.flash_stops(log, IDENTITY)
+        self.assertEqual([(entry["entity"], entry["holder"]) for entry in stops], [("gun", "b")])
+        holder = next(entry for entry in runner.planned_walk(log, IDENTITY) if entry["entity"] == "b")
+        self.assertEqual(stops[0]["stop"], runner.stop(holder))
 
     def test_echo_splits_stops_not_submitted_lines(self):
         log = '[   1.0] ]echo "character a"\n[   1.0] ]echo "character b"\n[   2.0] character a \nA\n[   3.0] character b \nB\n'

@@ -197,7 +197,7 @@ void CloseBatch(Packer & packer, SceneModels & models)
                               units };
     u32 * const start = static_cast<u32 *>(static_cast<void *>(models.packets + models.packetContext * kModelPacketBytes + models.packetBytes));
     const u32 qwords = WriteListPacket(start, batch);
-    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0, false, nullptr };
+    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0, false, nullptr, false, 0 };
     models.packetBytes += qwords * 16U;
     ++s_stats.batches;
     s_stats.textured += packer.textured ? 1U : 0U;
@@ -325,12 +325,201 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
                                              batch.paletteCount,
                                              batch.vertexCount,
                                              passes,
-                                             &batch };
+                                             &batch,
+                                             false,
+                                             0 };
         ++s_stats.batches;
         s_stats.textured += textured ? 1U : 0U;
         s_stats.triangles += batch.entryCount / 3U;
         s_stats.vertices += batch.vertexCount;
         s_stats.paletteQwords += vu::kSkinPaletteJointQwords * batch.paletteCount;
+    }
+
+    return true;
+}
+
+// A sprite or tube deform's surface: at most this many vertices (eight quads), whose list packet fits
+// one batch, its positions in 1/256 units around their centre.
+static constexpr u32 kMaxSpriteVertices = 32;
+static constexpr u32 kMaxSpriteEntries = kMaxSpriteVertices / 4U * 6U;
+static constexpr float kSpritePositionUnits = 256.0f;
+static_assert(4U * ListPacketWords(kMaxSpriteVertices, kMaxSpriteEntries) <= kSpritePacketBytes, "a sprite batch outgrows the sprite packets");
+
+// The view as an entity's space sees it: the view's left and up axes and its origin.
+struct LocalView
+{
+    idVec3 left;
+    idVec3 up;
+    idVec3 origin;
+};
+
+// id's R_AutospriteDeform (sprite) or R_TubeDeform (tube) of an entity's surface, in model space, then a
+// list packet per pass that shows for the entity's parms (DeformPassAt) at 'time', its UVs through the
+// pass's matrix, drawn by DrawModelPasses. False when the surface is not quads or too large.
+bool AddDeformedSurface(SceneModels & models, u32 context, const Level & level, const srfTriangles_t & tri, const renderEntity_t & parms,
+                        u16 transform, u16 material, bool sprite, const LocalView & local, float time)
+{
+    const int count = tri.numVerts;
+
+    if (count <= 0 || (count & 3) != 0 || tri.numIndexes != (count >> 2) * 6 || static_cast<u32>(count) > kMaxSpriteVertices)
+    {
+        return false;
+    }
+
+    const idJointMat * const joints = tri.staticModelWithJoints != nullptr ? tri.staticModelWithJoints->jointsInverted : nullptr;
+    idDrawVert skinned[kMaxSpriteVertices];
+    float positions[kMaxSpriteVertices][3] = {};
+    float base[kMaxSpriteVertices][2] = {};
+    float uvs[kMaxSpriteVertices][2];
+    u8 colors[kMaxSpriteVertices][4];
+    u16 entries[kMaxSpriteEntries];
+
+    for (int index = 0; index < count; ++index)
+    {
+        skinned[index] = idDrawVert::GetSkinnedDrawVert(tri.verts[index], joints);
+        colors[index][0] = colors[index][1] = colors[index][2] = colors[index][3] = kAlpha;
+    }
+
+    const auto Set = [&](int index, const idVec3 & at, float s, float t)
+    {
+        positions[index][0] = at.x;
+        positions[index][1] = at.y;
+        positions[index][2] = at.z;
+        base[index][0] = s;
+        base[index][1] = t;
+    };
+
+    for (int first = 0; first < count; first += 4)
+    {
+        if (sprite)
+        {
+            // Each quad faces the view, as wide as its first corner is from its centre.
+            const idVec3 mid = (skinned[first].xyz + skinned[first + 1].xyz + skinned[first + 2].xyz + skinned[first + 3].xyz) * 0.25f;
+            const float radius = (skinned[first].xyz - mid).Length() * idMath::SQRT_1OVER2;
+            const idVec3 left = local.left * radius;
+            const idVec3 up = local.up * radius;
+            Set(first + 0, mid + left + up, 0.0f, 0.0f);
+            Set(first + 1, mid - left + up, 1.0f, 0.0f);
+            Set(first + 2, mid - left - up, 1.0f, 1.0f);
+            Set(first + 3, mid + left - up, 0.0f, 1.0f);
+            continue;
+        }
+
+        // The tube: its two shortest edges' midpoints give the major axis, and each short edge turns
+        // across it and the view (id's edges, indexed from the quad's first vertex as id does).
+        static constexpr int kEdges[6][2] = { { 0, 1 }, { 1, 2 }, { 2, 0 }, { 3, 4 }, { 4, 5 }, { 5, 3 } };
+        int nums[2] = { 0, 0 };
+        float lengths[2] = { 999999.0f, 999999.0f };
+
+        for (int edge = 0; edge < 6; ++edge)
+        {
+            const float length = (skinned[tri.indexes[first + kEdges[edge][0]]].xyz - skinned[tri.indexes[first + kEdges[edge][1]]].xyz).Length();
+
+            if (length < lengths[0])
+            {
+                nums[1] = nums[0];
+                lengths[1] = lengths[0];
+                nums[0] = edge;
+                lengths[0] = length;
+            }
+            else if (length < lengths[1])
+            {
+                nums[1] = edge;
+                lengths[1] = length;
+            }
+        }
+
+        idVec3 mid[2];
+
+        for (int end = 0; end < 2; ++end)
+        {
+            mid[end] = (skinned[tri.indexes[first + kEdges[nums[end]][0]]].xyz + skinned[tri.indexes[first + kEdges[nums[end]][1]]].xyz) * 0.5f;
+        }
+
+        const idVec3 major = mid[1] - mid[0];
+
+        for (int end = 0; end < 2; ++end)
+        {
+            const int i1 = tri.indexes[first + kEdges[nums[end]][0]];
+            const int i2 = tri.indexes[first + kEdges[nums[end]][1]];
+            const float half = 0.5f * lengths[end];
+            idVec3 minor;
+            minor.Cross(major, mid[end] - local.origin);
+            minor.Normalize();
+            const idVec2 st1 = skinned[i1].GetTexCoord();
+            const idVec2 st2 = skinned[i2].GetTexCoord();
+            Set(i1, end != 0 ? mid[end] - half * minor : mid[end] + half * minor, st1.x, st1.y);
+            Set(i2, end != 0 ? mid[end] + half * minor : mid[end] - half * minor, st2.x, st2.y);
+        }
+    }
+
+    u32 entryCount = 0;
+
+    for (int index = 0; index < tri.numIndexes; ++index)
+    {
+        const int vertex = sprite ? (index / 6) * 4 + (index % 6 < 3 ? index % 6 : (index % 6 == 3 ? 0 : index % 6 - 2)) : tri.indexes[index];
+        entries[entryCount++] = static_cast<u16>(static_cast<u32>(vertex) | (index % 3 < 2 ? kEntryAdc : 0U));
+    }
+
+    // Positions about their centre.
+    float low[3] = { positions[0][0], positions[0][1], positions[0][2] };
+    float high[3] = { low[0], low[1], low[2] };
+
+    for (int vertex = 1; vertex < count; ++vertex)
+    {
+        for (u32 axis = 0; axis < 3; ++axis)
+        {
+            low[axis] = math::Minf(low[axis], positions[vertex][axis]);
+            high[axis] = math::Maxf(high[axis], positions[vertex][axis]);
+        }
+    }
+
+    const float extent = math::Maxf(math::Maxf(high[0] - low[0], high[1] - low[1]), high[2] - low[2]) * 0.5f;
+    const float units = extent * kSpritePositionUnits > 32000.0f ? 32000.0f / extent : kSpritePositionUnits;
+    const u32 room = (4U * ListPacketWords(static_cast<u32>(count), entryCount) + 15U) & ~15U;
+
+    for (u32 pass = 0; pass < PassCount(level.textures, material); ++pass)
+    {
+        bool transformed = false;
+        float matrix[6];
+
+        if (PassDeform(level.textures, material, pass) == 0 || !DeformPassAt(level.textures, material, pass, time, parms.shaderParms, transformed, matrix))
+        {
+            continue;
+        }
+
+        if (models.drawCount == kMaxModelDraws || models.spriteBytes + room > kSpritePacketBytes)
+        {
+            ++s_stats.dropped;
+            continue;
+        }
+
+        for (int vertex = 0; vertex < count; ++vertex)
+        {
+            const float s = base[vertex][0];
+            const float t = base[vertex][1];
+            uvs[vertex][0] = transformed ? matrix[0] * s + matrix[1] * t + matrix[2] : s;
+            uvs[vertex][1] = transformed ? matrix[3] * s + matrix[4] * t + matrix[5] : t;
+        }
+
+        const ListBatch batch = { static_cast<u32>(count),
+                                  entryCount,
+                                  positions,
+                                  uvs,
+                                  colors,
+                                  entries,
+                                  { (low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, (low[2] + high[2]) * 0.5f },
+                                  units };
+        u32 * const start = static_cast<u32 *>(static_cast<void *>(models.spritePackets + context * kSpritePacketBytes + models.spriteBytes));
+        const u32 qwords = WriteListPacket(start, batch);
+        models.spriteBytes += qwords * 16U;
+        models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), transform, material, 0, nullptr, nullptr, nullptr, 0, 0, 0, true, nullptr, true,
+                                             static_cast<u8>(pass) };
+        ++s_stats.sprites;
+        ++s_stats.batches;
+        ++s_stats.textured;
+        s_stats.triangles += entryCount / 3U;
+        s_stats.vertices += static_cast<u32>(count);
     }
 
     return true;
@@ -706,7 +895,10 @@ void CollectModels(const Level & level, const viewDef_t & view)
     SceneModels * models = CurrentSceneModels();
     u32 context = 0;
     u32 start = 0;
+    u32 spriteStart = 0;
     bool full = false;
+    // Material time, as id's views take it (a muzzle flash's parm4 is the game time it fired).
+    const float time = static_cast<float>(view.renderView.time[0]) * 0.001f;
 
     if (models != nullptr)
     {
@@ -745,9 +937,11 @@ void CollectModels(const Level & level, const viewDef_t & view)
             models->packetFrame = frame;
             models->packetContext = context;
             models->packetBytes = 0;
+            models->spriteBytes = 0;
         }
 
         start = models->packetBytes;
+        spriteStart = models->spriteBytes;
         return true;
     };
 
@@ -902,13 +1096,15 @@ void CollectModels(const Level & level, const viewDef_t & view)
             }
 
             // A translucent material draws its cooked passes over the frame, the VU path's game entities only:
-            // an eye too, its deform baked into its cooked UVs (BakeEyeballDeform). Other deforms rebuild
+            // an eye too, its deform baked into its cooked UVs (BakeEyeballDeform), and a sprite's or a
+            // tube's quads, which the EE turns to the view (AddDeformedSurface). Other deforms rebuild
             // geometry the PS2 does not.
             const deform_t deform = material->Deform();
             const bool eyeball = deform == DFRM_EYEBALL;
+            const bool quads = deform == DFRM_SPRITE || deform == DFRM_TUBE;
             const bool translucent = material->Coverage() == MC_TRANSLUCENT;
 
-            if ((deform != DFRM_NONE && !eyeball) || (eyeball && !translucent))
+            if ((deform != DFRM_NONE && !eyeball && !quads) || ((eyeball || quads) && !translucent))
             {
                 SkipSurface(*material);
                 continue;
@@ -924,6 +1120,30 @@ void CollectModels(const Level & level, const viewDef_t & view)
             }
 
             const bool textured = drawMaterial != kNoModelMaterial && TexturesEnabled() && (translucent || BaseTextured(level.textures, drawMaterial));
+
+            if (quads)
+            {
+                // The view in the entity's space (R_GlobalVectorToLocal, R_GlobalPointToLocal).
+                const idMat3 & rows = parms.axis;
+                const idVec3 & left = view.renderView.viewaxis[1];
+                const idVec3 & up = view.renderView.viewaxis[2];
+                const idVec3 eye = view.renderView.vieworg - parms.origin;
+                const LocalView local = { idVec3(left * rows[0], left * rows[1], left * rows[2]), idVec3(up * rows[0], up * rows[1], up * rows[2]),
+                                          idVec3(eye * rows[0], eye * rows[1], eye * rows[2]) };
+                ++s_stats.surfaces;
+
+                if (!AddDeformedSurface(*models, context, level, *surface->geometry, parms, static_cast<u16>(transform), drawMaterial, deform == DFRM_SPRITE,
+                                        local, time))
+                {
+                    SkipSurface(*material);
+                }
+                else
+                {
+                    ++s_stats.translucent;
+                }
+
+                continue;
+            }
 
             // A game entity's surface the map's D3TX has no texture for draws nothing in a textured pass.
             if (scene < 0 && !textured && level.textures != nullptr && TexturesEnabled())
@@ -976,6 +1196,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
     {
         u8 * const buffer = models->packets + context * kModelPacketBytes;
         SyncDCache(buffer + start, buffer + models->packetBytes);
+    }
+
+    if (models->spriteBytes != spriteStart)
+    {
+        u8 * const buffer = models->spritePackets + context * kSpritePacketBytes;
+        SyncDCache(buffer + spriteStart, buffer + models->spriteBytes);
     }
 
     if (models->transformCount != 0)

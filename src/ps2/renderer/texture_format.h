@@ -64,12 +64,12 @@ struct Image
 // checked only in assertion builds (corrupt texels cannot hang the GIF; every tag is checked).
 PS2_COLD_FUNC const char * ValidateImage(const std::uint8_t * file, std::uint32_t bytes, Image & output);
 
-// A map's texture package (D3TX v6, src/tools/assets/texture_pack.h), validated in place: the
+// A map's texture package (D3TX v7, src/tools/assets/texture_pack.h), validated in place: the
 // material, pass, texture, lightmap page, expression node, table value and sky tables, then each
 // texture validated as an Image. 64-byte aligned like the D3WD.
 static constexpr std::uint32_t kPackMagic = 0x58543344;
-static constexpr std::uint32_t kPackVersion = 6;
-static constexpr std::uint32_t kPackConverterVersion = 6;
+static constexpr std::uint32_t kPackVersion = 7;
+static constexpr std::uint32_t kPackConverterVersion = 7;
 static constexpr std::uint32_t kPackHeaderBytes = 52;
 static constexpr std::uint32_t kPackMaterialBytes = 16;
 static constexpr std::uint32_t kPackPassBytes = 40;
@@ -112,12 +112,17 @@ static constexpr std::uint8_t kPackPassVertexColor = 1;
 // The pass's UVs go through its texture matrix, which only the in-world GUIs apply: area batches,
 // whose UVs are cooked into their packets, never draw it.
 static constexpr std::uint8_t kPackPassMatrix = 2;
+// A translucent material's pass whose quads id's sprite or tube deform rebuilds each view: only a
+// model draws it (the EE builds the quads), its Parm nodes the entity's shaderParms.
+static constexpr std::uint8_t kPackPassSprite = 4;
+static constexpr std::uint8_t kPackPassTube = 8;
+static constexpr std::uint32_t kPackMaxParms = 12;
 static constexpr std::uint16_t kPackNoNode = 0xFFFF;
 static constexpr std::uint8_t kPackTableSnap = 1;
 static constexpr std::uint8_t kPackTableClamp = 2;
 
-// The cooked register ops (the cook's ExpressionOp, src/tools/assets/material.h; parms, globals and
-// sound are folded in by the cook and refused here).
+// The cooked register ops (the cook's ExpressionOp, src/tools/assets/material.h; globals and sound
+// are folded in by the cook and refused here, and parms but in a deform pass).
 enum class PackOp : std::uint8_t
 {
     Constant,
@@ -218,8 +223,9 @@ struct Pack
 
 // Evaluates a validated pass's nodes at 'time' (seconds) into 'registers' (its nodeCount of them),
 // as idMaterial::EvaluateRegisters does the cooked ops: a divide by zero gives zero, a modulo works
-// on integers, and a table is idDeclTable::TableLookup.
-void EvaluatePassNodes(const Pack & pack, const PackPass & pass, float time, float * registers);
+// on integers, and a table is idDeclTable::TableLookup. A Parm node reads 'parms' (kPackMaxParms of
+// them: an entity's shaderParms), zero without.
+void EvaluatePassNodes(const Pack & pack, const PackPass & pass, float time, float * registers, const float * parms = nullptr);
 
 // Where a package's tables end (the bytes to read before ValidatePackTables), from its first
 // kPackHeaderBytes, in a file of 'fileBytes'; 0 when they are not a D3TX header of this version and converter.

@@ -702,9 +702,13 @@ static bool TexturePacks()
     TexturePack unknownBlend = translucent;
     unknownBlend.passes[3].blend = 4;
     TexturePack unknownFlag = translucent;
-    unknownFlag.passes[2].flags = 4;
+    unknownFlag.passes[2].flags = 16;
+    TexturePack bothDeforms = translucent;
+    bothDeforms.passes[1].flags = kD3txPassSprite | kD3txPassTube;
+    TexturePack sprite = translucent;
+    sprite.passes[1].flags = kD3txPassSprite;
     passed = passed && !WriteD3tx(opaqueMultiply, file, error) && !WriteD3tx(litMultiply, file, error) && !WriteD3tx(unknownBlend, file, error) &&
-             !WriteD3tx(unknownFlag, file, error);
+             !WriteD3tx(unknownFlag, file, error) && !WriteD3tx(bothDeforms, file, error) && WriteD3tx(sprite, file, error);
 
     // The target refuses them too when the cook's checks are bypassed: patch a valid file.
     if (WriteD3tx(translucent, file, error))
@@ -809,6 +813,8 @@ textures/p/decal
     { maskcolor map makealpha(textures/p/y) }
 }
 textures/p/flare { translucent deform sprite { blend add map textures/p/flare } }
+textures/p/muzzle { deform tube { if ( time + parm4 ) * 8 < 1.0 blend add map textures/p/flare } }
+textures/p/smoke { translucent deform particle smoke { blend add map textures/p/flare } }
 textures/p/mirror { translucent mirror { blend filter map textures/p/tint } }
 textures/p/tinted { translucent { blend gl_zero, gl_one_minus_src_color map textures/p/splat red 0.5 } }
 textures/skies/s { forceOpaque { blend add cameraCubeMap env/cloudy // desert
@@ -842,8 +848,9 @@ textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x tex
     // A translucent material's stages draw over the frame: an add; its diffuse lit by the vertex
     // colours (its colour folded there); a multiply by the image's luminance (its colour's in the
     // vertex alpha), or one minus it; an alpha blend with the colour's alpha. Cube maps, blends the
-    // GS cannot draw and replacing stages draw nothing, nor does a sprite, a mirror, or an inverse
-    // multiply with a colour.
+    // GS cannot draw and replacing stages draw nothing, nor does a mirror, a deform other than a
+    // sprite's or a tube's, or an inverse multiply with a colour. A sprite's and a tube's passes are
+    // flagged for the EE's quads, and keep their parms as nodes (the entity's).
     const MaterialPassPlan glass = PlanMaterialPasses(materials["textures/p/glass"], WorldShaderParms(), tables);
     passed = passed && glass.passes.size() == 1 && glass.passes[0].pass.blend == kD3txBlendAdd && glass.passes[0].pass.flags == 0 &&
              glass.passes[0].source == PassImage::Opaque;
@@ -855,10 +862,18 @@ textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x tex
              decal.passes[2].source == PassImage::InverseLuminance && decal.passes[2].pass.blend == kD3txBlendMultiply &&
              decal.passes[3].source == PassImage::Alpha && decal.passes[3].pass.blend == kD3txBlendAlpha && decal.passes[3].pass.color[3] == 0x40;
     const MaterialPassPlan flare = PlanMaterialPasses(materials["textures/p/flare"], WorldShaderParms(), tables);
+    const MaterialPassPlan muzzle = PlanMaterialPasses(materials["textures/p/muzzle"], WorldShaderParms(), tables);
+    const MaterialPassPlan smoke = PlanMaterialPasses(materials["textures/p/smoke"], WorldShaderParms(), tables);
     const MaterialPassPlan mirror = PlanMaterialPasses(materials["textures/p/mirror"], WorldShaderParms(), tables);
     const MaterialPassPlan tinted = PlanMaterialPasses(materials["textures/p/tinted"], WorldShaderParms(), tables);
-    passed = passed && flare.passes.empty() && flare.skipped.size() == 1 && mirror.passes.empty() && mirror.skipped.size() == 1 &&
+    passed = passed && flare.passes.size() == 1 && flare.passes[0].pass.flags == kD3txPassSprite && flare.skipped.empty() &&
+             smoke.passes.empty() && smoke.skipped.size() == 1 && mirror.passes.empty() && mirror.skipped.size() == 1 &&
              tinted.passes.empty() && tinted.skipped.size() == 1;
+    passed = passed && muzzle.passes.size() == 1 && muzzle.passes[0].pass.flags == kD3txPassTube &&
+             std::any_of(muzzle.passes[0].nodes.begin(), muzzle.passes[0].nodes.end(), [](const D3txNode & node)
+                         {
+                             return node.op == static_cast<std::uint8_t>(ExpressionOp::Parm) && node.a == 4;
+                         });
 
     // A sky stage: a camera cube map read along the view ray; a reflection is not one.
     const MaterialInfo & skyMaterial = materials["textures/skies/s"];

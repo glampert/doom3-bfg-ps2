@@ -152,6 +152,8 @@ static constexpr u32 kMaxSceneModels = 16;     // the scene's registered entitie
 static constexpr u32 kMaxModelTransforms = 64; // the entities a pass draws (the scene's and the game's)
 static constexpr u32 kMaxModelDraws = 1024;
 static constexpr u32 kModelPacketBytes = 256U * 1024U; // the CPU path's packets a frame, per drawing context
+// The quads the EE builds for sprite and tube deforms (muzzle flashes) a frame, per drawing context.
+static constexpr u32 kSpritePacketBytes = 8U * 1024U;
 static constexpr u32 kMaxModelSkippedNames = 512;
 
 // An entity's depth hacks (id's renderEntity_t). weaponDepthHack (the player's view weapon) squeezes its
@@ -195,6 +197,10 @@ struct ModelDraw
     bool passes;
     // The cooked batch's record (the VU path): its header, which a pass's texture matrix folds into.
     const skin::BatchRecord * record;
+    // A sprite or tube deform's quads, built on the EE for pass 'pass' alone (a list packet the world
+    // program draws, its UVs through the pass's texture matrix already).
+    bool sprite;
+    u8 pass;
 };
 
 // The paths a scene model draws through.
@@ -248,8 +254,10 @@ struct ModelStats
     // for them so far.
     u32 gameEntities;
     u32 gameSkins;
-    // The surfaces drawn by their translucent passes (eyes among them), of 'surfaces'.
+    // The surfaces drawn by their translucent passes (eyes among them), of 'surfaces'; the batches of
+    // sprite and tube quads built for them this view (a muzzle flash while it shows).
     u32 translucent;
+    u32 sprites;
     char skippedNames[kMaxModelSkippedNames];
 };
 
@@ -272,6 +280,8 @@ static constexpr u32 kModelColorQwords = 4;
 
 struct SceneModels
 {
+    u8 * spritePackets; // kSpritePacketBytes per drawing context
+    u32 spriteBytes;    // used of this frame's context
     u8 * packets;
     qword_t * colors;
     void * packer;

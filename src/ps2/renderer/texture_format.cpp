@@ -357,8 +357,9 @@ static bool NodeInPass(const PackPass & pass, std::uint32_t node)
 PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass & pass)
 {
     const bool blend = pass.blend == kPackBlendAdd || pass.blend == kPackBlendMultiply || pass.blend == kPackBlendAlpha;
-    const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix)) == 0 &&
-                       ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd);
+    const std::uint8_t deform = pass.flags & (kPackPassSprite | kPackPassTube);
+    const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix | kPackPassSprite | kPackPassTube)) == 0 &&
+                       ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd) && deform != (kPackPassSprite | kPackPassTube);
 
     if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagLightmap) != 0 || !blend || !flags ||
         pass.nodeCount > kPackMaxNodesPerPass || static_cast<std::uint32_t>(pass.firstNode) + pass.nodeCount > pack.nodeCount) [[unlikely]]
@@ -394,6 +395,9 @@ PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass
                 break;
             case PackOp::Time:
                 valid = node.a == 0 && node.b == 0 && node.count == 0 && node.flags == 0 && node.value == 0.0f;
+                break;
+            case PackOp::Parm:
+                valid = deform != 0 && node.a < kPackMaxParms && node.b == 0 && node.count == 0 && node.flags == 0 && node.value == 0.0f;
                 break;
             case PackOp::Table:
                 valid = earlierA && (node.flags & ~(kPackTableSnap | kPackTableClamp)) == 0 && node.count >= 2 &&
@@ -696,15 +700,16 @@ static float TableLookup(const float * values, std::uint32_t count, std::uint8_t
     return values[whole];
 }
 
-void EvaluatePassNodes(const Pack & pack, const PackPass & pass, float time, float * registers)
+void EvaluatePassNodes(const Pack & pack, const PackPass & pass, float time, float * registers, const float * parms)
 {
     const PackNode * const nodes = pack.nodes + pass.firstNode;
 
     for (std::uint32_t index = 0; index < pass.nodeCount; ++index)
     {
         const PackNode & node = nodes[index];
-        const float a = node.op == PackOp::Constant || node.op == PackOp::Time ? 0.0f : registers[node.a - pass.firstNode];
-        const float b = node.op == PackOp::Constant || node.op == PackOp::Time || node.op == PackOp::Table ? 0.0f : registers[node.b - pass.firstNode];
+        const bool leaf = node.op == PackOp::Constant || node.op == PackOp::Time || node.op == PackOp::Parm;
+        const float a = leaf ? 0.0f : registers[node.a - pass.firstNode];
+        const float b = leaf || node.op == PackOp::Table ? 0.0f : registers[node.b - pass.firstNode];
         float value = 0.0f;
 
         switch (node.op)
@@ -714,6 +719,9 @@ void EvaluatePassNodes(const Pack & pack, const PackPass & pass, float time, flo
                 break;
             case PackOp::Time:
                 value = time;
+                break;
+            case PackOp::Parm:
+                value = parms != nullptr ? parms[node.a] : 0.0f;
                 break;
             case PackOp::Table:
                 value = TableLookup(pack.values + node.b, node.count, node.flags, a);

@@ -73,6 +73,7 @@ ps2_models viewids NAME ALLOW SUPPRESS        allowSurfaceInViewID and suppressS
 ps2_models skin cpu|vu                        which path draws (cpu: id's skinning, packed on the EE)
 ps2_models clear | status | dump NAME         status logs a MODELS line; dump logs jointsInverted
 ps2_models game [NAME]                        the game's md5 entities: place, anims, pose hash, hands (MODELPLACE)
+ps2_models fire NAME                          a game entity's parm4 at the game time, as firing sets it
 ```
 
 Joints come from id's code: the bind pose from the model's default pose, a frame from
@@ -368,9 +369,18 @@ triangles, the path, joints per palette) the runner checks.
       `DrawSkinnedBatch` sends the header's second qword again (position scale, UV scale and offset), so a
       matrix that scales both axes alike without turning draws; any other is left out. The `MODELS` line
       counts the surfaces drawn so (`translucent=`). Teeth already drew (alpha-tested diffuse).
-- [ ] Shading still to do: `shaderParms` colours (a stage colour the entity's parms drive); muzzle flashes
-      (`deform sprite`, stages shown for a moment after `parm4`); the scene's models (`ps2_models`) still
-      leave translucent surfaces out.
+- [x] Muzzle flashes (2026-12-12): a translucent material with `deform sprite` or `deform tube` cooks its
+      passes flagged for the EE (D3TX v7, `kD3txPassSprite`/`kD3txPassTube`), which area batches never
+      draw, and keeps their parm references as `Parm` nodes. Each view, a game entity's such surface is
+      skinned on the EE (id's `GetSkinnedDrawVert`, a few quads) and rebuilt as id's `R_AutospriteDeform`
+      or `R_TubeDeform` does in the entity's space; each pass whose condition holds for the entity's
+      `shaderParms` (a flash's `(time + parm4) * 7 < 1`) becomes a list packet (`WriteListPacket`, UVs
+      through the pass's matrix: the strip's frame, `rotate90[parm5]`) that `world_lm` draws in the pass's
+      phase under the entity's matrix. 8 KB of packets per drawing context. Debug `ps2_models fire NAME`
+      sets an entity's `parm4` as firing does; the characters' walk fires the standing marine's machine gun
+      and captures it before and after (`docs/images/game-muzzle-flash-ntsc.png`).
+- [ ] Shading still to do: `shaderParms` colours (a stage colour the entity's parms drive); the scene's
+      models (`ps2_models`) still leave translucent surfaces out.
 - [x] `test-map-retail-guis` (the 128 MB heap: on 32 MB the debug heap's edge refuses the characters'
       skins late in the session) captures the game's models textured and lit after the walk: the window
       guards from a fixed camera, and the player's view with the flashlight's depth hack; each `MODELS`

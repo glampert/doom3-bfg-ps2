@@ -49,18 +49,25 @@ CLOSE_FRAMES = 12
 ANIMATION_FRAMES = 30
 # The walk stops at the characters (the game's AI); their heads and the props they hold draw with them.
 CHARACTER_CLASSES = ("idAI",)
+# Then at each shown prop with muzzle flashes, from the stop of the character holding it (the nearest):
+# captured, fired (ps2_models fire: its parm4 at the game time) and captured again while its flash shows
+# (an eighth of a second), FLASH_FRAMES after the fire.
+FLASH_MODELS = ("models/md5/props/machinegun.md5mesh",)
+FLASH_FRAMES = 2
 
 
 def capture_name(standard: str, index: int, phase: str) -> str:
     return f"character_{index:02d}_{phase}_{standard}.tga"
 
 
-def places(log: str) -> list:
-    """The first listing's shown entities, each once: name, class, model, bounds, yaw, anims, pose."""
+def places(log: str, flashes: bool = False) -> list:
+    """The first listing's shown characters (with 'flashes', its shown props with muzzle flashes instead),
+    each once: name, class, model, bounds, yaw, anims, pose, hands."""
     end = log.find("[D3BFG] MODELPLACES ")
     listed = {}
     for entity, cls, model, hidden, bounds, yaw, anims, pose, hands, time in MODELPLACE_RE.findall(log[:end] if end >= 0 else log):
-        if hidden == "1" or cls not in CHARACTER_CLASSES or entity in listed:
+        wanted = model in FLASH_MODELS if flashes else cls in CHARACTER_CLASSES
+        if hidden == "1" or not wanted or entity in listed:
             continue
         numbers = tuple(map(float, bounds.split(",")))
         listed[entity] = {"entity": entity, "class": cls, "model": model, "mins": numbers[0:3], "maxs": numbers[3:6], "yaw": float(yaw),
@@ -182,6 +189,37 @@ def walk_commands(standard: str, order: list, faces: dict | None = None) -> list
     return commands + ["noclip", "wait 2"]
 
 
+def flash_name(standard: str, index: int, phase: str) -> str:
+    return f"flash_{index:02d}_{phase}_{standard}.tga"
+
+
+def flash_stops(log: str, identity: str, walking: list | None = None) -> list:
+    """The shown flash props, each with the stop of the character nearest it (its holder). A holder
+    the listing shows walking is elsewhere by then: its prop is left out (named in 'walking')."""
+    characters = planned_walk(log, identity)
+    result = []
+    for prop in sorted(places(log, flashes=True), key=lambda place: place["entity"]):
+        centre = [(low + high) * 0.5 for low, high in zip(prop["mins"], prop["maxs"])]
+        holder = min(characters, key=lambda place: math.dist(centre, [(low + high) * 0.5 for low, high in zip(place["mins"], place["maxs"])]))
+        if any(anim.startswith(("walk", "run")) for anim in holder["anims"].split(",")):
+            if walking is not None:
+                walking.append(prop["entity"])
+            continue
+        result.append(dict(prop, stop=stop(holder), holder=holder["entity"]))
+    return result
+
+
+def flash_commands(standard: str, flashes: list) -> list:
+    """At each flash prop's stop: a capture, the fire, a capture while it shows, and the view's MODELS line."""
+    commands = ["noclip", "wait 2"]
+    for index, place in enumerate(flashes):
+        eye, yaw = stop(place)
+        commands += [f'echo "flash {place["entity"]}"', f"setviewpos {eye[0]:.2f} {eye[1]:.2f} {eye[2]:.2f} {yaw:.2f}", f"wait {STOP_FRAMES}",
+                     f"ps2_capture {flash_name(standard, index, 'off')}", "wait 1", f"ps2_models fire {place['entity']}", f"wait {FLASH_FRAMES}",
+                     f"ps2_capture {flash_name(standard, index, 'on')}", "wait 1", "ps2_models status"]
+    return commands + ["noclip", "wait 2"]
+
+
 def driver(identity: str, standard: str, lod: str = "auto"):
     seen = {}
 
@@ -202,8 +240,8 @@ def driver(identity: str, standard: str, lod: str = "auto"):
     order = sorted(places(seen["log"]), key=lambda place: place["entity"])
     yield [command for place in order for command in trace_commands(place)] + [f'echo "{run_world.barrier(identity, "traced")}"'], traced
     order = planned_walk(seen["log"], identity)
-    yield (walk_commands(standard, order, heads(seen["log"])) + ["disconnect", "wait 2", f'echo "{run_world.barrier(identity, "left")}"'],
-           lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
+    yield (walk_commands(standard, order, heads(seen["log"])) + flash_commands(standard, flash_stops(seen["log"], identity)) +
+           ["disconnect", "wait 2", f'echo "{run_world.barrier(identity, "left")}"'], lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
     yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
 
@@ -219,7 +257,7 @@ PLAYER_START = run_map_retail.NPCS_VIEW[:3]
 
 
 # A stop's echo as it runs (HostFs logs the submitted lines up front, prefixed "]").
-STOP_RE = re.compile(r"\] character (\S+) *\r?$", re.MULTILINE)
+STOP_RE = re.compile(r"\] (?:character|flash) (\S+) *\r?$", re.MULTILINE)
 
 
 def stop_logs(log: str) -> dict:
@@ -253,20 +291,35 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
                         "captures": [capture_name(standard, index, "a"), capture_name(standard, index, "b")]})
     undrawn = [result["entity"] for result in results if result["game_entities"] < 1 or result["textured"] < 1 or result["dropped"] != 0]
     still = [result["entity"] for result in results if not result["animated"]]
-    details = {"characters": results, "undrawn": undrawn, "still": still}
+    # Each flash prop's stop: its fired view drew sprite quads.
+    flashes = []
+    walking = []
+    for index, place in enumerate(flash_stops(log, identity, walking)):
+        chunk = chunks.get(place["entity"])
+        models = MODELS_RE.findall(chunk) if chunk is not None else []
+        sprites = dict(zip(MODELS_FIELDS, (int(value) for value in models[0][:len(MODELS_FIELDS)])))["sprites"] if models else -1
+        flashes.append({"entity": place["entity"], "holder": place["holder"], "sprites": sprites,
+                        "fired": chunk is not None and f"MODELS fired {place['entity']}" in chunk,
+                        "captures": [flash_name(standard, index, "off"), flash_name(standard, index, "on")]})
+    unflashed = [flash["entity"] for flash in flashes if flash["sprites"] < 1 or not flash["fired"]]
+    details = {"characters": results, "undrawn": undrawn, "still": still, "flashes": flashes, "unflashed": unflashed, "walking_holders": walking}
     memory = run_headless.MEMORY_RE.findall(log)
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != (0, 0, 0):
         return False, "production shutdown did not recover the startup allocation ledger", details
     if undrawn:
         return False, f"no game model drew textured at the stops of {undrawn}", details
-    return True, f"walked past {len(results)} characters; {len(results) - len(still)} animated between their captures", details
+    if unflashed:
+        return False, f"no muzzle flash drew when {unflashed} fired", details
+    return True, (f"walked past {len(results)} characters; {len(results) - len(still)} animated between their captures; "
+                  f"{len(flashes)} muzzle flashes drew"), details
 
 
 def verify(output: Path, standard: str) -> dict:
-    """Each stop's pair of captures: how many pixels changed (the animation, and anything time drives)."""
+    """Each stop's pair of captures: how many pixels changed (the animation, and anything time drives;
+    at a flash stop, the flash)."""
     pairs = {}
-    for path in sorted(output.glob(f"character_*_a_{standard}.tga")):
-        other = path.with_name(path.name.replace("_a_", "_b_"))
+    for path in sorted(output.glob(f"character_*_a_{standard}.tga")) + sorted(output.glob(f"flash_*_off_{standard}.tga")):
+        other = path.with_name(path.name.replace("_a_", "_b_").replace("_off_", "_on_"))
         if not other.is_file():
             continue
         first, second = renderer_capture.read_tga(path), renderer_capture.read_tga(other)

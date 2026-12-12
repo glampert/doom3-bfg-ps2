@@ -45,8 +45,10 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     const u32 colorsBytes = 2U * kMaxModelTransforms * kModelColorQwords * 16U;
     const u32 transformsBytes = static_cast<u32>(sizeof(math::Mat4)) * kMaxModelTransforms;
     const u32 depthsBytes = (static_cast<u32>(sizeof(ModelDepth)) * kMaxModelTransforms + 15U) & ~15U;
-    const u32 drawsBytes = (static_cast<u32>(sizeof(ModelDraw)) * kMaxModelDraws + 15U) & ~15U;
-    u8 * const block = static_cast<u8 *>(system::heap::TryAlloc(headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes, TAG_RENDER, 64));
+    const u32 drawsBytes = (static_cast<u32>(sizeof(ModelDraw)) * kMaxModelDraws + 63U) & ~63U;
+    const u32 spriteBytes = 2U * kSpritePacketBytes;
+    const u32 bytes = headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes + spriteBytes;
+    u8 * const block = static_cast<u8 *>(system::heap::TryAlloc(bytes, TAG_RENDER, 64));
 
     if (block == nullptr) [[unlikely]]
     {
@@ -63,9 +65,11 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     models->depths = static_cast<ModelDepth *>(static_cast<void *>(cursor));
     cursor += depthsBytes;
     models->draws = static_cast<ModelDraw *>(static_cast<void *>(cursor));
+    cursor += drawsBytes;
+    models->spritePackets = cursor;
     models->packetFrame = ~0U;
     models->serial = 1;
-    Log(LogLevel::Info, "[D3BFG] world models: store=%u\n", headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes);
+    Log(LogLevel::Info, "[D3BFG] world models: store=%u\n", bytes);
     return models;
 }
 

@@ -423,9 +423,9 @@ PS2_COLD_FUNC void Status()
     idMD5Anim::FrameCacheStats(residentAnims, cacheBytes, cacheLoads, cacheUnloads);
     Log(LogLevel::Info,
         "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
-        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u ambient_probed=%u ambient_fallbacks=%u game_entities=%u game_skins=%u translucent=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s\n",
+        "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u ambient_probed=%u ambient_fallbacks=%u game_entities=%u game_skins=%u translucent=%u sprites=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
-        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, stats.ambientProbed, stats.ambientFallbacks, stats.gameEntities, stats.gameSkins, stats.translucent, s_clock, anim.entities, anim.joints,
+        stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, stats.ambientProbed, stats.ambientFallbacks, stats.gameEntities, stats.gameSkins, stats.translucent, stats.sprites, s_clock, anim.entities, anim.joints,
         Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
         Microseconds(anim.chainCycles), cacheBytes, strcmp(SIMDProcessor->GetName(), "PS2 VU0 joints") == 0 ? 1 : 0,
         stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-");
@@ -674,6 +674,23 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    // As a weapon's firing does: the game entity's SHADERPARM_TIMEOFFSET at the game time, which a
+    // muzzle flash's stages compare with the material time.
+    if (strcmp(verb, "fire") == 0 && args.Argc() == 3)
+    {
+        idEntity * const entity = gameLocal.FindEntity(args.Argv(2));
+
+        if (entity == nullptr)
+        {
+            Log(LogLevel::Error, "[D3BFG] MODELS fire refused: no game entity %s\n", args.Argv(2));
+            return;
+        }
+
+        entity->SetShaderParm(SHADERPARM_TIMEOFFSET, -MS2SEC(static_cast<float>(gameLocal.time)));
+        Log(LogLevel::Info, "[D3BFG] MODELS fired %s time=%d\n", args.Argv(2), gameLocal.time);
+        return;
+    }
+
     if (strcmp(verb, "dump") == 0 && args.Argc() == 3 && Find(args.Argv(2)) >= 0)
     {
         Dump(s_entities[Find(args.Argv(2))]);
@@ -681,7 +698,7 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     }
 
     ps2::FatalError("ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
-                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME or game [NAME]");
+                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME] or fire NAME");
 }
 
 } // namespace

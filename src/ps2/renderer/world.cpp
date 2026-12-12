@@ -266,8 +266,20 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
         return;
     }
 
-    // A pass lists one path's batches.
-    const bool skinned = draws[0].joints != nullptr;
+    // A pass lists one path's opaque batches (the passes' draw later, DrawModelPasses).
+    u32 first = 0;
+
+    while (first < count && draws[first].passes)
+    {
+        ++first;
+    }
+
+    if (first == count)
+    {
+        return;
+    }
+
+    const bool skinned = draws[first].joints != nullptr;
 
     if (skinned)
     {
@@ -278,13 +290,14 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
     {
         const ModelDraw & draw = draws[index];
         const bool material = draw.material != kNoModelMaterial;
-        PS2_AssertMsg((draw.joints != nullptr) == skinned, "a pass mixes the model paths");
 
         // A translucent surface draws with the passes (DrawModelPasses).
         if (draw.passes)
         {
             continue;
         }
+
+        PS2_AssertMsg((draw.joints != nullptr) == skinned, "a pass mixes the model paths");
 
         // A batch with a world material is in the pass's plan (BeginPass): its texture's next use.
         if (material)
@@ -342,6 +355,7 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
 {
     u32 count = 0;
     const ModelDraw * const draws = ModelDraws(count);
+    // The world program is bound between the phases; model_skin while skinned batches draw.
     bool program = false;
 
     for (u32 index = 0; index < count; ++index)
@@ -351,12 +365,47 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
 
         for (u32 pass = 0; pass < passes; ++pass)
         {
-            if (PassPhaseOf(s_passTextures, draw.material, pass) != phase)
+            if (PassPhaseOf(s_passTextures, draw.material, pass) != phase || (draw.sprite && pass != draw.pass))
             {
                 continue;
             }
 
             AdvanceBatch(s_passTextures);
+
+            // A sprite's quads: built for this pass, their UVs through its matrix already.
+            if (draw.sprite)
+            {
+                const void * color = nullptr;
+                const void * const state = GuiState(s_passTextures, list, draw.material, pass, &color);
+
+                if (state == nullptr)
+                {
+                    continue;
+                }
+
+                if (!blending)
+                {
+                    gs::SetPassBlend(list, context, PhaseBlend(phase), false);
+                    blending = true;
+                }
+
+                if (program)
+                {
+                    list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
+                    program = false;
+                }
+
+                UseMatrix(list, level, kModelMatrix + draw.transform);
+                list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, color != nullptr ? color : ModelColorBlock(draw.transform),
+                               kPageStateBlockQwords);
+#if PS2_D3BFG_FRAME_LOG
+                ++s_drawStats.batches;
+                ++s_drawStats.passBatches;
+                s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
+                continue;
+            }
+
             float matrix[6];
             const bool transformed = PassMatrixAt(s_passTextures, draw.material, pass, s_passTime, matrix);
 
@@ -923,7 +972,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
 
             for (u32 pass = 0; models[index].passes && pass < PassCount(level.textures, material); ++pass)
             {
-                if (PassPhaseOf(level.textures, material, pass) == static_cast<PassPhase>(phase))
+                if (PassPhaseOf(level.textures, material, pass) == static_cast<PassPhase>(phase) && (!models[index].sprite || pass == models[index].pass))
                 {
                     PlanGuiPass(level.textures, material, pass);
                 }

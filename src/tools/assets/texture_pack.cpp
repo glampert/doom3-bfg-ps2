@@ -241,8 +241,7 @@ static float BitsFloat(std::uint32_t bits)
 static bool CookedOp(std::uint8_t op)
 {
     const auto value = static_cast<ExpressionOp>(op);
-    return op <= static_cast<std::uint8_t>(ExpressionOp::Or) && value != ExpressionOp::Parm && value != ExpressionOp::Global &&
-           value != ExpressionOp::Sound;
+    return op <= static_cast<std::uint8_t>(ExpressionOp::Or) && value != ExpressionOp::Global && value != ExpressionOp::Sound;
 }
 
 static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::string & reason)
@@ -254,8 +253,9 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
     }
 
     const bool blend = pass.blend == kD3txBlendAdd || pass.blend == kD3txBlendMultiply || pass.blend == kD3txBlendAlpha;
-    const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix)) == 0 &&
-                       ((pass.flags & kD3txPassVertexColor) == 0 || pass.blend == kD3txBlendAdd);
+    const std::uint8_t deform = pass.flags & (kD3txPassSprite | kD3txPassTube);
+    const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix | kD3txPassSprite | kD3txPassTube)) == 0 &&
+                       ((pass.flags & kD3txPassVertexColor) == 0 || pass.blend == kD3txBlendAdd) && deform != (kD3txPassSprite | kD3txPassTube);
 
     if (!blend || !flags || pass.nodeCount > kD3txMaxNodesPerPass || static_cast<std::size_t>(pass.firstNode) + pass.nodeCount > pack.nodes.size())
     {
@@ -290,7 +290,12 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
         const bool leaf = op == ExpressionOp::Constant || op == ExpressionOp::Time;
         valid = CookedOp(node.op) && std::isfinite(node.value);
 
-        if (op == ExpressionOp::Table)
+        // Only a deform pass keeps parms (its entity's, each view).
+        if (op == ExpressionOp::Parm)
+        {
+            valid = valid && deform != 0 && node.a < kD3txMaxParms && node.b == 0 && node.count == 0 && node.flags == 0;
+        }
+        else if (op == ExpressionOp::Table)
         {
             valid = valid && node.a >= pass.firstNode && node.a < index && (node.flags & ~(kD3txTableSnap | kD3txTableClamp)) == 0 &&
                     node.count >= 2 && static_cast<std::size_t>(node.b) + node.count <= pack.tableValues.size();

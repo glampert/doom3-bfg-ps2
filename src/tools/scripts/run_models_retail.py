@@ -58,7 +58,7 @@ NOHACK_STATE = "vu_nohack"
 MIN_MATCH = 99.5
 MODELS_RE = re.compile(r"\[D3BFG\] MODELS scene=(\d+) entities=(\d+) surfaces=(\d+) skipped=(\d+) batches=(\d+) textured=(\d+) "
                        r"triangles=(\d+) vertices=(\d+) skinned=(\d+) skin_us=(\d+) pack_us=(\d+) packet_bytes=(\d+) peak_bytes=(\d+) "
-                       r"dropped=(\d+) palette_qwords=(\d+) depth_hacks=(\d+) ambient_probed=(\d+) ambient_fallbacks=(\d+) game_entities=(\d+) game_skins=(\d+) translucent=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
+                       r"dropped=(\d+) palette_qwords=(\d+) depth_hacks=(\d+) ambient_probed=(\d+) ambient_fallbacks=(\d+) game_entities=(\d+) game_skins=(\d+) translucent=(\d+) sprites=(\d+) clock=(\d+) animated=(\d+) anim_joints=(\d+) anim_us=(\d+) decode_us=(\d+) convert_us=(\d+) "
                        r"chain_us=(\d+) anim_cache_bytes=(\d+) vu0_joints=([01]) path=(cpu|vu) skipped_materials=(\S+)")
 ADDED_RE = re.compile(r"\[D3BFG\] MODELS added (\S+) mesh=(\S+) joints=(\d+) surfaces=(\d+) handle=(\d+)")
 POSED_RE = re.compile(r"\[D3BFG\] MODELS posed (\S+)")
@@ -68,7 +68,7 @@ SKIN_RE = re.compile(r"\[D3BFG\] MODELS skin (\S+) surfaces=(\d+) batches=(\d+) 
 TEXTURES_RE = re.compile(r"\[D3BFG\] WORLD textures enabled=1 .*? resident=(\d+) .*? fallbacks=(\d+) .*? stream_failures=(\d+) ")
 MODELS_FIELDS = ("scene", "entities", "surfaces", "skipped", "batches", "textured", "triangles", "vertices", "skinned", "skin_us", "pack_us",
                  "packet_bytes", "peak_bytes", "dropped", "palette_qwords", "depth_hacks", "ambient_probed", "ambient_fallbacks", "game_entities",
-                 "game_skins", "translucent", "clock", "animated", "anim_joints", "anim_us", "decode_us",
+                 "game_skins", "translucent", "sprites", "clock", "animated", "anim_joints", "anim_us", "decode_us",
                  "convert_us", "chain_us", "anim_cache_bytes", "vu0_joints")
 PLAYING_RE = re.compile(r"\[D3BFG\] MODELS playing (\S+) (\S+) length=(\d+) cooked=([01])")
 FLAGS_RE = re.compile(r"\[D3BFG\] MODELS (\S+) weapon_depth_hack=([01]) allow_view=(-?\d+) suppress_view=(-?\d+)")

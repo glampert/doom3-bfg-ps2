@@ -8054,6 +8054,24 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E6: muzzle flashes (2026-12-12)
+
+A translucent material with `deform sprite` or `deform tube` (the weapons' muzzle flashes) now cooks its
+passes flagged for the EE in D3TX v7 (`kD3txPassSprite`, `kD3txPassTube`; area batches never draw them),
+its parm references kept as `Parm` nodes. Each view, a game entity's such surface is skinned on the EE
+(id's `GetSkinnedDrawVert`, a few quads), turned to the view as `R_AutospriteDeform` or `R_TubeDeform` do in
+the entity's space, and each pass whose condition holds for the entity's `shaderParms` (a flash shows for
+an eighth of a second after its `parm4`) becomes a list packet, its UVs through the pass's matrix (the
+strip's frame, `rotate90[parm5]`), that `world_lm` draws in the pass's phase under the entity's matrix
+(8 KB of packets per drawing context; `sprites=` on the MODELS line). Debug `ps2_models fire NAME` sets an
+entity's `parm4` as firing does. The characters' walk fires the standing p90 marine's machine gun from his
+stop and captures it before and after (`docs/images/game-muzzle-flash-ntsc.png`); the other gun's holder
+walks his patrol and is left out. 15 flash materials cook; D3TX 10.8 MB (917 textures, 505 passes).
+
+Debug `test-world`, `test-world-retail`, `test-models-retail`, `test-headless-retail`,
+`test-map-characters-retail` and `test-map-retail-guis` pass on NTSC and PAL; release, the core and game
+images build; `test-host` and 491 script tests pass.
+
 ## R4 E6: eyes' texture matrices at run time (2026-12-12)
 
 The eyes' `centerScale` was baked into each eye material's pass texture, which left out the three whose

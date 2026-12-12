@@ -47,7 +47,9 @@ namespace assets
 //            translucent material's only: the frame times the texture's alpha times the colour's; 3,
 //            likewise: the two mixed by that alpha), u8 flags (bit 0, an add of a translucent
 //            material only: the batch's vertex colours instead of its colour; bit 1: a texture
-//            matrix, which only the in-world GUIs apply: area batches never draw the pass),
+//            matrix, which only the in-world GUIs and models apply: area batches never draw the
+//            pass; bit 2 or bit 3, a translucent material's only: id's sprite or tube deform, which
+//            the EE builds for a model's quads each view: area batches never draw it),
 //            u16 the first of its expression nodes, u16 their count, u16 the node whose value is
 //            its condition (the pass draws while it is non-zero) or 0xFFFF for always, u16 x 4 the
 //            nodes of its colour channels or 0xFFFF for the constant, u16 x 6 the nodes of its
@@ -57,8 +59,9 @@ namespace assets
 //            page: GSTX usage Lightmap, which no material names), u32 0.
 // Pages:     4 bytes each: u32 the lightmap texture of D3WD batch page N.
 // Nodes:     12 bytes each, idMaterial's register ops with every input but time folded in by the cook
-//            (the material's parms, zero globals and sound): u8 op (ExpressionOp: Constant, Time,
-//            Table or an operator), u8 flags (Table: bit 0 snap, bit 1 clamp), u16 a, u16 b (operand
+//            (the material's parms, zero globals and sound; a deform pass keeps its parms, which the
+//            entity's shaderParms give each view): u8 op (ExpressionOp: Constant, Time, Parm with a
+//            the parm's index, Table or an operator), u8 flags (Table: bit 0 snap, bit 1 clamp), u16 a, u16 b (operand
 //            nodes, earlier in the same pass; Table: a the index, b its first value), u16 the table's
 //            value count (its first value repeated at the end, as idDeclTable keeps it), f32 the
 //            constant.
@@ -67,8 +70,8 @@ namespace assets
 //            -Y, +Z, -Z in id's world axes, each face's S and T as GL's cube map lookup takes them),
 //            u8 x 4 the RGBA colour they draw with (0x80 = 1.0), u32 0.
 static constexpr std::uint32_t kD3txMagic = 0x58543344;
-static constexpr std::uint16_t kD3txVersion = 6;
-static constexpr std::uint32_t kD3txConverterVersion = 6;
+static constexpr std::uint16_t kD3txVersion = 7;
+static constexpr std::uint32_t kD3txConverterVersion = 7;
 static constexpr std::size_t kD3txHeaderBytes = 52;
 static constexpr std::size_t kD3txMaterialRecordBytes = 16;
 static constexpr std::size_t kD3txPassRecordBytes = 40;
@@ -99,6 +102,10 @@ static constexpr std::uint8_t kD3txBlendMultiply = 2;
 static constexpr std::uint8_t kD3txBlendAlpha = 3;
 static constexpr std::uint8_t kD3txPassVertexColor = 1;
 static constexpr std::uint8_t kD3txPassMatrix = 2;
+static constexpr std::uint8_t kD3txPassSprite = 4;
+static constexpr std::uint8_t kD3txPassTube = 8;
+// idMaterial's shader parms (MAX_ENTITY_SHADER_PARMS): a Parm node's index is below this.
+static constexpr std::uint16_t kD3txMaxParms = 12;
 static constexpr std::uint16_t kD3txNoNode = 0xFFFF;
 static constexpr std::uint8_t kD3txTableSnap = 1;
 static constexpr std::uint8_t kD3txTableClamp = 2;

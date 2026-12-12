@@ -47,6 +47,9 @@ namespace
 // writing one back never touches another that a chain in flight reads.
 static constexpr u32 kStateStrideQwords = 12;
 static constexpr u32 kPageStrideQwords = 4;
+// The passes area batches never draw: a texture matrix (their UVs are in their packets) or a deform
+// the EE builds for a model's quads.
+static constexpr u8 kModelOnlyPass = tex::kPackPassMatrix | tex::kPackPassSprite | tex::kPackPassTube;
 
 // TEX0.TFX DECAL: the lightmap pass takes the texel's alpha alone, the frame its colour.
 static constexpr u64 kTex0Decal = 1ULL << 35;
@@ -632,7 +635,7 @@ PS2_COLD_FUNC static bool BuildAreaLists(Textures & textures, const Sections & s
 
                 for (u32 pass = 0; pass < material.passCount; ++pass)
                 {
-                    if ((pack.passes[material.firstPass + pass].flags & tex::kPackPassMatrix) == 0)
+                    if ((pack.passes[material.firstPass + pass].flags & kModelOnlyPass) == 0)
                     {
                         Add(pack.passes[material.firstPass + pass].texture);
                     }
@@ -865,7 +868,7 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
 
                 for (u32 pass = record.firstPass; pass < static_cast<u32>(record.firstPass) + record.passCount; ++pass)
                 {
-                    const bool area = drawn[material] != 0 && (pack.passes[pass].flags & tex::kPackPassMatrix) == 0;
+                    const bool area = drawn[material] != 0 && (pack.passes[pass].flags & kModelOnlyPass) == 0;
                     textures->passSlots[pass] = area ? static_cast<u16>(textures->fixedPassSlots++) : kNoBlockSlot;
                 }
             }
@@ -2145,7 +2148,7 @@ void PlanMaterialPasses(Textures * textures, u32 material, PassPhase phase)
 
     for (u32 pass = 0; pass < record.passCount && textures->useCount + 2U <= textures->useCapacity; ++pass)
     {
-        if (textures->passes[record.firstPass + pass].phase == phase && (textures->pack.passes[record.firstPass + pass].flags & tex::kPackPassMatrix) == 0)
+        if (textures->passes[record.firstPass + pass].phase == phase && (textures->pack.passes[record.firstPass + pass].flags & kModelOnlyPass) == 0)
         {
             textures->uses[textures->useCount++] = textures->pack.passes[record.firstPass + pass].texture;
             textures->uses[textures->useCount++] = kNoUse;
@@ -2435,7 +2438,7 @@ bool AreaPass(const Textures * textures, u32 material, u32 pass)
 {
     PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
                   "material pass outside the texture package");
-    return (textures->pack.passes[textures->pack.materials[material].firstPass + pass].flags & tex::kPackPassMatrix) == 0;
+    return (textures->pack.passes[textures->pack.materials[material].firstPass + pass].flags & kModelOnlyPass) == 0;
 }
 
 u32 PassCount(const Textures * textures, u32 material)
@@ -2601,6 +2604,30 @@ bool PassMatrixAt(const Textures * textures, u32 material, u32 pass, float time,
     return true;
 }
 
+u8 PassDeform(const Textures * textures, u32 material, u32 pass)
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "material pass outside the texture package");
+    return textures->pack.passes[textures->pack.materials[material].firstPass + pass].flags & (tex::kPackPassSprite | tex::kPackPassTube);
+}
+
+bool DeformPassAt(const Textures * textures, u32 material, u32 pass, float time, const float * parms, bool & transformed, float (&matrix)[6])
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "material pass outside the texture package");
+    const tex::PackPass & record = textures->pack.passes[textures->pack.materials[material].firstPass + pass];
+    float registers[tex::kPackMaxNodesPerPass];
+    tex::EvaluatePassNodes(textures->pack, record, time, registers, parms);
+    transformed = (record.flags & tex::kPackPassMatrix) != 0;
+
+    for (u32 entry = 0; transformed && entry < 6; ++entry)
+    {
+        matrix[entry] = registers[record.matrixNodes[entry] - record.firstNode];
+    }
+
+    return record.condition == tex::kPackNoNode || registers[record.condition - record.firstNode] != 0.0f;
+}
+
 void PlanModelBatch(Textures * textures, u32 material, bool textured)
 {
     if (textures == nullptr)
@@ -2705,7 +2732,8 @@ const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material
     const u32 index = owner.firstPass + pass;
     const tex::PackPass & record = textures->pack.passes[index];
 
-    if (!textures->passes[index].enabled)
+    // A deform pass's condition reads its entity's parms (DeformPassAt), not the frame's.
+    if (!textures->passes[index].enabled && (record.flags & (tex::kPackPassSprite | tex::kPackPassTube)) == 0)
     {
         return nullptr;
     }

@@ -181,13 +181,21 @@ bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, 
 // t' = m3 s + m4 t + m5); false for a pass without one.
 bool PassMatrixAt(const Textures * textures, u32 material, u32 pass, float time, float (&matrix)[6]);
 
+// A sprite or tube deform pass of 'material' (tex::kPackPassSprite or kPackPassTube), else 0.
+u8 PassDeform(const Textures * textures, u32 material, u32 pass);
+
+// Whether a deform pass draws for an entity whose shaderParms are 'parms' at 'time' (its condition),
+// and its texture matrix then ('transformed' false without one).
+bool DeformPassAt(const Textures * textures, u32 material, u32 pass, float time, const float * parms, bool & transformed, float (&matrix)[6]);
+
 // Plans a GUI batch run's pass 'pass' (kGuiBasePass: the base pass) of 'material', after the glow
 // passes' plan: one AdvanceBatch each, before its GuiState. Its texture is read with the drawn areas'.
 void PlanGuiPass(Textures * textures, u32 material, u32 pass);
 
 // The state of a GUI batch drawing pass 'pass' of 'material' (kGuiBasePass: BatchState's), its
 // texture made resident first; a pass from the GUIs' pool samples its base level (a GUI's UV density
-// varies by draw). Null when it does not draw this frame. With 'color', also the pass's colour block
+// varies by draw). Null when it does not draw this frame (a deform pass's condition is its caller's:
+// DeformPassAt). With 'color', also the pass's colour block
 // as PassBlocks gives it (a model's translucent pass; null for a lit diffuse, which takes the
 // vertices' colours).
 const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material, u32 pass, const void ** color = nullptr);
