@@ -71,8 +71,16 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
 
 ## Visible map load (`make test-map-retail`)
 
+- **Debug runs on the 128 MB heap** (2026-12-12): since R4 E6 the console session's walk no longer fits
+  the 32 MB debug heap (with the cooked skins and probes it runs out at the pistol's model declaration
+  after `give`, 27.3 MB live), so debug `make test-map-retail` builds `HEAP_ARENA_MB=128` and runs
+  `--heap 128`, setting PCSX2's `ExtraMemory` for the run; release keeps 32 MB. It passes in the emulator
+  only until a memory pass brings it back. On a heap above 32 MB the console session also captures the
+  game's models (below); `--screens` adds the walk past the GUIs (`make test-map-retail-guis`).
 - Two visible production sessions per standard (`run_map_retail.py`; `--standard ntsc|pal` and
-  `--session console|menu` for one), the console's map command first. The console session runs
+  `--session console|menu` for one), the console's map command first. Every capture held to a reference
+  runs with the game's md5 models off (`ps2_world models off`; the menu session turns them on again for
+  its slice capture). The console session runs
   on the retail containers, the cooked retail program, mars_city1's cooked game data, sections and
   loading picture (`make sections-retail`, which runs the map cook) and the cooked retail UI for the
   console (`make ui-cook` first). HostFs commands run `ps2_capture loading_<standard>.tga 500`, `map
@@ -123,7 +131,7 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   where two layers that start on draw (2026-12-06: 99.97 / 99.70 % NTSC, 99.97 / 99.73 % PAL). Release builds lack
   `trigger`: there the session sends none, and the start room's layer must stay dark in both captures
   (2026-12-08; before, release failed here).
-- The walk past the screens (`make test-map-retail-guis`, RENDERING_TODO R7 G4, 2026-12-08): the console
+- The walk past the screens (`make test-map-retail-guis`, `--screens`, RENDERING_TODO R7 G4, 2026-12-08): the console
   session alone, on the 128 MB debug heap (`make HEAP_ARENA_MB=128`; `run_map_retail.py --heap 128` sets
   PCSX2's `ExtraMemory` for the run and restores it), since through the walk the 32 MB debug heap keeps
   0-100 KB of gap and the GUIs' page-outs tip it over at varying stops. After the pistol, `ps2_world guis
@@ -137,16 +145,16 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   stop (2026-12-10; 44 before inline GUI-only entities had a model to cull by, RENDERING_TODO R7 G4);
   requested bytes run 27.23-27.91 MB (debug) along the walk; the stop nearest the corridor is the
   office's console (`tim_func_static_2627`), 52,590 / 59,779 pixels changed (NTSC / PAL), none outside.
-  Before the walk past the screens (2026-12-12, ENTITY_RENDERING E6), the game's md5 models, which every
-  other capture of the map gate leaves out (`ps2_world models off` at its start, since the references
-  draw the world alone), are turned on, textured and lit: a camera from the player start on the security
+  On a heap above 32 MB, after the pistol (2026-12-12, ENTITY_RENDERING E6), the game's md5 models, which
+  every other capture of the map gate leaves out (`ps2_world models off` at its start, since the
+  references draw the world alone), are turned on, textured and lit: a camera from the player start on the security
   guards behind the reception window (`ps2_world view -3629 -3440 250 -3613 -3612 222`,
   `models_npcs_<standard>.tga`; it logs no `PLAYERVIEW`), then the player's view
   (`models_player_<standard>.tga`). In debug builds each `MODELS` line (`ps2_models status`) must count
   game entities, textured batches, none dropped, and entities lit by the probes; the player's view must
   draw one through the weapon depth hack (BFG's shoulder flashlight: mars_city1's `no_Weapons` keeps the
   pistol lowered). 2026-12-12: 5 entities and 91 textured batches from the camera, 3 entities and 78
-  batches in the player's view. On 32 MB the debug heap has no room for the characters' skins this late.
+  batches in the player's view.
 - The vertical slice (2026-12-06), the menu session: after New Game loads the map, cinematics skipped
   (`ps2_skipCinematics`, on by default; the console session sets it to 0 to follow the arrival
   camera), the player plays within `SLICE_START_FRAMES` (240) and walks the console session's route

@@ -8054,6 +8054,24 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E6b: a map's skins cooked (2026-12-12)
+
+Registering the 650 `.skin` declarations (E6) cost 95 KB at startup and 178 KB after mars_city1's
+spawn on the debug heap. The world cook now writes the map's skins instead (`<map>.d3ks`,
+`ps2/game/skin_table_format.h`): the 45 skins its entities may draw with, each keeping only the remaps
+of materials its meshes draw (121 kept, 64 left out), 6,120 bytes. `idGameLocal::LoadMap` loads it,
+`MapShutdown` frees it, and `idDeclSkin::Parse` fills a skin it names (tagged); production registers no
+skins folder. In `test-headless-retail` (debug) startup is back to 3,971,864 bytes and the first
+`maploaded` is 22,389,328, 60 KB above the spawn without skins; three reloads stay exact.
+
+The 32 MB debug `test-map-retail` console session still runs out of memory, at the pistol's model
+declaration after `give` (27.30 MB live, a 12.6 KB largest free block). Its debug runs moved to the 128
+MB heap (`make test-map-retail` builds `HEAP_ARENA_MB=128`; release keeps 32 MB) until a memory pass;
+`--screens` now selects the walk past the GUIs, and on a heap above 32 MB the console session captures
+the game's models. The menu session fits 32 MB; its walk's captures now run with the models off (Sarge's
+briefing drew him over its world-only reference: 86 %). Debug `test-map-retail` (both sessions) and
+`test-map-retail-guis` pass on NTSC and PAL on the 128 MB heap.
+
 ## R4 E6: the game's entities and their ambient light (2026-12-12)
 
 The map cook (`entity_meshes` in `config/world_mars_city1.json`) writes a D3SK for every md5 mesh

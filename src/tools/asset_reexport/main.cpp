@@ -25,6 +25,7 @@
 #include "assets/md5.h"
 #include "assets/model_census.h"
 #include "assets/skin.h"
+#include "ps2/game/skin_table_format.h"
 #include "assets/png.h"
 #include "assets/resources.h"
 #include "assets/sections.h"
@@ -1533,9 +1534,12 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
     AddClassMeshes(defs, models, EntityDefKeys(defs, playerClass), meshes, skins);
     std::sort(meshes.begin(), meshes.end());
 
-    // The materials the skins put on them (idDeclSkin's targets), when declared.
+    // The materials the skins put on them (idDeclSkin's targets), when declared, and the map's skin
+    // table the PS2 fills those skins from (<stem>.d3ks).
     std::size_t skinMaterials = 0;
     std::string missingSkins;
+    std::vector<ps2::game::skins::SkinSource> tableSkins;
+    std::set<std::string> meshMaterials;
 
     for (const std::string & skin : skins)
     {
@@ -1547,18 +1551,18 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
             continue;
         }
 
-        for (const auto & [from, to] : found->second.remaps)
+        if (std::none_of(tableSkins.begin(), tableSkins.end(), [&found](const ps2::game::skins::SkinSource & source)
+                         {
+                             return source.name == found->first;
+                         }))
         {
-            if (declared.count(to) != 0 && std::find(extraMaterials.begin(), extraMaterials.end(), to) == extraMaterials.end())
-            {
-                extraMaterials.push_back(to);
-                ++skinMaterials;
-            }
+            tableSkins.push_back({ found->first, found->second.remaps });
         }
+
     }
 
     std::string report = "{\n  \"version\": 1,\n  \"player\": " + JsonString(playerClass) + ",\n  \"skins\": " + std::to_string(skins.size()) +
-                         ",\n  \"skin_materials\": " + std::to_string(skinMaterials) + ",\n  \"missing_skins\": [" + missingSkins + "],\n  \"meshes\": [";
+                         ",\n  \"missing_skins\": [" + missingSkins + "],\n  \"meshes\": [";
     std::string missing;
     std::string undeclared;
     std::size_t cooked = 0;
@@ -1589,6 +1593,7 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
         for (const Md5Mesh & surface : model.meshes)
         {
             const std::string material = Lowercase(surface.material);
+            meshMaterials.insert(material);
 
             // id makes an implicit material of an undeclared name; the D3TX cooks only declared ones.
             if (declared.count(material) == 0)
@@ -1627,9 +1632,53 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
 
     report += "\n  ],\n  \"missing\": [" + missing + "],\n  \"undeclared_materials\": [" + undeclared + "],\n  \"vertices\": " + std::to_string(totalVertices) + ",\n  \"batches\": " +
               std::to_string(totalBatches) + ",\n  \"file_bytes\": " + std::to_string(totalBytes) + "\n}\n";
+    // The table keeps a remap only for a material the map's meshes draw (or "*"): a skin written for
+    // several bodies names the others' materials too, and filling it would parse them all. Its declared
+    // replacements join the world's materials.
+    std::size_t remapsKept = 0;
+    std::size_t remapsDropped = 0;
+
+    for (ps2::game::skins::SkinSource & skin : tableSkins)
+    {
+        std::vector<std::pair<std::string, std::string>> kept;
+
+        for (const auto & remap : skin.remaps)
+        {
+            if (remap.first.empty() || meshMaterials.count(remap.first) != 0)
+            {
+                kept.push_back(remap);
+
+                if (declared.count(remap.second) != 0 && std::find(extraMaterials.begin(), extraMaterials.end(), remap.second) == extraMaterials.end())
+                {
+                    extraMaterials.push_back(remap.second);
+                    ++skinMaterials;
+                }
+            }
+        }
+
+        remapsKept += kept.size();
+        remapsDropped += skin.remaps.size() - kept.size();
+        skin.remaps = std::move(kept);
+    }
+
+    // After the report's last field (it ends "\n}\n").
+    report.insert(report.size() - 3, ",\n  \"skin_materials\": " + std::to_string(skinMaterials) + ",\n  \"skin_remaps\": " + std::to_string(remapsKept) +
+                                         ",\n  \"skin_remaps_left_out\": " + std::to_string(remapsDropped));
+
+    std::vector<std::uint8_t> table;
+    std::string tableError;
+    ps2::game::skins::View tableView;
+    const char * refused = nullptr;
+
+    if (!ps2::game::skins::Write(tableSkins, table, tableError) || !ps2::game::skins::Validate(table.data(), table.size(), tableView, refused))
+    {
+        return Fail("skin table: " + (tableError.empty() ? std::string(refused != nullptr ? refused : "refused") : tableError));
+    }
+
     std::cout << stem << ".skins.json: " << cooked << " of " << meshes.size() << " entity meshes cooked (" << totalBatches << " batches, " << totalBytes
-              << " bytes)\n";
-    return WriteFile(output / (stem + ".skins.json"), report.data(), report.size());
+              << " bytes); " << stem << ".d3ks: " << tableSkins.size() << " skins, " << remapsKept << " remaps (" << remapsDropped
+              << " of other meshes' materials left out), " << table.size() << " bytes\n";
+    return WriteFile(output / (stem + ".d3ks"), table.data(), table.size()) && WriteFile(output / (stem + ".skins.json"), report.data(), report.size());
 }
 
 // An image as the GS will sample it, back out of the cooked file, for the preview PNGs.

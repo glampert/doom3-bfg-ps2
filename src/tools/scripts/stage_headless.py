@@ -105,7 +105,8 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
     and idAASFileLocal read instead of text, its loading screen's picture (the same cook) when the
     map has one, its cooked render world (make world-cook-retail) when
     there is one with its entities' cooked md5 skins (<stem>.skins.json lists them; each beside its
-    mesh's name under base/, where the PS2 reads it at the model's first draw), and its sections'
+    mesh's name under base/, where the PS2 reads it at the model's first draw) and its skin table
+    (<stem>.d3ks, read as the map loads), and its sections'
     entities, collision, AAS and render worlds when it has a section plan (make sections-retail)."""
     for name in maps:
         stem = Path(name).name
@@ -120,7 +121,8 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
         shutil.copy2(cooked, target)
         sections = [source for pattern in ("d3me", "bcm", "aas*.d3as", "d3wd")
                     for source in sorted(MAP_COOK_ROOT.glob(f"{stem}.section*.{pattern}"))]
-        worlds = [world for world in (WORLD_COOK_ROOT / f"{stem}.d3wd", WORLD_COOK_ROOT / f"{stem}.d3tx") if world.is_file()]
+        worlds = [world for world in (WORLD_COOK_ROOT / f"{stem}.d3wd", WORLD_COOK_ROOT / f"{stem}.d3tx", WORLD_COOK_ROOT / f"{stem}.d3ks")
+                  if world.is_file()]
         pictures = [picture for picture in (MAP_COOK_ROOT / f"{stem}.loadscreen.gstx",) if picture.is_file()]
         for source in aas + sections + worlds + pictures:
             shutil.copy2(source, target.parent / source.name)

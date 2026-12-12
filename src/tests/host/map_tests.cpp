@@ -34,6 +34,7 @@
 #include "assets/sections.h"
 #include "ps2/game/aas_format.h"
 #include "ps2/game/map_format.h"
+#include "ps2/game/skin_table_format.h"
 
 #include <cmath>
 #include <cstdint>
@@ -1035,6 +1036,87 @@ static bool EntityDefReading()
     return passed;
 }
 
+// A character and its classes: the meshes and skins the walk finds, as the game spawns them. The
+// character's model declaration inherits its mesh and skin; def_head names a head model (its own
+// skin); an attachment class and a weapon class bring their models; skin keys add their skins; a
+// brush model and a missing class add nothing.
+static bool ModelDefWalk()
+{
+    static const char kModels[] =
+        "model base_npc { mesh models/md5/chars/body.md5mesh skin skins/npc_base.skin anim idle models/a.md5anim { frame 1 sound x } }\n"
+        "model npc_black { inherit base_npc channel torso ( *Waist ) }\n"
+        "model head_black { mesh models/md5/heads/h6.md5mesh skin skins\\npcs\\head_black.skin }\n"
+        "model gun_view { mesh models/md5/weapons/view.md5mesh }\n"
+        "entityDef npc_black { \"model\" \"npc_black\" }\n";
+    static const char kDefs[] =
+        "entityDef npc_black { \"model\" \"npc_black\" \"def_head\" \"head_black\" \"def_attach\" \"flashlight\" "
+        "\"def_weapon0\" \"weapon_gun\" \"skin_alt\" \"skins/npc_alt\" \"def_attach2\" \"missing_class\" }\n"
+        "entityDef flashlight { \"model\" \"models/md5/items/flashlight.md5mesh\" }\n"
+        "entityDef weapon_gun { \"model_view\" \"gun_view\" \"model_world\" \"models/gun.lwo\" }\n";
+    ModelDefs models;
+    EntityDefs defs;
+    std::string error;
+    bool passed = Check(ParseModelDefs(kModels, models, error) && ParseEntityDefs(kDefs, defs, error), "model and entity defs parse");
+    passed = Check(models.size() == 4 && ModelMesh(models, "npc_black") == "models/md5/chars/body.md5mesh" &&
+                       ModelSkin(models, "NPC_Black") == "skins/npc_base.skin" && ModelMesh(models, "models/x.lwo").empty(),
+                   "a model declaration's mesh and skin come through its parent") && passed;
+
+    std::vector<std::string> meshes;
+    std::vector<std::string> skins;
+    AddClassMeshes(defs, models, EntityDefKeys(defs, "npc_black"), meshes, skins);
+    const std::vector<std::string> expectMeshes = { "models/md5/chars/body.md5mesh", "models/md5/heads/h6.md5mesh",
+                                                    "models/md5/items/flashlight.md5mesh", "models/md5/weapons/view.md5mesh" };
+    std::sort(meshes.begin(), meshes.end());
+    std::sort(skins.begin(), skins.end());
+    passed = Check(meshes == expectMeshes, "a class's model, head, attachments and weapons give their meshes") && passed;
+    passed = Check(skins == std::vector<std::string>{ "skins/npc_alt", "skins/npc_base.skin", "skins\\npcs\\head_black.skin" },
+                   "their models' skins and the skin keys give the skins") && passed;
+    return passed;
+}
+
+// A map's skin table: written sorted, read back in place, found by name; a wildcard remap; a name
+// given twice, a tampered byte, names out of order and a string past the block are refused.
+static bool SkinTables()
+{
+    namespace skins = ps2::game::skins;
+    std::vector<skins::SkinSource> sources = { { "skins/z_last", { { "", "textures/common/nodraw" } } },
+                                               { "skins/a_first", { { "models/a", "models/a_b" }, { "models/c", "models/c_b" } } } };
+    std::vector<std::uint8_t> file;
+    std::string error;
+    skins::View view;
+    const char * refused = nullptr;
+    bool passed = Check(skins::Write(sources, file, error) && skins::Validate(file.data(), file.size(), view, refused) && view.header->skinCount == 2 &&
+                            view.header->remapCount == 3,
+                        "a skin table writes and validates");
+    const skins::SkinRecord * first = skins::Find(view, "skins/a_first");
+    const skins::SkinRecord * last = skins::Find(view, "skins/z_last");
+    passed = Check(first != nullptr && first->remapCount == 2 && std::string(view.strings + view.remaps[first->firstRemap + 1].to) == "models/c_b" &&
+                       last != nullptr && view.remaps[last->firstRemap].from == skins::kWildcard && skins::Find(view, "skins/m") == nullptr,
+                   "skins are found by name with their remaps, a wildcard's from left empty") && passed;
+
+    std::vector<skins::SkinSource> twice = sources;
+    twice.push_back(sources[0]);
+    passed = Check(!skins::Write(twice, file, error), "a skin named twice is refused") && passed;
+
+    passed = skins::Write(sources, file, error) && passed;
+    std::vector<std::uint8_t> tampered = file;
+    tampered.back() ^= 1U;
+    passed = Check(!skins::Validate(tampered.data(), tampered.size(), view, refused), "a tampered byte fails the checksum") && passed;
+
+    // The second skin's name offset pointing past the strings, the checksum made good again.
+    std::vector<std::uint8_t> past = file;
+    WriteLe32(past.data() + skins::kHeaderBytes + 12, 0xFFFFU);
+    WriteLe32(past.data() + 20, Fnv1a32(std::span<const std::uint8_t>(past).subspan(skins::kHeaderBytes)));
+    passed = Check(!skins::Validate(past.data(), past.size(), view, refused), "a name outside the strings is refused") && passed;
+
+    // The two skins' records swapped: names out of order.
+    std::vector<std::uint8_t> unordered = file;
+    std::swap_ranges(unordered.begin() + skins::kHeaderBytes, unordered.begin() + skins::kHeaderBytes + 4, unordered.begin() + skins::kHeaderBytes + 12);
+    WriteLe32(unordered.data() + 20, Fnv1a32(std::span<const std::uint8_t>(unordered).subspan(skins::kHeaderBytes)));
+    passed = Check(!skins::Validate(unordered.data(), unordered.size(), view, refused), "names out of order are refused") && passed;
+    return passed;
+}
+
 } // namespace
 
 int main()
@@ -1046,6 +1128,8 @@ int main()
     passed = AasSpecialAndRefusals() && passed;
     passed = SectionPlanning() && passed;
     passed = EntityDefReading() && passed;
+    passed = ModelDefWalk() && passed;
+    passed = SkinTables() && passed;
     passed = CollisionFiles() && passed;
     passed = AasSections() && passed;
 

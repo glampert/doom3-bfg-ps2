@@ -27,6 +27,10 @@ If you have questions concerning this license or the applicable additional terms
 */
 
 #include "../idlib/precompiled.h"
+
+#if defined( ID_PS2 )
+#include "ps2/game/skin_table.h"	// [PS2_D3BFG]: The map's cooked skins.
+#endif
 #pragma hdrstop
 
 
@@ -54,6 +58,24 @@ idDeclSkin::Parse
 ================
 */
 bool idDeclSkin::Parse( const char *text, const int textLength, bool allowBinaryVersion ) {
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The loaded map's cooked skins (D3KS) fill a skin they name, whatever its text: the
+	// PS2 registers no .skin file, so such a skin is otherwise implicit and maps everything to _default.
+	if ( const ps2::game::skins::View * cooked = ps2::game::skins::MapSkins() ) {
+		if ( const ps2::game::skins::SkinRecord * skin = ps2::game::skins::Find( *cooked, GetName() ) ) {
+			associatedModels.Clear();
+			for ( std::uint32_t i = 0; i < skin->remapCount; i++ ) {
+				const ps2::game::skins::RemapRecord & remap = cooked->remaps[ skin->firstRemap + i ];
+				skinMapping_t map;
+				map.from = remap.from == ps2::game::skins::kWildcard ? NULL : declManager->FindMaterial( cooked->strings + remap.from );
+				map.to = declManager->FindMaterial( cooked->strings + remap.to );
+				mappings.Append( map );
+			}
+			return false;
+		}
+	}
+#endif
+
 	idLexer src;
 	idToken	token, token2;
 

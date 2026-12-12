@@ -164,17 +164,17 @@ class MapLog(unittest.TestCase):
         self.assertEqual(details["player_views"]["player_ntsc.tga"]["fov"], [53.13, 41.112])
 
     def test_models(self):
-        passed, reason, details = runner.classify(completed(walked=True), IDENTITY, "ntsc", True, True)
+        passed, reason, details = runner.classify(completed(walked=True), IDENTITY, "ntsc", True, True, True)
         self.assertTrue(passed, reason)
         self.assertEqual(details["models"]["player"]["depth_hacks"], 1)
         for words, model_views in (("textured", models(npcs=models_line(textured=0))), ("probes", models(npcs=models_line(probed=0))),
                                    ("depth hack", models(player=models_line(1, 9, 1, 0))), ("MODELS", models(npcs=""))):
             with self.subTest(words=words):
-                passed, reason, _ = runner.classify(completed(walked=True, model_views=model_views), IDENTITY, "ntsc", True, True)
+                passed, reason, _ = runner.classify(completed(walked=True, model_views=model_views), IDENTITY, "ntsc", True, True, True)
                 self.assertFalse(passed)
                 self.assertIn(words, reason)
         # Release builds have no ps2_models: the captures alone.
-        self.assertTrue(runner.classify(completed(walked=True, model_views=models(npcs="", player="")), IDENTITY, "ntsc", True)[0])
+        self.assertTrue(runner.classify(completed(walked=True, model_views=models(npcs="", player="")), IDENTITY, "ntsc", True, False, True)[0])
 
     def test_rejects(self):
         cases = {
@@ -243,7 +243,7 @@ class MapLog(unittest.TestCase):
                 self.assertFalse(runner.classify(log, IDENTITY, "ntsc", False)[0])
 
     def test_screen_walk(self):
-        passed, reason, details = runner.classify(completed(walked=True), IDENTITY, "ntsc", True)
+        passed, reason, details = runner.classify(completed(walked=True), IDENTITY, "ntsc", True, False, True)
         self.assertTrue(passed, reason)
         self.assertEqual(details["screen_walk"]["guis"], 2)
         self.assertEqual(details["screen_walk"]["corridor"], "tim_gui_1/1")

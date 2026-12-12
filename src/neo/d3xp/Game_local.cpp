@@ -36,6 +36,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "ps2/deferred_object.h"
 #include "ps2/game/folded_statics.h"
 #include "ps2/game/gui_residency.h"
+#include "ps2/game/skin_table.h"
 #include "ps2/load_progress.h"
 #include "ps2/renderer/world.h"
 #include "ps2/system/video_mode.h"
@@ -939,6 +940,10 @@ void idGameLocal::LoadMap( const char * mapName, int randseed ) {
 
 	InitAsyncNetwork();
 
+#if defined( ID_PS2 )
+	ps2::game::skins::LoadMapSkins( mapName );	// [PS2_D3BFG]: The map's cooked skins, before the spawn names them.
+#endif
+
 	if ( !sameMap || ( mapFile && mapFile->NeedsReload() ) ) {
 		// load the .map file
 		if ( mapFile ) {
@@ -1601,6 +1606,7 @@ void idGameLocal::MapShutdown() {
 
 #if defined( ID_PS2 )
 	ps2::game::guis::ResetResidency();	// [PS2_D3BFG]: Window GUIs stay loaded only near the player.
+	ps2::game::skins::UnloadMapSkins();	// [PS2_D3BFG]: The map's cooked skins go with it.
 
 	// [PS2_D3BFG]: The map's AAS goes with it. id kept it for a later load of the same map, which
 	// tests only the name and geometry CRC that every section of a sectioned map shares.

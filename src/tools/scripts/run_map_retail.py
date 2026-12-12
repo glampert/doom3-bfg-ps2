@@ -674,12 +674,12 @@ def rigid_views(log: str) -> dict:
     return views
 
 
-def driver(identity: str, standard: str, screens: bool, debug: bool = False):
+def driver(identity: str, standard: str, screens: bool, debug: bool = False, models: bool = False):
     """One map change under the loading screen's capture, then the quit; with 'screens' (debug builds,
     whose setviewpos and noclip it needs) the walk past every GUI before leaving."""
     # This session follows the cinematics (the arrival camera's view, then the player's at their end).
     head = ["ps2_skipCinematics 0", "ps2_world models off", f"ps2_capture {capture_name(standard)} {CAPTURE_PERMILLE}", f"map {MAP}",
-            f"wait {MAP_FRAMES}", "ps2_memory maploaded", *player_view_commands(standard), *control_commands(standard, screens, screens, debug)]
+            f"wait {MAP_FRAMES}", "ps2_memory maploaded", *player_view_commands(standard), *control_commands(standard, screens, models, debug)]
     tail = ["disconnect", "wait 2", "ps2_memory mapleft", f'echo "{run_world.barrier(identity, "left")}"']
     left = lambda log: run_world.echoed(log, run_world.barrier(identity, "left"))
     if screens:
@@ -739,7 +739,7 @@ def check_models(log: str, standard: str) -> tuple[str | None, dict]:
     return None, details
 
 
-def classify(log: str, identity: str, standard: str, screens: bool, debug: bool = False) -> tuple[bool, str, dict]:
+def classify(log: str, identity: str, standard: str, screens: bool, debug: bool = False, models: bool = False) -> tuple[bool, str, dict]:
     """The loading screen's capture and summary lines, the section played with its player and left,
     and the startup ledger recovered at shutdown; with 'screens' the walk past the GUIs; with 'debug'
     the game's models' MODELS lines."""
@@ -758,12 +758,13 @@ def classify(log: str, identity: str, standard: str, screens: bool, debug: bool 
                 hud_weapon_capture_name(standard, True), hud_weapon_capture_name(standard, True, True),
                 layer_capture_name(standard, False), layer_capture_name(standard, True), layer_capture_name(standard, True, True)} | \
                {walk_capture_name(standard, leg[0]) for leg in WALK if leg[4]} | \
-               ({gui_capture_name(standard, True), gui_capture_name(standard, False), models_capture_name(standard, "player")} if screens else set())
+               ({gui_capture_name(standard, True), gui_capture_name(standard, False)} if screens else set()) | \
+               ({models_capture_name(standard, "player")} if models else set())
     if set(views) != expected:
         return False, "the player's view was not captured unlit, lit by its lightmaps, textured, at the player start with and without " \
             "its HUD, along the walk and with the pistol's pickup", {}
     # The guards' camera (ps2_world view, no player view) logs its capture alone.
-    if screens and f"capture={models_capture_name(standard, 'npcs')} " not in log:
+    if models and f"capture={models_capture_name(standard, 'npcs')} " not in log:
         return False, "the game's models were not captured from the guards' camera", {}
     if any(view["area"] < 0 or view["areas"] == 0 or view["batches"] == 0 for view in views.values()):
         return False, "a player view capture drew no world area", {}
@@ -781,9 +782,9 @@ def classify(log: str, identity: str, standard: str, screens: bool, debug: bool 
     failure, controls = check_controls(log, standard)
     if failure is not None:
         return False, failure, {}
-    models = None
-    if screens and debug:
-        failure, models = check_models(log, standard)
+    model_views = None
+    if models and debug:
+        failure, model_views = check_models(log, standard)
         if failure is not None:
             return False, failure, {}
     screen_walk = None
@@ -815,7 +816,7 @@ def classify(log: str, identity: str, standard: str, screens: bool, debug: bool 
     return True, "mars_city1 loaded its first section under the loading screen, drew the player's view, walked through the " \
         "office's door with the pad as the game opened it, took its controls and left it", {"capture_permille": permille, "loading": loading, "player_views": views, "hud": hud, "walk": walk, "door": door, "controls": controls,
                         "map": changes[0],
-                        "ledgers": ledgers, "screen_walk": screen_walk, "models": models}
+                        "ledgers": ledgers, "screen_walk": screen_walk, "models": model_views}
 
 
 def pixel(pixels: bytes, width: int, x: int, y: int) -> tuple:
@@ -1038,8 +1039,11 @@ def menu_driver(identity: str, standard: str):
             commands += [f"ps2_capture {menu_capture_name(standard, step)}", "wait 1"]
     commands += ["ps2_memory menu", f"ps2_capture {menu_capture_name(standard, 'loading')} {CAPTURE_PERMILLE}", "ps2_uiRetail key enter"]
     yield commands, lambda log: run_headless.MAP_LOADED_RE.search(log) is not None
-    walk = ["ps2_world textures off", "ps2_world lightmaps off", "g_showHud 0", "wait 2", "ps2_usercmd", *walk_commands(standard, False),
-            "ps2_world textures on", "ps2_world lightmaps on", "g_showHud 1", "wait 2", f"ps2_capture {slice_capture_name(standard)}", "wait 2"]
+    # The walk's captures are held to references of the world alone: the game's models off until the
+    # slice's capture, which shows them.
+    walk = ["ps2_world models off", "ps2_world textures off", "ps2_world lightmaps off", "g_showHud 0", "wait 2", "ps2_usercmd",
+            *walk_commands(standard, False), "ps2_world models on", "ps2_world textures on", "ps2_world lightmaps on", "g_showHud 1", "wait 2",
+            f"ps2_capture {slice_capture_name(standard)}", "wait 2"]
     yield ([f"wait {MAP_FRAMES}", "ps2_memory maploaded", f"wait {SLICE_START_FRAMES}", *walk, f"ps2_world load {MAP}", "disconnect",
             f"wait {MENU_RETURN_FRAMES}", "ps2_memory mapleft",
             "ps2_uiRetail status", f'echo "{run_world.barrier(identity, "back")}"', f"ps2_capture {menu_capture_name(standard, 'back')}",
@@ -1107,7 +1111,7 @@ def classify_menu(log: str, identity: str, standard: str) -> tuple[bool, str, di
 def stage_menu_package(args: argparse.Namespace, output: Path, standard: str) -> Path:
     if not PICTURE.is_file():
         raise ValueError(f"missing loading picture {PICTURE}; run make map-cook-retail")
-    return stage_retail(args.build, output, standard, args.catalog, movies=True, menu=True, retail_data=args.data, maps=(MAP,))
+    return stage_retail(build_directory(args), output, standard, args.catalog, movies=True, menu=True, retail_data=args.data, maps=(MAP,))
 
 
 def stage_package(args: argparse.Namespace, output: Path, standard: str) -> Path:
@@ -1122,9 +1126,12 @@ def build_directory(args: argparse.Namespace) -> str:
 
 
 def run(args: argparse.Namespace, standard: str, version: str) -> bool:
-    # The walk past the screens (G4) runs on a heap above 32 MB: the debug heap stays at its edge through
-    # it, and the GUIs' page-outs tip it over at varying stops. Its ledgers are measured against 32 MB.
-    screens = args.heap > 32
+    # The walk past the screens (G4, --screens) runs on a heap above 32 MB: the debug heap stays at its
+    # edge through it, and the GUIs' page-outs tip it over at varying stops. Its ledgers are measured
+    # against 32 MB. Since R4 E6 the console session's debug run needs the larger heap anyway, and there
+    # it captures the game's models.
+    screens = args.screens
+    models = args.heap > 32
 
     def verify(name: str, player: bool = False, walk: bool = False):
         def check(output: Path) -> dict:
@@ -1143,8 +1150,8 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
 
     if args.session in (None, "console") and not run_world.run_session(
             args, standard, version, "map_retail", lambda output: stage_package(args, output, standard),
-            lambda identity: driver(identity, standard, screens, args.build == "debug"),
-            lambda log, identity: classify(log, identity, standard, screens, args.build == "debug"),
+            lambda identity: driver(identity, standard, screens, args.build == "debug", models),
+            lambda log, identity: classify(log, identity, standard, screens, args.build == "debug", models),
             verify(capture_name(standard), True), PICTURE):
         return False
     return args.session == "console" or run_world.run_session(
@@ -1163,7 +1170,9 @@ def main() -> int:
     parser.add_argument("--session", choices=("console", "menu"), help="default: both, the console's map command and the menu's New Game")
     parser.add_argument("--heap", type=int, default=32,
                         help="the build's HEAP_ARENA_MB; above 32 (build/debug-heapN, PCSX2's ExtraMemory for the run) the console "
-                             "session walks past every GUI of section 0 (setviewpos, noclip)")
+                             "session also captures the game's models")
+    parser.add_argument("--screens", action="store_true",
+                        help="the console session walks past every GUI of section 0 (setviewpos, noclip; a heap above 32 MB)")
     parser.add_argument("--emulator", type=Path, default=smoke.DEFAULT_EMULATOR)
     parser.add_argument("--config", type=Path, default=smoke.DEFAULT_CONFIG)
     # The console session waits out the cinematics and the briefing, then walks past the screens (debug):
@@ -1172,9 +1181,11 @@ def main() -> int:
     args = parser.parse_args()
     if not 0 < args.timeout_scale <= 10:
         parser.error("timeout scale must be positive and at most 10")
-    if not 32 <= args.heap <= 128 or (args.heap > 32 and (args.build != "debug" or args.session == "menu")):
-        parser.error("a heap above 32 MB is a debug measurement of the console session (make HEAP_ARENA_MB=N)")
-    if args.heap > 32:
+    if not 32 <= args.heap <= 128 or (args.heap > 32 and args.build != "debug"):
+        parser.error("a heap above 32 MB is a debug build's (make HEAP_ARENA_MB=N)")
+    if args.screens and (args.heap == 32 or args.session == "menu"):
+        parser.error("the walk past the screens is the console session's, on a heap above 32 MB")
+    if args.screens:
         args.session = "console"
     original = None
     try:

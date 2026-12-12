@@ -275,9 +275,8 @@ PS2_COLD_FUNC void idCommonLocal::InitProduction()
     consoleHistory.ClearHistory();
     eventLoop->Init();
     declManager->Init();
-    // The skins (id's Init2, whose sound shaders s_noSound leaves out): without them every skin an
-    // entity names is an implicit default that draws all its surfaces with _default.
-    declManager->RegisterDeclFolder("skins", ".skin", DECL_SKIN);
+    // No .skin folder (id's Init2, with sound shaders s_noSound leaves out): a map's cooked skins fill
+    // the skins its entities name (ps2/game/skin_table.h); the 650 declarations cost 178 KB.
     // The window GUIs' manager (in-world screens and panels), which the game's entities load; its
     // device context's font is a logical one until a UI owner exists.
     uiManager->Init();

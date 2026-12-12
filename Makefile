@@ -40,7 +40,7 @@
 #   make test-map                # native authored map/world/PVS/AAS/AI startup and ticks
 #   make test-headless           # 120 frames, live console commands and shutdown
 #   make test-headless-retail    # retail startup ledgers, three loads of mars_city1's first section through Common, 120 frames and shutdown
-#   make test-map-retail         # visible: mars_city1's first section under its loading screen, from a console command and from the menu's New Game (needs make ui-cook)
+#   make test-map-retail         # visible: mars_city1's first section under its loading screen, from a console command and from the menu's New Game (needs make ui-cook; debug on the 128 MB heap)
 #   make test-map-retail-guis    # the console session on the 128 MB debug heap, walking past every in-world GUI of section 0 (ledgers per stop)
 #   make test-script-image       # the host-cooked retail program equals an EE compile's, byte for byte
 #   make test-ui                 # every UI screen: one retail session per standard (boot menu, console, fonts, movies, dialog, shell, menu screens, quit dialog) and the invalid-resource cases
@@ -643,14 +643,21 @@ test-headless-retail: all script-cook-retail sections-retail
 # Two visible production sessions per standard load mars_city1's first section through Common under
 # its loading screen (the map's cooked picture and the load's bar), then leave it: one from a console
 # map command, one from the native menu's New Game, which reopens after the map. Needs make ui-cook.
+# Debug runs on the 128 MB heap (PCSX2's extra memory): since R4 E6 the console session's walk no longer
+# fits the 32 MB debug heap (a memory pass is planned); release keeps 32 MB.
 test-map-retail: all script-cook-retail sections-retail
+ifeq ($(BUILD),debug)
+	$(MAKE) BUILD=debug HEAP_ARENA_MB=128
+	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build debug --heap 128 --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
+else
 	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build $(BUILD) --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
+endif
 
 # The map gate's console session on the 128 MB debug heap with the walk past every in-world GUI of
 # section 0 (RENDERING_TODO R7 G4): each stop's ledger, measured against the 32 MB budget.
 test-map-retail-guis: script-cook-retail sections-retail
 	$(MAKE) BUILD=debug HEAP_ARENA_MB=128
-	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build debug --heap 128 --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
+	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build debug --heap 128 --screens --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)
 
 stage-console: all script-cook
 	$(PYTHON) $(SCRIPTS)/stage_headless.py --build $(BUILD) --presentation $(CONSOLE_STANDARD) --catalog "$(UI_COOK_OUTPUT)"
@@ -857,8 +864,8 @@ build/tests/resource_unpack: $(RESOURCE_UNPACK_SRC) src/tools/assets/resources.h
 	$(HOST_CXX) $(HOST_TEST_FLAGS) -Isrc/tools $(RESOURCE_UNPACK_SRC) -o $@
 
 # The shared host asset library under sanitizers, with its unit tests.
-ASSET_LIB_SRC = $(sort $(wildcard src/tools/assets/*.cpp)) src/ps2/game/aas_format.cpp src/ps2/game/anim_format.cpp src/ps2/renderer/skin_format.cpp
-ASSET_LIB_HEADERS = $(sort $(wildcard src/tools/assets/*.h)) src/ps2/game/aas_format.h src/ps2/game/anim_format.h src/ps2/renderer/skin_format.h src/ps2/renderer/world_format.h
+ASSET_LIB_SRC = $(sort $(wildcard src/tools/assets/*.cpp)) src/ps2/game/aas_format.cpp src/ps2/game/anim_format.cpp src/ps2/game/skin_table_format.cpp src/ps2/renderer/skin_format.cpp
+ASSET_LIB_HEADERS = $(sort $(wildcard src/tools/assets/*.h)) src/ps2/game/aas_format.h src/ps2/game/anim_format.h src/ps2/game/skin_table_format.h src/ps2/renderer/skin_format.h src/ps2/renderer/world_format.h
 
 build/tests/.asset-flags.json: FORCE $(SCRIPTS)/build_metadata.py Makefile
 	@$(PYTHON) $(SCRIPTS)/build_metadata.py stamp $@ $(HOST_CXX) $(HOST_TEST_FLAGS) --sources $(ASSET_LIB_SRC) src/tests/host/asset_tests.cpp

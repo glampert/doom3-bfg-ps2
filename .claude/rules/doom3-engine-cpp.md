@@ -219,11 +219,14 @@ file keeps only what most engine edits need.
   it frees it; a layer's level follows its lights' shader colours, so On/Off, levels and fades show
   with no other call. A light the game never spawns leaves its layer dark. mars_city1's start-room
   lights stay off in section 0: the hangar cinematic that switches them lies in section 2 (M3_TODO).
-- **Production registers declaration folders itself** (`InitProduction`): id's `Init2` (skins, sound
-  shaders) never ran on the PS2 until 2026-12-12, so every skin an entity named was an implicit default
-  mapping all its surfaces to `_default`. Skins are registered now; sound shaders stay out (`s_noSound`). A
-  declaration type that reads as defaulted everywhere may simply not be registered: check `listSkins all`
-  and its kin (debug).
+- **No `.skin` files on the PS2: a map's skins are cooked** (2026-12-12): production registers no
+  `skins` folder (id's `Init2`, sound shaders too), and the world cook writes `<map>.d3ks`
+  (`ps2/game/skin_table_format.h`), the skins the map's entities name with only the remaps of materials
+  its meshes draw. `idGameLocal::LoadMap` loads it, `MapShutdown` frees it, and `idDeclSkin::Parse` fills
+  a skin it names from it (tagged); any other skin parses from its text (the 20 declared in material
+  files) or is id's default, every material to `_default`. Registering the 650 declarations cost 178 KB of
+  debug heap after a spawn; the table costs 60. New data that names a skin must be seen by the cook's walk
+  (`AddClassMeshes`: models' `skin`, every `skin*` key).
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the

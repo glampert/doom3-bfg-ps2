@@ -372,9 +372,13 @@ surfaces; production now registers it (sound shaders stay out with `s_noSound`).
 samples an intrinsic (`_white`) with another sampler than the UI's is a game image now, not a fatal
 error. The cook's GUI material gathering replaced the world's extra materials (it now adds to them), and
 its skin scan kept backslashes in skin names, so no backslash-declared skin ever matched (static models
-included). The skins' declarations cost 95 KB at startup and 178 KB after the spawn (debug): the 32 MB
-debug `test-map-retail` walk no longer fits (it had kept at most 100 KB free); E6b cooks each map's skins
-into a table of its own instead.
+included). The skins' declarations cost 95 KB at startup and 178 KB after the spawn (debug), so E6b
+(2026-12-12) cooks each map's skins into a table of its own instead (`<map>.d3ks`,
+`ps2/game/skin_table_format.h`): 45 skins for mars_city1, keeping only the 121 remaps of materials its
+meshes draw (64 left out), 6,120 bytes; loaded with the map, freed at its shutdown, read by a tagged
+`idDeclSkin::Parse`. Startup is back to its old ledger and the spawn costs 60 KB more than without
+skins. The 32 MB debug `test-map-retail` walk still runs out (at the pistol's model declaration after
+`give`, 27.3 MB live): its debug runs moved to the 128 MB heap until a memory pass.
 
 ### E7: memory, cost and the R4 gate
 
