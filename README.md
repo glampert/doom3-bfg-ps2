@@ -31,9 +31,10 @@ doors opening, with the original HUD drawn over the view.
 
 [![Mars City 1 rendered by the port in PCSX2](docs/images/readme-mars_city1-ntsc.png)](docs/images/readme-mars_city1-ntsc.png)
 
-*The first retail level, Mars City 1, drawn by the port's VU1 world renderer (PCSX2, NTSC, 640x448):
-lightmapped walls, floor textures with their bump maps baked in, and the Martian sky box seen
-through the windows and open doorways. Characters, doors, dynamic lights and effects are not drawn yet.*
+*The first retail level, Mars City 1, played in the port (PCSX2, NTSC, 640x448): the VU1 world renderer's
+lightmapped walls, with bump maps baked into their textures, the in-world GUI screens and the player's HUD,
+and the level's animated characters, skinned on VU1 and lit from baked light probes. Dynamic lights,
+shadows and most effects are not drawn yet.*
 
 See the [roadmap](docs/plans/IMPLEMENTATION_PLAN.md) and [port status](docs/PORT_STATUS.md)
 for detailed progress and current limitations. Original game data is not included;
