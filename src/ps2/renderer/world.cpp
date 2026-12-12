@@ -276,6 +276,12 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
         const bool material = draw.material != kNoModelMaterial;
         PS2_AssertMsg((draw.joints != nullptr) == skinned, "a pass mixes the model paths");
 
+        // A translucent surface draws with the passes (DrawModelPasses).
+        if (draw.passes)
+        {
+            continue;
+        }
+
         // A batch with a world material is in the pass's plan (BeginPass): its texture's next use.
         if (material)
         {
@@ -318,6 +324,74 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
     }
 
     if (skinned)
+    {
+        list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
+    }
+}
+
+// The models' translucent surfaces (eyes, hair, lenses) in 'phase': each batch again per pass of its
+// material in the phase, in the plan's order (BeginPass), under its entity's matrix through model_skin;
+// a lit diffuse takes the entity's ambient block. Depth tested, unwritten, as the areas' passes.
+static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::DrawContext context, PassPhase phase, bool & blending)
+{
+    u32 count = 0;
+    const ModelDraw * const draws = ModelDraws(count);
+    bool program = false;
+
+    for (u32 index = 0; index < count; ++index)
+    {
+        const ModelDraw & draw = draws[index];
+        const u32 passes = draw.passes ? PassCount(s_passTextures, draw.material) : 0U;
+
+        for (u32 pass = 0; pass < passes; ++pass)
+        {
+            if (PassPhaseOf(s_passTextures, draw.material, pass) != phase || !AreaPass(s_passTextures, draw.material, pass))
+            {
+                continue;
+            }
+
+            AdvanceBatch(s_passTextures);
+            const void * color = nullptr;
+            const void * const state = GuiState(s_passTextures, list, draw.material, pass, &color);
+
+            if (state == nullptr)
+            {
+                continue;
+            }
+
+            if (!blending)
+            {
+                gs::SetPassBlend(list, context, PhaseBlend(phase), false);
+                blending = true;
+            }
+
+            if (!program)
+            {
+                list.SetProgram(vu::Program::ModelSkin);
+                program = true;
+            }
+
+            UseMatrix(list, level, kModelMatrix + draw.transform);
+            const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+            qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords,
+                                                      color != nullptr ? color : ModelColorBlock(draw.transform), kPageStateBlockQwords, nullptr,
+                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords);
+
+            for (u32 slot = 0; slot < draw.paletteCount; ++slot)
+            {
+                CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[slot]);
+                palette += vu::kSkinPaletteJointQwords;
+            }
+
+#if PS2_D3BFG_FRAME_LOG
+            ++s_drawStats.batches;
+            ++s_drawStats.passBatches;
+            s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
+        }
+    }
+
+    if (program)
     {
         list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
     }
@@ -762,7 +836,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
 
     for (u32 index = 0; index < modelCount; ++index)
     {
-        if (models[index].material != kNoModelMaterial)
+        if (models[index].material != kNoModelMaterial && !models[index].passes)
         {
             PlanModelBatch(level.textures, models[index].material, s_texturesEnabled);
         }
@@ -812,6 +886,20 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
             if (draw.first)
             {
                 PlanGuiPass(level.textures, draw.material, draw.pass);
+            }
+        }
+
+        // Then the models' translucent surfaces' passes of the phase (DrawModelPasses).
+        for (u32 index = 0; index < modelCount; ++index)
+        {
+            const u32 material = models[index].material;
+
+            for (u32 pass = 0; models[index].passes && pass < PassCount(level.textures, material); ++pass)
+            {
+                if (PassPhaseOf(level.textures, material, pass) == static_cast<PassPhase>(phase) && AreaPass(level.textures, material, pass))
+                {
+                    PlanGuiPass(level.textures, material, pass);
+                }
             }
         }
     }
@@ -1170,6 +1258,11 @@ void EndPass()
         if (current == PassPhase::Glow && s_texturesEnabled)
         {
             DrawGuis(list, level, context, unlit);
+        }
+
+        if (s_texturesEnabled)
+        {
+            DrawModelPasses(list, level, context, current, blending);
         }
     }
 

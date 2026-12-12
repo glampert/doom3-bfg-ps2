@@ -49,6 +49,7 @@ struct Md5Mesh
     std::vector<std::uint16_t> indices;
     std::vector<std::uint8_t> meshJoints; // the joints any vertex of the mesh weights
     float maxJointVertDist = 0.0f;        // farthest vertex from a joint it weights, in the bind pose
+    bool eyeball = false;                 // its UVs are id's eyeball deform's (BakeEyeballDeform)
 };
 
 struct Md5Model
@@ -143,6 +144,14 @@ struct Md5BatchPlan
 
 // False when a triangle alone needs more joints than the caps allow (or a cap is too small).
 bool BuildMd5Batches(const Md5Mesh & mesh, const Md5BatchCaps & caps, bool grow, std::vector<Md5BatchPlan> & output);
+
+// id's R_EyeballDeform at the bind pose, for a mesh whose material has 'deform eyeBall': its
+// triangles fall into islands sharing vertices, an eye (more than one triangle) and two single
+// triangles; the nearer marks the eye's origin, whose normal and the way to the farther (the focus)
+// project the eye's UVs, 0.5 + the vertex's offset from the origin along each. The single triangles
+// are dropped and 'eyeball' set. False, the mesh unchanged, when the islands are not three (id draws
+// nothing then).
+bool BakeEyeballDeform(Md5Mesh & mesh, std::string & error);
 
 // How a quantized animation stores its rotations: id's animated x, y and z with w rebuilt (Xyz), or
 // each rotating joint's whole quaternion as the index of its largest component and the other three

@@ -1580,6 +1580,9 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
     std::size_t totalBytes = 0;
     std::size_t totalVertices = 0;
     std::size_t totalBatches = 0;
+    // Eye surfaces whose deform was baked, and those refused (id draws nothing of them).
+    std::size_t eyeballs = 0;
+    std::string eyeballRefusals;
 
     for (const std::string & mesh : meshes)
     {
@@ -1596,7 +1599,34 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
             continue;
         }
 
-        if (!catalog.Read(name, bytes, error) || !ParseMd5Mesh(bytes, model, error) || !CookSkin(model, file, stats, error))
+        if (!catalog.Read(name, bytes, error) || !ParseMd5Mesh(bytes, model, error))
+        {
+            return Fail(name + ": " + error);
+        }
+
+        // An eye's material deforms it (id's R_EyeballDeform): its UVs are baked at the bind pose.
+        for (Md5Mesh & surface : model.meshes)
+        {
+            const auto found = declared.find(Lowercase(surface.material));
+
+            if (found == declared.end() || found->second.deform != "eyeball")
+            {
+                continue;
+            }
+
+            std::string refusal;
+
+            if (BakeEyeballDeform(surface, refusal))
+            {
+                ++eyeballs;
+            }
+            else
+            {
+                eyeballRefusals += std::string(eyeballRefusals.empty() ? "" : ", ") + JsonString(mesh + " " + surface.material + ": " + refusal);
+            }
+        }
+
+        if (!CookSkin(model, file, stats, error))
         {
             return Fail(name + ": " + error);
         }
@@ -1644,7 +1674,8 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
     }
 
     report += "\n  ],\n  \"missing\": [" + missing + "],\n  \"undeclared_materials\": [" + undeclared + "],\n  \"vertices\": " + std::to_string(totalVertices) + ",\n  \"batches\": " +
-              std::to_string(totalBatches) + ",\n  \"file_bytes\": " + std::to_string(totalBytes) + "\n}\n";
+              std::to_string(totalBatches) + ",\n  \"file_bytes\": " + std::to_string(totalBytes) + ",\n  \"eyeballs\": " + std::to_string(eyeballs) +
+              ",\n  \"eyeball_refusals\": [" + eyeballRefusals + "]\n}\n";
     // The table keeps a remap only for a material the map's meshes draw (or "*"): a skin written for
     // several bodies names the others' materials too, and filling it would parse them all. Its declared
     // replacements join the world's materials.
@@ -2015,7 +2046,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
     // kD3txNoTexture when the image is unavailable.
     const auto CookImage = [&](const std::string & key, const std::string & image, const std::string & label, bool & coverage,
                                const std::function<void(RgbaImage &, bool &, RgbaImage &)> & prepare, std::uint32_t & index, int face = 0,
-                               const TexturePolicy * custom = nullptr) -> bool
+                               const TexturePolicy * custom = nullptr, bool clamp = false) -> bool
     {
         const auto previous = cooked.find(key);
 
@@ -2045,8 +2076,18 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         TexturePolicy policy = custom != nullptr ? *custom : job.policy;
         policy.formatSource = reference.width > 0 ? &reference : nullptr;
 
-        if (!CookTexture(pixels, policy, GstxUsage::Diffuse, texture, error) || !WriteGstxV2(texture.image, file, error) ||
-            !ReadGstxV2(file, check, error))
+        if (!CookTexture(pixels, policy, GstxUsage::Diffuse, texture, error))
+        {
+            return Fail(label + ": " + error);
+        }
+
+        if (clamp)
+        {
+            texture.image.wrapS = GstxWrap::Clamp;
+            texture.image.wrapT = GstxWrap::Clamp;
+        }
+
+        if (!WriteGstxV2(texture.image, file, error) || !ReadGstxV2(file, check, error))
         {
             return Fail(label + ": " + error);
         }
@@ -2264,6 +2305,50 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
             // in the alpha over white for a multiply, the image's own alpha for a blend.
             const auto prepare = [&Opaque, &planned](RgbaImage & pixels, bool &, RgbaImage &)
             {
+                // An eye's constant texture matrix, baked: each texel samples the image (bilinear,
+                // repeating, as id's sampler does) where the matrix sends its UV.
+                if (planned.bakedMatrix)
+                {
+                    const std::array<float, 6> & m = *planned.bakedMatrix;
+                    const RgbaImage source = pixels;
+
+                    for (int y = 0; y < pixels.height; ++y)
+                    {
+                        for (int x = 0; x < pixels.width; ++x)
+                        {
+                            const float s = (static_cast<float>(x) + 0.5f) / static_cast<float>(pixels.width);
+                            const float t = (static_cast<float>(y) + 0.5f) / static_cast<float>(pixels.height);
+                            const float u = (m[0] * s + m[1] * t + m[2]) * static_cast<float>(source.width) - 0.5f;
+                            const float v = (m[3] * s + m[4] * t + m[5]) * static_cast<float>(source.height) - 0.5f;
+                            const int x0 = static_cast<int>(std::floor(u));
+                            const int y0 = static_cast<int>(std::floor(v));
+                            const float fu = u - static_cast<float>(x0);
+                            const float fv = v - static_cast<float>(y0);
+                            std::array<float, 4> sum = {};
+
+                            for (int corner = 0; corner < 4; ++corner)
+                            {
+                                const int cx = ((x0 + (corner & 1)) % source.width + source.width) % source.width;
+                                const int cy = ((y0 + (corner >> 1)) % source.height + source.height) % source.height;
+                                const float weight = ((corner & 1) != 0 ? fu : 1.0f - fu) * ((corner >> 1) != 0 ? fv : 1.0f - fv);
+                                const std::uint8_t * texel = source.At(cx, cy);
+
+                                for (std::size_t channel = 0; channel < 4; ++channel)
+                                {
+                                    sum[channel] += weight * static_cast<float>(texel[channel]);
+                                }
+                            }
+
+                            std::uint8_t * texel = pixels.At(x, y);
+
+                            for (std::size_t channel = 0; channel < 4; ++channel)
+                            {
+                                texel[channel] = static_cast<std::uint8_t>(std::clamp(std::round(sum[channel]), 0.0f, 255.0f));
+                            }
+                        }
+                    }
+                }
+
                 if (planned.source == PassImage::Opaque || planned.source == PassImage::Diffuse)
                 {
                     Opaque(pixels);
@@ -2284,10 +2369,20 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                 }
             };
 
-            const char * suffix = planned.source == PassImage::Luminance          ? "#luminance"
-                                  : planned.source == PassImage::InverseLuminance ? "#inverse-luminance"
-                                  : planned.source == PassImage::Alpha            ? "#alpha"
-                                                                                  : "";
+            std::string suffix = planned.source == PassImage::Luminance          ? "#luminance"
+                                 : planned.source == PassImage::InverseLuminance ? "#inverse-luminance"
+                                 : planned.source == PassImage::Alpha            ? "#alpha"
+                                                                                 : "";
+
+            if (planned.bakedMatrix)
+            {
+                suffix += "#matrix";
+
+                for (const float entry : *planned.bakedMatrix)
+                {
+                    suffix += ":" + std::to_string(entry);
+                }
+            }
 
             // id loads a blend stage's image as TD_DEFAULT (some ship only as diffuse), a diffuse
             // stage's as TD_DIFFUSE.
@@ -2296,7 +2391,8 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                 const std::string image = GeneratedImageName(planned.image, usage);
                 const bool skip = planned.source == PassImage::Diffuse && usage != kTextureUsageDiffuse;
 
-                if (texture == kD3txNoTexture && !skip && !CookImage(image + suffix, image, planned.image, opaqueCoverage, prepare, texture))
+                if (texture == kD3txNoTexture && !skip &&
+                    !CookImage(image + suffix, image, planned.image, opaqueCoverage, prepare, texture, 0, nullptr, planned.bakedMatrix.has_value()))
                 {
                     return false;
                 }

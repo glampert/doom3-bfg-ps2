@@ -356,9 +356,19 @@ triangles, the path, joints per palette) the runner checks.
       without probes, 1.0. Debug `ps2_world ambient X Y Z` logs the light at a point (`AMBIENT`), and each
       `MODELS` line counts the entities lit by probes and by fallbacks. `d3wd.World.ambient_light` is the
       host's twin; the retail world gate holds 138 points to it (production.md).
-- [ ] Shading still to do: `shaderParms` colours (a stage colour the entity's parms drive), and the
-      material's translucent and additive stages as passes, as the world draws them (eyes, muzzle flashes,
-      glass are left out by name today).
+- [x] Eyes, hair and lenses (2026-12-12): a game entity's surface whose material is translucent draws its
+      cooked passes after the opaque models, in the world's pass phases (`DrawModelPasses`: each batch again
+      per pass of the phase through `model_skin`, depth tested and unwritten, a lit diffuse with the
+      entity's ambient block), its state and colour blocks from the GUIs' pool. Eyes deform (`deform
+      eyeBall`): the entity mesh cook bakes id's `R_EyeballDeform` at the bind pose (`BakeEyeballDeform`:
+      the eye's UVs projected from its origin triangle towards its focus, the two mark triangles dropped,
+      28 eye surfaces in mars_city1) and flags the D3SK surface (v2, `kSurfaceEyeball`); the runtime draws
+      an eyeball deform only on a flagged surface. A skin swaps eye materials on the same UVs, so the eye
+      stage's constant `centerScale` is baked into its pass texture, clamped. The `MODELS` line counts the
+      surfaces drawn so (`translucent=`). Teeth already drew (alpha-tested diffuse).
+- [ ] Shading still to do: `shaderParms` colours (a stage colour the entity's parms drive); muzzle flashes
+      (`deform sprite`, stages shown for a moment after `parm4`); eyes whose texture matrix moves with time
+      (`leftbet`'s tables); the scene's models (`ps2_models`) still leave translucent surfaces out.
 - [x] `test-map-retail-guis` (the 128 MB heap: on 32 MB the debug heap's edge refuses the characters'
       skins late in the session) captures the game's models textured and lit after the walk: the window
       guards from a fixed camera, and the player's view with the flashlight's depth hack; each `MODELS`

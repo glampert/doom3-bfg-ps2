@@ -1182,4 +1182,177 @@ Md5AnimError HalveMd5AnimRate(const Md5Anim & anim)
     return error;
 }
 
+bool BakeEyeballDeform(Md5Mesh & mesh, std::string & error)
+{
+    using Vec3 = std::array<float, 3>;
+    const auto sub = [](const Vec3 & a, const Vec3 & b)
+    {
+        return Vec3{ a[0] - b[0], a[1] - b[1], a[2] - b[2] };
+    };
+    const auto dot = [](const Vec3 & a, const Vec3 & b)
+    {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    const auto cross = [](const Vec3 & a, const Vec3 & b)
+    {
+        return Vec3{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+    };
+    const auto normalize = [&dot](Vec3 & v)
+    {
+        const float length = std::sqrt(dot(v, v));
+
+        if (length > 0.0f)
+        {
+            v = { v[0] / length, v[1] / length, v[2] / length };
+        }
+    };
+
+    // AddTriangleToIsland_r: a triangle joins the island of any triangle it shares a vertex index with.
+    const std::size_t triangles = mesh.indices.size() / 3;
+    std::vector<int> island(triangles, -1);
+    std::vector<std::vector<std::size_t>> islands;
+
+    for (std::size_t seed = 0; seed < triangles; ++seed)
+    {
+        if (island[seed] >= 0)
+        {
+            continue;
+        }
+
+        const int current = static_cast<int>(islands.size());
+        islands.emplace_back();
+        std::vector<std::size_t> pending = { seed };
+        island[seed] = current;
+
+        while (!pending.empty())
+        {
+            const std::size_t triangle = pending.back();
+            pending.pop_back();
+            islands.back().push_back(triangle);
+
+            for (std::size_t other = 0; other < triangles; ++other)
+            {
+                if (island[other] >= 0)
+                {
+                    continue;
+                }
+
+                bool shares = false;
+
+                for (std::size_t a = 0; a < 3 && !shares; ++a)
+                {
+                    for (std::size_t b = 0; b < 3 && !shares; ++b)
+                    {
+                        shares = mesh.indices[triangle * 3 + a] == mesh.indices[other * 3 + b];
+                    }
+                }
+
+                if (shares)
+                {
+                    island[other] = current;
+                    pending.push_back(other);
+                }
+            }
+        }
+    }
+
+    if (islands.size() != 3)
+    {
+        error = std::to_string(islands.size()) + " triangle islands, not an eye and its two marks";
+        return false;
+    }
+
+    // Each island's bounds' centre.
+    std::vector<Vec3> middles;
+
+    for (const std::vector<std::size_t> & members : islands)
+    {
+        Vec3 low = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+        Vec3 high = { -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max() };
+
+        for (const std::size_t triangle : members)
+        {
+            for (std::size_t corner = 0; corner < 3; ++corner)
+            {
+                const Vec3 & p = mesh.vertices[mesh.indices[triangle * 3 + corner]].position;
+
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    low[axis] = std::min(low[axis], p[axis]);
+                    high[axis] = std::max(high[axis], p[axis]);
+                }
+            }
+        }
+
+        middles.push_back({ (low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, (low[2] + high[2]) * 0.5f });
+    }
+
+    std::vector<std::uint16_t> indices;
+
+    for (std::size_t eye = 0; eye < islands.size(); ++eye)
+    {
+        if (islands[eye].size() == 1)
+        {
+            continue;
+        }
+
+        // The islands by distance from the eye's centre: itself, its origin, its focus.
+        std::array<std::size_t, 3> order = { 0, 1, 2 };
+        std::array<float, 3> distance = {};
+
+        for (std::size_t other = 0; other < 3; ++other)
+        {
+            const Vec3 way = sub(middles[other], middles[eye]);
+            distance[other] = std::sqrt(dot(way, way));
+        }
+
+        std::stable_sort(order.begin(), order.end(), [&distance](std::size_t a, std::size_t b)
+                         {
+                             return distance[a] < distance[b];
+                         });
+
+        const std::size_t originIsland = order[1];
+        const Vec3 origin = middles[originIsland];
+        Vec3 dir = sub(middles[order[2]], origin);
+        normalize(dir);
+
+        const std::size_t mark = islands[originIsland][0];
+        const Vec3 & p1 = mesh.vertices[mesh.indices[mark * 3 + 0]].position;
+        const Vec3 & p2 = mesh.vertices[mesh.indices[mark * 3 + 1]].position;
+        const Vec3 & p3 = mesh.vertices[mesh.indices[mark * 3 + 2]].position;
+        Vec3 v1 = sub(p2, p1);
+        normalize(v1);
+        Vec3 v2 = sub(p3, p1);
+        normalize(v2);
+
+        // The projection: the origin triangle's normal, and across it and the way to the focus.
+        std::array<Vec3, 2> texVec;
+        texVec[0] = cross(v1, v2);
+        texVec[1] = cross(texVec[0], dir);
+
+        for (Vec3 & axis : texVec)
+        {
+            const float along = dot(axis, dir);
+            axis = { axis[0] - dir[0] * along, axis[1] - dir[1] * along, axis[2] - dir[2] * along };
+            normalize(axis);
+        }
+
+        for (const std::size_t triangle : islands[eye])
+        {
+            for (std::size_t corner = 0; corner < 3; ++corner)
+            {
+                const std::uint16_t index = mesh.indices[triangle * 3 + corner];
+                Md5Vertex & vertex = mesh.vertices[index];
+                const Vec3 local = sub(vertex.position, origin);
+                vertex.uv = { 0.5f + dot(local, texVec[0]), 0.5f + dot(local, texVec[1]) };
+                indices.push_back(index);
+            }
+        }
+    }
+
+    mesh.indices = std::move(indices);
+    mesh.eyeball = true;
+    return true;
+}
+
 } // namespace assets

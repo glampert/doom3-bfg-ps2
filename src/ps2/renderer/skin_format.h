@@ -34,7 +34,7 @@ namespace ps2::renderer::skin
 //   then       the palette, written by the EE per draw: kPaletteJointQwords a joint, the rows of
 //              its skinning matrix (the entity's joint x the inverted default pose, idJointMat)
 static constexpr std::uint32_t kMagic = 0x4B533344; // 'D3SK'
-static constexpr std::uint32_t kVersion = 1;
+static constexpr std::uint32_t kVersion = 2;
 static constexpr std::uint32_t kConverterVersion = 1;
 static constexpr std::uint32_t kHeaderBytes = 32;
 static constexpr std::uint32_t kSectionCount = 5;
@@ -61,11 +61,16 @@ enum class Section : std::uint32_t
     Packets
 };
 
+// A surface's flags: its UVs are id's eyeball deform's, baked at the bind pose (its material's
+// 'deform eyeBall' draws it as it is).
+static constexpr std::uint16_t kSurfaceEyeball = 1;
+
 // Records exactly as the file holds them (little-endian, like the EE).
 struct SurfaceRecord
 {
     std::uint32_t materialOffset; // into the strings, NUL-terminated
-    std::uint32_t mesh;           // the md5 mesh it cooks (idRenderModelMD5's mesh and surface id)
+    std::uint16_t mesh;           // the md5 mesh it cooks (idRenderModelMD5's mesh and surface id)
+    std::uint16_t flags;          // kSurface*
     std::uint32_t firstBatch;
     std::uint32_t batchCount;
 };

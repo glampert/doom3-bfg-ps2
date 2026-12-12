@@ -225,7 +225,11 @@ coordinates; CLUTs; VRAM and mipmaps.
   packs them on the EE into world batch packets (`WriteListPacket`, `world_batch.cpp`, shared with the
   GUIs) for `world_lm`; the VU path draws each surface's cooked D3SK batches through `model_skin.vusl`,
   the EE writing only each batch's palette from id's `jointsInverted` (`DisplayList::DrawSkinnedBatch`: a
-  CNT after the packet's REF). Deform and translucent surfaces are left out and named on the `MODELS` line.
+  CNT after the packet's REF). A game entity's translucent surface draws its cooked passes in the world's pass
+  phases (`DrawModelPasses`, blocks from the GUIs' pool; eyes through the cook's baked eyeball deform, a
+  flagged D3SK v2 surface, 2026-12-12); other deforms and the scene's translucent surfaces are left out and
+  named on the `MODELS` line. **The pool's colour blocks hold VIF codes:** size and write them for every
+  slot a pass can take (an unsized pool overran its table and sent `VIFcode 0xffffffff`).
   `world_batch.cpp` holds the store so the core images link `world.cpp` without id's renderer: keep engine
   calls out of it. **Depth hacks** (E5, 2026-12-11): a model's `weaponDepthHack` squeezes its window depth
   into the quarter of the range nearest the eye through `gsScale.z`/`gsOffset.z`, which

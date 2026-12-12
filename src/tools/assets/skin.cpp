@@ -120,6 +120,12 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
             continue;
         }
 
+        if (meshIndex > 0xFFFFU)
+        {
+            error = "more meshes than a surface record names";
+            return false;
+        }
+
         std::vector<Md5BatchPlan> plans;
 
         if (!BuildMd5Batches(mesh, { skin::kMaxBatchVertices, skin::kMaxPaletteJoints, kMaxBatchTriangles }, true, plans))
@@ -131,7 +137,8 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
 
         skin::SurfaceRecord surface = {};
         surface.materialOffset = static_cast<std::uint32_t>(strings.size());
-        surface.mesh = static_cast<std::uint32_t>(meshIndex);
+        surface.mesh = static_cast<std::uint16_t>(meshIndex);
+        surface.flags = mesh.eyeball ? skin::kSurfaceEyeball : 0U;
         surface.firstBatch = static_cast<std::uint32_t>(batches.size());
         surface.batchCount = static_cast<std::uint32_t>(plans.size());
         strings.insert(strings.end(), mesh.material.begin(), mesh.material.end());

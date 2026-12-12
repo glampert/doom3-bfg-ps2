@@ -185,6 +185,9 @@ struct ModelDraw
     u16 colorAddress;
     u8 paletteCount;
     u8 vertexCount;
+    // A translucent material's surface (an eye, hair): it draws its material's passes with the
+    // areas', phase by phase, not with the opaque models.
+    bool passes;
 };
 
 // The paths a scene model draws through.
@@ -238,6 +241,8 @@ struct ModelStats
     // for them so far.
     u32 gameEntities;
     u32 gameSkins;
+    // The surfaces drawn by their translucent passes (eyes among them), of 'surfaces'.
+    u32 translucent;
     char skippedNames[kMaxModelSkippedNames];
 };
 

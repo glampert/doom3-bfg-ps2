@@ -8054,6 +8054,28 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E6: the characters' eyes, hair and lenses (2026-12-12)
+
+A game entity's surface whose material is translucent now draws its cooked passes in the world's pass
+phases, after the opaque models (`DrawModelPasses`: each batch again per pass through `model_skin`, depth
+tested and unwritten, a lit diffuse taking the entity's ambient block; state and colour blocks from the
+GUIs' pool). Eyes use `deform eyeBall`: the entity mesh cook bakes id's `R_EyeballDeform` at the bind pose
+(28 eye surfaces) and flags the surface in the D3SK, now version 2 (`u16 mesh, u16 flags`); the runtime
+draws an eyeball deform only on a flagged surface. A skin swaps eye materials on the same UVs, so the eye
+stage's constant `centerScale` is baked into its pass texture, clamped: 18 of the 24 eye materials cook;
+Betruger's, Campbell's and Swann's move their texture matrix with time and stay out. Every MODELS line
+counts these surfaces (`translucent=`, 2 to 4 in the walk's views).
+
+Found on the way: the pool's colour blocks were sized for the fixed pass slots only, so a pooled pass wrote
+past them: the GS chain read a block of garbage VIF codes (`VIF1_CODE=ffffffff`) and the map's unload
+found a freed table. They now cover the pool (8 KB of `TAG_RENDER`), and a pooled slot's colour block is
+written on every use. Still out: muzzle flashes (`deform sprite`), time-moved eyes and the scene's
+translucent surfaces.
+
+Debug `test-models-retail`, `test-world-retail` (PAL after two `_request_end` flakes at boot),
+`test-map-characters-retail` and `test-map-retail-guis` pass on NTSC and PAL; release builds; `test-host`
+and 488 script tests pass.
+
 ## R4 E6: characters' normal maps baked (2026-12-12)
 
 Close up, the characters' faces and hands read flat and blurred. Three experiments on the characters'

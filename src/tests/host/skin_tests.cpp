@@ -336,6 +336,68 @@ bool Refusals()
     return passed && Check(!CookSkin(wide, file, stats, error), "a model with more joints than a byte names");
 }
 
+// An eye as id's heads build one: a quad, the upright triangle behind it (its origin) and one in
+// front (its focus), each its own island.
+Md5Mesh Eye(bool focus)
+{
+    Md5Mesh mesh;
+    mesh.material = "models/characters/common/lefteye";
+    mesh.meshJoints = { 0 };
+    const std::array<std::array<float, 3>, 10> positions = { { { 5.0f, -1.0f, -1.0f }, { 5.0f, 1.0f, -1.0f }, { 5.0f, 1.0f, 1.0f }, { 5.0f, -1.0f, 1.0f },
+                                                               { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f },
+                                                               { 20.0f, 0.0f, 0.0f }, { 21.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 1.0f } } };
+
+    for (const std::array<float, 3> & position : positions)
+    {
+        Md5Vertex vertex;
+        vertex.position = position;
+        vertex.weights = { 255, 0, 0, 0 };
+        mesh.vertices.push_back(vertex);
+    }
+
+    mesh.indices = { 0, 1, 2, 0, 2, 3, 4, 5, 6 };
+
+    if (focus)
+    {
+        mesh.indices.insert(mesh.indices.end(), { 7, 8, 9 });
+    }
+
+    return mesh;
+}
+
+bool Eyeball()
+{
+    // The origin triangle's normal is -y and the focus lies along +x: u = 0.5 - y, v = 0.5 + z from
+    // the origin triangle's centre (0.5, 0, 0.5); the marks are dropped.
+    Md5Mesh mesh = Eye(true);
+    std::string error;
+    bool passed = Check(BakeEyeballDeform(mesh, error) && mesh.eyeball && mesh.indices.size() == 6, "an eye bakes and drops its marks");
+    const auto near = [](const std::array<float, 2> & uv, float u, float v)
+    {
+        return std::fabs(uv[0] - u) < 1e-5f && std::fabs(uv[1] - v) < 1e-5f;
+    };
+    passed = passed && Check(near(mesh.vertices[0].uv, 1.5f, -1.0f) && near(mesh.vertices[2].uv, -0.5f, 1.0f), "an eye's UVs are id's projection");
+
+    Md5Mesh unmarked = Eye(false);
+    const std::vector<std::uint16_t> indices = unmarked.indices;
+    passed = passed && Check(!BakeEyeballDeform(unmarked, error) && !unmarked.eyeball && unmarked.indices == indices, "an eye without its focus is refused");
+
+    // The cooked surface carries the flag.
+    Md5Model model = Tube(4, 6, 2, 16.0f, 1.0f);
+    model.meshes.push_back(mesh);
+    std::vector<std::uint8_t> file;
+    SkinStats stats;
+    passed = passed && Check(CookSkin(model, file, stats, error), "a model with an eye cooks");
+    std::unique_ptr<std::uint64_t[]> copy(new std::uint64_t[(file.size() + 7) / 8 + 1]);
+    std::memcpy(copy.get(), file.data(), file.size());
+    skin::Sections sections;
+    passed = passed && Check(skin::Validate(static_cast<const std::uint8_t *>(static_cast<const void *>(copy.get())), static_cast<std::uint32_t>(file.size()),
+                                            sections) == nullptr &&
+                                 sections.surfaceCount == 2 && sections.surfaces[0].flags == 0 && sections.surfaces[1].flags == skin::kSurfaceEyeball,
+                             "the eye's surface is flagged");
+    return passed;
+}
+
 } // namespace
 
 int main()
@@ -344,7 +406,7 @@ int main()
     // and one with many joints for palettes past one batch's.
     if (!CookedMatchesOriginal(Tube(6, 8, 3, 20.0f, 1.0f), 20.0f, 1.0f, "a small tube") ||
         !CookedMatchesOriginal(Tube(40, 16, 8, 24.0f, 40.0f), 24.0f, 40.0f, "a long tiled tube") ||
-        !CookedMatchesOriginal(Tube(60, 10, 40, 6.0f, 4.0f), 6.0f, 4.0f, "a tube of many joints") || !Refusals())
+        !CookedMatchesOriginal(Tube(60, 10, 40, 6.0f, 4.0f), 6.0f, 4.0f, "a tube of many joints") || !Refusals() || !Eyeball())
     {
         return 1;
     }

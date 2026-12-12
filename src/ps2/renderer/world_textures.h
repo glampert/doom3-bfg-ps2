@@ -187,8 +187,10 @@ void PlanGuiPass(Textures * textures, u32 material, u32 pass);
 
 // The state of a GUI batch drawing pass 'pass' of 'material' (kGuiBasePass: BatchState's), its
 // texture made resident first; a pass from the GUIs' pool samples its base level (a GUI's UV density
-// varies by draw). Null when it does not draw this frame.
-const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material, u32 pass);
+// varies by draw). Null when it does not draw this frame. With 'color', also the pass's colour block
+// as PassBlocks gives it (a model's translucent pass; null for a lit diffuse, which takes the
+// vertices' colours).
+const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material, u32 pass, const void ** color = nullptr);
 
 // The sky box of the textured pass in 'context' through the clip space of 'viewProjection' (its
 // translation ignored: the box is the directions around the eye), drawn in the list before

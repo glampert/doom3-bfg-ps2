@@ -197,7 +197,7 @@ void CloseBatch(Packer & packer, SceneModels & models)
                               units };
     u32 * const start = static_cast<u32 *>(static_cast<void *>(models.packets + models.packetContext * kModelPacketBytes + models.packetBytes));
     const u32 qwords = WriteListPacket(start, batch);
-    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0 };
+    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0, false };
     models.packetBytes += qwords * 16U;
     ++s_stats.batches;
     s_stats.textured += packer.textured ? 1U : 0U;
@@ -281,7 +281,8 @@ void AddSurface(Packer & packer, SceneModels & models, const srfTriangles_t & tr
 
 // Lists the cooked batches of the D3SK surface that cooks mesh 'mesh' for the VU path, with the
 // entity's skinning matrices; false when the skin has no such surface.
-bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, const float * joints, u16 transform, u16 material, bool textured)
+bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, const float * joints, u16 transform, u16 material, bool textured,
+                       bool passes, bool eyeball)
 {
     const skin::Sections & sections = skin.sections;
     const skin::SurfaceRecord * surface = nullptr;
@@ -295,7 +296,8 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
         }
     }
 
-    if (surface == nullptr)
+    // An eyeball deform draws only as the cook baked it.
+    if (surface == nullptr || (eyeball && (surface->flags & skin::kSurfaceEyeball) == 0))
     {
         return false;
     }
@@ -321,7 +323,8 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
                                              textured || skin.colors == nullptr ? nullptr : skin.colors + index * kMaxBatchColorWords,
                                              static_cast<u16>(skin::kHeaderQwords + entryQwords + vu::kSkinColorQword),
                                              batch.paletteCount,
-                                             batch.vertexCount };
+                                             batch.vertexCount,
+                                             passes };
         ++s_stats.batches;
         s_stats.textured += textured ? 1U : 0U;
         s_stats.triangles += batch.entryCount / 3U;
@@ -897,15 +900,29 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 continue;
             }
 
-            // Deforms and translucent stages draw with R7's passes.
-            if (material->Deform() != DFRM_NONE || material->Coverage() == MC_TRANSLUCENT)
+            // A translucent material draws its cooked passes over the frame, the VU path's game entities only:
+            // an eye too, its deform baked into its cooked UVs (BakeEyeballDeform). Other deforms rebuild
+            // geometry the PS2 does not.
+            const deform_t deform = material->Deform();
+            const bool eyeball = deform == DFRM_EYEBALL;
+            const bool translucent = material->Coverage() == MC_TRANSLUCENT;
+
+            if ((deform != DFRM_NONE && !eyeball) || (eyeball && !translucent))
             {
                 SkipSurface(*material);
                 continue;
             }
 
             const u16 drawMaterial = level.textures != nullptr ? FindMaterial(level, material) : kNoModelMaterial;
-            const bool textured = drawMaterial != kNoModelMaterial && TexturesEnabled() && BaseTextured(level.textures, drawMaterial);
+
+            if (translucent && (snapshot == nullptr || scene >= 0 || drawMaterial == kNoModelMaterial || !TexturesEnabled() ||
+                                PassCount(level.textures, drawMaterial) == 0))
+            {
+                SkipSurface(*material);
+                continue;
+            }
+
+            const bool textured = drawMaterial != kNoModelMaterial && TexturesEnabled() && (translucent || BaseTextured(level.textures, drawMaterial));
 
             // A game entity's surface the map's D3TX has no texture for draws nothing in a textured pass.
             if (scene < 0 && !textured && level.textures != nullptr && TexturesEnabled())
@@ -921,9 +938,13 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 PS2_AssertMsg((reinterpret_cast<uiptr>(snapshot->jointsInverted) & 15U) == 0, "jointsInverted is not qword aligned");
 
                 if (!AddSkinnedSurface(*models, *skin, surface->id, snapshot->jointsInverted->ToFloatPtr(), static_cast<u16>(transform), drawMaterial,
-                                       textured))
+                                       textured, translucent, eyeball))
                 {
                     SkipSurface(*material);
+                }
+                else
+                {
+                    s_stats.translucent += translucent ? 1U : 0U;
                 }
 
                 continue;

@@ -343,8 +343,9 @@ static const char * PassRefusal(const MaterialStage & stage, bool translucent, P
 }
 
 // Folds a stage's texture matrix into its pass's nodes (kD3txPassMatrix); false when they would be
-// too many. One that folds to the identity draws as none.
-static bool FoldMatrix(const MaterialStage & stage, const ShaderParms & parms, const MaterialTables & tables, PlannedPass & planned)
+// too many. One that folds to the identity draws as none; with 'bake', a constant one is the pass's
+// bakedMatrix (false when it is not constant).
+static bool FoldMatrix(const MaterialStage & stage, const ShaderParms & parms, const MaterialTables & tables, PlannedPass & planned, bool bake)
 {
     if (!stage.transformed)
     {
@@ -368,6 +369,24 @@ static bool FoldMatrix(const MaterialStage & stage, const ShaderParms & parms, c
 
     if (identity)
     {
+        return true;
+    }
+
+    if (bake)
+    {
+        std::array<float, 6> matrix = {};
+
+        for (std::size_t entry = 0; entry < entries.size(); ++entry)
+        {
+            if (!entries[entry].constant)
+            {
+                return false;
+            }
+
+            matrix[entry] = *entries[entry].constant;
+        }
+
+        planned.bakedMatrix = matrix;
         return true;
     }
 
@@ -418,7 +437,11 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
     // draws opaque where it passes.
     const bool translucent = material.translucent && !material.alphaTest;
 
-    if (translucent && (material.mirror || !material.deform.empty()))
+    // An eyeball deform's UVs are the mesh cook's (BakeEyeballDeform); every other deform rebuilds
+    // geometry the PS2 does not.
+    const bool eyeball = material.deform == "eyeball";
+
+    if (translucent && (material.mirror || (!material.deform.empty() && !eyeball)))
     {
         plan.skipped.push_back(material.mirror ? "a mirror" : "a deform (" + material.deform + ")");
         return plan;
@@ -465,9 +488,10 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
             planned.pass.condition = fits && !condition.constant ? condition.node : kD3txNoNode;
         }
 
-        if (fits && !FoldMatrix(stage, parms, tables, planned))
+        if (fits && !FoldMatrix(stage, parms, tables, planned, eyeball))
         {
-            plan.skipped.push_back("stage " + std::to_string(index) + " (" + stage.map + "): its texture matrix needs too many nodes");
+            plan.skipped.push_back("stage " + std::to_string(index) + " (" + stage.map + "): " +
+                                   (eyeball ? "an eye's texture matrix that is not constant" : "its texture matrix needs too many nodes"));
             continue;
         }
 

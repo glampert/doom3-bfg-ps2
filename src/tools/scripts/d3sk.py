@@ -12,7 +12,9 @@ from pathlib import Path
 import struct
 
 MAGIC = 0x4B533344
-VERSION = 1
+VERSION = 2
+# A surface's flags (skin_format.h's kSurface*).
+SURFACE_EYEBALL = 1
 HEADER_BYTES = 32
 SECTION_COUNT = 5
 # Section order (skin_format.h's Section).
@@ -21,7 +23,7 @@ HEADER_QWORDS = 2
 VERTEX_QWORDS = 4
 PALETTE_JOINT_QWORDS = 3
 
-Surface = namedtuple("Surface", "material mesh first_batch batch_count")
+Surface = namedtuple("Surface", "material mesh first_batch batch_count flags")
 Batch = namedtuple("Batch", "packet_offset packet_qwords vertex_count palette_count entry_count first_palette")
 
 
@@ -29,13 +31,13 @@ class Skin:
     def __init__(self, data: bytes):
         magic, version = struct.unpack_from("<II", data, 0)
         if magic != MAGIC or version != VERSION:
-            raise ValueError("not a D3SK file of version 1")
+            raise ValueError(f"not a D3SK file of version {VERSION}")
         directory = [struct.unpack_from("<IIII", data, HEADER_BYTES + 16 * index) for index in range(SECTION_COUNT)]
         strings = data[directory[STRINGS][0]:directory[STRINGS][0] + directory[STRINGS][1]]
         self.surfaces = []
         for index in range(directory[SURFACES][2]):
-            name, mesh, first, count = struct.unpack_from("<IIII", data, directory[SURFACES][0] + 16 * index)
-            self.surfaces.append(Surface(strings[name:strings.index(b"\0", name)].decode("latin1"), mesh, first, count))
+            name, mesh, flags, first, count = struct.unpack_from("<IHHII", data, directory[SURFACES][0] + 16 * index)
+            self.surfaces.append(Surface(strings[name:strings.index(b"\0", name)].decode("latin1"), mesh, first, count, flags))
         self.batches = []
         for index in range(directory[BATCHES][2]):
             offset, qwords, vertices, palette, entries, _, first_palette = struct.unpack_from("<IHBBHHI", data, directory[BATCHES][0] + 48 * index)

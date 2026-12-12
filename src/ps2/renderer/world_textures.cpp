@@ -876,8 +876,9 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
         textures->passStates = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * passSlotCount, TAG_RENDER));
         textures->passBlocks =
             static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * passSlotCount, TAG_RENDER, 64));
+        // A colour block per pass slot and context, the pool's too (a model's translucent passes).
         textures->colorBlocks =
-            static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kPageStrideQwords * 2U * (textures->fixedPassSlots + 1U), TAG_RENDER, 64));
+            static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kPageStrideQwords * 2U * passSlotCount, TAG_RENDER, 64));
         textures->guiTextures = static_cast<u16 *>(system::heap::TryAlloc(sizeof(u16) * kMaxGuiTextures, TAG_RENDER));
         textures->planOrder = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * textureCount, TAG_RENDER));
         textures->gathered = static_cast<u16 *>(system::heap::TryAlloc(sizeof(u16) * textureCount, TAG_RENDER));
@@ -2448,6 +2449,30 @@ u32 PassCount(const Textures * textures, u32 material)
     return textures->pack.materials[material].passCount;
 }
 
+// A pass's colour block in 'context', rewritten only when its colour changed since it was written.
+static const void * PassColorBlock(PassState & dynamic, qword_t * colorBlock, int context)
+{
+    bool same = dynamic.written[context];
+
+    for (u32 channel = 0; channel < 4; ++channel)
+    {
+        same = same && dynamic.writtenColor[context][channel] == dynamic.color[channel];
+    }
+
+    if (!same)
+    {
+        WriteColor(colorBlock, dynamic.color);
+        dynamic.written[context] = true;
+
+        for (u32 channel = 0; channel < 4; ++channel)
+        {
+            dynamic.writtenColor[context][channel] = dynamic.color[channel];
+        }
+    }
+
+    return colorBlock;
+}
+
 bool PassBlocks(Textures * textures, dma::DisplayList & list, u32 material, u32 pass, const void *& state, const void *& color)
 {
     PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
@@ -2504,25 +2529,7 @@ bool PassBlocks(Textures * textures, dma::DisplayList & list, u32 material, u32 
         return true;
     }
 
-    bool same = dynamic.written[context];
-
-    for (u32 channel = 0; channel < 4; ++channel)
-    {
-        same = same && dynamic.writtenColor[context][channel] == dynamic.color[channel];
-    }
-
-    if (!same)
-    {
-        WriteColor(colorBlock, dynamic.color);
-        dynamic.written[context] = true;
-
-        for (u32 channel = 0; channel < 4; ++channel)
-        {
-            dynamic.writtenColor[context][channel] = dynamic.color[channel];
-        }
-    }
-
-    color = colorBlock;
+    color = PassColorBlock(dynamic, colorBlock, context);
     return true;
 }
 
@@ -2685,7 +2692,7 @@ static u32 TakeGuiSlot(Textures & textures, u32 index)
     return blockSlot;
 }
 
-const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material, u32 pass)
+const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material, u32 pass, const void ** color)
 {
     if (pass == kGuiBasePass)
     {
@@ -2749,6 +2756,29 @@ const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material
     }
 
     ++textures->stats.passes;
+
+    // A pooled slot's colour block is written every time: the pool hands its slots to other passes,
+    // whose own record of what they wrote is about other blocks.
+    if (color != nullptr)
+    {
+        qword_t * const colorBlock = textures->colorBlocks + (blockSlot * 2U + static_cast<u32>(context)) * kPageStrideQwords;
+        PassState & dynamic = textures->passes[index];
+
+        if ((record.flags & tex::kPackPassVertexColor) != 0)
+        {
+            *color = nullptr;
+        }
+        else if (pooled)
+        {
+            WriteColor(colorBlock, dynamic.color);
+            *color = colorBlock;
+        }
+        else
+        {
+            *color = PassColorBlock(dynamic, colorBlock, context);
+        }
+    }
+
     return current;
 }
 

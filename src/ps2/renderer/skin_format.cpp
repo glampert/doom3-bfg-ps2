@@ -223,8 +223,8 @@ const char * CheckRecords(Sections & s)
     {
         const SurfaceRecord & surface = s.surfaces[index];
 
-        if (surface.materialOffset >= s.stringBytes || surface.firstBatch != nextBatch || surface.batchCount == 0 ||
-            surface.batchCount > s.batchCount - surface.firstBatch) [[unlikely]]
+        if (surface.materialOffset >= s.stringBytes || (surface.flags & ~kSurfaceEyeball) != 0 || surface.firstBatch != nextBatch ||
+            surface.batchCount == 0 || surface.batchCount > s.batchCount - surface.firstBatch) [[unlikely]]
         {
             return "surface batches out of order";
         }
