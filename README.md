@@ -16,18 +16,18 @@ with small test maps before moving on to the full campaign.
 A first vertical slice runs end to end: the game boots into its main menu, New Game loads the
 first part of Mars City (the security checkpoint, the offices and the corridors north of them),
 the cutscenes are skipped for now, and the controller walks the player through the level, its
-doors opening, with the original HUD drawn over the view. Characters, the in-world screens,
-sound and the rest of Mars City are still to come.
+doors opening, with the original HUD drawn over the view.
 
 - [x] PS2 startup, a sustained game loop and developer console.
 - [x] Basic 2D graphics, fonts and interface foundations.
 - [x] Initial map loading, movement, collision and AI tests.
 - [x] Native main menu: start, root, Campaign and Settings screens.
-- [ ] Remaining menu screens and complete single-player campaign loading.
-- [ ] 3D graphics, lighting, animation and effects ([rendering architecture plan](docs/plans/RENDERING_ARCHITECTURE.md)).
 - [x] Controller and keyboard input for the console and menu.
-- [ ] Gameplay input, sound, and saving/loading progress.
-- [ ] Entity models: the player's weapon, monsters and props.
+- [x] Entity models: the player's weapon, monsters and props.
+- [ ] 3D graphics, lighting, animation and effects ([rendering architecture plan](docs/plans/RENDERING_ARCHITECTURE.md)) - In progress.
+- [ ] Sound effects.
+- [ ] Saving/loading game progress.
+- [ ] Remaining menu screens and complete single-player campaign loading.
 
 [![Mars City 1 rendered by the port in PCSX2](docs/images/readme-mars_city1-ntsc.png)](docs/images/readme-mars_city1-ntsc.png)
 
