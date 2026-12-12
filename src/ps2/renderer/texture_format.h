@@ -88,7 +88,8 @@ static constexpr std::uint32_t kPackMaxPassesPerMaterial = 32;
 static constexpr std::uint32_t kPackMaxNodes = 16384;
 static constexpr std::uint32_t kPackMaxNodesPerPass = 64;
 static constexpr std::uint32_t kPackMaxValues = 16384;
-static constexpr std::uint32_t kPackMaxFileBytes = 16U * 1024U * 1024U;
+// A sanity bound: the file streams, only its tables are resident (world_textures.cpp).
+static constexpr std::uint32_t kPackMaxFileBytes = 64U * 1024U * 1024U;
 static constexpr std::uint32_t kPackNoTexture = 0xFFFFFFFFU;
 // Translucent without a diffuse stage: the textured pass leaves it to the material's own stages.
 static constexpr std::uint32_t kPackHidden = 0xFFFFFFFEU;

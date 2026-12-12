@@ -1364,8 +1364,14 @@ std::string GeneratedImageName(const std::string & image, int usage, int cube)
         character = character == '\\' ? '/' : character;
     }
 
-    // idImageManager::ImageFromFile strips the extension: the text after the last '.' that follows
-    // the last '/'.
+    // idImageManager::ImageFromFile removes every ".tga", an image program's arguments' too
+    // (addnormals( a.tga, heightmap( b.tga, 3 ) ) keeps its scale), then idImage::GetGeneratedName
+    // strips the extension: the text after the last '.' that follows the last '/'.
+    for (std::size_t at = name.find(".tga"); at != std::string::npos; at = name.find(".tga", at))
+    {
+        name.erase(at, 4);
+    }
+
     const std::size_t dot = name.rfind('.');
     const std::size_t slash = name.rfind('/');
 

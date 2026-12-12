@@ -8054,6 +8054,29 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## R4 E6: characters' normal maps baked (2026-12-12)
+
+Close up, the characters' faces and hands read flat and blurred. Three experiments on the characters'
+walk, which now adds a face and a hands close-up per stop and the texture arena's counters:
+
+- Cooking the characters' textures at retail size (twice the world's, a 78-texture model policy) changed
+  the close-ups little and cost three to four times the texture uploads: NTSC 0.15 to 0.58 MB a frame,
+  PAL 0.37 to 1.0, the D3TX 10.6 to 18.9 MB. Reverted.
+- Pinning every texture to its base level (`ps2_world lod base`, debug) changed no capture beyond the
+  animation's timing, and `ps2_world lod coarse` blurred everything: the GS honours `TEX1` and the LOD
+  already samples the base level wherever the walk looks.
+- The cavity bake never reached most characters: their normal maps are `addnormals( a.tga, heightmap(
+  b.tga, N ) )` programs, which id names with every `.tga` removed, and the cook removed only the last
+  (with the scale after it), so it found no file. With the name fixed 482 textures are baked (346), 33 of
+  the 68 character materials (5); eyes, teeth, glasses and hair have no normal map or no base pass. The
+  bake now keeps each texture's mean brightness (curved faces darkened under the fixed key light). VRAM
+  grows by 6.5 KB. Fingers, knuckles, faces and folds show
+  (`docs/images/game-characters-hands-ntsc.png`, the hands close-ups).
+
+`ps2_models game` logs each character's hands (`Rhand`, `Lhand`), and the hands close-up aims at the
+nearer one. Debug `test-world-retail` (after one `_request_end` flake), `test-models-retail` and the
+characters' walk pass on NTSC and PAL; release builds; `test-host` and 488 script tests pass.
+
 ## R4 E6: the walk past the characters (2026-12-12)
 
 `make test-map-characters-retail` (`run_map_characters.py`, 128 MB debug heap) loads mars_city1's first

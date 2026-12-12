@@ -72,7 +72,7 @@ ps2_models weapon NAME 0|1                    weaponDepthHack, as idWeapon sets 
 ps2_models viewids NAME ALLOW SUPPRESS        allowSurfaceInViewID and suppressSurfaceInViewID
 ps2_models skin cpu|vu                        which path draws (cpu: id's skinning, packed on the EE)
 ps2_models clear | status | dump NAME         status logs a MODELS line; dump logs jointsInverted
-ps2_models game [NAME]                        the game's md5 entities: place, anims, a hash of the pose (MODELPLACE)
+ps2_models game [NAME]                        the game's md5 entities: place, anims, pose hash, hands (MODELPLACE)
 ```
 
 Joints come from id's code: the bind pose from the model's default pose, a frame from
@@ -373,6 +373,14 @@ triangles, the path, joints per palette) the runner checks.
       models, so every entity material had the default 0, about six levels too coarse. The cook now
       measures the entity meshes' bind-pose triangles too, a skin's replacement at the density of the
       surfaces it replaces; a material the areas draw keeps their density.
+- [x] Faces and hands (2026-12-12): close up they read flat and blurred. Cooking the characters' textures
+      at retail size (twice the world's) changed the walk's close-ups little for three to four times the
+      texture uploads (NTSC 0.15 to 0.58 MB a frame, PAL 0.37 to 1.0), and pinning every texture to its
+      base level (`ps2_world lod base`) changed nothing: the LOD already samples it. What was missing
+      was the cavity bake: the cook never found most characters' normal maps (`addnormals` programs,
+      named without any `.tga` by id), so heads, hands and clothing had no relief; with them found and the
+      bake keeping each texture's mean brightness, fingers, faces and folds show (33 of the 68 character
+      materials baked; eyes, teeth, glasses and hair have no normal map or no base pass).
 - [ ] `make test-game` and `test-map` draw their fixtures' entities (the authored maps have no cooked
       skins yet).
 

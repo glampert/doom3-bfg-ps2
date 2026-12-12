@@ -1043,6 +1043,30 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         return;
     }
 
+#if PS2_D3BFG_DEBUG
+    // The LOD A/B: auto (the default) takes each material's LOD from its UV density, base pins every
+    // area and model texture to its base level, coarse to its smallest.
+    if (strcmp(verb, "lod") == 0 && args.Argc() == 3)
+    {
+        static const char * const kModes[] = {"auto", "base", "coarse"};
+        int mode = 0;
+
+        while (mode < 3 && strcmp(args.Argv(2), kModes[mode]) != 0)
+        {
+            ++mode;
+        }
+
+        if (mode == 3) [[unlikely]]
+        {
+            ps2::FatalError("ps2_world lod needs auto, base or coarse");
+        }
+
+        ps2::renderer::world::SetLodMode(mode);
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD lod %s\n", kModes[mode]);
+        return;
+    }
+#endif // PS2_D3BFG_DEBUG
+
     if (strcmp(verb, "lightmaps") == 0 && args.Argc() == 3)
     {
         const bool on = strcmp(args.Argv(2), "on") == 0;

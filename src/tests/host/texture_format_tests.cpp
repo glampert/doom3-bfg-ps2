@@ -450,6 +450,9 @@ textures/a/plain { diffusemap textures/a/second_definition }
     passed = passed && GeneratedImageName("addnormals( textures/decals/pipecap2a_local, heightmap( textures/decals/pipecap2_bmp, 1 ) )", 3) ==
                            "generated/images/addnormals/textures/decals/pipecap2a_local/heightmap/textures/decals/pipecap2_bmp/1#__0300.bimage";
     passed = passed && GeneratedImageName("textures/a/b_d", kTextureUsageCoverage) == "generated/images/textures/a/b_d#__1000.bimage";
+    // id removes every .tga, an image program's arguments' too, so the program keeps its scale.
+    passed = passed && GeneratedImageName("addnormals( models/m/suit_local.tga, heightmap( models/m/suit_h.tga, 3 ) )", 3) ==
+                           "generated/images/addnormals/models/m/suit_local/heightmap/models/m/suit_h/3#__0300.bimage";
 
     std::map<std::string, MaterialInfo> refused;
     passed = passed && !ScanMaterials("textures/a { { blend diffusemap ", refused, error) && !ScanMaterials("/* open", refused, error) &&
@@ -1123,15 +1126,36 @@ static bool Cavity()
     policy.light = { 1.0f, 0.0f, 1.0f };
     RgbaImage baked = diffuse;
     BakeCavity(baked, normal, policy);
-    passed = passed && baked.At(1, 3)[0] > 100 && baked.At(6, 3)[0] < 100 && baked.At(1, 3)[3] == 255 && baked.At(1, 3)[0] <= 150 &&
+    passed = passed && baked.At(1, 3)[0] > 100 && baked.At(6, 3)[0] < 100 && baked.At(1, 3)[3] == 255 && baked.At(1, 3)[0] <= 170 &&
              baked.At(6, 3)[0] >= 50;
 
-    // Half the amplitude moves half as far.
+    // Half the amplitude moves about half as far (the mean's factor differs a little).
     policy.amplitude = 0.5f;
     RgbaImage half = diffuse;
     BakeCavity(half, normal, policy);
-    passed = passed && std::abs((half.At(1, 3)[0] - 100) * 2 - (baked.At(1, 3)[0] - 100)) <= 2;
-    return Check(passed, "the cavity bake brightens texels facing the key light and darkens the rest, by its amplitude");
+    passed = passed && std::abs((half.At(1, 3)[0] - 100) * 2 - (baked.At(1, 3)[0] - 100)) <= 6;
+
+    // A relief mostly turned away from the light keeps the texture's mean brightness.
+    for (int y = 0; y < 4; ++y)
+    {
+        normal.At(0, y)[0] = 37;
+    }
+
+    policy.amplitude = 1.0f;
+    RgbaImage away = diffuse;
+    BakeCavity(away, normal, policy);
+    int total = 0;
+
+    for (int y = 0; y < 8; ++y)
+    {
+        for (int x = 0; x < 8; ++x)
+        {
+            total += away.At(x, y)[0];
+        }
+    }
+
+    passed = passed && std::abs(total - 100 * 64) <= 128 && away.At(2, 3)[0] > away.At(6, 3)[0];
+    return Check(passed, "the cavity bake brightens texels facing the key light and darkens the rest, by its amplitude, keeping the mean");
 }
 
 } // namespace

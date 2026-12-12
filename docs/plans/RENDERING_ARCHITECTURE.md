@@ -1310,6 +1310,11 @@ amplitude per map (1.0 for mars_city1, `textures.cavity` in the job), sampling t
 bilinearly at the diffuse's size. The baked texture keeps the PSMT4 or PSMT8 its unbaked image
 qualifies for: the shading's extra colours would otherwise promote some to PSMT8. Captures with
 and without the bake: [cavity-bake-comparison.md](../reference/cavity-bake-comparison.md).
+Since 2026-12-12 one factor per texture keeps its mean brightness (curved surfaces' normals tilt away
+from the key light more than toward it, and faces came out darker), and the bump image of an
+`addnormals( a.tga, heightmap( b.tga, N ) )` program is found: id names it with every `.tga` removed,
+and the cook had removed only the last, scale and all, so 136 textures (most characters' heads and
+bodies) were never baked.
 
 ### 10.3 Specular and gloss
 

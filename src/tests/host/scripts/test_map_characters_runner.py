@@ -19,9 +19,10 @@ IDENTITY = "run"
 MEMORY = "Memory baseline=0/0/0 final=0/0/0 peak=1/1 arena=1\n"
 
 
-def place(name: str, x: float, y: float, cls: str = "idAI", hidden: int = 0, pose: str = "00000001") -> str:
+def place(name: str, x: float, y: float, cls: str = "idAI", hidden: int = 0, pose: str = "00000001", hands: str = "-") -> str:
     return (f"[D3BFG] MODELPLACE entity={name} class={cls} model=models/md5/chars/suit.md5mesh hidden={hidden} "
-            f"bounds={x - 16:.1f},{y - 16:.1f},100.0,{x + 16:.1f},{y + 16:.1f},172.0 yaw=0.0 anims=-,stand,stand,-,- pose={pose} time=4000\n")
+            f"bounds={x - 16:.1f},{y - 16:.1f},100.0,{x + 16:.1f},{y + 16:.1f},172.0 yaw=0.0 anims=-,stand,stand,-,- pose={pose} "
+            f"hands={hands} time=4000\n")
 
 
 def models(game: int = 1, textured: int = 10, dropped: int = 0) -> str:
@@ -76,6 +77,17 @@ class CharacterWalkTests(unittest.TestCase):
         order = runner.planned_walk(log, IDENTITY)
         self.assertEqual(order[0]["stop"], runner.candidates(order[0])[3])
         self.assertTrue(order[0]["clear"])
+
+    def test_hands_close_up_aims_at_the_nearer_hand(self):
+        listed = runner.places(place("a", 0.0, 0.0, hands="10.0,-8.0,140.0;-10.0,8.0,130.0") + "[D3BFG] MODELPLACES listed=1 time=4000\n")
+        character = listed[0]
+        character["stop"] = ((100.0, 0.0, 154.0), 180.0)
+        name, eye, yaw = runner.close_ups(character, None)[-1]
+        self.assertEqual(name, "hands")
+        self.assertAlmostEqual(eye[0], 10.0 + runner.HANDS_DISTANCE)
+        self.assertAlmostEqual(eye[1], -8.0)
+        self.assertAlmostEqual(eye[2], 140.0)
+        self.assertEqual(yaw, 180.0)
 
     def test_echo_splits_stops_not_submitted_lines(self):
         log = '[   1.0] ]echo "character a"\n[   1.0] ]echo "character b"\n[   2.0] character a \nA\n[   3.0] character b \nB\n'

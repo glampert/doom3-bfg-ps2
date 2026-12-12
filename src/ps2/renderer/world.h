@@ -473,6 +473,12 @@ bool GuisEnabled();
 void SetModelsEnabled(bool enabled);
 bool ModelsEnabled();
 
+#if PS2_D3BFG_DEBUG
+// The LOD A/B: 0 (the default) takes each material's LOD from its UV density, 1 pins every area and
+// model texture to its base level and 2 to its smallest (TEX1.LCM fixed); residency is unchanged.
+PS2_COLD_FUNC void SetLodMode(int mode);
+#endif // PS2_D3BFG_DEBUG
+
 #if PS2_D3BFG_GPU_SAMPLER
 // The GS fill A/B: off, a pass draws everything as usual into a one-pixel scissor (its sky box too),
 // so VU1 and the GIF do the pass's work while the GS fills almost nothing (on by default).

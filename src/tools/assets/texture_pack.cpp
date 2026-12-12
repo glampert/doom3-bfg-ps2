@@ -327,6 +327,9 @@ void BakeCavity(RgbaImage & diffuse, const RgbaImage & normal, const CavityPolic
 
     const float length = std::sqrt(policy.light[0] * policy.light[0] + policy.light[1] * policy.light[1] + policy.light[2] * policy.light[2]);
     const std::array<float, 3> light = { policy.light[0] / length, policy.light[1] / length, policy.light[2] / length };
+    std::vector<float> factors(static_cast<std::size_t>(diffuse.width) * static_cast<std::size_t>(diffuse.height));
+    double before = 0.0;
+    double after = 0.0;
 
     for (int y = 0; y < diffuse.height; ++y)
     {
@@ -356,6 +359,27 @@ void BakeCavity(RgbaImage & diffuse, const RgbaImage & normal, const CavityPolic
 
             const float shade = std::clamp((n[0] * light[0] + n[1] * light[1] + n[2] * light[2]) / light[2], 0.5f, 1.5f);
             const float cavity = 1.0f + policy.amplitude * (shade - 1.0f);
+            const std::uint8_t * texel = diffuse.At(x, y);
+            factors[static_cast<std::size_t>(y) * static_cast<std::size_t>(diffuse.width) + static_cast<std::size_t>(x)] = cavity;
+
+            if (texel[3] != 0)
+            {
+                const double sum = static_cast<double>(texel[0]) + static_cast<double>(texel[1]) + static_cast<double>(texel[2]);
+                before += sum;
+                after += sum * static_cast<double>(cavity);
+            }
+        }
+    }
+
+    // One factor for the whole texture keeps its mean brightness; bounded, for a texture whose
+    // relief is nearly all on one side.
+    const float keep = after > 0.0 ? std::clamp(static_cast<float>(before / after), 0.75f, 1.5f) : 1.0f;
+
+    for (int y = 0; y < diffuse.height; ++y)
+    {
+        for (int x = 0; x < diffuse.width; ++x)
+        {
+            const float cavity = factors[static_cast<std::size_t>(y) * static_cast<std::size_t>(diffuse.width) + static_cast<std::size_t>(x)] * keep;
             std::uint8_t * texel = diffuse.At(x, y);
 
             for (int channel = 0; channel < 3; ++channel)

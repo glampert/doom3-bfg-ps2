@@ -242,7 +242,9 @@ coordinates; CLUTs; VRAM and mipmaps.
   (v10, `world::AmbientLight`, `ps2_world ambient`). `ps2_world models off` leaves them out (the map gate's
   reference-held captures). Their materials' LOD (`TEX1.K`) comes from the cooked UV density, which the cook
   measures on the meshes' bind-pose triangles for a material no area draws: without it (density 0) a
-  character drew its smallest mips (2026-12-12).
+  character drew its smallest mips (2026-12-12). At 640x448 their LOD samples the base level wherever the
+  characters' walk looks (`ps2_world lod base`, debug, changed no capture); faces and fingers owe their
+  shape to the cavity bake of their normal maps (RENDERING_ARCHITECTURE 10.2).
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
   are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
   alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes

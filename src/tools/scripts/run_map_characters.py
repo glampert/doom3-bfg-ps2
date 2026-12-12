@@ -30,8 +30,11 @@ MAP_FRAMES = 20
 # Frames after the load before the list: the skipped cinematics have handed the player control.
 SETTLE_FRAMES = 120
 MODELPLACE_RE = re.compile(r"\[D3BFG\] MODELPLACE entity=(\S+) class=(\S+) model=(\S+) hidden=([01]) bounds=(\S+) yaw=(\S+) "
-                           r"anims=(\S+) pose=([0-9a-f]{8}) time=(-?\d+)")
+                           r"anims=(\S+) pose=([0-9a-f]{8}) hands=(\S+) time=(-?\d+)")
 TRACE_RE = re.compile(r"\[D3BFG\] WORLD trace hit=([01]) fraction=(\S+) ")
+# The texture arena after a stop's second capture (ps2_world textures status): the view's residency.
+TEXTURES_RE = re.compile(r"\[D3BFG\] WORLD textures enabled=1 arena=(\d+) resident=(\d+) resident_bytes=(\d+) uploads=(\d+) evictions=(\d+) "
+                         r"fallbacks=(\d+) .*?stream_misses=(\d+) .*?overflows=(\d+) pass_evictions=(\d+) .*?upload_bytes=(\d+)")
 MODELPLACES_RE = re.compile(r"\[D3BFG\] MODELPLACES listed=(\d+) time=(-?\d+)")
 CAPTURE_RE = re.compile(r"\[D3BFG\] CONSOLE capture=(\S+) frame=")
 # A stop stands in front of its character along the way it faces, far enough for the player's view to
@@ -41,6 +44,8 @@ STOP_MIN_DISTANCE = 56.0
 STOP_DISTANCE_PER_SIZE = 1.3
 STOP_EYE_HEIGHT = 0.75
 STOP_FRAMES = 40
+# Frames at a close-up before its capture: its textures are those of the stop's view.
+CLOSE_FRAMES = 12
 ANIMATION_FRAMES = 30
 # The walk stops at the characters (the game's AI); their heads and the props they hold draw with them.
 CHARACTER_CLASSES = ("idAI",)
@@ -54,12 +59,13 @@ def places(log: str) -> list:
     """The first listing's shown entities, each once: name, class, model, bounds, yaw, anims, pose."""
     end = log.find("[D3BFG] MODELPLACES ")
     listed = {}
-    for entity, cls, model, hidden, bounds, yaw, anims, pose, time in MODELPLACE_RE.findall(log[:end] if end >= 0 else log):
+    for entity, cls, model, hidden, bounds, yaw, anims, pose, hands, time in MODELPLACE_RE.findall(log[:end] if end >= 0 else log):
         if hidden == "1" or cls not in CHARACTER_CLASSES or entity in listed:
             continue
         numbers = tuple(map(float, bounds.split(",")))
         listed[entity] = {"entity": entity, "class": cls, "model": model, "mins": numbers[0:3], "maxs": numbers[3:6], "yaw": float(yaw),
-                          "anims": anims, "pose": pose}
+                          "anims": anims, "pose": pose,
+                          "hands": [] if hands == "-" else [tuple(map(float, hand.split(","))) for hand in hands.split(";")]}
     return list(listed.values())
 
 
@@ -104,6 +110,45 @@ def choose_stops(order: list, log: str) -> None:
         place["clear"] = bool(clear)
 
 
+# The close-ups: the face from FACE_DISTANCE units level with its head's centre, the hands from
+# HANDS_DISTANCE level with the hand nearer the stop (its joint in the listing's pose; HANDS_HEIGHT of
+# the body without one), both along the stop's way to the character.
+FACE_DISTANCE = 26.0
+HANDS_DISTANCE = 30.0
+HANDS_HEIGHT = 0.5
+
+
+def heads(log: str) -> dict:
+    """Each shown head's bounds (the first listing's NAME_head attachments), by its owner's name."""
+    end = log.find("[D3BFG] MODELPLACES ")
+    result = {}
+    for entity, cls, _, hidden, bounds, *_ in MODELPLACE_RE.findall(log[:end] if end >= 0 else log):
+        if cls == "idAFAttachment" and hidden == "0" and entity.endswith("_head"):
+            numbers = tuple(map(float, bounds.split(",")))
+            result.setdefault(entity[:-len("_head")], (numbers[0:3], numbers[3:6]))
+    return result
+
+
+def close_ups(place: dict, head: tuple | None) -> list:
+    """The close-up stops (name, eye, yaw): the face when the character has a head, then the hands."""
+    eye, yaw = stop(place)
+    mins, maxs = place["mins"], place["maxs"]
+    centre = ((mins[0] + maxs[0]) * 0.5, (mins[1] + maxs[1]) * 0.5)
+    across = math.hypot(eye[0] - centre[0], eye[1] - centre[1]) or 1.0
+    way = ((eye[0] - centre[0]) / across, (eye[1] - centre[1]) / across)
+    result = []
+    if head is not None:
+        middle = tuple((low + high) * 0.5 for low, high in zip(*head))
+        result.append(("face", (middle[0] + way[0] * FACE_DISTANCE, middle[1] + way[1] * FACE_DISTANCE, middle[2]), yaw))
+    hands = place.get("hands") or []
+    if hands:
+        hand = min(hands, key=lambda at: math.hypot(at[0] - eye[0], at[1] - eye[1]))
+    else:
+        hand = (centre[0], centre[1], mins[2] + (maxs[2] - mins[2]) * HANDS_HEIGHT)
+    result.append(("hands", (hand[0] + way[0] * HANDS_DISTANCE, hand[1] + way[1] * HANDS_DISTANCE, hand[2]), yaw))
+    return result
+
+
 def stop(place: dict) -> tuple:
     """The eye and yaw (degrees) of the stop in front of a character, facing it: the chosen candidate,
     else the first."""
@@ -123,18 +168,21 @@ def walk_order(stops: list, start: tuple) -> list:
     return ordered
 
 
-def walk_commands(standard: str, order: list) -> list:
+def walk_commands(standard: str, order: list, faces: dict | None = None) -> list:
     commands = ["noclip", "wait 2"]
     for index, place in enumerate(order):
         eye, yaw = stop(place)
         commands += [f'echo "character {place["entity"]}"', f"setviewpos {eye[0]:.2f} {eye[1]:.2f} {eye[2]:.2f} {yaw:.2f}",
                      f"wait {STOP_FRAMES}", f"ps2_models game {place['entity']}", f"ps2_capture {capture_name(standard, index, 'a')}",
                      "wait 1", "ps2_models status", f"wait {ANIMATION_FRAMES}", f"ps2_models game {place['entity']}",
-                     f"ps2_capture {capture_name(standard, index, 'b')}", "wait 2"]
+                     f"ps2_capture {capture_name(standard, index, 'b')}", "wait 1", "ps2_world textures status", "wait 1"]
+        for name, close, close_yaw in close_ups(place, (faces or {}).get(place["entity"])):
+            commands += [f"setviewpos {close[0]:.2f} {close[1]:.2f} {close[2]:.2f} {close_yaw:.2f}", f"wait {CLOSE_FRAMES}",
+                         f"ps2_capture {capture_name(standard, index, name)}", "wait 1", "ps2_world textures status", "wait 1"]
     return commands + ["noclip", "wait 2"]
 
 
-def driver(identity: str, standard: str):
+def driver(identity: str, standard: str, lod: str = "auto"):
     seen = {}
 
     def traced(log: str) -> bool:
@@ -149,12 +197,12 @@ def driver(identity: str, standard: str):
             return True
         return False
 
-    yield [f"map {MAP}", f"wait {MAP_FRAMES + SETTLE_FRAMES}", "g_showHud 0", "ps2_world models on", "ps2_models game",
+    yield [f"map {MAP}", f"wait {MAP_FRAMES + SETTLE_FRAMES}", "g_showHud 0", "ps2_world models on", f"ps2_world lod {lod}", "ps2_models game",
            f'echo "{run_world.barrier(identity, "places")}"'], listed
     order = sorted(places(seen["log"]), key=lambda place: place["entity"])
     yield [command for place in order for command in trace_commands(place)] + [f'echo "{run_world.barrier(identity, "traced")}"'], traced
     order = planned_walk(seen["log"], identity)
-    yield (walk_commands(standard, order) + ["disconnect", "wait 2", f'echo "{run_world.barrier(identity, "left")}"'],
+    yield (walk_commands(standard, order, heads(seen["log"])) + ["disconnect", "wait 2", f'echo "{run_world.barrier(identity, "left")}"'],
            lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
     yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
@@ -196,9 +244,12 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
         if len(poses) != 2 or not models:
             return False, f"{place['entity']}: {len(poses)} pose lines and {len(models)} MODELS lines at its stop", {}
         line = dict(zip(MODELS_FIELDS, (int(value) for value in models[0][:len(MODELS_FIELDS)])))
+        # The stop's view, then its close-ups'.
+        arena = [dict(zip(("arena", "resident", "resident_bytes", "uploads", "evictions", "fallbacks", "stream_misses", "overflows",
+                           "pass_evictions", "upload_bytes"), map(int, match))) for match in TEXTURES_RE.findall(chunk)]
         results.append({"entity": place["entity"], "class": place["class"], "model": place["model"], "anims": [poses[0][6], poses[1][6]],
                         "animated": poses[0][7] != poses[1][7], "game_entities": line["game_entities"], "batches": line["batches"],
-                        "textured": line["textured"], "dropped": line["dropped"], "game_skins": line["game_skins"], "clear": place["clear"],
+                        "textured": line["textured"], "dropped": line["dropped"], "game_skins": line["game_skins"], "clear": place["clear"], "textures": arena,
                         "captures": [capture_name(standard, index, "a"), capture_name(standard, index, "b")]})
     undrawn = [result["entity"] for result in results if result["game_entities"] < 1 or result["textured"] < 1 or result["dropped"] != 0]
     still = [result["entity"] for result in results if not result["animated"]]
@@ -233,6 +284,8 @@ def main() -> int:
     parser.add_argument("--emulator", type=Path, default=smoke.DEFAULT_EMULATOR)
     parser.add_argument("--config", type=Path, default=smoke.DEFAULT_CONFIG)
     parser.add_argument("--timeout-scale", type=float, default=2.5, help="multiplies the watchdogs")
+    parser.add_argument("--lod", choices=("auto", "base", "coarse"), default="auto",
+                        help="base pins every texture to its base level, coarse to its smallest (the LOD A/B)")
     args = parser.parse_args()
     args.build, args.heap = "debug", HEAP_MB
     original = None
@@ -245,7 +298,7 @@ def main() -> int:
         for standard in (args.standard,) if args.standard else ("ntsc", "pal"):
             if not run_world.run_session(args, standard, version, "map_characters",
                                          lambda output, standard=standard: run_map_retail.stage_package(args, output, standard),
-                                         lambda identity, standard=standard: driver(identity, standard),
+                                         lambda identity, standard=standard: driver(identity, standard, args.lod),
                                          lambda log, identity, standard=standard: classify(log, identity, standard),
                                          lambda output, standard=standard: verify(output, standard), run_map_retail.PICTURE):
                 return 1

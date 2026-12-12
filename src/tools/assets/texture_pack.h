@@ -197,8 +197,10 @@ struct TexturePack
 // Cavity shading from a normal map (tangent space, decoded RGB with 0..255 for -1..1), the plan's
 // default for bump maps on the GS (RENDERING_ARCHITECTURE.md 10.2): each diffuse texel scales by
 // 1 + amplitude x (clamp(N.L / L.z, 0.5, 1.5) - 1), with L a key light fixed in tangent space, so
-// the surface keeps its relief under the light that bakes it. 'normal' is sampled at the diffuse's
-// size, bilinearly, wrapping.
+// the surface keeps its relief under the light that bakes it, then by one factor that keeps the
+// texture's mean brightness (its opaque texels' RGB sum): a curved surface's normals tilt away from
+// the light more than toward it, and the bake alone darkened faces. 'normal' is sampled at the
+// diffuse's size, bilinearly, wrapping.
 struct CavityPolicy
 {
     float amplitude = 0.0f;

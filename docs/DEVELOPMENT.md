@@ -301,7 +301,9 @@ done` at its end;
 lightmap pass (the default) or the vertex chroma alone, `guis on|off` the in-world GUIs (the default;
 a textured pass draws them) or none, and `textures status` logs the last pass's
 texture arena, residents, uploads, evictions, untextured fallbacks, resident lightmap pages and
-batches drawn without their page. `fill off|on|status` (builds with `PS2_D3BFG_GPU_SAMPLER`) is
+batches drawn without their page. `lod auto|base|coarse` (debug) takes each material's mip LOD from
+its UV density (the default), or pins every area and model texture to its base level or its smallest
+(`TEX1.LCM` fixed; residency and uploads unchanged). `fill off|on|status` (builds with `PS2_D3BFG_GPU_SAMPLER`) is
 the GS fill A/B: off, every world pass draws as usual into a one-pixel scissor (its sky box too), so
 VU1 and the GIF do the pass's work while the GS fills next to nothing; the chain time that leaves
 is the GS's pixel work.

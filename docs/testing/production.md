@@ -269,15 +269,20 @@ heap (`make HEAP_ARENA_MB=128`; the runner sets PCSX2's `ExtraMemory` for the ru
 cinematics skipped, the HUD hidden and the game's models on. About two minutes per standard.
 
 - **Listing:** 140 frames after `map`, `ps2_models game` logs every spawned entity an md5 model draws
-  (`[D3BFG] MODELPLACE entity= class= model= hidden= bounds= yaw= anims= pose= time=`: its bounds in the
-  world, the animation each channel plays, an FNV-1a hash of its joints). The walk stops at the shown
+  (`[D3BFG] MODELPLACE entity= class= model= hidden= bounds= yaw= anims= pose= hands= time=`: its bounds in
+  the world, the animation each channel plays, an FNV-1a hash of its joints, its hands' joints in the world). The walk stops at the shown
   `idAI` entities (heads, props and the player's weapons draw with them).
 - **Stops:** sixteen candidates per character (eight ways round from the way it faces, at 1.3 times its
   size, at least 56 units, and at 0.6 of that), the eye at three quarters of its height; one
   `ps2_world trace` from the character to each picks the first unblocked (`choose_stops`). With `noclip`,
   `setviewpos` stands there facing it, nearest stop first from the player start; after 40 frames
   `ps2_models game NAME` and capture `character_NN_a`, `ps2_models status`, then 30 frames later the pose
-  and capture `character_NN_b` again.
+  and capture `character_NN_b` again. Two close-ups follow, 12 frames each: `character_NN_face` 26 units
+  in front of its head (its `NAME_head` attachment's bounds) and `character_NN_hands` 30 units in front of
+  the hand nearer the stop (`hands=`, the `Rhand` and `Lhand` joints in the listing's pose). After each
+  capture `ps2_world textures status` logs the arena, kept per stop in the summary (`textures`).
+- **`--lod auto|base|coarse`:** `ps2_world lod` (debug) for the run: `base` pins every area and model
+  texture to its base level, `coarse` to its smallest (the check that the GS honours `TEX1`).
 - **Pass:** every listed character's stop ran, with two pose lines and a `MODELS` line counting a game
   entity, textured batches and nothing dropped; production shutdown recovers the startup ledger. The
   summary lists the characters whose pose hash did not change (`still`) and the pixels changed between

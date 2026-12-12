@@ -259,11 +259,24 @@ void WriteColorBlock(qword_t * block, const u32 (&color)[4])
 namespace
 {
 
+#if PS2_D3BFG_DEBUG
+// The LOD A/B (ps2_world lod): 0 each material's LOD, 1 every area and model texture at its base
+// level, 2 at its smallest (the check that the GS honours TEX1).
+static int s_lodMode = 0;
+#endif // PS2_D3BFG_DEBUG
+
 // The LOD for a texture of 'image' at the material's UV density: LOD = log2(w) + K, the texels a
 // pixel spans at depth w, the material's UV density times the texture's size over the pixels a
 // unit spans at depth 1.
 static u64 Tex1(const tex::Image & image, float uvDensityLog2, float focalLog2)
 {
+#if PS2_D3BFG_DEBUG
+    if (s_lodMode != 0)
+    {
+        return (image.tex1 & ~(0xFFFULL << 32)) | 1U | (s_lodMode == 2 ? 96ULL << 32 : 0U);
+    }
+#endif // PS2_D3BFG_DEBUG
+
     const float widthLog2 = static_cast<float>((image.tex0 >> 26) & 0xFU);
     const float heightLog2 = static_cast<float>((image.tex0 >> 30) & 0xFU);
     const float k = uvDensityLog2 + 0.5f * (widthLog2 + heightLog2) - focalLog2;
@@ -545,6 +558,9 @@ struct Textures
     u32 focalVersion;
     float focal;
     float focalLog2;
+#if PS2_D3BFG_DEBUG
+    int lodMode;
+#endif // PS2_D3BFG_DEBUG
     TextureStats stats;
 };
 
@@ -2230,6 +2246,15 @@ void BeginTextures(Textures * textures, dma::DisplayList & list, gs::DrawContext
         ++textures->focalVersion;
     }
 
+#if PS2_D3BFG_DEBUG
+    // The blocks carry TEX1: a changed LOD mode rewrites them as a changed focal length does.
+    if (s_lodMode != textures->lodMode)
+    {
+        textures->lodMode = s_lodMode;
+        ++textures->focalVersion;
+    }
+#endif // PS2_D3BFG_DEBUG
+
     if (textures->planFrame == textures->frame && textures->arenaBlocks != 0)
     {
         Preload(*textures, list);
@@ -2879,5 +2904,12 @@ TextureStats GetTextureStats(const Textures * textures)
 {
     return textures != nullptr ? textures->stats : TextureStats{};
 }
+
+#if PS2_D3BFG_DEBUG
+PS2_COLD_FUNC void SetLodMode(int mode)
+{
+    s_lodMode = mode;
+}
+#endif // PS2_D3BFG_DEBUG
 
 } // namespace ps2::renderer::world

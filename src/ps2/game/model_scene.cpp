@@ -485,14 +485,32 @@ PS2_COLD_FUNC void GameEntities(const char * only)
             anims += va(channel == ANIMCHANNEL_ALL ? "%s" : ",%s", name[0] != '\0' ? name : "-");
         }
 
+        // The hands' joints in the world, as this frame's pose draws them (the walk's close-ups aim there).
+        idStr hands;
+
+        for (const char * const joint : { "Rhand", "Lhand" })
+        {
+            const jointHandle_t handle = animator != nullptr ? animator->GetJointHandle(joint) : INVALID_JOINT;
+
+            if (handle == INVALID_JOINT || parms->joints == nullptr || handle >= parms->numJoints)
+            {
+                continue;
+            }
+
+            const idVec3 at = parms->origin + parms->joints[handle].ToVec3() * parms->axis;
+            hands += va("%s%.1f,%.1f,%.1f", hands.IsEmpty() ? "" : ";", static_cast<double>(at.x), static_cast<double>(at.y),
+                        static_cast<double>(at.z));
+        }
+
         idBounds bounds;
         bounds.FromTransformedBounds(parms->bounds, parms->origin, parms->axis);
         Log(LogLevel::Info,
-            "[D3BFG] MODELPLACE entity=%s class=%s model=%s hidden=%d bounds=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f yaw=%.1f anims=%s pose=%08x time=%d\n",
+            "[D3BFG] MODELPLACE entity=%s class=%s model=%s hidden=%d bounds=%.1f,%.1f,%.1f,%.1f,%.1f,%.1f yaw=%.1f anims=%s pose=%08x "
+            "hands=%s time=%d\n",
             entity->GetName(), entity->GetClassname(), model->Name(), entity->IsHidden() ? 1 : 0, static_cast<double>(bounds[0].x),
             static_cast<double>(bounds[0].y), static_cast<double>(bounds[0].z), static_cast<double>(bounds[1].x), static_cast<double>(bounds[1].y),
             static_cast<double>(bounds[1].z), static_cast<double>(parms->axis.ToAngles().yaw), anims.IsEmpty() ? "-" : anims.c_str(), pose,
-            gameLocal.time);
+            hands.IsEmpty() ? "-" : hands.c_str(), gameLocal.time);
         ++listed;
     }
 
