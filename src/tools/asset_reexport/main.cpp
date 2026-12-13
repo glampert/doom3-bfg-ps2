@@ -2011,6 +2011,19 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
         return false;
     }
 
+    // The cursor an interactive GUI draws while the player looks at it (idDeviceContext::Init's
+    // cursorImages: the arrow, and over an action the hand, or the hand with the pad's use button).
+    static constexpr const char * kCursors[] = { "ui/assets/guicursor_arrow",  "ui/assets/guicursor_hand",   "ui/assets/guicursor_hand_a",
+                                                 "ui/assets/guicursor_hand_b", "ui/assets/guicursor_hand_x", "ui/assets/guicursor_hand_y" };
+
+    for (const char * cursor : kCursors)
+    {
+        if (files != 0 && !AddName(cursor))
+        {
+            return false;
+        }
+    }
+
     // Added to the materials already named (the entities' meshes' among them).
     for (const std::string & name : names)
     {

@@ -721,6 +721,38 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    // The GUI the player looks at (idPlayer::UpdateFocus): its entity, file and cursor in GUI units, and
+    // with KEY one of its state values (the arcade's "score").
+    if (strcmp(verb, "focus") == 0 && (args.Argc() == 2 || args.Argc() == 3))
+    {
+        const idPlayer * const player = gameLocal.GetLocalPlayer();
+
+        if (player == nullptr)
+        {
+            Log(LogLevel::Error, "[D3BFG] MODELS focus refused: no map with a player\n");
+            return;
+        }
+
+        const idEntity * const entity = player->FocusGuiEntity();
+        idUserInterface * const gui = player->FocusGui();
+        const idVec3 eye = player->GetEyePosition();
+        const idAngles angles = player->viewAngles;
+
+        if (entity == nullptr || gui == nullptr)
+        {
+            Log(LogLevel::Info, "[D3BFG] MODELS focus none eye=%d,%d,%d angles=%d,%d\n", static_cast<int>(eye.x), static_cast<int>(eye.y),
+                static_cast<int>(eye.z), static_cast<int>(angles.pitch), static_cast<int>(angles.yaw));
+            return;
+        }
+
+        const char * const key = args.Argc() == 3 ? args.Argv(2) : nullptr;
+        Log(LogLevel::Info, "[D3BFG] MODELS focus entity=%s gui=%s cursor=%d,%d%s%s%s%s eye=%d,%d,%d angles=%d,%d\n",
+            entity->GetName(), gui->Name(), static_cast<int>(gui->CursorX()), static_cast<int>(gui->CursorY()), key != nullptr ? " " : "", key != nullptr ? key : "",
+            key != nullptr ? "=" : "", key != nullptr ? gui->State().GetString(key) : "", static_cast<int>(eye.x), static_cast<int>(eye.y),
+            static_cast<int>(eye.z), static_cast<int>(angles.pitch), static_cast<int>(angles.yaw));
+        return;
+    }
+
     // As a weapon's firing does: the game entity's SHADERPARM_TIMEOFFSET at the game time, which a
     // muzzle flash's stages compare with the material time.
     if (strcmp(verb, "fire") == 0 && args.Argc() == 3)
@@ -745,7 +777,7 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     }
 
     Log(LogLevel::Error, "[D3BFG] MODELS refused: ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
-                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME], fire NAME, weapons [WEAPON] or flashlight\n");
+                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME], fire NAME, weapons [WEAPON], flashlight or focus [KEY]\n");
 }
 
 } // namespace

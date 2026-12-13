@@ -10,7 +10,7 @@ and the player walks it with the pad. The VU1 world renderer draws the player's 
 | --- | --- | --- |
 | World | The cooked world (D3WD, D3TX) through id's portal flow: textured, class A lightmaps, material passes, cavity-baked bump maps, the sky box; streamed by area and by texture on the background loader | R2's sections; [RENDERING_ARCHITECTURE.md](plans/RENDERING_ARCHITECTURE.md) |
 | Lights | Switchable lights' layers through destination alpha; the flashlight as a projected light over the world and the characters | R3 L1–L3; [R5: the flashlight](#r5-the-flashlight-2026-12-13) |
-| GUIs | Section 0's 57 in-world screens, with text and texture matrices | R7 G1–G4 |
+| GUIs | Section 0's 57 in-world screens, with text and texture matrices; interactive screens take the player's focus, cursor and clicks (the mess hall's arcade) | R7 G1–G4; [The arcade cabinet](#the-mess-halls-arcade-cabinet-2026-12-13) |
 | Entities | Doors, movers, moveables and items where the game holds them; md5 characters skinned on VU1 with VU0 joint math, animated, lit by ambient probes, with eyes, hair, lenses and muzzle flashes; the view weapon through its depth hack | R4 E0–E6 ([ENTITY_RENDERING.md](plans/ENTITY_RENDERING.md)) |
 | Game | The player, the HUD, the pad's commands, game time on the clock, three map sections cut at doors (section 0 played) | M3.1–M3.4, "Sections at doors" |
 | UI | The native menu through the start, root, Campaign, Settings, New Game and Difficulty screens from resident paletted textures; the console | 2D-1 to 2D-8 |
@@ -7956,6 +7956,28 @@ for the 9,378 vertices it sends (about 575 cycles each; the 48-vertex batches in
 the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 path (E3) leaves the EE
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
+
+## The mess hall's arcade cabinet (2026-12-13)
+
+"Super Turbo Turkey Puncher 3" plays on the PS2: `guis/marscity/sttp.gui` on `func_static_4311` (the
+`arcade_machine.lwo` cabinet in section 1's mess hall) is an ordinary window GUI, its punches a
+full-screen `onAction` sending `TurkeyScore N` to id's `HandleGuiCommands`. Its images, fonts and screen
+record were already cooked; the first interactive screen exercised on the PS2 needed only the cursor.
+
+- **Cook:** the world cook adds the cursor's materials (`ui/assets/guicursor_arrow`, `_hand`, `_hand_a`,
+  `_b`, `_x`, `_y`: `idDeviceContext::Init`'s table) whenever the map has GUIs; before, an interactive
+  screen's cursor had no texture and was left out.
+- **Reaching it:** debug `ps2_mapSection N` loads a sectioned map's section N at the player start its cook
+  places at the section's door (`ps2_section_start`), so section 1 plays before the transitions do.
+- **Checked:** `ps2_models focus [KEY]` (debug) logs the GUI the player looks at. Standing at the cabinet
+  (`setviewpos -3232 -1592 194 270`), `idPlayer::UpdateFocus`'s `GuiTrace` hits its screen (cursor
+  320,216 in GUI units) and each R2 (`ps2_pad input 0 0 0 0 512 4`) punches: the score went 10, 60, 345
+  over six presses, with the turkey's bob, the score popups and the gibs drawn
+  (`docs/images/game-arcade-turkey-puncher-ntsc.png`). Section 1 loaded in 7.5 s on the 128 MB build.
+- **Not yet:** its sounds and music (no playback); the cursor over an action shows id's Xbox button glyph;
+  no gate runs the arcade ([TODO.md](TODO.md), UI).
+- **Acceptance:** debug `test-world-retail` and `test-map-retail` (both sessions) pass on NTSC and PAL;
+  release builds; `test-host` and 492 script tests pass.
 
 ## R5: the flashlight (2026-12-13)
 

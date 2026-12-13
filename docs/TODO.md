@@ -176,6 +176,11 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 - [ ] The UI cook's `runtime_ready`: additive alpha colour terms and a second simultaneous non-convex mask
       are refused; the full menu's resource closure and working set are open
       ([RETAIL_UI_PIPELINE.md](RETAIL_UI_PIPELINE.md)).
+- [ ] In-world GUIs' cursor over an action shows id's Xbox button (`guicursor_hand_y` for the pad's
+      triangle, as `idDeviceContext::Init` overwrites the PlayStation set); the PS2 should draw
+      `guicursor_hand_triangle` and its siblings (cook them instead). The interactive screens work
+      (2026-12-13, the mess hall's arcade), with no gate yet: a `ps2_mapSection 1` session that punches the
+      turkey and checks `ps2_models focus score`.
 - [ ] The visual pass over the halved, paletted UI textures: which need their resolution or colour depth
       back (the cook's previews), changing only the conversion policy.
 

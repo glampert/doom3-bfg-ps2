@@ -46,6 +46,11 @@ If you have questions concerning this license or the applicable additional terms
 idCVar com_wipeSeconds( "com_wipeSeconds", "1", CVAR_SYSTEM, "" );
 DEV_CVAR( idCVar com_disableAutoSaves( "com_disableAutoSaves", "0", CVAR_SYSTEM | CVAR_BOOL, "" ) );	// [PS2_D3BFG]
 DEV_CVAR( idCVar com_disableAllSaves( "com_disableAllSaves", "0", CVAR_SYSTEM | CVAR_BOOL, "" ) );	// [PS2_D3BFG]
+#if defined( ID_PS2 ) && PS2_D3BFG_DEBUG
+// [PS2_D3BFG]: Debug: the section a sectioned map loads (its cooked player start is at its door), so a
+// later section can be played before the transitions reach it.
+static idCVar ps2_mapSection( "ps2_mapSection", "0", CVAR_SYSTEM | CVAR_INTEGER, "debug: the section of a sectioned map to load", 0, 15 );
+#endif
 
 
 extern idCVar sys_lang;
@@ -565,8 +570,13 @@ void idCommonLocal::ExecuteMapChange() {
 	{
 		idStrStatic< MAX_OSPATH > sectionName = fullMapName;
 		sectionName.StripFileExtension();
-		sectionName += ".section0.d3me";
-		ps2::SelectMapSection( fileSystem->ReadFile( sectionName, NULL ) >= 0 ? 0 : ps2::kWholeMap );
+#if PS2_D3BFG_DEBUG
+		const int section = ps2_mapSection.GetInteger();
+#else
+		const int section = 0;
+#endif
+		sectionName += va( ".section%d.d3me", section );
+		ps2::SelectMapSection( fileSystem->ReadFile( sectionName, NULL ) >= 0 ? section : ps2::kWholeMap );
 	}
 #endif
 

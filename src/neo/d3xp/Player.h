@@ -719,6 +719,12 @@ public:
 #endif
 	void					HideRespawnHudMessage();
 
+#if defined( ID_PS2 ) && PS2_D3BFG_DEBUG
+	// [PS2_D3BFG]: Debug: the GUI the player looks at (ps2_models focus).
+	idEntity *				FocusGuiEntity() const { return focusGUIent; }
+	idUserInterface *		FocusGui() const { return focusUI; }
+#endif
+
 #if defined( ID_PS2 )
 	// [PS2_D3BFG]: The single local player is always controlled locally.
 	bool					IsLocallyControlled() const { return true; }
