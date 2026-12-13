@@ -120,10 +120,96 @@ with the models.
 
 ## Limits
 
-- **Overlays.** Wounds on characters (`idRenderModelOverlay`) are not generated: they need the skinned
-  mesh's CPU vertices and a batch through `model_skin` per wound.
+- **Overlays.** Wounds on characters are not drawn yet: see the survey below.
 - **The flashlight** does not light decals: they draw in the material passes, after the projector phase.
 - **Fade with vertex colours only for darken passes.** A decal's add stage (a scorch's glow) keeps its own
   colour, as id's stage without `vertexColor`; one that has `vertexColor` would not fade.
 - **Coloured multiply stages** (`gl_dst_color, gl_zero` over a coloured image) still multiply by the
   luminance.
+
+## Overlays: wounds on characters (survey, 2026-12-13, not built)
+
+What drawing id's wounds on characters takes, before the work starts.
+
+### What id does
+
+- **The game.** A hit on an animated entity (`idAnimatedEntity::AddDamageEffect`, `Entity.cpp`) throws
+  `mtr_splat_*` blood onto the world (the decals above) and, unless the entity is the single-player player,
+  calls `ProjectOverlay` with its `mtr_wound_<surface type>` material and a size of 20 units. `idActor`
+  passes it on to bound bleeding parts and `idAFEntity_WithAttachedHead` to the head, which is its own
+  entity. `idEntity::ProjectOverlay` builds two texture planes in the entity's space (a randomly turned
+  square facing the shot) and hands them to `idRenderWorld::ProjectOverlay`, for md5 models alone
+  (`DM_CACHED`).
+- **The render world** takes an `idRenderModelOverlay` from a fixed pool of 16 (`MAX_DECAL_SURFACES`, as
+  the decals') and queues the projection (`AddDeferredOverlay`, at most 4, dropped if no view sees the
+  entity within 200 ms).
+- **Building it** (`CreateOverlay`, `ModelOverlay.cpp`, from the model pass the PS2 replaces): for each
+  base surface whose material allows overlays and whose bounds the square reaches, every vertex is skinned
+  with the entity's current joints (`R_OverlayPointCullSkinned`) and given S and T from the two planes; a
+  triangle is kept whole when its corners are not all off one side of the square. **Nothing is clipped**: an
+  overlay is a list of the surface's own triangles, each vertex its index in the surface (`vertexNum`) and
+  its new UV (half floats). Up to 8 overlays an entity (`MAX_OVERLAYS`), a ring; each holds its triangles
+  in two heap blocks.
+- **Drawing it** (`CreateOverlayDrawSurf`): each frame the kept vertices are copied from the base surface
+  with the overlay's UVs and skinned with the surface's joints, so the wound moves with the body and lies
+  exactly on it (same vertices, same skinning: no depth offset). Overlays never fade; the ring replaces
+  the oldest.
+- **The wounds' materials.** Flesh is `textures/decals/hurt02` in 26 classes (`blend gl_dst_color,
+  gl_zero`, the frame times the image's colour, under `if ( parm7 == 0 )`); metal is `hurtmetal` (the same
+  blend) or `bullethurt`; a few classes name `nodraw`. All are clamped and drawn without `vertexColor`.
+
+### What the PS2 already has
+
+- `ModelOverlay.cpp` is compiled, the pool exists and the game projects overlays: they queue and time out,
+  since no view builds them (id's `R_AddSingleModel` did).
+- The VU path's model snapshot (`R_EntityDefDynamicModel`) keeps the bind-pose vertices
+  (`deformInfo->verts`) and `jointsInverted`: exactly what id's skinned builder reads. The build can run
+  unchanged on the EE.
+- `hurt02` and `hurtmetal` are cooked into mars_city1's D3TX (the decal materials, D1) as multiply passes,
+  by the image's luminance.
+- Translucent passes of skinned surfaces already draw through `model_skin` in the pass phases (eyes, hair:
+  `DrawModelPasses`), with the entity's palette written per draw.
+
+### What is missing
+
+1. **Matching id's vertices to the cooked batches.** A D3SK surface is cut into batches of at most 40
+   vertices, each with its own palette, and keeps no record of which of id's vertices it holds. The cook
+   reads the same `.bmd5mesh` id loads (`Md5Mesh::vertices`, deformInfo's output order), so it can: D3SK v3
+   adds each batch vertex's id vertex number (2 bytes a vertex, about 3 % of a mesh's packets: 50 KB over
+   mars_city1's 71 meshes). An overlay triangle draws from any batch of its surface holding all three of its
+   vertices (the triangle's own batch does): their positions, weights and palette slots are the same.
+2. **Building the overlay's batches** once, when id creates the overlay: its triangles grouped by the batch
+   found for each, each group a copy of that batch's packet with the overlay's entries and the vertices'
+   UVs replaced by the overlay's (quantized with a header of their own), the palette the batch's. Kept until
+   id reuses the overlay slot: a tagged pointer in `overlay_t` and a free seam in `FreeOverlay` (the PS2's
+   memory, freed when id frees the overlay or the render world).
+3. **Generation.** `CollectModels` builds a visible game entity's deferred overlays
+   (`CreateDeferredOverlays`) from its snapshot, after `R_EntityDefDynamicModel`, as `scene.cpp` builds the
+   decals.
+4. **Drawing.** Each overlay batch draws as a translucent skinned batch of the overlay's material in its
+   pass phases, under the entity's matrix and palette (the eyes' path). The same quantized vertices and the
+   same palette give the base surface's depth bit for bit, so GEQUAL passes with no bias.
+5. **Colour.** `hurt02` multiplies by a colour (a red wound); a luminance multiply draws it grey. D2's
+   channel split extends to multiply: three passes, each the frame's channel times the image's channel
+   (`Cd x As` with that channel in the alpha), the others masked.
+
+### Costs and risks to measure
+
+- **The EE's build:** `R_OverlayPointCullSkinned` skins every vertex of each surface the square's planes
+  do not cull by bounds (a character's body is a few thousand), and the batch search walks the surface's
+  batches. Once a hit, in the frame after; measure a shotgun blast (several overlays at once).
+- **Memory:** id's per-overlay blocks (8 bytes a vertex, 2 an index) plus the PS2's batch copies, at most 8
+  overlays an entity and 16 entities: a 20-unit wound's triangle count decides it.
+- **Draws:** each overlay is one batch per source batch it touches, per pass (three for a coloured
+  multiply).
+- **Bounds culling uses the bind pose** (`tri->bounds`), as id's does: a posed limb far from its bind
+  position may cull a surface the shot hit. id lives with it.
+
+### Steps
+
+- **O1:** D3SK v3's vertex numbers; the build hook; the overlay batches and their lifetime; drawing in the
+  pass phases (grey wounds); EE time and memory measured on a shot character.
+- **O2:** the coloured multiply (red wounds); a gate: a debug overlay projected onto a scene model
+  (`ps2_models`), captured without and with it, every change inside the model and redder than the skin
+  around it.
+
