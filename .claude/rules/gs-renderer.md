@@ -207,7 +207,9 @@ coordinates; CLUTs; VRAM and mipmaps.
   buffers only. Write the colour block for the frame's own context only (the chain in flight reads the
   other's). The scene picks the projected light def this view may see whose shader is the level's
   (the player's flashlight: its view light) and passes its `lightProject` rows; batches outside its lit
-  volume are left out of the plan and the draw alike. Debug `ps2_world projector on|off|status`.
+  volume are left out of the plan and the draw alike. Skinned models draw in the same phase through
+  `model_skin`'s projector mode, the rows times each entity's transform. Debug `ps2_world projector
+  on|off|status`.
 - **In-world GUIs** (2026-12-06, RENDERING_TODO R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of

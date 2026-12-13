@@ -130,6 +130,10 @@ const void * SkyDepthState();
 // unless 'state' is the untextured one. A layer's diffuse draw sends them after its material state.
 const void * BlendedTags(const void * state);
 
+// The drawing tags (kTagBlockQwords) that have model_skin's projector mode draw its base pass's code
+// in the other context, as the lightmap pass does (into the frame's alpha alone in the layers' phase).
+const void * ProjectorTags();
+
 // A resident lightmap page's CLUT (after its PageState): its GS block and the generation of its
 // upload, which a re-upload changes. A layer page's CLUT is the layer's ramp at its level, uploaded
 // over the page's own before the layer draws (world.cpp).

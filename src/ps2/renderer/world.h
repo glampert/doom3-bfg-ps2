@@ -506,9 +506,9 @@ void SetProjector(const vu::Projector * projector, const u8 (&color)[4], const c
 // D3TX's projector textures; at most four a level).
 bool IsProjectorMaterial(const Level & level, const char * material);
 
-// The last pass's projector phase: whether it drew, its batches drawn twice and those its lit volume
-// left out, and its light material.
-bool LastProjector(u32 & drawn, u32 & culled, const char *& material);
+// The last pass's projector phase: whether it drew, its area batches drawn twice and those its lit
+// volume left out, its skinned model batches drawn twice, and its light material.
+bool LastProjector(u32 & drawn, u32 & culled, u32 & models, const char *& material);
 
 #if PS2_D3BFG_DEBUG
 // The LOD A/B: 0 (the default) takes each material's LOD from its UV density, 1 pins every area and

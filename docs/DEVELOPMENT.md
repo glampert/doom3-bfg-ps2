@@ -307,7 +307,7 @@ its UV density (the default), or pins every area and model texture to its base l
 flashlight's image (`lights/flashlight5`) from the eye along the view, in its frustum, over the area
 batches the pass draws (RENDERING_ARCHITECTURE.md 8.4, the two-pass projected light; 32-bit draw buffers,
 textured) instead of the game's projected light; `status` logs the last pass's (a `PROJECTOR` line: the
-light, batches drawn and left out by its lit volume) and every projected light def (`PROJLIGHT`). `fill off|on|status` (builds with `PS2_D3BFG_GPU_SAMPLER`) is
+light, area batches drawn and left out by its lit volume, skinned model batches drawn) and every projected light def (`PROJLIGHT`). `fill off|on|status` (builds with `PS2_D3BFG_GPU_SAMPLER`) is
 the GS fill A/B: off, every world pass draws as usual into a one-pixel scissor (its sky box too), so
 VU1 and the GIF do the pass's work while the GS fills next to nothing; the chain time that leaves
 is the GS's pixel work.

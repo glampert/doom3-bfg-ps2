@@ -88,11 +88,12 @@ public:
     // back, zero after the last up to a qword) unpacked into each vertex's colour qword from
     // 'colorAddress', and the palette: 'paletteQwords' (V4-32) unpacked at 'paletteAddress' of the
     // same half. With 'header', that qword (16-byte aligned) replaces the packet's header qword 1
-    // (position scale, UV scale and offset: a texture matrix folded in). Returns where to write the
-    // palette, before the next command.
+    // (position scale, UV scale and offset: a texture matrix folded in). 'tags' (optional, 'tagQwords'
+    // long) unpacks after the material's state, as DrawBatch's. Returns where to write the palette,
+    // before the next command.
     qword_t * DrawSkinnedBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * colorState, u32 colorQwords,
                                const void * vertexColors, u32 colorAddress, u32 vertexCount, u32 paletteAddress, u32 paletteQwords,
-                               const qword_t * header = nullptr);
+                               const qword_t * header = nullptr, const void * tags = nullptr, u32 tagQwords = 0);
 
     // A batch whose packet rides in the list: 'qwords' (V4-32, STCYCL 1,1) unpacked at the start
     // of the next double buffer half. Returns where to write them; it starts like a DrawBatch.

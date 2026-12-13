@@ -168,6 +168,10 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   replaces them between batches. Its phase 1 loop is `#pragma nopipeline`: pipelined beside the normal
   one, the region no longer allocated and neither loop was pipelined (+23 cycles a vertex). Check for
   `EXPL_world_lm_lloop` in the `.vsm` after touching either loop. `world_lm` 782 instructions.
+  `model_skin`'s projector mode (F4) runs its base pass's code with the light in the base lanes and the
+  vertex's Q in STQ .w (the clipper's `pass` -1), drawing in the other context through the lightmap
+  pass's tags the EE gives: 560 instructions, 1,342 of the swap region's 1,408 with `world_lm`; the
+  clipper (618) ends at 2,026. Room is now tight: measure both after any change.
 - **Data memory beyond the EE's:** world_lm's work area at 20-39 (qwords 13-14 are the frame
   constants' `ListStats`, the list path's counts in GPU sampler builds, `-DPS2_D3BFG_GPU_SAMPLER`
   from the Makefile's `INSTRUMENT_DEFS`; the clipper may not write its callers' memory, so world_lm

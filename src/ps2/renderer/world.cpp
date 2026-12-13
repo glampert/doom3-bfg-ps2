@@ -164,6 +164,7 @@ static u32 s_projectorMaterial = ~0U;
 // The last pass's projector phase (ProjectorStats).
 static u32 s_projectorDrawn = 0;
 static u32 s_projectorCulled = 0;
+static u32 s_projectorModels = 0;
 static bool s_projectorDrew = false;
 
 // The level's projected lights' materials (IsProjectorMaterial), found once a level.
@@ -171,6 +172,13 @@ static constexpr u32 kMaxProjectorMaterials = 4;
 static const Level * s_projectorsLevel = nullptr;
 static u32 s_projectorMaterials[kMaxProjectorMaterials] = {};
 static u32 s_projectorMaterialCount = 0;
+
+// Whether the projector phase draws a scene model's batch: an opaque one of the VU path with a world
+// material.
+static bool ProjectorModel(const ModelDraw & draw)
+{
+    return !draw.passes && draw.joints != nullptr && draw.material != kNoModelMaterial;
+}
 
 // Whether a batch's bounds reach the projector's lit volume: none of the six planes has the box
 // wholly behind it (its corner furthest along the plane's normal below 0).
@@ -1021,6 +1029,15 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         }
     }
 
+    // Then its skinned models' (ProjectorModel).
+    for (u32 index = 0; projector != ~0U && index < modelCount; ++index)
+    {
+        if (ProjectorModel(models[index]))
+        {
+            PlanProjectorBatch(level.textures, models[index].material, projector);
+        }
+    }
+
     for (u32 phase = 0; phase < static_cast<u32>(PassPhase::Count) && s_texturesEnabled; ++phase)
     {
         for (u32 index = 0; index < s_passCount; ++index)
@@ -1371,6 +1388,7 @@ void EndPass()
     s_projectorDrew = projector != ~0U;
     s_projectorDrawn = 0;
     s_projectorCulled = 0;
+    s_projectorModels = 0;
 
     if (projector != ~0U)
     {
@@ -1415,6 +1433,77 @@ void EndPass()
                            kTagBlockQwords);
             CountBatch(batch, false, true);
             ++s_projectorDrawn;
+        }
+
+        // Then the skinned models, as model_skin's projector mode draws them: under each entity's
+        // matrix, with the light's rows times the entity's transform.
+        u32 modelCount = 0;
+        const ModelDraw * const models = ModelDraws(modelCount);
+        bool program = false;
+        u32 transform = ~0U;
+
+        for (u32 index = 0; index < modelCount; ++index)
+        {
+            const ModelDraw & draw = models[index];
+
+            if (!ProjectorModel(draw))
+            {
+                continue;
+            }
+
+            AdvanceBatch(s_passTextures);
+            const void * const state = BatchState(s_passTextures, list, draw.material);
+            const void * const light = state != nullptr ? ProjectorState(s_passTextures, list, projector) : nullptr;
+
+            if (light == nullptr)
+            {
+                continue;
+            }
+
+            if (!program)
+            {
+                list.SetProgram(vu::Program::ModelSkin);
+                program = true;
+            }
+
+            UseMatrix(list, level, kModelMatrix + draw.transform);
+
+            if (draw.transform != transform)
+            {
+                transform = draw.transform;
+                alignas(16) math::Mat4 rows;
+                CopyQwords<4>(&rows, &s_projector.rows);
+                alignas(16) const math::Mat4 entityRows = ModelTransform(draw.transform) * rows;
+                alignas(16) vu::Projector entity = s_projector;
+                CopyQwords<4>(&entity.rows, &entityRows);
+                list.SetProjector(entity);
+            }
+
+            const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+
+            for (u32 pass = 0; pass < 2; ++pass)
+            {
+                qword_t * palette =
+                    pass == 0 ? list.DrawSkinnedBatch(draw.packet, draw.qwords, SkyDepthState(), kBatchStateBlockQwords, light, kPageStateBlockQwords, nullptr,
+                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords, nullptr, ProjectorTags(),
+                                                      kTagBlockQwords)
+                              : list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, nullptr,
+                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords, nullptr, BlendedTags(state),
+                                                      kTagBlockQwords);
+
+                for (u32 slot = 0; slot < draw.paletteCount; ++slot)
+                {
+                    CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[slot]);
+                    palette += vu::kSkinPaletteJointQwords;
+                }
+            }
+
+            ++s_projectorModels;
+        }
+
+        if (program)
+        {
+            list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
         }
 
         gs::EndLayerPhase(list, context);
@@ -1501,10 +1590,11 @@ const DrawStats & GetDrawStats()
     return s_drawStats;
 }
 
-bool LastProjector(u32 & drawn, u32 & culled, const char *& material)
+bool LastProjector(u32 & drawn, u32 & culled, u32 & models, const char *& material)
 {
     drawn = s_projectorDrawn;
     culled = s_projectorCulled;
+    models = s_projectorModels;
     material = s_projectorDrew ? s_projectorName : nullptr;
     return s_projectorDrew;
 }

@@ -177,16 +177,22 @@ void DisplayList::DrawBatch(const void * packet, u32 qwords, const void * state,
 
 qword_t * DisplayList::DrawSkinnedBatch(const void * packet, u32 qwords, const void * state, u32 stateQwords, const void * colorState,
                                         u32 colorQwords, const void * vertexColors, u32 colorAddress, u32 vertexCount, u32 paletteAddress,
-                                        u32 paletteQwords, const qword_t * header)
+                                        u32 paletteQwords, const qword_t * header, const void * tags, u32 tagQwords)
 {
     PS2_AssertMsg(m_programEntry != kNoProgram && m_directTag == nullptr && paletteQwords >= 1U && paletteQwords <= 0xFFU &&
-                      paletteAddress + paletteQwords <= vu::kBatchLightmapOffset && vertexCount >= 1U && vertexCount <= 0xFFU,
-                  "skinned batch drawn without a program, inside DIRECT or past its half");
+                      paletteAddress + paletteQwords <= vu::kBatchLightmapOffset && vertexCount >= 1U && vertexCount <= 0xFFU &&
+                      (tags == nullptr) == (tagQwords == 0U),
+                  "skinned batch drawn without a program, inside DIRECT, past its half or with half its tags");
 
     // As DrawBatch: the previous batch's MSCAL swaps TOPS first, so every unpack lands in this half.
-    Ensure(7U + paletteQwords);
+    Ensure(8U + paletteQwords);
     Ref(colorState, colorQwords, kVifNop, m_pendingStart);
     Ref(state, stateQwords, kVifNop, kVifNop);
+
+    if (tags != nullptr)
+    {
+        Ref(tags, tagQwords, kVifNop, kVifNop);
+    }
     Ref(packet, qwords, kVifNop, kVifNop);
 
     // After the packet's own header, so this one lands last.

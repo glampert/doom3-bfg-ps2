@@ -1113,8 +1113,18 @@ As built (2026-12-13, R5's first steps):
   the falloff image's 64 texels less half a texel) and its colour its shader parms (`flashColor`).
   At three spots in mars_city1's start the flashlight drew 75, 243 and 34 area batches twice and the
   lit volume left out 106, 134 and 44 (`ps2_world projector status`). The debug `ps2_world projector
-  on` lights every view from the eye instead. The models and the view weapon (`model_skin`) and the
-  captures held to a reference come next.
+  on` lights every view from the eye instead.
+- **Models** (F4). `model_skin` has the projector mode too, with its base pass's code: phase 1 skins
+  the vertex as ever, then stores the light's S x Q, T x Q and Q x Q in the base pass's lanes and the
+  vertex's own Q in STQ .w, from which the clipper rebuilds w at `pass` -1; the batch kicks the
+  light's TEX0 first and the EE gives the lightmap pass's drawing tags (`ProjectorTags`), so the pass
+  draws in the other context. After the area batches the projector phase draws each opaque skinned
+  batch twice (`DrawSkinnedBatch` takes drawing tags now), with the light's rows times the entity's
+  transform (`SetProjector` per entity). The view weapon is one of them. `model_skin` is 560
+  instructions (460) and the clipper 618: the swap region holds 1,342 of its 1,408, and the clipper
+  ends at 2,026 of micro memory's 2,048. The skinned strip path keeps its pipelining (`vu_cost.py
+  --skins` 131,269 cycles against 131,300 over the marine). Models are not culled to the light. The
+  captures held to a reference come next (F5).
 
 Lit and additive passes bind the diffuse with `TEX0.TCC` 0, so `MODULATE` gives `Av = Af`
 and a gloss alpha in the CLUT never scales them; the base, alpha-test and environment passes

@@ -1085,9 +1085,10 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         {
             u32 drawn = 0;
             u32 culled = 0;
+            u32 models = 0;
             const char * material = nullptr;
-            const bool drew = ps2::renderer::world::LastProjector(drawn, culled, material);
-            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PROJECTOR light=%s batches=%u culled=%u\n", drew ? material : "none", drawn, culled);
+            const bool drew = ps2::renderer::world::LastProjector(drawn, culled, models, material);
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PROJECTOR light=%s batches=%u culled=%u models=%u\n", drew ? material : "none", drawn, culled, models);
 
             if (const idRenderWorld * const gameWorld = common->RW(); gameWorld != nullptr)
             {

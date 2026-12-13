@@ -536,7 +536,8 @@ animation, the view weapon and the game's entities.
       (2026-12-13, 8.4 "As built").
 - [x] The flashlight: the player's light def drives the projector (its `lightProject` rows, its
       colour), batches culled to its lit volume (2026-12-13, 8.4 "As built").
-- [ ] The projector over models and the view weapon (`model_skin`); captures held to a reference.
+- [x] The projector over models and the view weapon (`model_skin`'s projector mode, 2026-12-13).
+- [ ] Flashlight captures held to a reference (the projected image and falloff in `world_reference.py`).
 - [ ] Spike: CLUT-relight normal mapping on one brick quad (10.2); adopt or drop in 20.1.
 - [ ] Gate: flashlight capture on the three-plane test room; a moving light over a
       lightmapped floor; VU1 cost per vertex per light measured.

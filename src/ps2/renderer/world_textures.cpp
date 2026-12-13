@@ -2932,6 +2932,30 @@ const void * BlendedTags(const void * state)
     return block;
 }
 
+// The lightmap pass's drawing tags in this context's tag place, per drawing context; written once.
+alignas(64) static qword_t s_projectorTags[2][4];
+static bool s_projectorTagsWritten[2] = {};
+
+const void * ProjectorTags()
+{
+    const int index = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
+    qword_t * const block = s_projectorTags[index];
+
+    if (!s_projectorTagsWritten[index])
+    {
+        block[0].sw[0] = static_cast<s32>(dma::kVifNop);
+        block[0].sw[1] = static_cast<s32>(dma::kVifNop);
+        block[0].sw[2] = static_cast<s32>(dma::VifStcycl(1U, 1U));
+        block[0].sw[3] = static_cast<s32>(dma::VifUnpack(dma::UnpackFormat::V4_32, 2U, vu::kBatchStateOffset + vu::kBatchStateQwords - 2U, true, false));
+        block[1] = gs::LightmapTag(gs::Primitive::TriangleStrip, gs::VertexFormat::StColorPosition, s_context);
+        block[2] = gs::LightmapTag(gs::Primitive::Triangle, gs::VertexFormat::StColorPosition, s_context);
+        SyncDCache(block, block + 4);
+        s_projectorTagsWritten[index] = true;
+    }
+
+    return block;
+}
+
 bool PageClut(const Textures * textures, u32 page, u32 & block, u32 & generation)
 {
     if (textures == nullptr || page >= textures->pack.pageCount)
