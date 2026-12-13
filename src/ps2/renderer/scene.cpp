@@ -398,7 +398,18 @@ void RenderView(const viewDef_t & view)
         world::CollectGuis(*level, view, viewProjection);
         stats.guis = level->guis != nullptr ? level->guis->drawn : 0U;
 
-        // The md5 models (the scene's and the game's) list their skinned batches (the CPU path packs them).
+        // The decals projected onto the entities in view since a view last saw them, built before the
+        // models list them (CollectModels draws every visible entity's decals).
+        for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr; entity = entity->next)
+        {
+            if (!entity->scissorRect.IsEmpty())
+            {
+                CreateDecals(*entity);
+            }
+        }
+
+        // The md5 models (the scene's and the game's) list their skinned batches (the CPU path packs them),
+        // and every visible entity its decals.
         world::CollectModels(*level, view);
 
         // The projected light this view sees (the player's flashlight), or the debug light.
@@ -422,8 +433,9 @@ void RenderView(const viewDef_t & view)
     {
         ++stats.entities;
 
-        // An empty scissor means the entity is only listed for shadows.
-        if (!entity->scissorRect.IsEmpty())
+        // An empty scissor means the entity is only listed for shadows. A pass that draws built its
+        // decals before CollectModels.
+        if (!drawing && !entity->scissorRect.IsEmpty())
         {
             CreateDecals(*entity);
         }

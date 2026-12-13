@@ -31,8 +31,8 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       instructions free beside the two programs: plan the room first.
 - [ ] Muzzle-flash lights and other dynamic projected or point lights; smooth light images folded into
       falloff polynomials, patterned images as projector textures (8.4).
-- [ ] The flashlight's rest ([flashlight.md](reference/flashlight.md)): runtime decals lit by the
-      projector; models culled to its lit volume; destination-alpha ownership written down per pass
+- [ ] The flashlight's rest ([flashlight.md](reference/flashlight.md)): decals (runtime and cooked
+      translucent ones) lit by the projector; models culled to its lit volume; destination-alpha ownership written down per pass
       sequence (10.3).
 - [ ] Fog and blend lights through the projective path (8.6).
 - [ ] Spike: CLUT-relight normal mapping on one brick quad (10.2); adopt or drop.
@@ -67,8 +67,10 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 - [ ] Particles from 16-byte records (the particle and particle2 deforms); flare, expand, move and
       turbulent deforms (13.1). Sprite, tube and eyeball deforms draw on models already.
-- [ ] Decals drawn as world batches (generated over the world mirror since 2026-11-07); overlays over
-      the skinned mirror (13.2).
+- [ ] Decals (13.2; D1 2026-12-13: impact decals draw, grey marks and scorches with their fade):
+      D2, blood's colour (its darken by the inverse colour drawn as three channel passes, as the menu's
+      screen blend), the decal memory measured in a firefight and a gate holding a projected decal to the
+      reference renderer; then overlays (wounds on characters) over the skinned mirror.
 - [ ] One bounded subview; `_currentRender` heat haze; the portal sky as the cooked sky box; video
       materials as still frames (the UI cook's ffmpeg decode can serve the world cook). Five GUIs play a
       video and two mask through destination alpha (`gui/static`, `gui/mainmenu/star3`), which the GS

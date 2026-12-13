@@ -270,7 +270,7 @@ static void UseMatrix(dma::DisplayList & list, const Level & level, u32 draw)
     if (draw >= kModelMatrix)
     {
         const ModelDepth & depth = ModelTransformDepth(draw - kModelMatrix);
-        window[1].z += window[0].z * (1.0f - depth.scale);
+        window[1].z += window[0].z * (1.0f - depth.scale) + depth.bias;
         window[0].z *= depth.scale;
         mvp.m[3][2] += depth.offset;
     }
@@ -433,7 +433,10 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
 // a lit diffuse takes the entity's ambient block. Depth tested, unwritten, as the areas' passes. A
 // pass's texture matrix folds into the batch's UV dequantisation (a header qword sent per draw), so it
 // must scale both axes alike without turning (an eye's centerScale and translate); another is left out.
-static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::DrawContext context, PassPhase phase, bool & blending)
+// The EE's list batches (sprite and tube quads, decals) draw through the world program; a decal's take
+// its vertices' colours through 'unlit', the page block without a lightmap pass.
+static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::DrawContext context, PassPhase phase, bool & blending,
+                            const void * unlit)
 {
     u32 count = 0;
     const ModelDraw * const draws = ModelDraws(count);
@@ -454,7 +457,7 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
 
             AdvanceBatch(s_passTextures);
 
-            // A sprite's quads: built for this pass, their UVs through its matrix already.
+            // A sprite's quads or a decal: built for this pass, their UVs through its matrix already.
             if (draw.sprite)
             {
                 const void * color = nullptr;
@@ -478,8 +481,8 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
                 }
 
                 UseMatrix(list, level, kModelMatrix + draw.transform);
-                list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, color != nullptr ? color : ModelColorBlock(draw.transform),
-                               kPageStateBlockQwords);
+                const void * const block = draw.vertexColors ? unlit : color != nullptr ? color : ModelColorBlock(draw.transform);
+                list.DrawBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, block, kPageStateBlockQwords);
 #if PS2_D3BFG_FRAME_LOG
                 ++s_drawStats.batches;
                 ++s_drawStats.passBatches;
@@ -1570,7 +1573,7 @@ void EndPass()
 
         if (s_texturesEnabled)
         {
-            DrawModelPasses(list, level, context, current, blending);
+            DrawModelPasses(list, level, context, current, blending, unlit);
         }
     }
 

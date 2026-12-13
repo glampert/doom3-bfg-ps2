@@ -47,7 +47,8 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     const u32 depthsBytes = (static_cast<u32>(sizeof(ModelDepth)) * kMaxModelTransforms + 15U) & ~15U;
     const u32 drawsBytes = (static_cast<u32>(sizeof(ModelDraw)) * kMaxModelDraws + 63U) & ~63U;
     const u32 spriteBytes = 2U * kSpritePacketBytes;
-    const u32 bytes = headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes + spriteBytes;
+    const u32 decalBytes = 2U * kDecalPacketBytes;
+    const u32 bytes = headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes + spriteBytes + decalBytes;
     u8 * const block = static_cast<u8 *>(system::heap::TryAlloc(bytes, TAG_RENDER, 64));
 
     if (block == nullptr) [[unlikely]]
@@ -67,6 +68,8 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     models->draws = static_cast<ModelDraw *>(static_cast<void *>(cursor));
     cursor += drawsBytes;
     models->spritePackets = cursor;
+    cursor += spriteBytes;
+    models->decalPackets = cursor;
     models->packetFrame = ~0U;
     models->serial = 1;
     Log(LogLevel::Info, "[D3BFG] world models: store=%u\n", bytes);

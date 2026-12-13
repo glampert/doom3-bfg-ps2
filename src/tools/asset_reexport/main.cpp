@@ -1558,6 +1558,43 @@ static bool ScanCatalogModelDefs(ResourceCatalog & catalog, ModelDefs & models)
     return true;
 }
 
+// The decals the game projects (RENDERING_ARCHITECTURE.md 13.2): every class's mtr_detonate*,
+// mtr_wound* and mtr_splat* materials (projectile impacts, wounds, blood splats), when declared, join
+// 'extraMaterials' so the map's D3TX cooks them: any weapon or monster may reach the map. Returns how
+// many joined.
+static std::size_t AddDecalMaterials(const EntityDefs & defs, const std::map<std::string, MaterialInfo> & declared,
+                                     std::vector<std::string> & extraMaterials)
+{
+    static constexpr std::string_view kPrefixes[] = { "mtr_detonate", "mtr_wound", "mtr_splat" };
+    std::size_t added = 0;
+
+    for (const auto & [className, def] : defs)
+    {
+        for (const auto & [key, value] : def.keys)
+        {
+            const bool decal = std::any_of(std::begin(kPrefixes), std::end(kPrefixes), [&](std::string_view prefix)
+                                           {
+                                               return std::string_view(key).starts_with(prefix);
+                                           });
+
+            if (!decal)
+            {
+                continue;
+            }
+
+            const std::string material = Lowercase(value);
+
+            if (declared.count(material) != 0 && std::find(extraMaterials.begin(), extraMaterials.end(), material) == extraMaterials.end())
+            {
+                extraMaterials.push_back(material);
+                ++added;
+            }
+        }
+    }
+
+    return added;
+}
+
 // The md5 meshes the map's entities draw (ENTITY_RENDERING.md E6): each entity's (its keys over its
 // class's), the classes they name to draw with them (heads, attachments, weapons) and the player's
 // (worldspawn's def_player, else player_doommarine, with its weapons' view and world models). Each
@@ -2445,7 +2482,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                     {
                         std::uint8_t * texel = pixels.At(x, y);
                         const int luminance = (77 * texel[0] + 150 * texel[1] + 29 * texel[2] + 128) >> 8;
-                        texel[3] = static_cast<std::uint8_t>(planned.source == PassImage::InverseLuminance ? 255 - luminance : luminance);
+                        texel[3] = static_cast<std::uint8_t>(luminance);
                         texel[0] = 255;
                         texel[1] = 255;
                         texel[2] = 255;
@@ -2453,10 +2490,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                 }
             };
 
-            const char * suffix = planned.source == PassImage::Luminance          ? "#luminance"
-                                  : planned.source == PassImage::InverseLuminance ? "#inverse-luminance"
-                                  : planned.source == PassImage::Alpha            ? "#alpha"
-                                                                                  : "";
+            const char * suffix = planned.source == PassImage::Luminance ? "#luminance" : planned.source == PassImage::Alpha ? "#alpha" : "";
 
             // id loads a blend stage's image as TD_DEFAULT (some ship only as diffuse), a diffuse
             // stage's as TD_DIFFUSE.
@@ -2480,7 +2514,11 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
             AddPlannedPass(pack, planned, texture, tables, tableOffsets);
             const D3txPass & pass = pack.passes.back();
             dynamicPasses += planned.nodes.empty() ? 0U : 1U;
-            const char * blend = pass.blend == kD3txBlendMultiply ? "multiply" : pass.blend == kD3txBlendAlpha ? "alpha" : (pass.flags & kD3txPassVertexColor) != 0 ? "lit" : "add";
+            const char * blend = pass.blend == kD3txBlendMultiply                 ? "multiply"
+                                 : pass.blend == kD3txBlendAlpha                  ? "alpha"
+                                 : pass.blend == kD3txBlendDarken                 ? "darken"
+                                 : (pass.flags & kD3txPassVertexColor) != 0       ? "lit"
+                                                                                  : "add";
             passes += std::string(passes.empty() ? "" : ", ") + "{ \"stage\": " + std::to_string(planned.stage) + ", \"blend\": \"" + blend + "\", \"image\": " +
                       JsonString(planned.image) + ", \"color\": [" + std::to_string(pass.color[0]) + ", " + std::to_string(pass.color[1]) + ", " +
                       std::to_string(pass.color[2]) + ", " + std::to_string(pass.color[3]) + "], \"nodes\": " + std::to_string(pass.nodeCount) +
@@ -3365,7 +3403,9 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         MarkFoldedEntities(proc, entities, context, staticModels);
     }
 
-    // The md5 meshes the game's entities draw, and their materials in the D3TX.
+    // The md5 meshes the game's entities draw, and their materials and the game's decals in the D3TX.
+    std::size_t decalMaterials = 0;
+
     if (const JsonValue * entityMeshes = root.Find("entity_meshes"); entityMeshes != nullptr && entityMeshes->boolean)
     {
         if (!textures.enabled || !lightingJob.enabled)
@@ -3387,6 +3427,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         {
             return false;
         }
+
+        decalMaterials = AddDecalMaterials(defs, declared, policy.extraMaterials);
     }
 
     // What the in-world GUIs draw, named by the world so its D3TX cooks them; their fonts follow
@@ -3513,7 +3555,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) + ", \"gui_surfaces\": " +
                   std::to_string(staticModels.guiSurfaces) + ", \"gui_surfaces_left_out\": " + std::to_string(staticModels.guiSurfacesLeftOut) +
                   ", \"gui_files\": " + std::to_string(guiFiles) + ", \"gui_files_missing\": " + std::to_string(guiFilesMissing) +
-                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size() - namedMaterials) + ", \"gui_fonts\": " + std::to_string(guiFonts) +
+                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size() - namedMaterials) + ", \"decal_materials\": " + std::to_string(decalMaterials) + ", \"gui_fonts\": " + std::to_string(guiFonts) +
                   ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) +
                   ", \"folded_entities\": " + std::to_string(staticModels.foldedEntities) + ", \"fold_kept\": { " + foldKept + " } },\n";
 

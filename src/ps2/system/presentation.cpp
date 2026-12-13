@@ -34,6 +34,8 @@
 
 // The sound world's portal walk (idSoundWorldLocal::ResolveOrigin), for ps2_world sound.
 #include <sound/snd_local.h>
+// The last view id's RenderScene drew (tr.primaryRenderView), whose clock a debug decal takes.
+#include <renderer/tr_local.h>
 
 namespace
 {
@@ -933,7 +935,10 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         winding += idVec5(windingOrigin + (-across - down) * half, idVec2(0.0f, 1.0f));
         winding += idVec5(windingOrigin + (-across + down) * half, idVec2(0.0f, 0.0f));
         winding += idVec5(windingOrigin + (across + down) * half, idVec2(1.0f, 0.0f));
-        world->ProjectDecalOntoWorld(winding, origin - depth * direction, true, depth * 0.5f, material, s_view.time[0]);
+        // Stamped with the clock of the views that build it: the game's while the game draws this
+        // world (a decal its views do not see within DEFFERED_DECAL_TIMEOUT of its time is dropped).
+        const int time = tr.primaryWorld == world ? tr.primaryRenderView.time[0] : s_view.time[0];
+        world->ProjectDecalOntoWorld(winding, origin - depth * direction, true, depth * 0.5f, material, time);
         return;
     }
 

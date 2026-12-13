@@ -700,15 +700,26 @@ static bool TexturePacks()
     TexturePack litMultiply = translucent;
     litMultiply.passes[1].flags = kD3txPassVertexColor;
     TexturePack unknownBlend = translucent;
-    unknownBlend.passes[3].blend = 4;
+    unknownBlend.passes[3].blend = 5;
     TexturePack unknownFlag = translucent;
-    unknownFlag.passes[2].flags = 16;
+    unknownFlag.passes[2].flags = 32;
+    // A darken pass may darken by its image's alpha (a decal's fade then in the vertex alpha); no other may.
+    TexturePack darkened = translucent;
+    darkened.passes[3].blend = kD3txBlendDarken;
+    darkened.passes[3].flags = kD3txPassFadeAlpha;
+    TexturePack fadedAlpha = translucent;
+    fadedAlpha.passes[3].flags = kD3txPassFadeAlpha;
+    passed = passed && WriteD3tx(darkened, file, error) && ReadD3tx(file, read, error) && read.passes == darkened.passes;
+    std::memcpy(s_aligned, file.data(), file.size());
+    passed = passed && ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(file.size()), target, images, 3) == nullptr &&
+             target.passes[3].blend == ps2::renderer::tex::kPackBlendDarken && target.passes[3].flags == ps2::renderer::tex::kPackPassFadeAlpha;
     TexturePack bothDeforms = translucent;
     bothDeforms.passes[1].flags = kD3txPassSprite | kD3txPassTube;
     TexturePack sprite = translucent;
     sprite.passes[1].flags = kD3txPassSprite;
     passed = passed && !WriteD3tx(opaqueMultiply, file, error) && !WriteD3tx(litMultiply, file, error) && !WriteD3tx(unknownBlend, file, error) &&
-             !WriteD3tx(unknownFlag, file, error) && !WriteD3tx(bothDeforms, file, error) && WriteD3tx(sprite, file, error);
+             !WriteD3tx(unknownFlag, file, error) && !WriteD3tx(bothDeforms, file, error) && WriteD3tx(sprite, file, error) &&
+             !WriteD3tx(fadedAlpha, file, error);
 
     // The target refuses them too when the cook's checks are bypassed: patch a valid file.
     if (WriteD3tx(translucent, file, error))
@@ -726,9 +737,11 @@ static bool TexturePacks()
             return ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(bad.size()), target, images, 3) != nullptr;
         };
 
-        // Material 2 (textured) over the multiply pass; the multiply with vertex colours; blend 4.
+        // Material 2 (textured) over the multiply pass; the multiply with vertex colours or darkening by
+        // its alpha; blend 5.
         passed = passed && Patched(kD3txHeaderBytes + 2 * kD3txMaterialRecordBytes + 8, 1) &&
-                 Patched(passesAt + kD3txPassRecordBytes + 9, kD3txPassVertexColor) && Patched(passesAt + 3 * kD3txPassRecordBytes + 8, 4);
+                 Patched(passesAt + kD3txPassRecordBytes + 9, kD3txPassVertexColor) && Patched(passesAt + kD3txPassRecordBytes + 9, kD3txPassFadeAlpha) &&
+                 Patched(passesAt + 3 * kD3txPassRecordBytes + 8, 5);
     }
 
     // A sky: a fifth material draws it, its faces name the two diffuse textures.
@@ -817,6 +830,7 @@ textures/p/muzzle { deform tube { if ( time + parm4 ) * 8 < 1.0 blend add map te
 textures/p/smoke { translucent deform particle smoke { blend add map textures/p/flare } }
 textures/p/mirror { translucent mirror { blend filter map textures/p/tint } }
 textures/p/tinted { translucent { blend gl_zero, gl_one_minus_src_color map textures/p/splat red 0.5 } }
+textures/p/burn { translucent { blend gl_zero, gl_one_minus_src_alpha map textures/p/burn vertexColor } }
 textures/skies/s { forceOpaque { blend add cameraCubeMap env/cloudy // desert
     texgen skybox red .75 green .75 blue .75 } }
 textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x texgen reflect } }
@@ -847,10 +861,10 @@ textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x tex
 
     // A translucent material's stages draw over the frame: an add; its diffuse lit by the vertex
     // colours (its colour folded there); a multiply by the image's luminance (its colour's in the
-    // vertex alpha), or one minus it; an alpha blend with the colour's alpha. Cube maps, blends the
-    // GS cannot draw and replacing stages draw nothing, nor does a mirror, a deform other than a
-    // sprite's or a tube's, or an inverse multiply with a colour. A sprite's and a tube's passes are
-    // flagged for the EE's quads, and keep their parms as nodes (the entity's).
+    // vertex alpha), or a darken by it; an alpha blend with the colour's alpha. Cube maps, blends the
+    // GS cannot draw and replacing stages draw nothing, nor does a mirror or a deform other than a
+    // sprite's or a tube's. A sprite's and a tube's passes are flagged for the EE's quads, and keep
+    // their parms as nodes (the entity's).
     const MaterialPassPlan glass = PlanMaterialPasses(materials["textures/p/glass"], WorldShaderParms(), tables);
     passed = passed && glass.passes.size() == 1 && glass.passes[0].pass.blend == kD3txBlendAdd && glass.passes[0].pass.flags == 0 &&
              glass.passes[0].source == PassImage::Opaque;
@@ -859,16 +873,22 @@ textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x tex
     passed = passed && decal.passes.size() == 4 && decal.passes[0].source == PassImage::Diffuse && decal.passes[0].pass.flags == kD3txPassVertexColor &&
              decal.passes[0].pass.blend == kD3txBlendAdd && decal.passes[0].pass.color == std::array<std::uint8_t, 4>{ 0x80, 0x80, 0x80, 0x80 } &&
              decal.passes[1].source == PassImage::Luminance && decal.passes[1].pass.blend == kD3txBlendMultiply && decal.passes[1].pass.color[3] == 0x40 &&
-             decal.passes[2].source == PassImage::InverseLuminance && decal.passes[2].pass.blend == kD3txBlendMultiply &&
+             decal.passes[2].source == PassImage::Luminance && decal.passes[2].pass.blend == kD3txBlendDarken && decal.passes[2].pass.flags == 0 &&
              decal.passes[3].source == PassImage::Alpha && decal.passes[3].pass.blend == kD3txBlendAlpha && decal.passes[3].pass.color[3] == 0x40;
     const MaterialPassPlan flare = PlanMaterialPasses(materials["textures/p/flare"], WorldShaderParms(), tables);
     const MaterialPassPlan muzzle = PlanMaterialPasses(materials["textures/p/muzzle"], WorldShaderParms(), tables);
     const MaterialPassPlan smoke = PlanMaterialPasses(materials["textures/p/smoke"], WorldShaderParms(), tables);
     const MaterialPassPlan mirror = PlanMaterialPasses(materials["textures/p/mirror"], WorldShaderParms(), tables);
     const MaterialPassPlan tinted = PlanMaterialPasses(materials["textures/p/tinted"], WorldShaderParms(), tables);
+    const MaterialPassPlan burn = PlanMaterialPasses(materials["textures/p/burn"], WorldShaderParms(), tables);
     passed = passed && flare.passes.size() == 1 && flare.passes[0].pass.flags == kD3txPassSprite && flare.skipped.empty() &&
              smoke.passes.empty() && smoke.skipped.size() == 1 && mirror.passes.empty() && mirror.skipped.size() == 1 &&
-             tinted.passes.empty() && tinted.skipped.size() == 1;
+             tinted.passes.size() == 1 && tinted.skipped.empty() && burn.passes.size() == 1 && burn.skipped.empty();
+    // A darken stage's colour scales its alpha by the colour's luminance, as a multiply's (0.85 here);
+    // one by the image's alpha is flagged for the vertices' alpha (a decal's fade).
+    passed = passed && tinted.passes.size() == 1 && tinted.passes[0].pass.blend == kD3txBlendDarken && tinted.passes[0].source == PassImage::Luminance &&
+             tinted.passes[0].pass.color[3] == 109 && burn.passes.size() == 1 && burn.passes[0].pass.blend == kD3txBlendDarken &&
+             burn.passes[0].source == PassImage::Alpha && burn.passes[0].pass.flags == kD3txPassFadeAlpha;
     passed = passed && muzzle.passes.size() == 1 && muzzle.passes[0].pass.flags == kD3txPassTube &&
              std::any_of(muzzle.passes[0].nodes.begin(), muzzle.passes[0].nodes.end(), [](const D3txNode & node)
                          {

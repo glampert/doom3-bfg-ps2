@@ -64,12 +64,12 @@ struct Image
 // checked only in assertion builds (corrupt texels cannot hang the GIF; every tag is checked).
 PS2_COLD_FUNC const char * ValidateImage(const std::uint8_t * file, std::uint32_t bytes, Image & output);
 
-// A map's texture package (D3TX v8, src/tools/assets/texture_pack.h), validated in place: the
+// A map's texture package (D3TX v9, src/tools/assets/texture_pack.h), validated in place: the
 // material, pass, texture, lightmap page, expression node, table value and sky tables, then each
 // texture validated as an Image. 64-byte aligned like the D3WD.
 static constexpr std::uint32_t kPackMagic = 0x58543344;
-static constexpr std::uint32_t kPackVersion = 8;
-static constexpr std::uint32_t kPackConverterVersion = 8;
+static constexpr std::uint32_t kPackVersion = 9;
+static constexpr std::uint32_t kPackConverterVersion = 9;
 static constexpr std::uint32_t kPackHeaderBytes = 52;
 static constexpr std::uint32_t kPackMaterialBytes = 16;
 static constexpr std::uint32_t kPackPassBytes = 40;
@@ -106,11 +106,14 @@ static constexpr std::uint32_t kPackFlagsLight8 = kPackFlagLightmap | kPackFlagP
 static constexpr std::uint32_t kPackMaxPages = 256;
 static constexpr std::uint8_t kPackMaxAlphaRef = 0x80;
 // A pass's blend: its colour times its texture added to the frame; the frame times the texture's
-// alpha (a translucent material's multiply stages, their image's luminance in the alpha); or the
-// two mixed by the texture's alpha.
+// alpha (a translucent material's multiply stages, their image's luminance in the alpha); the two
+// mixed by the texture's alpha; or the frame darkened by it, Cd - Cd x As (id's GL_ZERO,
+// GL_ONE_MINUS_SRC_COLOR with the image's luminance in the alpha, or GL_ONE_MINUS_SRC_ALPHA), which
+// leaves the frame as it was where the alpha fades to zero (a decal's fade).
 static constexpr std::uint8_t kPackBlendAdd = 1;
 static constexpr std::uint8_t kPackBlendMultiply = 2;
 static constexpr std::uint8_t kPackBlendAlpha = 3;
+static constexpr std::uint8_t kPackBlendDarken = 4;
 // The pass draws with the batch's vertex colours (the cook's light per vertex), not its colour: a
 // translucent material's diffuse stage, which id lights over the surface below.
 static constexpr std::uint8_t kPackPassVertexColor = 1;
@@ -121,6 +124,9 @@ static constexpr std::uint8_t kPackPassMatrix = 2;
 // model draws it (the EE builds the quads), its Parm nodes the entity's shaderParms.
 static constexpr std::uint8_t kPackPassSprite = 4;
 static constexpr std::uint8_t kPackPassTube = 8;
+// A darken pass whose image's alpha is its own (GL_ONE_MINUS_SRC_ALPHA): a decal's fade reaches it
+// through its vertices' alpha; without it, through their colour's luminance, as id's src_color.
+static constexpr std::uint8_t kPackPassFadeAlpha = 16;
 static constexpr std::uint32_t kPackMaxParms = 12;
 static constexpr std::uint16_t kPackNoNode = 0xFFFF;
 static constexpr std::uint8_t kPackTableSnap = 1;

@@ -242,6 +242,7 @@ enum class PassBlend : u8
 {
     Add,
     Multiply,
+    Darken,
     Alpha
 };
 

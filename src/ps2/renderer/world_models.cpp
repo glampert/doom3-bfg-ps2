@@ -197,7 +197,7 @@ void CloseBatch(Packer & packer, SceneModels & models)
                               units };
     u32 * const start = static_cast<u32 *>(static_cast<void *>(models.packets + models.packetContext * kModelPacketBytes + models.packetBytes));
     const u32 qwords = WriteListPacket(start, batch);
-    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0, false, nullptr, false, 0 };
+    models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), packer.transform, packer.material, 0, nullptr, nullptr, nullptr, 0, 0, 0, false, nullptr, false, 0, false };
     models.packetBytes += qwords * 16U;
     ++s_stats.batches;
     s_stats.textured += packer.textured ? 1U : 0U;
@@ -327,7 +327,8 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
                                              passes,
                                              &batch,
                                              false,
-                                             0 };
+                                             0,
+                                             false };
         ++s_stats.batches;
         s_stats.textured += textured ? 1U : 0U;
         s_stats.triangles += batch.entryCount / 3U;
@@ -514,7 +515,7 @@ bool AddDeformedSurface(SceneModels & models, u32 context, const Level & level, 
         const u32 qwords = WriteListPacket(start, batch);
         models.spriteBytes += qwords * 16U;
         models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), transform, material, 0, nullptr, nullptr, nullptr, 0, 0, 0, true, nullptr, true,
-                                             static_cast<u8>(pass) };
+                                             static_cast<u8>(pass), false };
         ++s_stats.sprites;
         ++s_stats.batches;
         ++s_stats.textured;
@@ -523,6 +524,164 @@ bool AddDeformedSurface(SceneModels & models, u32 context, const Level & level, 
     }
 
     return true;
+}
+
+// A decal's batch: its vertices (MAX_DECAL_VERTS, 18) and entries, whose list packet fits the decals'.
+static constexpr float kDecalPositionUnits = 256.0f;
+static_assert(4U * ListPacketWords(MAX_DECAL_VERTS, MAX_DECAL_INDEXES) <= kDecalPacketBytes, "a decal batch outgrows the decal packets");
+
+// An entity's decals (idRenderModelDecal, built when a view last saw it; RENDERING_ARCHITECTURE.md 13.2),
+// each a list packet a pass of its material, under 'transform' (the entity's matrix, its depth nudged
+// toward the eye): its vertices in the entity's space, their colours id's fade at 'time' (milliseconds,
+// R_CopyDecalSurface's: decalInfo's start colour to its end over its fade time, times each vertex's depth
+// fade). A darken pass takes the fade through the vertex alpha (the colour's luminance, as id's
+// src_color, or its alpha for kPackPassFadeAlpha); another pass takes its own colour, as id draws a stage
+// without vertexColor.
+void SkipSurface(const idMaterial & material);
+
+void AddDecals(SceneModels & models, u32 context, const Level & level, const idRenderModelDecal & decals, u16 transform, int time)
+{
+    const float seconds = static_cast<float>(time) * 0.001f;
+
+    for (unsigned int slot = decals.FirstDecal(); slot < decals.NextDecal(); ++slot)
+    {
+        const decal_t & decal = decals.Decal(slot);
+
+        if (decal.material == nullptr || decal.numVerts < 3 || decal.numIndexes < 3)
+        {
+            continue;
+        }
+
+        const decalInfo_t info = decal.material->GetDecalInfo();
+        const int delta = time - decal.startTime;
+
+        if (delta > info.stayTime + info.fadeTime)
+        {
+            continue;
+        }
+
+        const float f = delta > info.stayTime && info.fadeTime > 0 ? static_cast<float>(delta - info.stayTime) / static_cast<float>(info.fadeTime) : 0.0f;
+        float fade[4];
+
+        for (int channel = 0; channel < 4; ++channel)
+        {
+            fade[channel] = idMath::ClampFloat(0.0f, 1.0f, info.start[channel] + (info.end[channel] - info.start[channel]) * f);
+        }
+
+        const u16 material = FindMaterial(level, decal.material);
+        const u32 passes = material != kNoModelMaterial ? PassCount(level.textures, material) : 0U;
+
+        if (passes == 0)
+        {
+            ++s_stats.decalsLeftOut;
+            SkipSurface(*decal.material);
+            continue;
+        }
+
+        const u32 count = static_cast<u32>(decal.numVerts);
+        const u32 entryCount = static_cast<u32>(decal.numIndexes);
+        float positions[MAX_DECAL_VERTS][3];
+        float base[MAX_DECAL_VERTS][2];
+        float uvs[MAX_DECAL_VERTS][2];
+        u8 colors[MAX_DECAL_VERTS][4];
+        u16 entries[MAX_DECAL_INDEXES];
+        float low[3] = { decal.verts[0].xyz.x, decal.verts[0].xyz.y, decal.verts[0].xyz.z };
+        float high[3] = { low[0], low[1], low[2] };
+
+        for (u32 vertex = 0; vertex < count; ++vertex)
+        {
+            const idVec3 & at = decal.verts[vertex].xyz;
+            const idVec2 st = decal.verts[vertex].GetTexCoord();
+            positions[vertex][0] = at.x;
+            positions[vertex][1] = at.y;
+            positions[vertex][2] = at.z;
+            base[vertex][0] = st.x;
+            base[vertex][1] = st.y;
+
+            for (u32 axis = 0; axis < 3; ++axis)
+            {
+                low[axis] = math::Minf(low[axis], positions[vertex][axis]);
+                high[axis] = math::Maxf(high[axis], positions[vertex][axis]);
+            }
+        }
+
+        for (u32 entry = 0; entry < entryCount; ++entry)
+        {
+            entries[entry] = static_cast<u16>(static_cast<u32>(decal.indexes[entry]) | (entry % 3U < 2U ? kEntryAdc : 0U));
+        }
+
+        const float extent = math::Maxf(math::Maxf(high[0] - low[0], high[1] - low[1]), high[2] - low[2]) * 0.5f;
+        const float units = extent * kDecalPositionUnits > 32000.0f ? 32000.0f / extent : kDecalPositionUnits;
+        const u32 room = (4U * ListPacketWords(count, entryCount) + 15U) & ~15U;
+        bool drawn = false;
+
+        for (u32 pass = 0; pass < passes; ++pass)
+        {
+            u32 color[4];
+
+            if (!PassColorAt(level.textures, material, pass, seconds, color))
+            {
+                continue;
+            }
+
+            if (models.drawCount == kMaxModelDraws || models.decalBytes + room > kDecalPacketBytes)
+            {
+                ++s_stats.decalsLeftOut;
+                break;
+            }
+
+            const bool darken = PassPhaseOf(level.textures, material, pass) == PassPhase::Darken;
+            const float strength = darken ? (PassFadeAlpha(level.textures, material, pass) ? fade[3] : 0.299f * fade[0] + 0.587f * fade[1] + 0.114f * fade[2])
+                                          : 1.0f;
+
+            for (u32 vertex = 0; vertex < count; ++vertex)
+            {
+                const float depthFade = decal.vertDepthFade[vertex];
+
+                for (u32 channel = 0; channel < 4; ++channel)
+                {
+                    // A darken pass's colour is its alpha alone (the blend reads As).
+                    const float value = darken ? (channel == 3 ? static_cast<float>(color[3]) * strength * depthFade : static_cast<float>(kAlpha))
+                                               : static_cast<float>(color[channel]);
+                    colors[vertex][channel] = static_cast<u8>(math::Minf(value + 0.5f, 255.0f));
+                }
+            }
+
+            float matrix[6];
+            const bool transformed = PassMatrixAt(level.textures, material, pass, seconds, matrix);
+
+            for (u32 vertex = 0; vertex < count; ++vertex)
+            {
+                const float s = base[vertex][0];
+                const float t = base[vertex][1];
+                uvs[vertex][0] = transformed ? matrix[0] * s + matrix[1] * t + matrix[2] : s;
+                uvs[vertex][1] = transformed ? matrix[3] * s + matrix[4] * t + matrix[5] : t;
+            }
+
+            const ListBatch batch = { count,
+                                      entryCount,
+                                      positions,
+                                      uvs,
+                                      colors,
+                                      entries,
+                                      { (low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, (low[2] + high[2]) * 0.5f },
+                                      units };
+            u32 * const start = static_cast<u32 *>(static_cast<void *>(models.decalPackets + context * kDecalPacketBytes + models.decalBytes));
+            const u32 qwords = WriteListPacket(start, batch);
+            models.decalBytes += qwords * 16U;
+            models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), transform, material, 0, nullptr, nullptr, nullptr, 0, 0, 0, true, nullptr, true,
+                                                 static_cast<u8>(pass), true };
+            drawn = true;
+            ++s_stats.decalBatches;
+            ++s_stats.batches;
+            ++s_stats.textured;
+            s_stats.triangles += entryCount / 3U;
+            s_stats.vertices += count;
+            s_stats.decalVertices += count;
+        }
+
+        s_stats.decals += drawn ? 1U : 0U;
+    }
 }
 
 // Records a left-out surface's material once in the stats' names.
@@ -896,6 +1055,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
     u32 context = 0;
     u32 start = 0;
     u32 spriteStart = 0;
+    u32 decalStart = 0;
     bool full = false;
     // Material time, as id's views take it (a muzzle flash's parm4 is the game time it fired).
     const float time = static_cast<float>(view.renderView.time[0]) * 0.001f;
@@ -938,10 +1098,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
             models->packetContext = context;
             models->packetBytes = 0;
             models->spriteBytes = 0;
+            models->decalBytes = 0;
         }
 
         start = models->packetBytes;
         spriteStart = models->spriteBytes;
+        decalStart = models->decalBytes;
         return true;
     };
 
@@ -952,6 +1114,33 @@ void CollectModels(const Level & level, const viewDef_t & view)
         if (entity->scissorRect.IsEmpty())
         {
             continue;
+        }
+
+        // The entity's decals (an area's too, the world's being area entities), under its matrix with
+        // their depth nudged toward the eye. Only a textured pass draws them (their materials' passes).
+        if (def->decals != nullptr && def->decals->FirstDecal() != def->decals->NextDecal() && level.textures != nullptr && TexturesEnabled())
+        {
+            if (!Begin())
+            {
+                break;
+            }
+
+            if (models->transformCount == kMaxModelTransforms)
+            {
+                ++s_stats.decalsLeftOut;
+            }
+            else
+            {
+                const u32 transform = models->transformCount++;
+                const renderEntity_t & parms = def->parms;
+                const idMat3 & axis = parms.axis;
+                models->transforms[transform] = {{ { axis[0].x, axis[0].y, axis[0].z, 0.0f },
+                                                   { axis[1].x, axis[1].y, axis[1].z, 0.0f },
+                                                   { axis[2].x, axis[2].y, axis[2].z, 0.0f },
+                                                   { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
+                models->depths[transform] = { 1.0f, 0.0f, kDecalDepthBias };
+                AddDecals(*models, context, level, *def->decals, static_cast<u16>(transform), view.renderView.time[0]);
+            }
         }
 
         // A scene entity draws through the scene's path with its registered skin; a game entity's md5
@@ -1050,7 +1239,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                            { axis[1].x, axis[1].y, axis[1].z, 0.0f },
                                            { axis[2].x, axis[2].y, axis[2].z, 0.0f },
                                            { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
-        models->depths[transform] = { parms.weaponDepthHack ? kWeaponDepthScale : 1.0f, parms.modelDepthHack };
+        models->depths[transform] = { parms.weaponDepthHack ? kWeaponDepthScale : 1.0f, parms.modelDepthHack, 0.0f };
         s_stats.depthHacks += parms.weaponDepthHack || parms.modelDepthHack != 0.0f ? 1U : 0U;
         ++s_stats.entities;
 
@@ -1202,6 +1391,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
     {
         u8 * const buffer = models->spritePackets + context * kSpritePacketBytes;
         SyncDCache(buffer + spriteStart, buffer + models->spriteBytes);
+    }
+
+    if (models->decalBytes != decalStart)
+    {
+        u8 * const buffer = models->decalPackets + context * kDecalPacketBytes;
+        SyncDCache(buffer + decalStart, buffer + models->decalBytes);
     }
 
     if (models->transformCount != 0)

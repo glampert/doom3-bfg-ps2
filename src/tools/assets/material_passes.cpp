@@ -283,7 +283,9 @@ static float EvaluateConstant(const MaterialExpression & expression, const Shade
 // A translucent material's stage as a pass over the frame: its blend and what its texture holds,
 // or why it draws none. id lights a translucent material's diffuse stage over the surface below
 // (ONE, ONE): an add of the diffuse with the vertex colours, which carry the cook's light. The GS
-// multiplies the frame only by an alpha, so a multiply stage takes its image's luminance there.
+// multiplies the frame only by an alpha, so a multiply stage takes its image's luminance there, and
+// a darken stage (GL_ZERO with one minus the source) draws Cd - Cd x As, which a decal's fade (its
+// vertex colours toward zero) takes back to the frame as it was.
 static const char * TranslucentBlend(const MaterialStage & stage, PlannedPass & planned)
 {
     const std::string & blend = stage.blend;
@@ -300,8 +302,14 @@ static const char * TranslucentBlend(const MaterialStage & stage, PlannedPass & 
     }
     else if (blend == "gl_zero,gl_one_minus_src_color")
     {
-        planned.pass.blend = kD3txBlendMultiply;
-        planned.source = PassImage::InverseLuminance;
+        planned.pass.blend = kD3txBlendDarken;
+        planned.source = PassImage::Luminance;
+    }
+    else if (blend == "gl_zero,gl_one_minus_src_alpha")
+    {
+        planned.pass.blend = kD3txBlendDarken;
+        planned.pass.flags = static_cast<std::uint8_t>(planned.pass.flags | kD3txPassFadeAlpha);
+        planned.source = PassImage::Alpha;
     }
     else if (blend == "blend" || blend == "gl_src_alpha,gl_one_minus_src_alpha")
     {
@@ -493,7 +501,7 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
         // A lit diffuse's colour is in the vertex colours with the light (the base pass's diffuse
         // colour, folded by the cook). A multiply stage's colour scales its alpha by its luminance,
         // a constant: the GS multiplies the frame by one value per pixel.
-        if (fits && (planned.source == PassImage::Diffuse || planned.source == PassImage::Luminance || planned.source == PassImage::InverseLuminance))
+        if (fits && (planned.source == PassImage::Diffuse || planned.source == PassImage::Luminance))
         {
             std::array<float, 4> color = { 1.0f, 1.0f, 1.0f, 1.0f };
             bool constant = true;
@@ -509,7 +517,7 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
 
             const float luminance = 0.299f * color[0] + 0.587f * color[1] + 0.114f * color[2];
 
-            if (planned.source != PassImage::Diffuse && (!constant || (planned.source == PassImage::InverseLuminance && luminance != 1.0f)))
+            if (planned.source != PassImage::Diffuse && !constant)
             {
                 plan.skipped.push_back("stage " + std::to_string(index) + " (" + stage.map + "): a multiply colour the GS cannot apply");
                 continue;

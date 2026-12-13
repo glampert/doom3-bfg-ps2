@@ -166,8 +166,9 @@ The view weapon is one of them; its depth hack changes only its window depth.
 
 - **No surface angle.** The cooked world has no normals, so N.L is left out: a surface seen edge-on near
   the light gets its full brightness. Cooking normals would cost 16 bytes a vertex across the map.
-- **Runtime decals** draw through id's decal path and are not lit; **models** are not culled to the
-  light's volume.
+- **Decals** are not lit: the cooked translucent ones and the runtime ones (bullet holes, scorches) darken
+  or add over the frame in the material passes, after the projector phase. **Models** are not culled to
+  the light's volume.
 - **No shadows.** The light passes through walls inside its frustum. id's flashlight casts none in the
   retail defaults either (`g_weaponShadows 0`, `idWeapon` sets `muzzleFlash.noShadows`); a projected
   shadow texture behind a Flashlight Shadows option is R6's.

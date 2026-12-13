@@ -264,12 +264,16 @@ coordinates; CLUTs; VRAM and mipmaps.
   characters' walk looks (`ps2_world lod base`, debug, changed no capture); faces and fingers owe their
   shape to the cavity bake of their normal maps (RENDERING_ARCHITECTURE 10.2).
 - **Translucent materials** (`kPackHidden` in the D3TX, 2026-11-25) have no base pass: their stages
-  are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, add,
-  alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes
+  are passes drawn after the opaque glows, phase by phase (`PassPhase`: lit diffuse, multiply, darken,
+  add, alpha). Each phase opens with `gs::SetPassBlend` (it starts the pending batch, FLUSHes, then writes
   ALPHA and ZBUF): depth stays tested GEQUAL and is no longer written. Multiply is `Cd x As` with the
-  image's luminance cooked into the texture's alpha (TCC 1, MODULATE with vertex alpha 0x80); the lit
-  diffuse takes the batch's vertex colours (the unlit page block). Untextured passes draw them as any
-  surface. The retail gate's
+  image's luminance cooked into the texture's alpha (TCC 1, MODULATE with vertex alpha 0x80); darken
+  (D3TX v9) is `Cd - Cd x As`, id's `gl_zero, gl_one_minus_src_*`, which fades back to the frame as the
+  alpha goes to zero (a multiply by one minus it goes black); the lit diffuse takes the batch's vertex
+  colours (the unlit page block). Untextured passes draw them as any surface. **Runtime decals**
+  (2026-12-13, RENDERING_ARCHITECTURE 13.2 "As built") are EE list packets a pass (`AddDecals`), their
+  fade in the vertex colours through the unlit block; the GS has no polygon offset, so their transform's
+  `ModelDepth.bias` adds `kDecalDepthBias` to the window depth. The retail gate's
   reference rasterizes the cooked D3WD's own triangles (`world_reference.load_cooked_triangles`),
   since a lit cook's vertex colours are the baked chroma.
 - **Texture hazards:** queued TEX0 references are hazards even before a kick. Dirty reupload,

@@ -252,10 +252,11 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
         return false;
     }
 
-    const bool blend = pass.blend == kD3txBlendAdd || pass.blend == kD3txBlendMultiply || pass.blend == kD3txBlendAlpha;
+    const bool blend = pass.blend == kD3txBlendAdd || pass.blend == kD3txBlendMultiply || pass.blend == kD3txBlendAlpha || pass.blend == kD3txBlendDarken;
     const std::uint8_t deform = pass.flags & (kD3txPassSprite | kD3txPassTube);
-    const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix | kD3txPassSprite | kD3txPassTube)) == 0 &&
-                       ((pass.flags & kD3txPassVertexColor) == 0 || pass.blend == kD3txBlendAdd) && deform != (kD3txPassSprite | kD3txPassTube);
+    const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix | kD3txPassSprite | kD3txPassTube | kD3txPassFadeAlpha)) == 0 &&
+                       ((pass.flags & kD3txPassVertexColor) == 0 || pass.blend == kD3txBlendAdd) &&
+                       ((pass.flags & kD3txPassFadeAlpha) == 0 || pass.blend == kD3txBlendDarken) && deform != (kD3txPassSprite | kD3txPassTube);
 
     if (!blend || !flags || pass.nodeCount > kD3txMaxNodesPerPass || static_cast<std::size_t>(pass.firstNode) + pass.nodeCount > pack.nodes.size())
     {

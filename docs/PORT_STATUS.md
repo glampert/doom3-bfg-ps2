@@ -7957,6 +7957,38 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Decals, D1: impact marks drawn (2026-12-13)
+
+Bullet holes and scorch marks draw on the PS2 (RENDERING_ARCHITECTURE.md 13.2 "As built"): id's decal
+generation over the world mirror already ran; the decals now cook and draw, and fade as id fades them.
+
+- **Cook:** every class's `mtr_detonate*`, `mtr_wound*` and `mtr_splat*` material joins the map's D3TX
+  (`decal_materials`, 12 in mars_city1). D3TX v9 adds a darken pass blend, `Cd - Cd x As`, for id's
+  `gl_zero, gl_one_minus_src_color` (the image's luminance in the alpha; it replaces the multiply by the
+  inverse, which went black as a decal faded) and `gl_zero, gl_one_minus_src_alpha` (the image's alpha,
+  `kPackPassFadeAlpha`).
+- **Draw:** each view builds the decals queued on its entities before the models list, and each live
+  decal is a list packet per pass of its material (`AddDecals`, 24 KB of packets a drawing context),
+  under its entity's matrix, its fade in the vertex colours (the darken passes' in the vertex alpha)
+  through the unlit page block. The GS has no polygon offset: their transform adds `kDecalDepthBias`, four
+  depth steps, to the window depth. `MAX_DECALS` is 16 on the PS2: an entity's store is 13,232 bytes
+  (25,520 at 32). The `MODELS` line counts `decals`, `decal_batches`, `decal_vertices` and
+  `decals_left_out`.
+- **Debug decal command:** `ps2_world decal` stamped its decal with the viewer's clock, so the game's views
+  dropped it as expired; it takes the last game view's time while the game draws the world.
+- **Checked** (NTSC, 128 MB debug, the mess hall): three pistol shots at the floor and two projected decals
+  (`bulleth02`, `ballburn01`) made 21 decals on 2 entities, 40 batches, none left out; the bullet hole
+  darkens the floor, the scorch adds its glow, and 10 seconds later both have faded as their `decalInfo`
+  says (`docs/images/game-decals-mess-hall-ntsc.png`). No decal flickers against its surface.
+- **Not yet (D2):** blood is grey (its darken by the inverse colour needs three channel passes); the decal
+  memory in a firefight; a gate holding a projected decal to the reference. The flashlight does not light
+  decals. Overlays (wounds on characters) are not generated.
+- **Acceptance:** debug `test-world`, `test-world-retail` and `test-models-retail` pass on NTSC and PAL;
+  release builds; `test-host` and 492 script tests pass.
+
+The flashlight's record below put the corridor capture's 0.4 % down to runtime decals: wrongly, since no
+decal drew then and a lightmap-only capture draws no material pass. That mismatch is unexamined.
+
 ## The mess hall's arcade cabinet (2026-12-13)
 
 "Super Turbo Turkey Puncher 3" plays on the PS2: `guis/marscity/sttp.gui` on `func_static_4311` (the
@@ -8002,8 +8034,9 @@ reference and its gate).
   and left out 106, 134 and 44.
 - **Gate:** `make test-world-retail`'s debug runs capture `east` and `corridor` lit by their lightmaps
   under the eye light (`ps2_world projector on`), held to `world_reference.py`'s projector: 99.97 % and
-  99.58 % NTSC, 99.92 % and 99.59 % PAL. The corridor's mismatches are the gate's runtime decals, which
-  the projector does not light.
+  99.58 % NTSC, 99.92 % and 99.59 % PAL. The corridor's 0.4 % was first put down to the runtime decals,
+  wrongly (2026-12-13): no decal drew then, and a lightmap-only capture draws no material pass; it is
+  unexamined.
 - **Acceptance:** debug `test-world`, `test-world-retail`, `test-models-retail`, `test-headless-retail`,
   `test-map-retail` (both sessions), `test-map-retail-guis` and `test-map-characters-retail` pass on NTSC
   and PAL; release, the core and game images build; `test-host` and 492 script tests pass. Captures:

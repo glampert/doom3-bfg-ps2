@@ -1113,9 +1113,10 @@ void SetPassBlend(dma::DisplayList & list, DrawContext context, PassBlend blend,
     list.FlushPaths();
 
     // Add: (Cs - 0) x FIX + Cd, FIX 1.0. Multiply: (Cd - 0) x As + 0, the texture's alpha (the
-    // vertex alpha 0x80 leaves it as it is). Alpha: (Cs - Cd) x As + Cd.
+    // vertex alpha 0x80 leaves it as it is). Darken: (0 - Cd) x As + Cd. Alpha: (Cs - Cd) x As + Cd.
     const u64 alpha = blend == PassBlend::Add      ? GS_SET_ALPHA(0, 2, 2, 1, 0x80)
                       : blend == PassBlend::Multiply ? GS_SET_ALPHA(1, 2, 0, 2, 0)
+                      : blend == PassBlend::Darken   ? GS_SET_ALPHA(2, 1, 0, 1, 0)
                                                      : GS_SET_ALPHA(0, 1, 0, 1, 0);
     GifWriter writer = list.BeginDirect(4);
     writer.SetRegister(ContextReg(GS_REG_ALPHA, context), alpha);

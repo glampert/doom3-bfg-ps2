@@ -1873,6 +1873,18 @@ renderer reads the live decals through `idRenderModelDecal::FirstDecal`/`NextDec
 the base model's vertices, including the skinned path, so they are generated over the
 `idDrawVert` mirror and drawn with the model's skinned layout and palette.
 
+**As built (D1, 2026-12-13):** `MAX_DECALS` is 16 on the PS2 (an entity's store 13,232 bytes, 768 a
+slot). The world cook adds every class's `mtr_detonate*`, `mtr_wound*` and `mtr_splat*` material to the
+map's D3TX (12 in mars_city1), and D3TX v9 adds a darken pass blend, `Cd - Cd x As`: id's `gl_zero,
+gl_one_minus_src_color` with the image's luminance in the alpha (the multiply by the inverse it replaced
+went black as a decal faded), and `gl_zero, gl_one_minus_src_alpha` with its alpha (`kPackPassFadeAlpha`).
+Each view builds the decals queued on its entities before `CollectModels`, which writes each live decal
+as a list packet per pass of its material (24 KB of them a drawing context): the vertices in the
+entity's space under its matrix, their colours id's fade (`decalInfo`'s colours over its fade time
+times each vertex's depth fade), carried in the vertex alpha for a darken pass, drawn through the unlit
+page block. The GS has no polygon offset: the entity's transform adds `kDecalDepthBias` (a quarter of a
+window unit, four depth steps) to the window depth. Blood stays grey until D2 draws its colour.
+
 ### 13.3 In-game GUIs and subviews
 
 - In-world GUIs (101 entities in mars_city1 carry a `gui` key) run `idUserInterface::Redraw`

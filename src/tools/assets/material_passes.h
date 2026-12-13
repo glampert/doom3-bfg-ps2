@@ -31,10 +31,9 @@ enum class PassImage : std::uint8_t
     // The material's diffuse image, opaque: a translucent material's diffuse stage, lit by the
     // vertex colours.
     Diffuse,
-    // Its luminance in the alpha over white: a multiply stage (the frame times it).
+    // Its luminance in the alpha over white: a multiply stage (the frame times it), or a darken
+    // stage (gl_zero, gl_one_minus_src_color: the frame less itself times it).
     Luminance,
-    // One minus that: a gl_zero, gl_one_minus_src_color stage.
-    InverseLuminance,
     // The image with its alpha: an alpha-blend stage.
     Alpha
 };

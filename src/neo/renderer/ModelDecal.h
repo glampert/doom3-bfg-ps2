@@ -52,7 +52,13 @@ static const int MAX_DECALS					= 64;
 #else
 static const int MAX_DEFERRED_DECALS		= 4;
 static const int DEFFERED_DECAL_TIMEOUT		= 200;	// don't create a decal if it wasn't visible within the first 200 milliseconds
+#if defined( ID_PS2 )
+// [PS2_D3BFG]: 16 decals an entity (each area is one): an idRenderModelDecal holds every slot's
+// vertices whole, 32 of them about 26 KB.
+static const int MAX_DECALS					= 16;
+#else
 static const int MAX_DECALS					= 32;
+#endif
 #endif
 static const int MAX_DECAL_VERTS			= 3 + NUM_DECAL_BOUNDING_PLANES + 3 + 6;	// 3 triangle verts clipped NUM_DECAL_BOUNDING_PLANES + 3 times (plus 6 for safety)
 static const int MAX_DECAL_INDEXES			= ( MAX_DECAL_VERTS - 2 ) * 3;

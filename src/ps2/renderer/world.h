@@ -154,6 +154,12 @@ static constexpr u32 kMaxModelDraws = 1024;
 static constexpr u32 kModelPacketBytes = 256U * 1024U; // the CPU path's packets a frame, per drawing context
 // The quads the EE builds for sprite and tube deforms (muzzle flashes) a frame, per drawing context.
 static constexpr u32 kSpritePacketBytes = 8U * 1024U;
+// The decals' packets (one a decal and pass, about 550 bytes at its 18 vertices) a frame, per drawing
+// context: a full entity's 16 decals take about 9 KB.
+static constexpr u32 kDecalPacketBytes = 24U * 1024U;
+// A decal's window depth step toward the eye (GS window units, 16 depth steps each): the GS has no
+// polygon offset, and a decal's triangles are not its surface's, so their depths differ by rounding.
+static constexpr float kDecalDepthBias = 0.25f;
 static constexpr u32 kMaxModelSkippedNames = 512;
 
 // An entity's depth hacks (id's renderEntity_t). weaponDepthHack (the player's view weapon) squeezes its
@@ -170,6 +176,7 @@ struct ModelDepth
 {
     float scale;  // z / w's step toward 1 at the window: scale x z / w + (1 - scale)
     float offset; // clip z grows by offset (input w is 1)
+    float bias;   // window depth grows by bias (kDecalDepthBias for decals)
 };
 
 // A model batch: its packet, its entity's transform (ModelTransform), and its world material
@@ -201,6 +208,9 @@ struct ModelDraw
     // program draws, its UVs through the pass's texture matrix already).
     bool sprite;
     u8 pass;
+    // The batch takes its vertices' colours (the unlit page block), not its pass's colour: a decal's,
+    // whose fade the EE wrote there.
+    bool vertexColors;
 };
 
 // The paths a scene model draws through.
@@ -258,6 +268,12 @@ struct ModelStats
     // sprite and tube quads built for them this view (a muzzle flash while it shows).
     u32 translucent;
     u32 sprites;
+    // The decals drawn (one batch a decal and pass), their vertices, and those left out: no room in
+    // the packets or draws, or a material the map's D3TX has no pass for.
+    u32 decals;
+    u32 decalBatches;
+    u32 decalVertices;
+    u32 decalsLeftOut;
     char skippedNames[kMaxModelSkippedNames];
 };
 
@@ -282,6 +298,8 @@ struct SceneModels
 {
     u8 * spritePackets; // kSpritePacketBytes per drawing context
     u32 spriteBytes;    // used of this frame's context
+    u8 * decalPackets;  // kDecalPacketBytes per drawing context
+    u32 decalBytes;     // used of this frame's context
     u8 * packets;
     qword_t * colors;
     void * packer;

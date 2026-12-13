@@ -356,10 +356,11 @@ static bool NodeInPass(const PackPass & pass, std::uint32_t node)
 
 PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass & pass)
 {
-    const bool blend = pass.blend == kPackBlendAdd || pass.blend == kPackBlendMultiply || pass.blend == kPackBlendAlpha;
+    const bool blend = pass.blend == kPackBlendAdd || pass.blend == kPackBlendMultiply || pass.blend == kPackBlendAlpha || pass.blend == kPackBlendDarken;
     const std::uint8_t deform = pass.flags & (kPackPassSprite | kPackPassTube);
-    const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix | kPackPassSprite | kPackPassTube)) == 0 &&
-                       ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd) && deform != (kPackPassSprite | kPackPassTube);
+    const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix | kPackPassSprite | kPackPassTube | kPackPassFadeAlpha)) == 0 &&
+                       ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd) &&
+                       ((pass.flags & kPackPassFadeAlpha) == 0 || pass.blend == kPackBlendDarken) && deform != (kPackPassSprite | kPackPassTube);
 
     if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagsLight8) != 0 || !blend || !flags ||
         pass.nodeCount > kPackMaxNodesPerPass || static_cast<std::uint32_t>(pass.firstNode) + pass.nodeCount > pack.nodeCount) [[unlikely]]

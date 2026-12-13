@@ -72,8 +72,8 @@ namespace assets
 //            -Y, +Z, -Z in id's world axes, each face's S and T as GL's cube map lookup takes them),
 //            u8 x 4 the RGBA colour they draw with (0x80 = 1.0), u32 0.
 static constexpr std::uint32_t kD3txMagic = 0x58543344;
-static constexpr std::uint16_t kD3txVersion = 8;
-static constexpr std::uint32_t kD3txConverterVersion = 8;
+static constexpr std::uint16_t kD3txVersion = 9;
+static constexpr std::uint32_t kD3txConverterVersion = 9;
 static constexpr std::size_t kD3txHeaderBytes = 52;
 static constexpr std::size_t kD3txMaterialRecordBytes = 16;
 static constexpr std::size_t kD3txPassRecordBytes = 40;
@@ -103,10 +103,12 @@ static constexpr std::uint8_t kD3txMaxAlphaRef = 0x80;
 static constexpr std::uint8_t kD3txBlendAdd = 1;
 static constexpr std::uint8_t kD3txBlendMultiply = 2;
 static constexpr std::uint8_t kD3txBlendAlpha = 3;
+static constexpr std::uint8_t kD3txBlendDarken = 4;
 static constexpr std::uint8_t kD3txPassVertexColor = 1;
 static constexpr std::uint8_t kD3txPassMatrix = 2;
 static constexpr std::uint8_t kD3txPassSprite = 4;
 static constexpr std::uint8_t kD3txPassTube = 8;
+static constexpr std::uint8_t kD3txPassFadeAlpha = 16;
 // idMaterial's shader parms (MAX_ENTITY_SHADER_PARMS): a Parm node's index is below this.
 static constexpr std::uint16_t kD3txMaxParms = 12;
 static constexpr std::uint16_t kD3txNoNode = 0xFFFF;
