@@ -85,8 +85,8 @@ static_assert(kClipperAddress + clipper::kInstructions <= kMicroMemInstructions,
 // ------------------------------------------------------------------------------------------------
 // VU1 data memory (1024 qwords; addresses in qwords), as vu1progs/vu_memory.vush lays it out
 //
-//      0-14      the frame constants (FrameConstants), the list path's counts last
-//      15-39     world_lm's and model_skin's work area, for values that do not fit in registers
+//      0-19      the frame constants (FrameConstants), the list path's counts, then the projector
+//      20-39     world_lm's and model_skin's work area, for values that do not fit in registers
 //      40-651    the VIF1 double buffer (BASE 40, OFFSET 306): a batch at XTOP
 //      652-953   the two output windows, kept alternating across batches
 //      954-956   the world programs' scratch
@@ -132,14 +132,18 @@ static_assert(offsetof(FrameConstants, gsScale) == 16U * (kMvpQword + kMvpQwords
 static constexpr u32 kNullTagQword = offsetof(FrameConstants, nullTag) / 16U;
 static constexpr u32 kDrawingTagsQword = offsetof(FrameConstants, stripTag) / 16U;
 static constexpr u32 kListStatsQword = offsetof(FrameConstants, stats) / 16U;
+static constexpr u32 kProjectorQword = offsetof(FrameConstants, projector) / 16U;
+using Projector = lm::Projector;
+static constexpr u32 kProjectorQwords = sizeof(FrameConstants::projector) / 16U;
 
 static_assert(strips::kFrameAddress == kFrameConstantsAddr && passthrough::kFrameAddress == kFrameConstantsAddr &&
                   skinning::kFrameAddress == kFrameConstantsAddr && clipper::kFrameAddress == kFrameConstantsAddr,
               "every program reads the frame constants at one address");
 static_assert(offsetof(FrameConstants, windowStep) == offsetof(FrameConstants, window) + 4U &&
               offsetof(FrameConstants, lightmapListTag) == (kDrawingTagsQword + 3U) * 16U && kDrawingTagsQword + 4U == kListStatsQword &&
-                  kListStatsQword + sizeof(FrameConstants::stats) / 16U == kFrameConstantsQwords,
-              "the window state is one qword, then the four drawing tags and the list path's counts end the frame constants");
+                  kListStatsQword + sizeof(FrameConstants::stats) / 16U == kProjectorQword &&
+                  kProjectorQword + kProjectorQwords == kFrameConstantsQwords,
+              "the window state is one qword, then the four drawing tags and the list path's counts; the projector ends the frame constants");
 
 // The VIF1 double buffer. The programs' batch parameters say where (layout(xtop, vif_base,
 // vif_offset)), and this is what sets the registers. A batch, its last write included, fits one

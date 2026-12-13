@@ -122,6 +122,18 @@ void DisplayList::SetViewProjection(const math::Mat4 & mvp, const math::Vec4 * w
     CopyQwords<vu::kWindowQwordCount>(payload + vu::kMvpQwords, window);
 }
 
+void DisplayList::SetProjector(const vu::Projector & projector)
+{
+    PS2_AssertMsg(m_programEntry != kNoProgram && m_directTag == nullptr, "a projector set without a program or inside DIRECT");
+
+    StartPendingBatch();
+    Ensure(2U + vu::kProjectorQwords);
+    Cnt(0U, kVifFlushE, VifStcycl(1U, 1U));
+    qword_t * const payload =
+        Cnt(vu::kProjectorQwords, kVifNop, VifUnpack(UnpackFormat::V4_32, vu::kProjectorQwords, vu::kFrameConstantsAddr + vu::kProjectorQword, false, false));
+    CopyQwords<vu::kProjectorQwords>(payload, &projector);
+}
+
 void DisplayList::SetProgram(vu::Program program)
 {
     // A pending batch must start on the program it was drawn for, before an upload can evict it.

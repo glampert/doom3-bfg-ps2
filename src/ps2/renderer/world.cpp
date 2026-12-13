@@ -150,6 +150,77 @@ static bool LayersDrawn(const Level & level)
     return level.lights != nullptr && s_lightmapsEnabled && gs::FrameFormatBits(gs::GetFrameFormat()) == 32;
 }
 
+// The projected light (SetProjector): its rows, the six planes bounding its lit volume (S, Q - S, T,
+// Q - T and the falloff's two ends, each kept >= 0), the colour its diffuse pass takes, and its light
+// material by name, found in each level once.
+alignas(16) static vu::Projector s_projector;
+static float s_projectorPlanes[6][4] = {};
+alignas(64) static qword_t s_projectorColor[2][4];
+static u32 s_projectorWords[4] = {};
+static bool s_projectorSet = false;
+static const char * s_projectorName = nullptr;
+static const Level * s_projectorLevel = nullptr;
+static u32 s_projectorMaterial = ~0U;
+// The last pass's projector phase (ProjectorStats).
+static u32 s_projectorDrawn = 0;
+static u32 s_projectorCulled = 0;
+static bool s_projectorDrew = false;
+
+// The level's projected lights' materials (IsProjectorMaterial), found once a level.
+static constexpr u32 kMaxProjectorMaterials = 4;
+static const Level * s_projectorsLevel = nullptr;
+static u32 s_projectorMaterials[kMaxProjectorMaterials] = {};
+static u32 s_projectorMaterialCount = 0;
+
+// Whether a batch's bounds reach the projector's lit volume: none of the six planes has the box
+// wholly behind it (its corner furthest along the plane's normal below 0).
+static bool InProjector(const BatchRecord & batch)
+{
+    for (const float (&plane)[4] : s_projectorPlanes)
+    {
+        float distance = plane[3];
+
+        for (u32 axis = 0; axis < 3; ++axis)
+        {
+            distance += plane[axis] * (plane[axis] > 0.0f ? batch.boundsMax[axis] : batch.boundsMin[axis]);
+        }
+
+        if (distance < 0.0f)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// The projector phase draws when a light is set, its material is a projected light's in this level,
+// and the frame has a destination alpha (32-bit draw buffers, as the layers).
+static u32 ProjectorMaterial(const Level & level)
+{
+    if (!s_projectorSet || level.textures == nullptr || !s_texturesEnabled || gs::FrameFormatBits(gs::GetFrameFormat()) != 32)
+    {
+        return ~0U;
+    }
+
+    if (s_projectorLevel != &level)
+    {
+        s_projectorLevel = &level;
+        s_projectorMaterial = ~0U;
+
+        for (u32 index = 0; index < level.sections.materialCount; ++index)
+        {
+            if (strcmp(level.sections.strings + level.sections.materials[index].nameOffset, s_projectorName) == 0)
+            {
+                s_projectorMaterial = ProjectorTexture(level.textures, index) != ~0U ? index : ~0U;
+                break;
+            }
+        }
+    }
+
+    return s_projectorMaterial;
+}
+
 // The layer phase's order: lit through a page, then per vertex; by layer (a CLUT and a level a run),
 // page, then material.
 static u64 LayerOrderKey(const BatchRecord & batch)
@@ -937,6 +1008,19 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         PlanBatch(level.textures, batch.material, batch.lightmapPage, s_texturesEnabled, s_lightmapsEnabled);
     }
 
+    // Then the projector phase's: every area batch again, with the light's image.
+    const u32 projector = ProjectorMaterial(level);
+
+    for (u32 index = 0; projector != ~0U && index < s_passCount; ++index)
+    {
+        const BatchRecord & batch = sections.batches[level.passOrder[index]];
+
+        if (InProjector(batch))
+        {
+            PlanProjectorBatch(level.textures, batch.material, projector);
+        }
+    }
+
     for (u32 phase = 0; phase < static_cast<u32>(PassPhase::Count) && s_texturesEnabled; ++phase)
     {
         for (u32 index = 0; index < s_passCount; ++index)
@@ -1280,6 +1364,62 @@ void EndPass()
         gs::EndLayerPhase(list, context);
     }
 
+    // Then the projected light (RENDERING_ARCHITECTURE.md 8.5), as a layer: each area batch's
+    // projector pass writes the light's image times its falloff into the frame's alpha, then its
+    // diffuse times the light's colour adds weighted by it.
+    const u32 projector = ProjectorMaterial(level);
+    s_projectorDrew = projector != ~0U;
+    s_projectorDrawn = 0;
+    s_projectorCulled = 0;
+
+    if (projector != ~0U)
+    {
+        UseMatrix(list, level, kViewMatrix);
+        list.SetProjector(s_projector);
+        gs::BeginLayerPhase(list, context);
+
+        // Only this context's block: the chain in flight may read the other's.
+        qword_t * const color = s_projectorColor[context == gs::DrawContext::Ctx1 ? 1 : 0];
+        WriteColorBlock(color, s_projectorWords);
+        SyncDCache(color, color + 4);
+
+        for (u32 index = 0; index < s_passCount; ++index)
+        {
+            const BatchRecord & batch = sections.batches[level.passOrder[index]];
+
+            // Planned alike: a batch outside the light takes no step of the plan.
+            if (!InProjector(batch))
+            {
+                ++s_projectorCulled;
+                continue;
+            }
+
+            AdvanceBatch(s_passTextures);
+
+            if (IsSky(s_passTextures, batch.material))
+            {
+                continue;
+            }
+
+            const void * const state = BatchState(s_passTextures, list, batch.material);
+            const void * const light = state != nullptr ? ProjectorState(s_passTextures, list, projector) : nullptr;
+            const u8 * const packet = BatchPacket(level.packets, batch);
+
+            if (light == nullptr || packet == nullptr)
+            {
+                continue;
+            }
+
+            list.DrawBatch(packet, batch.packetQwords, SkyDepthState(), kBatchStateBlockQwords, light, kPageStateBlockQwords);
+            list.DrawBatch(packet, batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, BlendedTags(state),
+                           kTagBlockQwords);
+            CountBatch(batch, false, true);
+            ++s_projectorDrawn;
+        }
+
+        gs::EndLayerPhase(list, context);
+    }
+
     // Then the material passes, once every diffuse texture drew: each batch again with the pass's
     // texture, its colour (or its vertex colours) and blending tags, phase by phase. Depth GEQUAL makes
     // the order within a phase safe: a pass lands only where its own surface is the nearest. The
@@ -1359,6 +1499,89 @@ void EndPass()
 const DrawStats & GetDrawStats()
 {
     return s_drawStats;
+}
+
+bool LastProjector(u32 & drawn, u32 & culled, const char *& material)
+{
+    drawn = s_projectorDrawn;
+    culled = s_projectorCulled;
+    material = s_projectorDrew ? s_projectorName : nullptr;
+    return s_projectorDrew;
+}
+
+bool IsProjectorMaterial(const Level & level, const char * material)
+{
+    if (level.textures == nullptr || material == nullptr)
+    {
+        return false;
+    }
+
+    if (s_projectorsLevel != &level)
+    {
+        s_projectorsLevel = &level;
+        s_projectorMaterialCount = 0;
+
+        for (u32 index = 0; index < level.sections.materialCount && s_projectorMaterialCount < kMaxProjectorMaterials; ++index)
+        {
+            if (ProjectorTexture(level.textures, index) != ~0U)
+            {
+                s_projectorMaterials[s_projectorMaterialCount++] = index;
+            }
+        }
+    }
+
+    for (u32 entry = 0; entry < s_projectorMaterialCount; ++entry)
+    {
+        if (strcmp(level.sections.strings + level.sections.materials[s_projectorMaterials[entry]].nameOffset, material) == 0)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void SetProjector(const vu::Projector * projector, const u8 (&color)[4], const char * material)
+{
+    s_projectorSet = projector != nullptr && material != nullptr;
+
+    if (!s_projectorSet)
+    {
+        return;
+    }
+
+    CopyQwords<vu::kProjectorQwords>(&s_projector, projector);
+
+    // The rows' columns are the planes S, T, Q and F (a position times the rows); the lit volume is
+    // S and T between 0 and Q, and F between 0 and the falloff's end.
+    alignas(16) math::Mat4 rows;
+    CopyQwords<4>(&rows, &s_projector.rows);
+
+    for (u32 axis = 0; axis < 4; ++axis)
+    {
+        const float s = rows.m[axis][0];
+        const float t = rows.m[axis][1];
+        const float q = rows.m[axis][2];
+        const float f = rows.m[axis][3];
+        const float end = axis == 3 ? s_projector.falloffEnd : 0.0f;
+        s_projectorPlanes[0][axis] = s;
+        s_projectorPlanes[1][axis] = q - s;
+        s_projectorPlanes[2][axis] = t;
+        s_projectorPlanes[3][axis] = q - t;
+        s_projectorPlanes[4][axis] = f;
+        s_projectorPlanes[5][axis] = end - f;
+    }
+
+    if (material != s_projectorName)
+    {
+        s_projectorName = material;
+        s_projectorLevel = nullptr;
+    }
+
+    for (u32 channel = 0; channel < 4; ++channel)
+    {
+        s_projectorWords[channel] = color[channel];
+    }
 }
 
 void Draw(const Level & level, const math::Mat4 & viewProjection, float time)

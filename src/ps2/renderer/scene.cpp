@@ -10,6 +10,7 @@
 #include "ps2/renderer/scene.h"
 #include "ps2/math/math.h"
 #include "ps2/math/vec_mat.h"
+#include "ps2/qwords.h"
 #include "ps2/renderer/gs.h"
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/world.h"
@@ -29,6 +30,132 @@ namespace
 
 static bool s_initialized = false;
 static Stats s_stats = {};
+
+#if PS2_D3BFG_DEBUG
+static const char * s_eyeProjector = nullptr;
+#endif
+
+#if PS2_D3BFG_DEBUG
+// The debug light's projector rows (vu_memory.vush's Projector): a world position times them gives
+// S = x + z / 2 and T = z / 2 - y over Q = z, with x, y and z the position's right, up and forward
+// distances from the eye (the image's UV spans the frustum, 640 to each side at 1,280 ahead), and F,
+// the distance over 1,280 in id's 64-texel falloff image's texels, less half a texel.
+static vu::Projector EyeProjector(const renderView_t & camera)
+{
+    static constexpr float kTarget = 1280.0f;
+    static constexpr float kFalloffTexels = 64.0f;
+    const idVec3 & eye = camera.vieworg;
+    const idVec3 forward = camera.viewaxis[0];
+    const idVec3 s = -camera.viewaxis[1] + forward * 0.5f;
+    const idVec3 t = forward * 0.5f - camera.viewaxis[2];
+    const idVec3 f = forward * (kFalloffTexels / kTarget);
+    const idVec3 rows[4] = {s, t, forward, f};
+    math::Mat4 m = {};
+
+    for (u32 column = 0; column < 4; ++column)
+    {
+        for (u32 axis = 0; axis < 3; ++axis)
+        {
+            m.m[axis][column] = rows[column][static_cast<int>(axis)];
+        }
+
+        m.m[3][column] = -(rows[column] * eye);
+    }
+
+    m.m[3][3] -= 0.5f;
+    alignas(16) vu::Projector projector = {};
+    CopyQwords<4>(&projector.rows, &m);
+    projector.falloffEnd = kFalloffTexels - 1.0f;
+    return projector;
+}
+#endif // PS2_D3BFG_DEBUG
+
+// The projector rows (vu_memory.vush's Projector) of a projected light: id's lightProject planes in
+// world space, S, T and Q in the first three (the image's UV S / Q and T / Q) and in the fourth the
+// falloff coordinate from 0 at the light's start to 1 at its end, which the rows give in the 64
+// texels of id's falloff image, less half a texel.
+static vu::Projector LightProjector(const idRenderLightLocal & light)
+{
+    static constexpr float kFalloffTexels = 64.0f;
+    math::Mat4 m = {};
+
+    for (u32 column = 0; column < 4; ++column)
+    {
+        const idPlane & plane = light.lightProject[column];
+        const float scale = column == 3 ? kFalloffTexels : 1.0f;
+
+        for (u32 axis = 0; axis < 4; ++axis)
+        {
+            m.m[axis][column] = plane[static_cast<int>(axis)] * scale;
+        }
+    }
+
+    m.m[3][3] -= 0.5f;
+    alignas(16) vu::Projector projector = {};
+    CopyQwords<4>(&projector.rows, &m);
+    projector.falloffEnd = kFalloffTexels - 1.0f;
+    return projector;
+}
+
+// Gives the world pass the projected light 'view' sees: a projected (not point or parallel) light
+// whose shader is one of the level's projected lights' materials and that this view may see
+// (allowLightInViewID, suppressLightInViewID), the nearest to the eye; or none. Its colour is its
+// shader parms' (the light materials the cook keeps take them, 'colored'), 0x80 = 1.0.
+static void ApplyProjector(const idRenderWorldLocal & world, const world::Level & level, const viewDef_t & view)
+{
+    static constexpr u8 kWhite[4] = {0x80, 0x80, 0x80, 0x80};
+    const renderView_t & camera = view.renderView;
+
+#if PS2_D3BFG_DEBUG
+    if (s_eyeProjector != nullptr)
+    {
+        const vu::Projector projector = EyeProjector(camera);
+        world::SetProjector(&projector, kWhite, s_eyeProjector);
+        return;
+    }
+#endif
+
+    const idRenderLightLocal * best = nullptr;
+    float bestDistance = 0.0f;
+
+    for (int index = 0; index < world.lightDefs.Num(); ++index)
+    {
+        const idRenderLightLocal * const light = world.lightDefs[index];
+
+        if (light == nullptr || light->parms.pointLight || light->parms.parallel || light->lightShader == nullptr ||
+            (light->parms.allowLightInViewID != 0 && light->parms.allowLightInViewID != camera.viewID) ||
+            (light->parms.suppressLightInViewID != 0 && light->parms.suppressLightInViewID == camera.viewID) ||
+            !world::IsProjectorMaterial(level, light->lightShader->GetName()))
+        {
+            continue;
+        }
+
+        const float distance = (light->parms.origin - camera.vieworg).LengthSqr();
+
+        if (best == nullptr || distance < bestDistance)
+        {
+            best = light;
+            bestDistance = distance;
+        }
+    }
+
+    if (best == nullptr)
+    {
+        world::SetProjector(nullptr, kWhite, nullptr);
+        return;
+    }
+
+    u8 color[4] = {0x80, 0x80, 0x80, 0x80};
+
+    for (u32 channel = 0; channel < 3; ++channel)
+    {
+        const float value = best->parms.shaderParms[channel] * 128.0f;
+        color[channel] = static_cast<u8>(value <= 0.0f ? 0.0f : value >= 255.0f ? 255.0f : value + 0.5f);
+    }
+
+    const vu::Projector projector = LightProjector(*best);
+    world::SetProjector(&projector, color, best->lightShader->GetName());
+}
 
 // id projects to a far plane at infinity, which the clip space cannot hold; world_lm.vusl skips a
 // triangle with a corner past this one. Retail sky boxes reach past 8,192 units from inside a level
@@ -273,6 +400,9 @@ void RenderView(const viewDef_t & view)
 
         // The md5 models (the scene's and the game's) list their skinned batches (the CPU path packs them).
         world::CollectModels(*level, view);
+
+        // The projected light this view sees (the player's flashlight), or the debug light.
+        ApplyProjector(renderWorld, *level, view);
 
         // World surfaces are time group 0 (renderEntity_t::timeGroup), in milliseconds.
         world::BeginPass(*level, viewProjection, static_cast<float>(view.renderView.time[0]) * 0.001f, sky, view.areaNum);
@@ -528,5 +658,39 @@ PS2_COLD_FUNC DecalStats MeasureDecals(const idRenderWorld & world)
 
     return stats;
 }
+
+#if PS2_D3BFG_DEBUG
+PS2_COLD_FUNC void LogProjectedLights(const idRenderWorld & base)
+{
+    const idRenderWorldLocal & world = static_cast<const idRenderWorldLocal &>(base);
+
+    for (int index = 0; index < world.lightDefs.Num(); ++index)
+    {
+        const idRenderLightLocal * const light = world.lightDefs[index];
+
+        if (light == nullptr || light->parms.pointLight || light->parms.parallel)
+        {
+            continue;
+        }
+
+        const char * const shader = light->lightShader != nullptr ? light->lightShader->GetName() : "none";
+        const bool known = world.cookedLevel != nullptr && world::IsProjectorMaterial(*world.cookedLevel, shader);
+        Log(LogLevel::Info, "[D3BFG] PROJLIGHT %d shader=%s origin=%.1f,%.1f,%.1f allow=%d suppress=%d projector=%d\n", index, shader,
+            static_cast<double>(light->parms.origin.x), static_cast<double>(light->parms.origin.y), static_cast<double>(light->parms.origin.z),
+            light->parms.allowLightInViewID, light->parms.suppressLightInViewID, known ? 1 : 0);
+    }
+}
+
+PS2_COLD_FUNC void SetEyeProjector(const char * material)
+{
+    s_eyeProjector = material;
+
+    if (material == nullptr)
+    {
+        static constexpr u8 kWhite[4] = {0x80, 0x80, 0x80, 0x80};
+        world::SetProjector(nullptr, kWhite, nullptr);
+    }
+}
+#endif // PS2_D3BFG_DEBUG
 
 } // namespace ps2::renderer::scene

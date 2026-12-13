@@ -246,9 +246,9 @@ static bool CookedOp(std::uint8_t op)
 
 static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::string & reason)
 {
-    if (pass.texture >= pack.textures.size() || (pack.textureFlags[pass.texture] & kD3txFlagLightmap) != 0)
+    if (pass.texture >= pack.textures.size() || (pack.textureFlags[pass.texture] & (kD3txFlagLightmap | kD3txFlagProjector)) != 0)
     {
-        reason = "names a missing texture or a lightmap";
+        reason = "names a missing texture, a lightmap or a light's image";
         return false;
     }
 
@@ -440,6 +440,57 @@ bool CookLightmapPage(int size, const std::vector<std::uint8_t> & texels, GstxV2
     return true;
 }
 
+bool CookProjectorImage(const RgbaImage & source, int maxExtent, GstxV2Image & output, std::string & error)
+{
+    if (source.width <= 0 || source.height <= 0 || maxExtent < 16 || maxExtent > kGstxV2MaxExtent || (maxExtent & (maxExtent - 1)) != 0)
+    {
+        error = "bad projected light image or extent";
+        return false;
+    }
+
+    int size = 16;
+
+    while (size * 2 <= std::min(std::max(source.width, source.height), maxExtent))
+    {
+        size *= 2;
+    }
+
+    // Each texel the box of source texels it covers, averaged channel by channel, then its
+    // brightest channel: the GS carries one intensity, and a coloured light keeps its peak.
+    std::vector<std::uint8_t> texels(static_cast<std::size_t>(size) * static_cast<std::size_t>(size), 0);
+
+    for (int y = 1; y + 1 < size; ++y)
+    {
+        const int y0 = y * source.height / size;
+        const int y1 = std::max(y0 + 1, (y + 1) * source.height / size);
+
+        for (int x = 1; x + 1 < size; ++x)
+        {
+            const int x0 = x * source.width / size;
+            const int x1 = std::max(x0 + 1, (x + 1) * source.width / size);
+            std::array<std::uint32_t, 3> sums = {};
+
+            for (int sy = y0; sy < y1; ++sy)
+            {
+                for (int sx = x0; sx < x1; ++sx)
+                {
+                    const std::uint8_t * texel = source.At(sx, sy);
+                    sums[0] += texel[0];
+                    sums[1] += texel[1];
+                    sums[2] += texel[2];
+                }
+            }
+
+            const std::uint32_t count = static_cast<std::uint32_t>((x1 - x0) * (y1 - y0));
+            const std::uint32_t peak = std::max({ sums[0], sums[1], sums[2] });
+            texels[static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)] =
+                static_cast<std::uint8_t>((peak * 128U + count * 255U / 2U) / (count * 255U));
+        }
+    }
+
+    return CookLightmapPage(size, texels, output, error);
+}
+
 bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std::string & error)
 {
     const std::size_t materials = pack.materialTextures.size();
@@ -456,9 +507,9 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
     {
         for (const std::uint32_t face : sky.faces)
         {
-            if (face >= pack.textures.size() || (pack.textureFlags[face] & kD3txFlagLightmap) != 0)
+            if (face >= pack.textures.size() || (pack.textureFlags[face] & (kD3txFlagLightmap | kD3txFlagProjector)) != 0)
             {
-                return Fail(error, "D3TX sky names a missing texture or a lightmap");
+                return Fail(error, "D3TX sky names a missing texture, a lightmap or a light's image");
             }
         }
     }
@@ -478,6 +529,13 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
             (texture >= pack.textures.size() || (pack.textureFlags[texture] & kD3txFlagLightmap) != 0))
         {
             return Fail(error, "D3TX material names a missing texture or a lightmap");
+        }
+
+        // A light material names its image alone: no passes draw over it and nothing tests its alpha.
+        if (texture < pack.textures.size() && (pack.textureFlags[texture] & kD3txFlagProjector) != 0 &&
+            (pack.materialPassCount[index] != 0 || pack.materialAlphaRef[index] != 0))
+        {
+            return Fail(error, "D3TX material " + std::to_string(index) + " has passes or an alpha test over a light's image");
         }
 
         if (texture == kD3txSky && (pack.skies.empty() || pack.materialAlphaRef[index] != 0))
@@ -534,8 +592,11 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
         const std::uint32_t flags = pack.textureFlags[index];
         error.clear();
 
-        if ((flags & ~(kD3txFlagAlphaTest | kD3txFlagLightmap)) != 0 || !ReadGstxV2(pack.textures[index], texture, error) ||
-            ((flags & kD3txFlagLightmap) != 0) != (texture.usage == GstxUsage::Lightmap) || flags == (kD3txFlagAlphaTest | kD3txFlagLightmap))
+        // Lightmap pages and lights' images are Light8 images, alone in their flags.
+        const bool light8 = flags == kD3txFlagLightmap || flags == kD3txFlagProjector;
+
+        if ((flags & ~(kD3txFlagAlphaTest | kD3txFlagLightmap | kD3txFlagProjector)) != 0 || !ReadGstxV2(pack.textures[index], texture, error) ||
+            light8 != (texture.usage == GstxUsage::Lightmap) || (!light8 && flags != 0 && flags != kD3txFlagAlphaTest))
         {
             return Fail(error, "D3TX texture " + std::to_string(index) + ": " + (error.empty() ? "flags disagree with the texture" : error));
         }

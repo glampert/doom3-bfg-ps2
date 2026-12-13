@@ -35,7 +35,7 @@ layout(address = 1008) inout ClipSaves saves;
 layout(address = 1017, spill) inout ClipSpill spill;
 
 // A triangle that left the guard band, clipped and sent at `cursor` as a fan (clipper.vusl's
-// clipTriangle): `cursor` and `room` come back moved on. `pass` is 0 for the base pass and 1
-// for the lightmap pass.
+// clipTriangle): `cursor` and `room` come back moved on. `pass` is 0 for the base pass, 1 for the
+// lightmap pass and 2 for world_lm's projector (the lightmap pass's code, the vertex's Q elsewhere).
 export void ClipTriangle(inout ref<WindowVertex> cursor, inout int16 room,
                          ref<Projected> a, ref<Projected> b, ref<Projected> c, float pass);

@@ -65,6 +65,10 @@ public:
     // carry on. Costs the overlap of one batch's upload with its program.
     void SetViewProjection(const math::Mat4 & mvp, const math::Vec4 * window);
 
+    // Replaces the frame constants' projector (world_lm's projected light: its S, T, Q and falloff
+    // rows and the falloff's end) between batches, as SetViewProjection replaces the matrix.
+    void SetProjector(const vu::Projector & projector);
+
     // Starts any pending batch on the current program, then binds 'program': its MPG chain, and the
     // clipper library's for a program that calls it, are CALLed only when not in micro memory
     // (vu::Bind). Later batches start at its entry.

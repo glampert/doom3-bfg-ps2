@@ -495,6 +495,21 @@ bool GuisEnabled();
 void SetModelsEnabled(bool enabled);
 bool ModelsEnabled();
 
+// The projected light the coming passes draw over their area batches in its lit volume
+// (RENDERING_ARCHITECTURE.md 8.4): world_lm's projector rows (vu_memory.vush's Projector), the colour
+// its diffuse pass takes (0x80 = 1.0) and its light material's name, a string that outlives the light;
+// null for none. Kept until replaced; the scene sets it every view. Drawn only into 32-bit draw
+// buffers, textured.
+void SetProjector(const vu::Projector * projector, const u8 (&color)[4], const char * material);
+
+// Whether 'material' (a light's shader name, lowercase) is one of the level's projected lights' (the
+// D3TX's projector textures; at most four a level).
+bool IsProjectorMaterial(const Level & level, const char * material);
+
+// The last pass's projector phase: whether it drew, its batches drawn twice and those its lit volume
+// left out, and its light material.
+bool LastProjector(u32 & drawn, u32 & culled, const char *& material);
+
 #if PS2_D3BFG_DEBUG
 // The LOD A/B: 0 (the default) takes each material's LOD from its UV density, 1 pins every area and
 // model texture to its base level and 2 to its smallest (TEX1.LCM fixed); residency is unchanged.

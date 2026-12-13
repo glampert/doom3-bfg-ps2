@@ -27,9 +27,24 @@ struct ListStats
     float pad2;
 };
 
-// Qwords 0-14: the frame constants DisplayList::SetFrameConstants writes once a frame
-// (vu::FrameConstants), the list path's counts last. The clipper's parameters ride in spare w
-// lanes.
+// The projected light world_lm's projector mode draws into the frame's alpha (a batch whose page
+// qword's word 3 is 2; RENDERING_ARCHITECTURE.md 8.5), which DisplayList::SetProjector writes
+// between batches. A world position (w 1) times the rows gives the light's S, T and Q (the image's
+// UV is S / Q and T / Q) and F, the falloff coordinate in id's falloff image's texels less half a
+// texel: the light rises from 0 at F = 0 to 1 at F = 1 and falls back to 0 between falloffEnd - 1
+// and falloffEnd, as id's default falloff for a projected light (_noFalloff) samples.
+struct Projector
+{
+    layout(row_major) mat4 rows;
+    float falloffEnd;
+    float pad0;
+    float pad1;
+    float pad2;
+};
+
+// Qwords 0-19: the frame constants DisplayList::SetFrameConstants writes once a frame
+// (vu::FrameConstants), the list path's counts, then the projector. The clipper's parameters ride
+// in spare w lanes.
 struct Frame
 {
     layout(row_major) mat4 mvp; // the view-projection rows (row vectors)
@@ -47,6 +62,7 @@ struct Frame
     qword lightmapStripTag;     // the lightmap pass's, in the other GS context
     qword lightmapListTag;
     ListStats stats;
+    Projector projector;
 };
 
 // Four stream entries: a vertex's qword offset in the half, with the GS ADC flag in bit 15.
@@ -59,7 +75,7 @@ struct Entries
 // A batch vertex after phase 1, in place of the cooked one: the clip-space position, XYZ2 with
 // w the vertex's six clip flags (world_lm: clipbits(), 0 inside the guard band; world_strips: the
 // ADC flag, 0x8000, and 0x4000 when the vertex left the band), the colour bytes, and the PACKED
-// ST with Q.
+// ST with Q. The other lanes carry a second pass's ST (lightmapSt, batch_passes.vush).
 struct Projected
 {
     vec4  clip;

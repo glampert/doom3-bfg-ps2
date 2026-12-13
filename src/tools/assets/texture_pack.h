@@ -3,7 +3,7 @@
 // Brief: Cook a level's world textures into GSTX v2 images (power-of-two levels, box-filtered mips,
 // PSMT4 where its palette is good enough, PSMT8 otherwise, the bump map baked in as cavity shading)
 // and pack them with the map's Light8 lightmap pages, each material's passes and its sky's six faces
-// into D3TX v6, the map's texture package, indexed by the D3WD's material order and its batches'
+// into D3TX v8, the map's texture package, indexed by the D3WD's material order and its batches'
 // lightmap pages.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -29,7 +29,7 @@ namespace assets
 // DMA arena's alignment), in the order a streaming target reads them (TexturePack::fileOrder), which
 // need not be their index order. Canonical like D3WD.
 //
-// Header:    u32 magic 'D3TX', u16 version 6, u16 header bytes 52, u32 material count, u32 texture
+// Header:    u32 magic 'D3TX', u16 version 8, u16 header bytes 52, u32 material count, u32 texture
 //            count, u32 FNV-1a of the world's material names (each with its NUL, the D3WD Strings
 //            section), u32 file bytes, u32 FNV-1a of header and tables with this field read as zero,
 //            u32 converter version, u32 lightmap page count, u32 pass count, u32 expression node
@@ -56,7 +56,9 @@ namespace assets
 //            texture matrix (s' = m0 s + m1 t + m2, t' = m3 s + m4 t + m5; all 0xFFFF without one),
 //            u32 0.
 // Textures:  16 bytes each: u32 offset, u32 bytes, u32 flags (bit 0 alpha-tested, bit 1 a lightmap
-//            page: GSTX usage Lightmap, which no material names), u32 0.
+//            page: GSTX usage Lightmap, which no material names; bit 2 a projected light's image: GSTX
+//            usage Lightmap too, its intensity in the CLUT's alpha with a black border, named only by
+//            a light material, which has no passes and no alpha test), u32 0.
 // Pages:     4 bytes each: u32 the lightmap texture of D3WD batch page N.
 // Nodes:     12 bytes each, idMaterial's register ops with every input but time folded in by the cook
 //            (the material's parms, zero globals and sound; a deform pass keeps its parms, which the
@@ -70,8 +72,8 @@ namespace assets
 //            -Y, +Z, -Z in id's world axes, each face's S and T as GL's cube map lookup takes them),
 //            u8 x 4 the RGBA colour they draw with (0x80 = 1.0), u32 0.
 static constexpr std::uint32_t kD3txMagic = 0x58543344;
-static constexpr std::uint16_t kD3txVersion = 7;
-static constexpr std::uint32_t kD3txConverterVersion = 7;
+static constexpr std::uint16_t kD3txVersion = 8;
+static constexpr std::uint32_t kD3txConverterVersion = 8;
 static constexpr std::size_t kD3txHeaderBytes = 52;
 static constexpr std::size_t kD3txMaterialRecordBytes = 16;
 static constexpr std::size_t kD3txPassRecordBytes = 40;
@@ -88,6 +90,7 @@ static constexpr std::uint32_t kD3txMaxSkies = 1;
 static constexpr std::size_t kD3txSkyFaces = 6;
 static constexpr std::uint32_t kD3txFlagAlphaTest = 1U;
 static constexpr std::uint32_t kD3txFlagLightmap = 2U;
+static constexpr std::uint32_t kD3txFlagProjector = 4U;
 static constexpr std::uint32_t kD3txMaxPages = 256;
 static constexpr std::uint32_t kD3txMaxMaterials = 4096;
 static constexpr std::uint32_t kD3txMaxTextures = 4096;
@@ -219,6 +222,12 @@ void BakeCavity(RgbaImage & diffuse, const RgbaImage & normal, const CavityPolic
 // A Light8 page: 'texels' (size x size, 128 = 1.0) as PSMT8 through an identity ramp CLUT whose
 // alpha is the index (and RGB a grey of it), clamped, one level.
 bool CookLightmapPage(int size, const std::vector<std::uint8_t> & texels, GstxV2Image & output, std::string & error);
+
+// A projected light's image (a light material's stage, RENDERING_ARCHITECTURE.md 8.5) as a Light8
+// page the PS2 projects into the frame's alpha: each texel's brightest channel (128 = 1.0), resampled
+// to a square power of two of at most 'maxExtent' (the source's larger side rounded down, at least
+// 16), its outermost texels black so a clamped lookup outside the image draws no light.
+bool CookProjectorImage(const RgbaImage & source, int maxExtent, GstxV2Image & output, std::string & error);
 
 // Validates every texture (ReadGstxV2) and index, then encodes.
 bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std::string & error);

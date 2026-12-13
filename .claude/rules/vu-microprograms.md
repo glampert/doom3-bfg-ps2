@@ -161,7 +161,14 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   Q = 1/0 at the largest float that flushes to zero (the VU has no denormals), taking the corner's
   UV (S x Q x w) with it. A vertex in the eye's plane does this (grid-aligned cameras put whole
   wall edges there). Both world programs add 1e-20 to w after the matrix; keep it.
-- **Data memory beyond the EE's:** world_lm's work area at 15-39 (qwords 13-14 are the frame
+- **Projector mode** (2026-12-13, RENDERING_ARCHITECTURE 8.4 "As built"): a batch whose page qword's
+  word 3 is 2 draws only the lightmap pass's code, with the light's S x Q, T x Q and Q x Q in its lanes
+  (the GS divides by the light's Q) and the vertex's own Q in STQ .x, from which the clipper (`pass` 2)
+  rebuilds w; `Frame.projector` (qwords 15-19) holds the light's rows, `DisplayList::SetProjector`
+  replaces them between batches. Its phase 1 loop is `#pragma nopipeline`: pipelined beside the normal
+  one, the region no longer allocated and neither loop was pipelined (+23 cycles a vertex). Check for
+  `EXPL_world_lm_lloop` in the `.vsm` after touching either loop. `world_lm` 782 instructions.
+- **Data memory beyond the EE's:** world_lm's work area at 20-39 (qwords 13-14 are the frame
   constants' `ListStats`, the list path's counts in GPU sampler builds, `-DPS2_D3BFG_GPU_SAMPLER`
   from the Makefile's `INSTRUMENT_DEFS`; the clipper may not write its callers' memory, so world_lm
   counts around the call); the

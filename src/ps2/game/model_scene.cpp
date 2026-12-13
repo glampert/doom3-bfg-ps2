@@ -703,6 +703,24 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    // The flashlight's button (impulse 16, which mars_city1 does not block): on after 'weapons', with
+    // enough battery (flashlight_batteryDrainTimeMS -1 keeps it on).
+    if (strcmp(verb, "flashlight") == 0 && args.Argc() == 2)
+    {
+        idPlayer * const player = gameLocal.GetLocalPlayer();
+
+        if (player == nullptr)
+        {
+            Log(LogLevel::Error, "[D3BFG] MODELS flashlight refused: no map with a player\n");
+            return;
+        }
+
+        const ps2::ui::HudScope hudScope;
+        player->PerformImpulse(IMPULSE_16);
+        Log(LogLevel::Info, "[D3BFG] MODELS flashlight toggled\n");
+        return;
+    }
+
     // As a weapon's firing does: the game entity's SHADERPARM_TIMEOFFSET at the game time, which a
     // muzzle flash's stages compare with the material time.
     if (strcmp(verb, "fire") == 0 && args.Argc() == 3)
@@ -727,7 +745,7 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     }
 
     Log(LogLevel::Error, "[D3BFG] MODELS refused: ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
-                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME], fire NAME or weapons [WEAPON]\n");
+                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME], fire NAME, weapons [WEAPON] or flashlight\n");
 }
 
 } // namespace

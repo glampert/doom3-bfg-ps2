@@ -746,6 +746,8 @@ struct WorldTextureJob
     // The sky box's faces: one level of this size, a power of two. The sky is magnified on every
     // screen (a face spans more than 90 degrees of a 640-pixel view), so mips would never draw.
     int skyExtent = 128;
+    // A projected light's image: one level of at most this size. A flashlight spreads it over a wall.
+    int projectorExtent = 256;
 };
 
 static bool ParseTextureJob(const JsonValue & value, WorldTextureJob & output)
@@ -1006,7 +1008,7 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     {
         if (key != "version" && key != "map" && key != "containers" && key != "topology" && key != "shading" && key != "default_color" &&
             key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
-            key != "extra_materials" && key != "models" && key != "entity_meshes")
+            key != "extra_materials" && key != "models" && key != "entity_meshes" && key != "projected_lights")
         {
             return Fail("unknown world job field: " + key);
         }
@@ -1022,6 +1024,21 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     if (const JsonValue * meshes = root.Find("entity_meshes"); meshes != nullptr && meshes->type != JsonValue::Type::Boolean)
     {
         return Fail("entity_meshes must be true or false");
+    }
+
+    if (const JsonValue * lights = root.Find("projected_lights"))
+    {
+        bool valid = lights->type == JsonValue::Type::Array;
+
+        for (const JsonValue & item : valid ? lights->items : std::vector<JsonValue>())
+        {
+            valid = valid && item.type == JsonValue::Type::String && !item.text.empty();
+        }
+
+        if (!valid)
+        {
+            return Fail("projected_lights must be an array of entityDef names");
+        }
     }
 
     if (const JsonValue * models = root.Find("models"))
@@ -2008,8 +2025,8 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
 
 static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::string, MaterialInfo> & declared, const MaterialTables & tables,
                               const WorldTextureJob & job, const World & world, const std::vector<float> & density,
-                              const std::vector<LightmapPage> & pages, const fs::path & output, const std::string & stem,
-                              const fs::path & previews)
+                              const std::vector<LightmapPage> & pages, const std::set<std::string> & projectedLights, const fs::path & output,
+                              const std::string & stem, const fs::path & previews)
 {
     const std::vector<std::string> & materials = world.materials;
     const std::vector<ShaderParms> & parms = world.materialParms;
@@ -2188,10 +2205,73 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         return true;
     };
 
+    // A projected light's material: its one stage's image as a Light8 page the PS2 projects into the
+    // frame's alpha (RENDERING_ARCHITECTURE.md 8.5). The PS2 draws id's default falloff for a
+    // projected light (_noFalloff), and takes the light's colour from its def at run time.
+    std::string projectorReport;
+    std::size_t projectorBytes = 0;
+
+    const auto CookProjector = [&](const MaterialInfo & info, const std::string & material, std::uint32_t & index) -> bool
+    {
+        const std::string falloff = Lowercase(info.lightFalloffImage);
+        std::vector<const MaterialStage *> mapped;
+
+        for (const MaterialStage & stage : info.stages)
+        {
+            if (!stage.map.empty())
+            {
+                mapped.push_back(&stage);
+            }
+        }
+
+        if ((!falloff.empty() && falloff != "_nofalloff") || mapped.size() != 1)
+        {
+            return Fail("projected light " + material + ": the PS2 draws one image stage with id's default falloff");
+        }
+
+        std::vector<std::uint8_t> bytes;
+        RgbaImage pixels;
+        GstxV2Image image;
+        std::vector<std::uint8_t> file;
+        GstxV2Texture check;
+        const std::string name = GeneratedImageName(mapped.front()->map, kTextureUsageLight);
+
+        if (!catalog.Read(name, bytes, error) || !DecodeBimage(bytes, 0, pixels, error) ||
+            !CookProjectorImage(pixels, job.projectorExtent, image, error) || !WriteGstxV2(image, file, error) || !ReadGstxV2(file, check, error))
+        {
+            return Fail("projected light " + material + " (" + name + "): " + error);
+        }
+
+        index = static_cast<std::uint32_t>(pack.textures.size());
+        pack.textures.push_back(std::move(file));
+        pack.textureFlags.push_back(kD3txFlagProjector);
+        projectorBytes += static_cast<std::size_t>(check.blocks) * kGsBlockBytes;
+        projectorReport += std::string(projectorReport.empty() ? "" : ",") + "\n    { \"material\": " + JsonString(material) + ", \"image\": " +
+                           JsonString(name) + ", \"source\": [" + std::to_string(pixels.width) + ", " + std::to_string(pixels.height) +
+                           "], \"size\": " + std::to_string(image.width) + ", \"texture\": " + std::to_string(index) + " }";
+        return true;
+    };
+
     for (std::size_t materialIndex = 0; materialIndex < materials.size(); ++materialIndex)
     {
         const std::string & material = materials[materialIndex];
         const auto found = declared.find(Lowercase(material));
+
+        if (found != declared.end() && projectedLights.count(Lowercase(material)) != 0)
+        {
+            std::uint32_t texture = kD3txNoTexture;
+
+            if (!CookProjector(found->second, material, texture))
+            {
+                return false;
+            }
+
+            pack.materialTextures.push_back(texture);
+            pack.materialAlphaRef.push_back(0);
+            pack.materialFirstPass.push_back(static_cast<std::uint16_t>(pack.passes.size()));
+            pack.materialPassCount.push_back(0);
+            continue;
+        }
         // A sky stage on a material without a diffuse one: the sky box shows through its surfaces.
         const bool sky = found != declared.end() && found->second.skyStage >= 0 && found->second.diffuse.empty();
         // A translucent material is not drawn textured until its blend stages draw: without a diffuse
@@ -2491,13 +2571,15 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                                ",\n  \"table_values\": " + std::to_string(pack.tableValues.size()) + ",\n  \"lightmap_pages\": " +
                                std::to_string(pages.size()) + ",\n  \"lightmap_vram_bytes\": " + std::to_string(pageBytes) + ",\n  \"file_bytes\": " +
                                std::to_string(file.size()) + ",\n  \"sky\": " + skyReport + ",\n  \"sky_materials\": " +
-                               std::to_string(skyMaterials) + ",\n  \"sky_notes\": [" + skyNotes + "],\n  \"texture_list\": [" + textureReport +
+                               std::to_string(skyMaterials) + ",\n  \"sky_notes\": [" + skyNotes + "],\n  \"projected_lights\": [" + projectorReport +
+                               "\n  ],\n  \"projector_vram_bytes\": " + std::to_string(projectorBytes) + ",\n  \"texture_list\": [" + textureReport +
                                "\n  ],\n  \"material_passes\": [" + passReport + "\n  ],\n  \"untextured\": [" + untextured + "\n  ]\n}\n";
     std::cout << stem << ".d3tx: " << pack.textures.size() << " textures for " << textured << " of " << materials.size() << " materials ("
               << cavities << " with cavity, " << skyMaterials << " showing the sky" << (pack.skies.empty() ? "" : " box") << "), "
               << pack.passes.size() << " passes (" << dynamicPasses << " driven by time, " << translucentPasses << " for " << translucentDrawn
               << " translucent materials), " << vramBytes
-              << " bytes of VRAM, " << pages.size() << " lightmap pages (" << pageBytes << " bytes), " << file.size() << " bytes\n";
+              << " bytes of VRAM, " << pages.size() << " lightmap pages (" << pageBytes << " bytes), " << (projectorBytes == 0 ? "" : "projected lights (")
+              << (projectorBytes == 0 ? "" : std::to_string(projectorBytes) + " bytes), ") << file.size() << " bytes\n";
     return WriteFile(output / (stem + ".textures.json"), report.data(), report.size());
 }
 
@@ -3045,6 +3127,57 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         return textures.enabled ? false : Fail("models need a textures section");
     }
 
+    // The projected lights the game can create (a weapon's flashlight): each class's light material
+    // joins the world's materials, so the D3TX cooks its image for the PS2 to project (id makes an
+    // implicit material of an undeclared name with an image of that name, as for lights/flashlight5).
+    EntityDefs defs;
+    std::set<std::string> projectedLights;
+
+    if (const JsonValue * lights = root.Find("projected_lights"); lights != nullptr && !lights->items.empty())
+    {
+        if (!textures.enabled)
+        {
+            return Fail("projected_lights need a textures section");
+        }
+
+        if (!ScanCatalogEntityDefs(materialCatalog, defs))
+        {
+            return false;
+        }
+
+        for (const JsonValue & item : lights->items)
+        {
+            const std::string className = Lowercase(item.text);
+            const std::string * shader = FindEntityDefKey(defs, className, "mtr_flashshader");
+            const std::string * point = FindEntityDefKey(defs, className, "flashpointlight");
+
+            if (shader == nullptr || shader->empty() || (point != nullptr && *point != "0"))
+            {
+                return Fail("projected light " + item.text + " is not a class with a projected mtr_flashShader");
+            }
+
+            const std::string material = Lowercase(*shader);
+
+            if (declared.count(material) == 0)
+            {
+                std::string scanError;
+                const std::string implicit = material + " { { blend blend\ncolored\nmap \"" + material + "\"\nclamp\n} }\n";
+
+                if (materialCatalog.Find(GeneratedImageName(material, kTextureUsageLight)) == nullptr || !ScanMaterials(implicit, declared, scanError))
+                {
+                    return Fail("projected light " + item.text + ": no material or image " + material);
+                }
+            }
+
+            projectedLights.insert(material);
+
+            if (std::find(policy.extraMaterials.begin(), policy.extraMaterials.end(), material) == policy.extraMaterials.end())
+            {
+                policy.extraMaterials.push_back(material);
+            }
+        }
+    }
+
     for (const std::string & material : policy.extraMaterials)
     {
         if (declared.count(material) == 0)
@@ -3091,7 +3224,6 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
 
     // The rigid entities the merge left (doors, movers, bound models) and the moveables and items whose
     // class gives their model, whole at their rest pose.
-    EntityDefs defs;
 
     if (lightingJob.staticModels && lightingJob.meshModels)
     {
@@ -3337,7 +3469,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
     }
 
     return !textures.enabled ||
-           CookWorldTextures(materialCatalog, declared, tables, textures, world, MaterialUvDensity(proc, world.materials, modelTotals), pages, output, stem, previews);
+           CookWorldTextures(materialCatalog, declared, tables, textures, world, MaterialUvDensity(proc, world.materials, modelTotals), pages, projectedLights,
+                             output, stem, previews);
 }
 
 // Reads 'name' from the job's containers, or below --data when it lists none.

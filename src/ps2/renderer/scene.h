@@ -90,4 +90,15 @@ PS2_COLD_FUNC void LogGuiSkips(const idRenderWorld & world);
 // Logs where every bound GUI of 'world' lies (world::LogGuiPlaces); nothing without the game's GUIs.
 PS2_COLD_FUNC void LogGuiPlaces(const idRenderWorld & world);
 
+#if PS2_D3BFG_DEBUG
+// The projector's debug light: on, every view projects 'material' (a projected light's material) from
+// the eye along the view, in id's flashlight frustum (weapon_flashlight_new: 1,280 units ahead, 640 up
+// and right) with its default falloff; off (null) leaves the projector to the game.
+PS2_COLD_FUNC void SetEyeProjector(const char * material);
+
+// Logs every projected light def of 'world' (PROJLIGHT: shader, origin, the views it is allowed in
+// and suppressed from) and whether its shader is the level's projected lights'.
+PS2_COLD_FUNC void LogProjectedLights(const idRenderWorld & world);
+#endif // PS2_D3BFG_DEBUG
+
 } // namespace ps2::renderer::scene

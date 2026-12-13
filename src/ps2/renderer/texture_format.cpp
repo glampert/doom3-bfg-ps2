@@ -361,7 +361,7 @@ PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass
     const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix | kPackPassSprite | kPackPassTube)) == 0 &&
                        ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd) && deform != (kPackPassSprite | kPackPassTube);
 
-    if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagLightmap) != 0 || !blend || !flags ||
+    if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagsLight8) != 0 || !blend || !flags ||
         pass.nodeCount > kPackMaxNodesPerPass || static_cast<std::uint32_t>(pass.firstNode) + pass.nodeCount > pack.nodeCount) [[unlikely]]
     {
         return "D3TX pass record out of range";
@@ -520,8 +520,9 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         // A streaming loader allocates a record's bytes before reading them: bound them by an image's.
         if (texture.offset < tablesEnd || (texture.offset & (kPackAlignment - 1U)) != 0 || texture.bytes < kImageHeaderBytes ||
             texture.bytes > kImageMaxFileBytes || texture.bytes > bytes ||
-            texture.offset > bytes - texture.bytes || (texture.flags & ~(kPackFlagAlphaTest | kPackFlagLightmap)) != 0 ||
-            texture.flags == (kPackFlagAlphaTest | kPackFlagLightmap) || texture.reserved != 0) [[unlikely]]
+            texture.offset > bytes - texture.bytes || (texture.flags & ~(kPackFlagAlphaTest | kPackFlagsLight8)) != 0 ||
+            ((texture.flags & kPackFlagsLight8) != 0 && texture.flags != kPackFlagLightmap && texture.flags != kPackFlagProjector) ||
+            texture.reserved != 0) [[unlikely]]
         {
             return "D3TX texture record out of range";
         }
@@ -533,7 +534,7 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         {
             const std::uint32_t texture = pack.sky->faces[face];
 
-            if (texture >= pack.textureCount || (pack.textures[texture].flags & kPackFlagLightmap) != 0 || pack.sky->reserved != 0) [[unlikely]]
+            if (texture >= pack.textureCount || (pack.textures[texture].flags & kPackFlagsLight8) != 0 || pack.sky->reserved != 0) [[unlikely]]
             {
                 return "D3TX sky record out of range";
             }
@@ -545,8 +546,10 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         const PackMaterial & material = pack.materials[index];
         const bool textured = material.texture != kPackNoTexture && material.texture != kPackHidden && material.texture != kPackSky;
         const bool sky = material.texture == kPackSky;
+        const bool projector = textured && material.texture < pack.textureCount && pack.textures[material.texture].flags == kPackFlagProjector;
 
         if ((textured && (material.texture >= pack.textureCount || (pack.textures[material.texture].flags & kPackFlagLightmap) != 0)) ||
+            (projector && (material.passCount != 0 || material.alphaRef != 0)) ||
             (sky && (pack.sky == nullptr || material.alphaRef != 0)) ||
             !(material.uvDensityLog2 >= -64.0f && material.uvDensityLog2 <= 64.0f) || material.alphaRef > kPackMaxAlphaRef ||
             material.passCount > kPackMaxPassesPerMaterial || static_cast<std::uint32_t>(material.firstPass) + material.passCount > pack.passCount ||
@@ -605,7 +608,7 @@ PS2_COLD_FUNC const char * ValidatePackTexture(const Pack & pack, std::uint32_t 
     const PackTexture & texture = pack.textures[index];
     const char * error = ValidateImage(file, texture.bytes, output);
 
-    if (error == nullptr && ((texture.flags & kPackFlagLightmap) != 0) != (output.usage == ImageUsage::Lightmap)) [[unlikely]]
+    if (error == nullptr && ((texture.flags & kPackFlagsLight8) != 0) != (output.usage == ImageUsage::Lightmap)) [[unlikely]]
     {
         error = "D3TX texture flags disagree with its usage";
     }

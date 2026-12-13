@@ -1173,6 +1173,114 @@ static bool Cavity()
     return Check(passed, "the cavity bake brightens texels facing the key light and darkens the rest, by its amplitude, keeping the mean");
 }
 
+// A projected light's image: its brightest channel at 128 = 1.0, a square power of two with a black
+// border, packed as a light material's only texture; passes, skies and pages may not name it, nor may
+// the material have passes or an alpha test, and the target refuses the same.
+static bool Projectors()
+{
+    // 100x60 source: red ramps along x, the rest dark; the cook takes the larger side down to 64.
+    RgbaImage source;
+    source.Allocate(100, 60);
+
+    for (int y = 0; y < source.height; ++y)
+    {
+        for (int x = 0; x < source.width; ++x)
+        {
+            std::uint8_t * texel = source.At(x, y);
+            texel[0] = x >= 50 ? 255 : 0;
+            texel[1] = 10;
+            texel[2] = 10;
+            texel[3] = 255;
+        }
+    }
+
+    GstxV2Image image;
+    std::string error;
+    bool passed = CookProjectorImage(source, 256, image, error) && image.width == 64 && image.height == 64 &&
+                  image.usage == GstxUsage::Lightmap && image.wrapS == GstxWrap::Clamp && image.levels.size() == 1;
+
+    if (passed)
+    {
+        const auto & texels = image.levels[0];
+        const auto At = [&texels](int x, int y)
+        {
+            return texels[static_cast<std::size_t>(y) * 64U + static_cast<std::size_t>(x)];
+        };
+
+        // The border is black even where the image is bright; red at full is 1.0 (128); the dark
+        // half keeps its 10 as 10 x 128 / 255, rounded.
+        passed = At(63, 30) == 0 && At(40, 0) == 0 && At(0, 30) == 0 && At(50, 30) == 128 && At(10, 30) == 5;
+    }
+
+    std::vector<std::uint8_t> projectorFile;
+    std::vector<std::uint8_t> diffuseFile;
+    CookedTexture diffuse;
+    TexturePolicy policy;
+    passed = passed && WriteGstxV2(image, projectorFile, error) && CookTexture(Noise(32, 32, false), policy, GstxUsage::Diffuse, diffuse, error) &&
+             WriteGstxV2(diffuse.image, diffuseFile, error) && !CookProjectorImage(source, 48, image, error) && !CookProjectorImage(source, 8, image, error);
+
+    TexturePack pack;
+    pack.materialsHash = MaterialNamesHash({ "textures/a", "lights/flashlight5" });
+    pack.materialTextures = { 0, 1 };
+    pack.materialUvDensity = { -6.0f, 0.0f };
+    pack.materialAlphaRef = { 0, 0 };
+    pack.materialFirstPass = { 0, 0 };
+    pack.materialPassCount = { 0, 0 };
+    pack.textureFlags = { 0, kD3txFlagProjector };
+    pack.textures = { diffuseFile, projectorFile };
+    std::vector<std::uint8_t> file;
+    TexturePack read;
+    passed = passed && WriteD3tx(pack, file, error) && ReadD3tx(file, read, error) && read.textureFlags == pack.textureFlags;
+
+    ps2::renderer::tex::Pack target{};
+    ps2::renderer::tex::Image images[2]{};
+    std::memcpy(s_aligned, file.data(), file.size());
+    passed = passed && ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(file.size()), target, images, 2) == nullptr &&
+             target.materials[1].texture == 1 && target.textures[1].flags == ps2::renderer::tex::kPackFlagProjector &&
+             images[1].usage == ps2::renderer::tex::ImageUsage::Lightmap && images[1].width == 64;
+
+    // Refused: a pass, a sky face or a page naming the image; the light material with a pass or an
+    // alpha test; the flag beside another, or on a diffuse texture.
+    D3txPass glow;
+    glow.texture = 1;
+    TexturePack passOverImage = pack;
+    passOverImage.passes = { glow };
+    passOverImage.materialPassCount = { 1, 0 };
+    D3txSky sky;
+    sky.faces.fill(1);
+    TexturePack skyImage = pack;
+    skyImage.skies = { sky };
+    TexturePack pageImage = pack;
+    pageImage.lightmapPages = { 1 };
+    TexturePack lightWithPass = pack;
+    glow.texture = 0;
+    lightWithPass.passes = { glow };
+    lightWithPass.materialPassCount = { 0, 1 };
+    TexturePack lightTested = pack;
+    lightTested.materialAlphaRef[1] = 0x40;
+    TexturePack twoFlags = pack;
+    twoFlags.textureFlags[1] = kD3txFlagProjector | kD3txFlagLightmap;
+    TexturePack diffuseFlagged = pack;
+    diffuseFlagged.textureFlags[0] = kD3txFlagProjector;
+    passed = passed && !WriteD3tx(passOverImage, file, error) && !WriteD3tx(skyImage, file, error) && !WriteD3tx(pageImage, file, error) &&
+             !WriteD3tx(lightWithPass, file, error) && !WriteD3tx(lightTested, file, error) && !WriteD3tx(twoFlags, file, error) &&
+             !WriteD3tx(diffuseFlagged, file, error);
+
+    // The target refuses the light material's alpha test when the cook's checks are bypassed.
+    if (WriteD3tx(pack, file, error))
+    {
+        std::vector<std::uint8_t> bad = file;
+        bad[kD3txHeaderBytes + kD3txMaterialRecordBytes + 11] = 0x40; // material 1's alpha reference
+        WriteLe32(bad.data() + 24, 0);
+        const std::size_t tablesEnd = kD3txHeaderBytes + 2 * kD3txMaterialRecordBytes + 2 * kD3txTextureRecordBytes;
+        WriteLe32(bad.data() + 24, Fnv1a32({ bad.data(), tablesEnd }));
+        std::memcpy(s_aligned, bad.data(), bad.size());
+        passed = passed && ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(bad.size()), target, images, 2) != nullptr;
+    }
+
+    return Check(passed, "projected lights' images cook to Light8 pages with a black border, named only by their light material");
+}
+
 } // namespace
 
 int main()
@@ -1195,6 +1303,7 @@ int main()
     passed = MaterialPasses() && passed;
     passed = TextureMatrices() && passed;
     passed = Cavity() && passed;
+    passed = Projectors() && passed;
 
     if (!passed)
     {

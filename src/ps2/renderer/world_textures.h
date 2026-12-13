@@ -139,6 +139,19 @@ bool PageClut(const Textures * textures, u32 page, u32 & block, u32 & generation
 // first, or the state without a lightmap pass when it cannot be.
 const void * PageState(Textures * textures, dma::DisplayList & list, u32 page);
 
+// A projected light's image: the texture of light material 'material' (D3TX kPackFlagProjector), or
+// ~0U when it is none.
+u32 ProjectorTexture(const Textures * textures, u32 material);
+
+// Plans a batch of 'material' drawn twice for light material 'projector' (the projector phase): its
+// diffuse and the light's image, one AdvanceBatch each. The image is read with the drawn areas'.
+void PlanProjectorBatch(Textures * textures, u32 material, u32 projector);
+
+// The page state that has world_lm draw a batch for the projector (word 3 of its register qword 2):
+// the light's image, made resident first, with TFX MODULATE in the other context; null when it
+// cannot be (not loaded yet, textures off).
+const void * ProjectorState(Textures * textures, dma::DisplayList & list, u32 projector);
+
 // Writes a colour block (kPageStateBlockQwords, in PageState's place) whose colour every vertex of its
 // batch takes: a skinned model batch's ambient light (model_skin.vusl). The caller writes it back from
 // the data cache before the DMA reads it.

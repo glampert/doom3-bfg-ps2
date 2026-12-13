@@ -529,7 +529,14 @@ animation, the view weapon and the game's entities.
       muzzle flash; entity light sets over the probe grid's ambient (R4 E6); per-vertex Blinn
       specular through `HIGHLIGHT2`; alpha ownership per pass sequence (8.4, 8.5, 10.3).
 - [ ] Cook: smooth light images folded into falloff polynomials; patterned images and
-      `flashlight5` as `PSMT8` cookies (8.4).
+      `flashlight5` as `PSMT8` cookies (8.4). `flashlight5` done (2026-12-13): a world job's
+      `projected_lights`, D3TX v8's projector textures.
+- [x] Projector mode in `world_lm` (light rows in the frame constants, the clipper's Q lane) and
+      the world pass's projector phase in the layers' blend, driven by debug `ps2_world projector`
+      (2026-12-13, 8.4 "As built").
+- [x] The flashlight: the player's light def drives the projector (its `lightProject` rows, its
+      colour), batches culled to its lit volume (2026-12-13, 8.4 "As built").
+- [ ] The projector over models and the view weapon (`model_skin`); captures held to a reference.
 - [ ] Spike: CLUT-relight normal mapping on one brick quad (10.2); adopt or drop in 20.1.
 - [ ] Gate: flashlight capture on the three-plane test room; a moving light over a
       lightmapped floor; VU1 cost per vertex per light measured.

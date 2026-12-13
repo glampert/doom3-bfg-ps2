@@ -25,6 +25,14 @@
  * write stores it. The two contexts share one CLUT buffer, so the page's TEX0 (which loads its
  * CLUT) goes only once the base pass's windows are out.
  *
+ * A batch whose page qword's word 3 is 2 is drawn for the projected light (Frame.projector,
+ * RENDERING_ARCHITECTURE.md 8.5) alone: its second pass, with the light's image (the page's TEX0,
+ * MODULATE) in the other context, and no base pass. Phase 1 stores the light's S x Q and T x Q in
+ * the lightmap pass's lanes and its Q x Q in the vertex's Q lane, so the pass's code is the
+ * lightmap pass's and the GS divides by the light's Q (the image's UV S / Q and T / Q at every
+ * pixel); the vertex's own Q moves to the unused base S lane, where the clipper rebuilds w from in
+ * this pass, and the falloff is the colour's alpha.
+ *
  * This source code is released under the GNU GPL-3.0-or-later license.
  * ================================================================================================ */
 
@@ -32,11 +40,11 @@
 #include "world.vush"
 #include "clipper.vush"
 
-// The free qwords between the frame constants and the double buffer (15-39), where the
+// The free qwords between the frame constants and the double buffer (20-39), where the
 // program keeps the values that do not fit in its registers.
 struct WorkArea
 {
-    qword q[25];
+    qword q[20];
 };
 
 // A cooked vertex: s16 position, s16 UVs with the lightmap pair in 4.12, RGBA bytes, and a free
@@ -77,22 +85,10 @@ void main(layout(address = 0) inout Frame frame,
           layout(xtop, vif_base = 40, vif_offset = 306) inout Batch batch,
           layout(address = 652) inout Windows windows,
           layout(address = 954, spill) inout Scratch scratch,
-          layout(address = 15, spill) inout WorkArea work)
+          layout(address = 20, spill) inout WorkArea work)
 {
     // The material's registers go first: every window waits behind them.
     xgkick(batch.state);
-
-    // A material pass: every vertex takes the pass's colour.
-    if (batch.lightmap[1].w < 0)
-    {
-        qword color = batch.lightmap[0];
-
-        for (inout Vertex v : batch.vertices)
-        {
-            ref<Sent> sent = ref<Sent>(v);
-            sent.rgba      = color;
-        }
-    }
 
     vec3 posOffset                 = batch.posOffset;
     float posScale                 = batch.posScale;
@@ -100,39 +96,89 @@ void main(layout(address = 0) inout Frame frame,
     layout(lane = x) vec2 uvOffset = batch.uvOffset;
     int16 anyOut                   = 0;
 
-    // Phase 1: transform, judge and project every unique vertex in place.
-    for (inout Vertex v : batch.vertices)
+    if (batch.lightmap[1].w < 2)
     {
-        vec3 pos      = itof0(v.pos) * posScale + posOffset;
-        vec2 uv       = itof0(v.uv.xy) * uvScale + uvOffset;
-        vec2 lightmap = itof12(v.uv.zw);
-        vec4 clipPos  = vec4(pos, 1.0) * frame.mvp;
+        // A material pass: every vertex takes the pass's colour.
+        if (batch.lightmap[1].w < 0)
+        {
+            qword color = batch.lightmap[0];
 
-        // 1e-20 in w: a w of any real size absorbs it, but one that cancels to exactly 0 (a
-        // vertex in the eye's plane, as on grid-aligned cameras) keeps Q = 1 / w finite. With
-        // Q at the largest float the clipper's rebuilt w (1 / Q) flushes to 0 and takes the
-        // corner's UV (S x Q x w) with it.
-        clipPos.w = clipPos.w + 1.0e-20;
+            for (inout Vertex v : batch.vertices)
+            {
+                ref<Sent> sent = ref<Sent>(v);
+                sent.rgba      = color;
+            }
+        }
 
-        clipflags judged = clipw(clipPos.xyz * frame.clipScale, clipPos.w);
-        float q          = 1.0 / clipPos.w;
-        vec3 projected   = frame.gsOffset + clipPos.xyz * q * frame.gsScale;
-        vec2 lightmapQ   = lightmap * q;
-        int16 outside    = clipbits(judged);
-        anyOut           = anyOut | outside;
+        // Phase 1: transform, judge and project every unique vertex in place.
+        for (inout Vertex v : batch.vertices)
+        {
+            vec3 pos      = itof0(v.pos) * posScale + posOffset;
+            vec2 uv       = itof0(v.uv.xy) * uvScale + uvOffset;
+            vec2 lightmap = itof12(v.uv.zw);
+            vec4 clipPos  = vec4(pos, 1.0) * frame.mvp;
 
-        ref<Projected> p = ref<Projected>(v);
-        p.clip.xyz       = clipPos.xyz;
-        p.clip.w         = lightmapQ.y;
-        p.xyz            = ftoi4(projected);
-        p.flags          = outside;
-        p.stq            = vec4(uv * q, q, lightmapQ.x);
+            // 1e-20 in w: a w of any real size absorbs it, but one that cancels to exactly 0 (a
+            // vertex in the eye's plane, as on grid-aligned cameras) keeps Q = 1 / w finite. With
+            // Q at the largest float the clipper's rebuilt w (1 / Q) flushes to 0 and takes the
+            // corner's UV (S x Q x w) with it.
+            clipPos.w = clipPos.w + 1.0e-20;
+
+            clipflags judged = clipw(clipPos.xyz * frame.clipScale, clipPos.w);
+            float q          = 1.0 / clipPos.w;
+            vec3 projected   = frame.gsOffset + clipPos.xyz * q * frame.gsScale;
+            vec2 lightmapQ   = lightmap * q;
+            int16 outside    = clipbits(judged);
+            anyOut           = anyOut | outside;
+
+            ref<Projected> p = ref<Projected>(v);
+            p.clip.xyz       = clipPos.xyz;
+            p.clip.w         = lightmapQ.y;
+            p.xyz            = ftoi4(projected);
+            p.flags          = outside;
+            p.stq            = vec4(uv * q, q, lightmapQ.x);
+        }
+    }
+    else
+    {
+        // Phase 1 for the projector: the light's S, T and Q, its falloff, and the vertex's Q apart.
+        // Unpipelined: pipelined beside the other phase 1, the two no longer allocate and neither is
+        // pipelined (oxide-vcl's loops), and only the few batches in the light's beam run it.
+        float falloffEnd = frame.projector.falloffEnd;
+
+#pragma nopipeline
+        for (inout Vertex v : batch.vertices)
+        {
+            vec4 world   = vec4(itof0(v.pos) * posScale + posOffset, 1.0);
+            vec4 clipPos = world * frame.mvp;
+            clipPos.w    = clipPos.w + 1.0e-20;
+
+            clipflags judged = clipw(clipPos.xyz * frame.clipScale, clipPos.w);
+            float q          = 1.0 / clipPos.w;
+            vec3 projected   = frame.gsOffset + clipPos.xyz * q * frame.gsScale;
+            vec4 light       = world * frame.projector.rows;
+            vec4 lightQ      = light * q;
+            float level      = clamp(min(light.w, falloffEnd - light.w), 0.0, 1.0) * 128.0;
+            int16 outside    = clipbits(judged);
+            anyOut           = anyOut | outside;
+
+            ref<Projected> p = ref<Projected>(v);
+            p.clip.xyz       = clipPos.xyz;
+            p.clip.w         = lightQ.y;
+            p.xyz            = ftoi4(projected);
+            p.flags          = outside;
+            p.rgba           = ftoi0(vec4(128.0, 128.0, 128.0, level));
+            p.stq            = vec4(q, 0.0, lightQ.z, lightQ.x);
+        }
     }
 
     if (anyOut == 0)
     {
-        // Phase 2, strip path: every vertex inside the guard band.
-        stripPass(frame, windows, batch, 0);
+        // Phase 2, strip path: every vertex inside the guard band. The projector has no base pass.
+        if (batch.lightmap[1].w < 2)
+        {
+            stripPass(frame, windows, batch, 0);
+        }
 
         if (batch.lightmap[1].w > 0)
         {
@@ -148,12 +194,17 @@ void main(layout(address = 0) inout Frame frame,
 #endif
 
         // Phase 2, list path: the stream as triangles, once a pass.
-        listPass(frame, windows, batch, 0);
+        if (batch.lightmap[1].w < 2)
+        {
+            listPass(frame, windows, batch, 0, 0.0);
+        }
 
         if (batch.lightmap[1].w > 0)
         {
+            // The clipper's pass: 1, or 2 for the projector.
+            int16 mode = batch.lightmap[1].w;
             xgkick(batch.lightmap);
-            listPass(frame, windows, batch, 1);
+            listPass(frame, windows, batch, 1, float(mode));
         }
 
         // A list batch may kick no window: the null tag waits for the state packets, which

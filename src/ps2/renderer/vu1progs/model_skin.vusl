@@ -24,11 +24,11 @@
 #include "world.vush"
 #include "clipper.vush"
 
-// The free qwords between the frame constants and the double buffer (15-39), where the
+// The free qwords between the frame constants and the double buffer (20-39), where the
 // program keeps the values that do not fit in its registers.
 struct WorkArea
 {
-    qword q[25];
+    qword q[20];
 };
 
 // A cooked vertex: s16 position over the batch's bounds with weight 0, s16 UV with weights 1 and
@@ -77,7 +77,7 @@ void main(layout(address = 0) inout Frame frame,
           layout(xtop, vif_base = 40, vif_offset = 306) inout Batch batch,
           layout(address = 652) inout Windows windows,
           layout(address = 954, spill) inout Scratch scratch,
-          layout(address = 15, spill) inout WorkArea work)
+          layout(address = 20, spill) inout WorkArea work)
 {
     // The material's registers go first: every window waits behind them.
     xgkick(batch.state);
@@ -159,7 +159,7 @@ void main(layout(address = 0) inout Frame frame,
 #endif
 
         // Phase 2, list path: the stream as triangles.
-        listPass(frame, windows, batch, 0);
+        listPass(frame, windows, batch, 0, 0.0);
 
         // A list batch may kick no window: the null tag waits for the state packets, which
         // must leave the half before the program ends.

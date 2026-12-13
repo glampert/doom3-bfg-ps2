@@ -129,8 +129,9 @@ void listCorner(out WindowVertex to, ref<Projected> vertex, int16 pass)
 }
 
 // The list path's pass: the stream's entries as triangles, those wholly inside sent as they are
-// and the rest through the clipper.
-void listPass(inout Frame frame, inout Windows windows, inout Batch batch, int16 pass)
+// and the rest through the clipper, which takes `clipPass` (clipper.vush: 1 for the lightmap pass's
+// code drawing world_lm's projector, 2).
+void listPass(inout Frame frame, inout Windows windows, inout Batch batch, int16 pass, float clipPass)
 {
     qword tag = batch.listTag;
 
@@ -209,7 +210,7 @@ void listPass(inout Frame frame, inout Windows windows, inout Batch batch, int16
                 frame.stats.clips = frame.stats.clips + 1.0;
 #endif
 
-                ClipTriangle(cursor, room, a, b, c, float(pass));
+                ClipTriangle(cursor, room, a, b, c, clipPass);
 
 #if PS2_D3BFG_GPU_SAMPLER
                 if (room == before)

@@ -1074,6 +1074,39 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD lod %s\n", kModes[mode]);
         return;
     }
+
+    // The projector's debug light (the flashlight's image projected from the eye along the view), and
+    // the last pass's projector phase.
+    if (strcmp(verb, "projector") == 0 && args.Argc() == 3)
+    {
+        const bool on = strcmp(args.Argv(2), "on") == 0;
+
+        if (strcmp(args.Argv(2), "status") == 0)
+        {
+            u32 drawn = 0;
+            u32 culled = 0;
+            const char * material = nullptr;
+            const bool drew = ps2::renderer::world::LastProjector(drawn, culled, material);
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PROJECTOR light=%s batches=%u culled=%u\n", drew ? material : "none", drawn, culled);
+
+            if (const idRenderWorld * const gameWorld = common->RW(); gameWorld != nullptr)
+            {
+                ps2::renderer::scene::LogProjectedLights(*gameWorld);
+            }
+
+            return;
+        }
+
+        if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
+        {
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world projector needs on, off or status\n");
+            return;
+        }
+
+        ps2::renderer::scene::SetEyeProjector(on ? "lights/flashlight5" : nullptr);
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD projector %s\n", on ? "on" : "off");
+        return;
+    }
 #endif // PS2_D3BFG_DEBUG
 
     if (strcmp(verb, "lightmaps") == 0 && args.Argc() == 3)

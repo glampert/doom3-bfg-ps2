@@ -218,7 +218,7 @@ static void WriteState(qword_t * block, gs::DrawContext context, bool textured, 
 }
 
 // The page's A+D packet, with word 3 of its register qword the program's flag.
-static void WritePage(qword_t * block, gs::DrawContext context, u64 tex0, bool lit)
+static void WritePage(qword_t * block, gs::DrawContext context, u64 tex0, u32 pass)
 {
     const u64 other = gs::OtherContext(context) == gs::DrawContext::Ctx1 ? 1U : 0U;
 
@@ -229,7 +229,7 @@ static void WritePage(qword_t * block, gs::DrawContext context, u64 tex0, bool l
     block[1].dw[0] = GIF_SET_TAG(1, 1, 0, 0, GIF_FLG_PACKED, 1);
     block[1].dw[1] = GIF_REG_AD;
     block[2].dw[0] = tex0;
-    block[2].dw[1] = (GS_REG_TEX0_1 + other) | (lit ? 1ULL << 32 : 0U);
+    block[2].dw[1] = (GS_REG_TEX0_1 + other) | (static_cast<u64>(pass) << 32);
 
     SyncDCache(block, block + kPageStrideQwords);
 }
@@ -298,6 +298,10 @@ static bool s_untexturedWritten[2] = {};
 alignas(64) static qword_t s_skyDepth[2][kStateStrideQwords];
 static bool s_skyDepthWritten[2] = {};
 alignas(64) static qword_t s_unlit[kPageStrideQwords];
+// The projected light's page block per drawing context (ProjectorState).
+alignas(64) static qword_t s_projectorBlocks[2U * kPageStrideQwords];
+// TEX0.TFX's field: MODULATE is 0, so the light's image times the vertex alpha (the falloff).
+static constexpr u64 kTex0TfxMask = 3ULL << 35;
 static bool s_unlitWritten = false;
 
 // The pass in progress, for worlds without textures too.
@@ -309,7 +313,7 @@ static const void * Unlit()
 {
     if (!s_unlitWritten)
     {
-        WritePage(s_unlit, gs::DrawContext::Ctx0, 0, false);
+        WritePage(s_unlit, gs::DrawContext::Ctx0, 0, 0U);
         s_unlitWritten = true;
     }
 
@@ -502,6 +506,8 @@ struct Textures
     u32 guiTextureCount;
     MaterialState * pageStates;
     qword_t * pageBlocks;
+    // The projected light's state block (ProjectorState): one light a pass.
+    MaterialState projectorState;
     Range * free;
     u32 freeCount;
     // The coming pass's plan: the textures it draws in first-use order, and a scratch copy of the
@@ -2389,6 +2395,78 @@ const void * BatchState(Textures * textures, dma::DisplayList & list, u32 materi
     return current;
 }
 
+u32 ProjectorTexture(const Textures * textures, u32 material)
+{
+    if (textures == nullptr || material >= textures->pack.materialCount)
+    {
+        return kNoUse;
+    }
+
+    const u32 texture = textures->pack.materials[material].texture;
+    return texture < textures->pack.textureCount && textures->pack.textures[texture].flags == tex::kPackFlagProjector ? texture : kNoUse;
+}
+
+void PlanProjectorBatch(Textures * textures, u32 material, u32 projector)
+{
+    const u32 light = ProjectorTexture(textures, projector);
+
+    if (light == kNoUse)
+    {
+        return;
+    }
+
+    PS2_AssertMsg(material < textures->pack.materialCount, "planned projector batch outside the texture package");
+    const u32 texture = textures->pack.materials[material].texture;
+    const bool diffuse = texture < textures->pack.textureCount;
+
+    if (diffuse)
+    {
+        PlanTexture(*textures, texture);
+    }
+
+    // The light's image is in no area's list: it is read with the drawn areas' (Stream).
+    if (textures->slots[light].plannedFrame != textures->planFrame && textures->guiTextureCount < kMaxGuiTextures)
+    {
+        textures->guiTextures[textures->guiTextureCount++] = static_cast<u16>(light);
+    }
+
+    PlanTexture(*textures, light);
+
+    if (textures->useCount + 2U <= textures->useCapacity)
+    {
+        textures->uses[textures->useCount++] = diffuse ? texture : kNoUse;
+        textures->uses[textures->useCount++] = light;
+    }
+}
+
+const void * ProjectorState(Textures * textures, dma::DisplayList & list, u32 projector)
+{
+    const u32 texture = ProjectorTexture(textures, projector);
+
+    if (texture == kNoUse || !s_textured)
+    {
+        return nullptr;
+    }
+
+    Slot & slot = textures->slots[texture];
+
+    if (!slot.resident && (textures->arenaBlocks == 0 || !MakeResident(*textures, list, texture)))
+    {
+        return nullptr;
+    }
+
+    slot.lastFrame = textures->frame;
+    const int index = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
+    qword_t * const block = s_projectorBlocks + static_cast<u32>(index) * kPageStrideQwords;
+    const u64 tex0 = tex::RelocateTex0(textures->images[texture].tex0, slot.base) & ~kTex0TfxMask;
+
+    return CurrentBlock(*textures, textures->projectorState, index, block, slot.generation, 0U,
+                        [&](qword_t * target)
+                        {
+                            WritePage(target, s_context, tex0, 2U);
+                        });
+}
+
 const void * PageState(Textures * textures, dma::DisplayList & list, u32 page)
 {
     if (textures == nullptr || !s_lightmapped || page == kNoLightmap)
@@ -2415,7 +2493,7 @@ const void * PageState(Textures * textures, dma::DisplayList & list, u32 page)
     const qword_t * const current = CurrentBlock(*textures, textures->pageStates[page], index, block, slot.generation, 0U,
                                                  [&](qword_t * target)
                                                  {
-                                                     WritePage(target, s_context, tex0, true);
+                                                     WritePage(target, s_context, tex0, 1U);
                                                  });
 
     if (current == nullptr)

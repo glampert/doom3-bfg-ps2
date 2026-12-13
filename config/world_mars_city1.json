@@ -34,6 +34,9 @@
     "cavity": 1.0,
     "sky_extent": 256
   },
+  "projected_lights": [
+    "weapon_flashlight_new"
+  ],
   "lighting": {
     "script": "script/map_marscity1.script",
     "light_scale": 3.0,

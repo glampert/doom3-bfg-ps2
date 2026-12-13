@@ -64,12 +64,12 @@ struct Image
 // checked only in assertion builds (corrupt texels cannot hang the GIF; every tag is checked).
 PS2_COLD_FUNC const char * ValidateImage(const std::uint8_t * file, std::uint32_t bytes, Image & output);
 
-// A map's texture package (D3TX v7, src/tools/assets/texture_pack.h), validated in place: the
+// A map's texture package (D3TX v8, src/tools/assets/texture_pack.h), validated in place: the
 // material, pass, texture, lightmap page, expression node, table value and sky tables, then each
 // texture validated as an Image. 64-byte aligned like the D3WD.
 static constexpr std::uint32_t kPackMagic = 0x58543344;
-static constexpr std::uint32_t kPackVersion = 7;
-static constexpr std::uint32_t kPackConverterVersion = 7;
+static constexpr std::uint32_t kPackVersion = 8;
+static constexpr std::uint32_t kPackConverterVersion = 8;
 static constexpr std::uint32_t kPackHeaderBytes = 52;
 static constexpr std::uint32_t kPackMaterialBytes = 16;
 static constexpr std::uint32_t kPackPassBytes = 40;
@@ -98,6 +98,11 @@ static constexpr std::uint32_t kPackSky = 0xFFFFFFFDU;
 static constexpr std::uint32_t kPackFlagAlphaTest = 1U;
 // A Light8 page: usage Lightmap, named by the page table, never by a material.
 static constexpr std::uint32_t kPackFlagLightmap = 2U;
+// A projected light's image: usage Lightmap too, its intensity in the CLUT's alpha and a black border,
+// named only by its light material, which has no passes and no alpha test.
+static constexpr std::uint32_t kPackFlagProjector = 4U;
+// Either Light8 kind, which no pass or sky draws.
+static constexpr std::uint32_t kPackFlagsLight8 = kPackFlagLightmap | kPackFlagProjector;
 static constexpr std::uint32_t kPackMaxPages = 256;
 static constexpr std::uint8_t kPackMaxAlphaRef = 0x80;
 // A pass's blend: its colour times its texture added to the frame; the frame times the texture's

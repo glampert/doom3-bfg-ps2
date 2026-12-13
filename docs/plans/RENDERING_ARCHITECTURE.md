@@ -1078,6 +1078,44 @@ Q and the falloff coordinate) into alpha only; pass b adds `diffuse x vertexColo
 (`ALPHA 0x58`). The flashlight is this path with the cone's `flashlight5` image reduced to
 256x256 `PSMT8`; in the `PSMCT16` profile it becomes an analytic soft cone.
 
+As built (2026-12-13, R5's first steps):
+
+- **Cook.** A world job's `projected_lights` names the entity classes whose `mtr_flashShader` the
+  game projects (mars_city1: `weapon_flashlight_new`). Each light material joins the world's
+  materials (id's implicit material for `lights/flashlight5`, which no file declares), and the D3TX
+  (v8) cooks its one image stage as a Light8 page flagged `kPackFlagProjector`: each texel's
+  brightest channel at 128 = 1.0, a square power of two up to 256 (`flashlight5` is 256x256, 66,560
+  bytes of VRAM with its CLUT), its outermost texels black so the clamped lookup outside the image
+  is dark. Only id's default falloff for a projected light (`_noFalloff`) is cooked; the light's
+  colour comes from its def at run time.
+- **`world_lm`'s projector mode.** A batch whose page qword's word 3 is 2 draws only its second
+  pass, with the light's image (`TFX` MODULATE) in the other context. Phase 1 multiplies the world
+  position by the projector's rows (`Frame.projector`, five qwords after the list counts, which
+  `DisplayList::SetProjector` replaces between batches) for S, T, Q and the falloff coordinate,
+  stores the light's S x Q and T x Q in the lightmap pass's lanes and its Q x Q in the vertex's Q
+  lane, so the lightmap pass's code draws it and the GS divides by the light's Q; the vertex's own
+  Q goes to the unused base S lane, where the clipper (`pass` 2) rebuilds w from. The falloff
+  (rising over id's first falloff texel, falling over its last) is the vertex alpha. The loop is
+  `nopipeline`: pipelined beside the normal phase 1 neither allocated and the normal loop lost its
+  pipelining (+23 cycles a vertex). `world_lm` is 782 instructions (702 before) and the clipper
+  606 (612); the base and lightmap passes cost 91.3 cycles a triangle (`vu_cost.py`, 90.7 before).
+- **The world pass.** `world::SetProjector` sets the light (rows, colour, material name); a pass
+  plans and draws a projector phase after the layers, in the layers' blend
+  (`gs::BeginLayerPhase`): each area batch whose bounds reach the light's lit volume (S and T
+  between 0 and Q, the falloff between its ends: six planes from the rows) once into alpha through
+  the light's image, then its diffuse times the light's colour added at `(Cs - 0) x Ad + Cd`. Only in
+  32-bit draw buffers.
+- **The game's light.** Each view, the scene picks the projected light def (not point or parallel)
+  whose shader is one of the level's projected lights' materials and which the view may see
+  (`allowLightInViewID`, `suppressLightInViewID`), the nearest to the eye: the player's view takes
+  the flashlight's view light (`muzzleFlash`, allowed in the player's view), not the world light
+  other views see. Its rows are its own `lightProject` planes (S, T, Q, and the falloff coordinate in
+  the falloff image's 64 texels less half a texel) and its colour its shader parms (`flashColor`).
+  At three spots in mars_city1's start the flashlight drew 75, 243 and 34 area batches twice and the
+  lit volume left out 106, 134 and 44 (`ps2_world projector status`). The debug `ps2_world projector
+  on` lights every view from the eye instead. The models and the view weapon (`model_skin`) and the
+  captures held to a reference come next.
+
 Lit and additive passes bind the diffuse with `TEX0.TCC` 0, so `MODULATE` gives `Av = Af`
 and a gloss alpha in the CLUT never scales them; the base, alpha-test and environment passes
 keep `TCC` 1 (section 10.4; a constant-alpha CLUT variant was the earlier plan).

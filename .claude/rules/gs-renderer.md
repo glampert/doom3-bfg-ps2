@@ -199,6 +199,15 @@ coordinates; CLUTs; VRAM and mipmaps.
   layer's ramp at its level (layer pages are only ever read by layers), then adds its diffuse times
   its chroma at `(Cs - 0) x Ad + Cd` with blended tags over the material state's. Only in 32-bit draw
   buffers with lightmaps on; `EndLayerPhase` gives back `BeginDepthPass`'s registers.
+- **Projected lights** (2026-12-13, RENDERING_ARCHITECTURE 8.4 "As built"): the D3TX's projector
+  textures (v8, `kPackFlagProjector`, Light8 with a black border) are named by their light material;
+  `world::SetProjector` has a pass draw a projector phase after the layers, in their blend: each area
+  batch into the frame's alpha through `world_lm`'s projector mode (`ProjectorState`, TFX MODULATE,
+  word 3 = 2), then its diffuse times the light's colour block at `(Cs - 0) x Ad + Cd`. 32-bit draw
+  buffers only. Write the colour block for the frame's own context only (the chain in flight reads the
+  other's). The scene picks the projected light def this view may see whose shader is the level's
+  (the player's flashlight: its view light) and passes its `lightProject` rows; batches outside its lit
+  volume are left out of the plan and the draw alike. Debug `ps2_world projector on|off|status`.
 - **In-world GUIs** (2026-12-06, RENDERING_TODO R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of
