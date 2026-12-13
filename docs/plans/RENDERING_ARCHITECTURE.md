@@ -1120,9 +1120,13 @@ As built (2026-12-13, R5's first steps):
   light's TEX0 first and the EE gives the lightmap pass's drawing tags (`ProjectorTags`), so the pass
   draws in the other context. After the area batches the projector phase draws each opaque skinned
   batch twice (`DrawSkinnedBatch` takes drawing tags now), with the light's rows times the entity's
-  transform (`SetProjector` per entity). The view weapon is one of them. `model_skin` is 560
-  instructions (460) and the clipper 618: the swap region holds 1,342 of its 1,408, and the clipper
-  ends at 2,026 of micro memory's 2,048. The skinned strip path keeps its pipelining (`vu_cost.py
+  transform (`SetProjector` per entity). The view weapon is one of them. The clipper picks a pass's
+  vertex Q with exact 0/1 selectors: blended (`z + (x - z)`), a clipped corner's depth came out a
+  rounding step off the base pass's, and at some camera angles clipped floor triangles failed the
+  projector's GEQUAL and drew fully lit through stale alpha
+  (`docs/images/renderer-projector-4-clipped-depth-before-after-ntsc.png`). `model_skin` is 560
+  instructions (460) and the clipper 616: the swap region holds 1,342 of its 1,408, and the clipper
+  ends at 2,024 of micro memory's 2,048. The skinned strip path keeps its pipelining (`vu_cost.py
   --skins` 131,269 cycles against 131,300 over the marine). Models are not culled to the light. The
   captures held to a reference come next (F5).
 

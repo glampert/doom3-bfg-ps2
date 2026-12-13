@@ -171,7 +171,12 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   `model_skin`'s projector mode (F4) runs its base pass's code with the light in the base lanes and the
   vertex's Q in STQ .w (the clipper's `pass` -1), drawing in the other context through the lightmap
   pass's tags the EE gives: 560 instructions, 1,342 of the swap region's 1,408 with `world_lm`; the
-  clipper (618) ends at 2,026. Room is now tight: measure both after any change.
+  clipper (616) ends at 2,024. Room is now tight: measure both after any change.
+- **A pass drawn over another must reproduce its depth bit for bit** (2026-12-13): the projector and
+  the layers' second draws test GEQUAL against the base pass's depth. The clipper first picked the
+  vertex's Q for the projector as `z + (x - z)`, a rounding step off `x`: clipped floor triangles near
+  the camera wrote no alpha at some angles and drew fully lit through the stale alpha. Select with
+  exact 0/1 factors (`z * 1 + x * 0`), never by blending.
 - **Data memory beyond the EE's:** world_lm's work area at 20-39 (qwords 13-14 are the frame
   constants' `ListStats`, the list path's counts in GPU sampler builds, `-DPS2_D3BFG_GPU_SAMPLER`
   from the Makefile's `INSTRUMENT_DEFS`; the clipper may not write its callers' memory, so world_lm

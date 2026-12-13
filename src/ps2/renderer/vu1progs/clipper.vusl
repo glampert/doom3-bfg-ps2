@@ -18,15 +18,18 @@
 // w. The pass, 0 base, 1 lightmap, 2 world_lm's projector or -1 model_skin's, blends the base
 // S x Q and T x Q with the second pass's (STQ .w and the position's .w; 1 and 2); a projector's GS
 // Q is the light's Q x Q and the vertex's own Q, where w comes from, is in STQ .x (2) or .w (-1).
-// Every other pass's GS Q is the vertex's Q, so its Q x w is 1.
+// Every other pass's GS Q is the vertex's Q, so its Q x w is 1. The vertex's Q is picked by
+// selectors of exactly 0 or 1, never blended: a corner's depth must come out bit for bit as the base
+// pass's, or the projector's GEQUAL fails along the cut and its alpha is left unwritten.
 void seedCorner(ref<Projected> vertex, float pass, out vec4 pos, out vec4 col, out vec4 uv)
 {
     pos = vertex.clip;
     uv  = vertex.stq;
 
-    float own   = (uv.x - uv.z) * max(pass - 1.0, 0.0);
-    float model = (uv.w - uv.z) * max(-pass, 0.0);
-    own         = uv.z + own + model;
+    float fromX = clamp(pass - 1.0, 0.0, 1.0);
+    float fromW = clamp(0.0 - pass, 0.0, 1.0);
+    float fromZ = 1.0 - fromX - fromW;
+    float own   = uv.z * fromZ + uv.x * fromX + uv.w * fromW;
 
     vec2 lightmap;
     lightmap.x = uv.w;
