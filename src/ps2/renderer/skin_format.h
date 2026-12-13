@@ -21,7 +21,9 @@ namespace ps2::renderer::skin
 //
 // Header (32 bytes): u32 magic 'D3SK', version, converter version, file bytes, the model's joint
 // count, surfaces, batches, palette entries. Directory: per section (strings, surfaces, batches,
-// palette, packets) its offset, bytes, record count and FNV-1a, 16 bytes each. Sections start
+// palette, packets, vertex numbers) its offset, bytes, record count and FNV-1a, 16 bytes each. The
+// vertex numbers (v3) give each batch vertex's index in id's surface (deformInfo's output vertices,
+// which an overlay's vertexNum names), u16 each, the batches' in order. Sections start
 // 16-byte aligned, the packets 64-byte aligned (the DMA REFs them in place); zero bytes pad.
 //
 // A batch in its VU1 input half (qwords relative to TOPS):
@@ -34,10 +36,10 @@ namespace ps2::renderer::skin
 //   then       the palette, written by the EE per draw: kPaletteJointQwords a joint, the rows of
 //              its skinning matrix (the entity's joint x the inverted default pose, idJointMat)
 static constexpr std::uint32_t kMagic = 0x4B533344; // 'D3SK'
-static constexpr std::uint32_t kVersion = 2;
+static constexpr std::uint32_t kVersion = 3;
 static constexpr std::uint32_t kConverterVersion = 1;
 static constexpr std::uint32_t kHeaderBytes = 32;
-static constexpr std::uint32_t kSectionCount = 5;
+static constexpr std::uint32_t kSectionCount = 6;
 static constexpr std::uint32_t kDirectoryBytes = kHeaderBytes + kSectionCount * 16U;
 static constexpr std::uint32_t kPacketAlignment = 64;
 static constexpr std::uint32_t kMaxFileBytes = 4U * 1024U * 1024U;
@@ -58,7 +60,8 @@ enum class Section : std::uint32_t
     Surfaces,
     Batches,
     Palette,
-    Packets
+    Packets,
+    VertexNumbers
 };
 
 // A surface's flags: its UVs are id's eyeball deform's, baked at the bind pose (its material's
@@ -88,7 +91,7 @@ struct BatchRecord
     float positionScale;
     float uvOffset[2];
     float uvScale;
-    std::uint32_t reserved;
+    std::uint32_t firstVertex; // into the vertex numbers: id's index of each of its vertices
 };
 
 static_assert(sizeof(SurfaceRecord) == 16, "D3SK surface record layout");
@@ -122,6 +125,8 @@ struct Sections
     const BatchRecord * batches = nullptr;
     const std::uint8_t * palette = nullptr;
     const std::uint8_t * packets = nullptr;
+    const std::uint16_t * vertexNumbers = nullptr;
+    std::uint32_t vertexNumberCount = 0;
 };
 
 // Validates 'file' (16-byte aligned, 'bytes' long) whole: header, directory, checksums, records, and

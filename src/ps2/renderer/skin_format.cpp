@@ -17,7 +17,7 @@ namespace ps2::renderer::skin
 namespace
 {
 
-static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, sizeof(SurfaceRecord), sizeof(BatchRecord), 1, 0 };
+static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, sizeof(SurfaceRecord), sizeof(BatchRecord), 1, 0, 2 };
 static constexpr std::uint32_t kPacketsSection = static_cast<std::uint32_t>(Section::Packets);
 
 std::uint32_t Word(const std::uint8_t * bytes)
@@ -238,6 +238,7 @@ const char * CheckRecords(Sections & s)
     }
 
     std::uint32_t nextPacket = 0;
+    std::uint32_t nextVertex = 0;
 
     for (std::uint32_t index = 0; index < s.batchCount; ++index)
     {
@@ -245,10 +246,12 @@ const char * CheckRecords(Sections & s)
 
         if (batch.packetOffset != nextPacket || batch.packetQwords == 0 || 16U * batch.packetQwords > s.packetBytes - batch.packetOffset ||
             batch.firstPalette > s.paletteCount || batch.paletteCount > s.paletteCount - batch.firstPalette || batch.pad != 0 ||
-            batch.reserved != 0) [[unlikely]]
+            batch.firstVertex != nextVertex || batch.vertexCount > s.vertexNumberCount - batch.firstVertex) [[unlikely]]
         {
             return "batch record out of range";
         }
+
+        nextVertex += batch.vertexCount;
 
         if (const char * error = CheckPacket(s.packets + batch.packetOffset, batch)) [[unlikely]]
         {
@@ -258,9 +261,9 @@ const char * CheckRecords(Sections & s)
         nextPacket += 16U * batch.packetQwords;
     }
 
-    if (nextPacket != s.packetBytes) [[unlikely]]
+    if (nextPacket != s.packetBytes || nextVertex != s.vertexNumberCount) [[unlikely]]
     {
-        return "packet bytes no batch holds";
+        return "packet bytes or vertex numbers no batch holds";
     }
 
     return nullptr;
@@ -279,7 +282,7 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
 
     if (Word(file) != kMagic || Word(file + 4) != kVersion || Word(file + 8) != kConverterVersion || Word(file + 12) != bytes) [[unlikely]]
     {
-        return "not a version 1 skin file of this size";
+        return "not a version 3 skin file of this size";
     }
 
     Sections s;
@@ -310,7 +313,7 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
             return "skin section out of range";
         }
 
-        const std::uint32_t expected[kSectionCount] = { size, s.surfaceCount, s.batchCount, s.paletteCount, size / 16U };
+        const std::uint32_t expected[kSectionCount] = { size, s.surfaceCount, s.batchCount, s.paletteCount, size / 16U, size / 2U };
 
         if (count != expected[index] || (kRecordBytes[index] != 0 && size != count * kRecordBytes[index]) ||
             (index == kPacketsSection && size % 16U != 0)) [[unlikely]]
@@ -351,6 +354,8 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
     s.palette = sections[3];
     s.packets = sections[4];
     s.packetBytes = sizes[4];
+    s.vertexNumbers = Records<std::uint16_t>(sections[5]);
+    s.vertexNumberCount = sizes[5] / 2U;
 
     if (const char * error = CheckRecords(s)) [[unlikely]]
     {

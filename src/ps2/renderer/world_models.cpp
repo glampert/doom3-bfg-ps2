@@ -11,10 +11,13 @@
 // ================================================================================================
 
 #include "ps2/math/math.h"
+#include "ps2/renderer/dma.h"
 #include "ps2/renderer/pipeline_wait.h"
 #include "ps2/renderer/render_system.h"
+#include "ps2/renderer/vif.h"
 #include "ps2/renderer/world.h"
 #include "ps2/renderer/world_batch.h"
+#include "ps2/renderer/world_overlays.h"
 #include "ps2/renderer/world_textures.h"
 #include "ps2/system/heap.h"
 #include "ps2/system/log.h"
@@ -690,6 +693,473 @@ void AddDecals(SceneModels & models, u32 context, const Level & level, const idR
     }
 }
 
+// ------------------------------------------------------------------------------------------------
+// Overlays: wounds on characters (docs/reference/decals.md)
+// ------------------------------------------------------------------------------------------------
+
+// A wound's batches (id's overlay_t::ps2Batches): one heap block, built at the wound's first draw from
+// its triangles grouped by the cooked batch that holds each, written back from the data cache, and
+// REF'd in place by the chains that draw it (a 20-unit wound takes 6 to 10 KB, too many to copy each
+// frame). id frees it through RetireOverlayBatches, which waits for the last of those chains. The
+// block: OverlayBlock, 'count' OverlayBatch records, then the packets.
+struct OverlayBatch
+{
+    skin::BatchRecord record; // the packet's counts and dequantisation (its UVs the wound's)
+    const u8 * palette;       // the source batch's palette: the model joints of its slots
+    u32 packetOffset;         // into the block, 16-byte aligned
+    u32 pad[2];
+};
+
+struct OverlayBlock
+{
+    u32 count; // 0: the wound cannot draw (no cooked surface or batch, or no room)
+    u32 bytes;
+    u32 chain; // the last chain that drew it (dma::OpenChain when listed); 0 none
+    u32 pad;
+};
+
+static_assert(sizeof(OverlayBlock) % 16U == 0 && sizeof(OverlayBatch) % 16U == 0, "overlay block records keep the packets aligned");
+
+// A source batch's packet words (skin.cpp's layout): its positions, its UVs and weights, its joints.
+constexpr u32 PositionWords(const skin::BatchRecord & batch)
+{
+    return 13U + 2U * ((static_cast<u32>(batch.entryCount) + 3U) / 4U);
+}
+
+// A wound's packet: STCYCL, the header's unpack and 8 words, the entries' unpack and words, STCYCL, the
+// positions' unpack and 2 words a vertex, the UVs' and 2, the joints' and 1, ITOP, padded to a qword.
+constexpr u32 PacketWords(u32 vertices, u32 entries)
+{
+    return (16U + 2U * ((entries + 3U) / 4U) + 5U * vertices + 3U) & ~3U;
+}
+
+// skin.cpp's Range and Quantize: the centre and one step spreading [low, high] over s16.
+void UvRange(const float (&low)[2], const float (&high)[2], float (&offset)[2], float & scale)
+{
+    float extent = 0.0f;
+
+    for (u32 axis = 0; axis < 2; ++axis)
+    {
+        offset[axis] = (low[axis] + high[axis]) * 0.5f;
+        extent = math::Maxf(extent, (high[axis] - low[axis]) * 0.5f);
+    }
+
+    scale = extent > 0.0f ? extent / 32767.0f : 1.0f / 4096.0f;
+}
+
+u32 QuantizeUv(float value, float offset, float scale)
+{
+    const float steps = math::Minf(math::Maxf((value - offset) / scale, -32767.0f), 32767.0f);
+    return static_cast<u32>(static_cast<s32>(idMath::Rint(steps))) & 0xFFFFU;
+}
+
+// The wound's triangles grouped by the cooked batch of its surface that holds all three of their
+// corners (the D3SK's vertex numbers name id's), each group a packet in the source batch's layout: its
+// vertices whole (positions, weights and joints copied, so its depth is the surface's bit for bit), the
+// wound's entries, its UVs over the wound's own range. A group outgrowing the input half splits.
+void * BuildOverlay(const skin::Sections & sections, const overlay_t & overlay)
+{
+    const auto Unusable = []() -> void *
+    {
+        void * block = system::heap::TryAlloc(sizeof(OverlayBlock), TAG_MODEL, 16);
+
+        if (block != nullptr)
+        {
+            std::memset(block, 0, sizeof(OverlayBlock));
+        }
+
+        return block;
+    };
+
+    const skin::SurfaceRecord * surface = nullptr;
+
+    for (u32 index = 0; index < sections.surfaceCount && surface == nullptr; ++index)
+    {
+        surface = sections.surfaces[index].mesh == static_cast<u32>(overlay.surfaceId) ? &sections.surfaces[index] : nullptr;
+    }
+
+    const u32 triangles = static_cast<u32>(overlay.numIndexes) / 3U;
+    const u32 range = static_cast<u32>(overlay.maxReferencedVertex) + 1U;
+
+    if (surface == nullptr || triangles == 0 || overlay.verts == nullptr)
+    {
+        return Unusable();
+    }
+
+    // Scratch: each id vertex's slot in the batch being tried (0xFF none), each triangle's batch.
+    u8 * const slots = static_cast<u8 *>(system::heap::TryAlloc(range + 2U * triangles, TAG_MODEL, 16));
+
+    if (slots == nullptr)
+    {
+        return nullptr;
+    }
+
+    u16 * const owners = static_cast<u16 *>(static_cast<void *>(slots + ((range + 1U) & ~1U)));
+    std::memset(slots, 0xFF, range);
+    u32 unassigned = 0;
+
+    for (u32 triangle = 0; triangle < triangles; ++triangle)
+    {
+        const triIndex_t * const corners = overlay.indexes + 3U * triangle;
+        // id pads the list with degenerate triangles (0, 0, 0).
+        owners[triangle] = corners[0] == corners[1] && corners[1] == corners[2] ? 0xFFFEU : 0xFFFFU;
+        unassigned += owners[triangle] == 0xFFFFU ? 1U : 0U;
+    }
+
+    for (u32 batch = 0; batch < surface->batchCount && unassigned != 0; ++batch)
+    {
+        const skin::BatchRecord & record = sections.batches[surface->firstBatch + batch];
+        const u16 * const numbers = sections.vertexNumbers + record.firstVertex;
+
+        for (u32 vertex = 0; vertex < record.vertexCount; ++vertex)
+        {
+            if (numbers[vertex] < range)
+            {
+                slots[numbers[vertex]] = static_cast<u8>(vertex);
+            }
+        }
+
+        for (u32 triangle = 0; triangle < triangles; ++triangle)
+        {
+            const triIndex_t * const corners = overlay.indexes + 3U * triangle;
+
+            if (owners[triangle] == 0xFFFFU && slots[overlay.verts[corners[0]].vertexNum] != 0xFFU && slots[overlay.verts[corners[1]].vertexNum] != 0xFFU &&
+                slots[overlay.verts[corners[2]].vertexNum] != 0xFFU)
+            {
+                owners[triangle] = static_cast<u16>(batch);
+                --unassigned;
+            }
+        }
+
+        for (u32 vertex = 0; vertex < record.vertexCount; ++vertex)
+        {
+            if (numbers[vertex] < range)
+            {
+                slots[numbers[vertex]] = 0xFFU;
+            }
+        }
+    }
+
+    // The packets: each batch's triangles in chunks the input half holds beside its vertices and palette.
+    u32 chunks = 0;
+    u32 packetBytes = 0;
+
+    for (u32 batch = 0; batch < surface->batchCount; ++batch)
+    {
+        const skin::BatchRecord & record = sections.batches[surface->firstBatch + batch];
+        u32 count = 0;
+
+        for (u32 triangle = 0; triangle < triangles; ++triangle)
+        {
+            count += owners[triangle] == batch ? 1U : 0U;
+        }
+
+        const u32 fixed = skin::kHeaderQwords + skin::kVertexQwords * record.vertexCount + skin::kPaletteJointQwords * record.paletteCount;
+        const u32 most = fixed < skin::kBatchQwords ? (skin::kBatchQwords - fixed) * 4U / 3U : 0U;
+
+        for (u32 left = most != 0 ? count : 0U; left != 0;)
+        {
+            const u32 take = left < most ? left : most;
+            ++chunks;
+            packetBytes += 4U * PacketWords(record.vertexCount, 3U * take);
+            left -= take;
+        }
+    }
+
+    const u32 headBytes = static_cast<u32>(sizeof(OverlayBlock) + chunks * sizeof(OverlayBatch));
+    u8 * const block = chunks != 0 ? static_cast<u8 *>(system::heap::TryAlloc(headBytes + packetBytes, TAG_MODEL, 16)) : nullptr;
+
+    if (block == nullptr)
+    {
+        system::heap::Free(slots);
+        return chunks != 0 ? nullptr : Unusable();
+    }
+
+    auto * const head = static_cast<OverlayBlock *>(static_cast<void *>(block));
+    auto * const batches = static_cast<OverlayBatch *>(static_cast<void *>(block + sizeof(OverlayBlock)));
+    *head = { chunks, headBytes + packetBytes, 0, 0 };
+    u32 written = 0;
+    u32 offset = headBytes;
+
+    for (u32 batch = 0; batch < surface->batchCount; ++batch)
+    {
+        const skin::BatchRecord & source = sections.batches[surface->firstBatch + batch];
+        const u16 * const numbers = sections.vertexNumbers + source.firstVertex;
+        const u32 * const sourceWords = static_cast<const u32 *>(static_cast<const void *>(sections.packets + source.packetOffset));
+        const u32 count = source.vertexCount;
+        const u32 fixed = skin::kHeaderQwords + skin::kVertexQwords * count + skin::kPaletteJointQwords * source.paletteCount;
+        const u32 most = fixed < skin::kBatchQwords ? (skin::kBatchQwords - fixed) * 4U / 3U : 0U;
+        u32 next = 0;
+
+        for (u32 vertex = 0; vertex < count; ++vertex)
+        {
+            if (numbers[vertex] < range)
+            {
+                slots[numbers[vertex]] = static_cast<u8>(vertex);
+            }
+        }
+
+        while (most != 0)
+        {
+            // This chunk's triangles: the next 'most' the batch holds.
+            u32 picked[skin::kBatchQwords * 4U / 3U];
+            u32 taken = 0;
+
+            for (; next < triangles && taken < most; ++next)
+            {
+                if (owners[next] == batch)
+                {
+                    picked[taken++] = next;
+                }
+            }
+
+            if (taken == 0)
+            {
+                break;
+            }
+
+            // Each corner's slot (the table holds this batch's), and the wound's UV range over the chunk.
+            const auto SlotOf = [&](u32 local) -> u32
+            {
+                return slots[overlay.verts[local].vertexNum];
+            };
+
+            float uvs[skin::kMaxBatchVertices][2] = {};
+            bool used[skin::kMaxBatchVertices] = {};
+            float low[2] = { 1e30f, 1e30f };
+            float high[2] = { -1e30f, -1e30f };
+            u32 entries[skin::kBatchQwords * 4U];
+
+            for (u32 index = 0; index < taken; ++index)
+            {
+                for (u32 corner = 0; corner < 3; ++corner)
+                {
+                    const u32 local = overlay.indexes[3U * picked[index] + corner];
+                    const u32 slot = SlotOf(local);
+                    PS2_AssertMsg(slot < count, "an overlay corner outside the batch found for it");
+                    const float s = F16toF32(overlay.verts[local].st[0]);
+                    const float t = F16toF32(overlay.verts[local].st[1]);
+                    uvs[slot][0] = s;
+                    uvs[slot][1] = t;
+                    used[slot] = true;
+                    low[0] = math::Minf(low[0], s);
+                    low[1] = math::Minf(low[1], t);
+                    high[0] = math::Maxf(high[0], s);
+                    high[1] = math::Maxf(high[1], t);
+                    entries[3U * index + corner] = slot;
+                }
+            }
+
+            OverlayBatch & out = batches[written++];
+            out.record = source;
+            out.record.entryCount = static_cast<u16>(3U * taken);
+            out.record.packetOffset = 0;
+            UvRange(low, high, out.record.uvOffset, out.record.uvScale);
+            out.palette = sections.palette + source.firstPalette;
+            out.packetOffset = offset;
+            out.pad[0] = 0;
+            out.pad[1] = 0;
+
+            const u32 entryQwords = (3U * taken + 3U) / 4U;
+            const u32 base = skin::kHeaderQwords + entryQwords;
+            u32 * words = static_cast<u32 *>(static_cast<void *>(block + offset));
+            u32 * const start = words;
+            *words++ = dma::VifStcycl(1U, 1U);
+            *words++ = dma::VifUnpack(dma::UnpackFormat::V4_32, 2U, 0U, true, false);
+            *words++ = sourceWords[2];
+            *words++ = sourceWords[3];
+            *words++ = sourceWords[4];
+            *words++ = entryQwords;
+            *words++ = sourceWords[6];
+            std::memcpy(words++, &out.record.uvScale, 4);
+            std::memcpy(words++, &out.record.uvOffset[0], 4);
+            std::memcpy(words++, &out.record.uvOffset[1], 4);
+            *words++ = dma::VifUnpack(dma::UnpackFormat::V4_16, entryQwords, skin::kHeaderQwords, true, true);
+
+            for (u32 entry = 0; entry < 4U * entryQwords; entry += 2U)
+            {
+                u32 pair = 0;
+
+                for (u32 lane = 0; lane < 2U; ++lane)
+                {
+                    const u32 corner = entry + lane;
+                    const u32 value = corner < 3U * taken ? (base + skin::kVertexQwords * entries[corner]) | (corner % 3U != 2U ? skin::kEntryAdc : 0U)
+                                                          : (skin::kEntryAdc | base);
+                    pair |= value << (16U * lane);
+                }
+
+                *words++ = pair;
+            }
+
+            // The vertices: positions and weights as cooked, the UVs the wound's, the joints as cooked.
+            const u32 positions = PositionWords(source);
+            *words++ = dma::VifStcycl(skin::kVertexQwords, 1U);
+            *words++ = dma::VifUnpack(dma::UnpackFormat::V4_16, count, base, true, false);
+            std::memcpy(words, sourceWords + positions, 8U * count);
+            words += 2U * count;
+            *words++ = dma::VifUnpack(dma::UnpackFormat::V4_16, count, base + 1U, true, false);
+
+            for (u32 vertex = 0; vertex < count; ++vertex)
+            {
+                const u32 s = used[vertex] ? QuantizeUv(uvs[vertex][0], out.record.uvOffset[0], out.record.uvScale) : 0U;
+                const u32 t = used[vertex] ? QuantizeUv(uvs[vertex][1], out.record.uvOffset[1], out.record.uvScale) : 0U;
+                *words++ = s | (t << 16);
+                *words++ = sourceWords[positions + 2U * count + 1U + 2U * vertex + 1U];
+            }
+
+            *words++ = dma::VifUnpack(dma::UnpackFormat::V4_8, count, base + 2U, true, true);
+            std::memcpy(words, sourceWords + skin::PacketJointWords(source), 4U * count);
+            words += count;
+            *words++ = dma::VifItop(count);
+
+            while (((words - start) & 3) != 0)
+            {
+                *words++ = dma::kVifNop;
+            }
+
+            const u32 qwords = static_cast<u32>(words - start) / 4U;
+#if PS2_D3BFG_ASSERTS
+            if (4U * qwords != PacketWords(count, 3U * taken))
+            {
+                Log(LogLevel::Error, "[D3BFG] overlay packet words=%u plan=%u vertices=%u triangles=%u\n", 4U * qwords, PacketWords(count, 3U * taken), count, taken);
+            }
+#endif
+            PS2_AssertMsg(4U * qwords == PacketWords(count, 3U * taken), "an overlay packet's size disagrees with its plan");
+            out.record.packetQwords = static_cast<u16>(qwords);
+            offset += 16U * qwords;
+        }
+
+        for (u32 vertex = 0; vertex < count; ++vertex)
+        {
+            if (numbers[vertex] < range)
+            {
+                slots[numbers[vertex]] = 0xFFU;
+            }
+        }
+    }
+
+    system::heap::Free(slots);
+    SyncDCache(block, block + head->bytes);
+    return block;
+}
+
+} // namespace
+
+void RetireOverlayBatches(void * batches)
+{
+    if (batches == nullptr)
+    {
+        return;
+    }
+
+    // A chain in flight may still REF its packets: wait for it (a wound replaced while drawn, rare).
+    const auto * const head = static_cast<const OverlayBlock *>(batches);
+
+    if (head->chain != 0 && !dma::ChainDone(head->chain))
+    {
+        dma::WaitIdle();
+    }
+
+    system::heap::Free(batches);
+}
+
+namespace
+{
+
+// An entity's wounds (id's overlays), each built at its first draw (BuildOverlay), copied into this
+// frame's packets and listed as translucent skinned batches of its material under 'transform' and the
+// entity's joints: they draw in their passes' phases (DrawModelPasses) over the surface they cover.
+void AddOverlays(SceneModels & models, const Level & level, idRenderModelOverlay & overlays, const skin::Sections & sections, const float * joints,
+                 u16 transform)
+{
+    for (unsigned int slot = overlays.FirstOverlay(); slot < overlays.NextOverlay(); ++slot)
+    {
+        overlay_t & overlay = overlays.Overlay(slot);
+
+        if (overlay.numIndexes == 0 || overlay.material == nullptr)
+        {
+            continue;
+        }
+
+        const u16 material = FindMaterial(level, overlay.material);
+
+        if (material == kNoModelMaterial || PassCount(level.textures, material) == 0)
+        {
+            ++s_stats.overlaysLeftOut;
+            SkipSurface(*overlay.material);
+            continue;
+        }
+
+        if (overlay.ps2Batches == nullptr)
+        {
+            const u32 start = gs::ReadCycles();
+            overlay.ps2Batches = BuildOverlay(sections, overlay);
+            const u32 cycles = gs::ReadCycles() - start;
+            s_stats.overlayBuildCycles += cycles;
+            ++s_stats.overlayBuilds;
+#if PS2_D3BFG_DEBUG
+            const auto * const built = static_cast<const OverlayBlock *>(overlay.ps2Batches);
+            Log(LogLevel::Info, "[D3BFG] MODELS overlay built surface=%d triangles=%d vertices=%d batches=%u bytes=%u us=%u\n", overlay.surfaceId,
+                overlay.numIndexes / 3, overlay.numVerts, built != nullptr ? built->count : 0U, built != nullptr ? built->bytes : 0U, cycles / 295U);
+#endif
+        }
+
+        const auto * const head = static_cast<const OverlayBlock *>(overlay.ps2Batches);
+
+        if (head == nullptr || head->count == 0)
+        {
+            ++s_stats.overlaysLeftOut;
+            continue;
+        }
+
+        u8 * const block = static_cast<u8 *>(overlay.ps2Batches);
+        const auto * const batches = static_cast<const OverlayBatch *>(static_cast<const void *>(block + sizeof(OverlayBlock)));
+        bool drawn = false;
+
+        // The chain being built REFs it now: id's free waits for it (RetireOverlayBatches).
+        static_cast<OverlayBlock *>(overlay.ps2Batches)->chain = dma::OpenChain();
+
+        for (u32 index = 0; index < head->count; ++index)
+        {
+            const OverlayBatch & batch = batches[index];
+
+            if (models.drawCount == kMaxModelDraws)
+            {
+                ++s_stats.overlaysLeftOut;
+                break;
+            }
+
+            const u8 * const packet = block + batch.packetOffset;
+            const u32 entryQwords = (static_cast<u32>(batch.record.entryCount) + 3U) / 4U;
+            models.draws[models.drawCount++] = { packet,
+                                                 batch.record.packetQwords,
+                                                 transform,
+                                                 material,
+                                                 static_cast<u16>(skin::PaletteBase(batch.record)),
+                                                 joints,
+                                                 batch.palette,
+                                                 nullptr,
+                                                 static_cast<u16>(skin::kHeaderQwords + entryQwords + vu::kSkinColorQword),
+                                                 batch.record.paletteCount,
+                                                 batch.record.vertexCount,
+                                                 true,
+                                                 &batch.record,
+                                                 false,
+                                                 0,
+                                                 false };
+            drawn = true;
+            ++s_stats.overlayBatches;
+            ++s_stats.batches;
+            ++s_stats.textured;
+            s_stats.triangles += batch.record.entryCount / 3U;
+            s_stats.vertices += batch.record.vertexCount;
+            s_stats.paletteQwords += vu::kSkinPaletteJointQwords * batch.record.paletteCount;
+        }
+
+        s_stats.overlays += drawn ? 1U : 0U;
+    }
+}
+
 // Records a left-out surface's material once in the stats' names.
 void SkipSurface(const idMaterial & material)
 {
@@ -1264,6 +1734,27 @@ void CollectModels(const Level & level, const viewDef_t & view)
         WriteColorBlock(models->colors + (context * kMaxModelTransforms + transform) * kModelColorQwords, color);
         s_stats.ambientProbed += ambient.corners != 0 ? 1U : 0U;
         s_stats.ambientFallbacks += ambient.nearest || (ambient.fallback && level.sections.probeGrids != nullptr) ? 1U : 0U;
+        // The entity's wounds (id's overlays), built from the instantiated model as id's model pass did,
+        // then drawn over the surfaces they cover: the game's entities on the VU path.
+        if (def->overlays != nullptr && scene < 0 && snapshot != nullptr && level.textures != nullptr && TexturesEnabled())
+        {
+            const u32 createStart = gs::ReadCycles();
+            const unsigned int before = def->overlays->NextOverlay();
+            def->overlays->CreateDeferredOverlays(model);
+            const u32 created = gs::ReadCycles() - createStart;
+            s_stats.overlayCreateCycles += created;
+#if PS2_D3BFG_DEBUG
+            if (def->overlays->NextOverlay() != before)
+            {
+                Log(LogLevel::Info, "[D3BFG] MODELS overlays created model=%s surfaces=%u us=%u\n", hModel->Name(), def->overlays->NextOverlay() - before,
+                    created / 295U);
+            }
+#else
+            (void)before;
+#endif
+            AddOverlays(*models, level, *def->overlays, skin->sections, snapshot->jointsInverted->ToFloatPtr(), static_cast<u16>(transform));
+        }
+
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
         if (packer != nullptr)
         {

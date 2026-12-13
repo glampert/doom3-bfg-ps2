@@ -120,16 +120,16 @@ with the models.
 
 ## Limits
 
-- **Overlays.** Wounds on characters are not drawn yet: see the survey below.
+- **Wounds draw grey** (O1): `hurt02`'s colour multiply is a luminance one until O2.
 - **The flashlight** does not light decals: they draw in the material passes, after the projector phase.
 - **Fade with vertex colours only for darken passes.** A decal's add stage (a scorch's glow) keeps its own
   colour, as id's stage without `vertexColor`; one that has `vertexColor` would not fade.
 - **Coloured multiply stages** (`gl_dst_color, gl_zero` over a coloured image) still multiply by the
   luminance.
 
-## Overlays: wounds on characters (survey, 2026-12-13, not built)
+## Overlays: wounds on characters (O1 built 2026-12-13)
 
-What drawing id's wounds on characters takes, before the work starts.
+The survey that preceded the work, then what O1 built and measured ("As built" below).
 
 ### What id does
 
@@ -212,4 +212,34 @@ What drawing id's wounds on characters takes, before the work starts.
 - **O2:** the coloured multiply (red wounds); a gate: a debug overlay projected onto a scene model
   (`ps2_models`), captured without and with it, every change inside the model and redder than the skin
   around it.
+
+### As built (O1)
+
+- **D3SK v3** (`skin_format.h`): a sixth section, each batch vertex's index in id's surface (`u16`), its
+  first named by the batch record (`firstVertex`, the old reserved word); the validator checks the run and
+  the cook's host test that every mesh triangle lies in a batch holding its three corners. mars_city1's 71
+  skins take 104,888 bytes more (1,738,528 in all, 6 %: vertices repeat across batches).
+- **id's hooks** (tagged): `overlay_t::ps2Batches`, `idRenderModelOverlay::FirstOverlay`/`NextOverlay`/
+  `Overlay`, and `FreeOverlay` handing the block to `ps2::renderer::world::RetireOverlayBatches`
+  (`world_overlays.h`).
+- **The build** (`world_models.cpp`): `CollectModels` runs `CreateDeferredOverlays` on a visible game
+  entity's snapshot (VU path), then `AddOverlays` builds each new wound's block (`BuildOverlay`): its
+  triangles assigned to the first batch of the surface holding all three corners (a byte table of slots,
+  filled a batch at a time), each batch's group (split when it outgrows the input half) a packet in the
+  cooked layout: the source's positions, weights and joints copied, the wound's entries, its UVs over its own
+  range. The block is written back from the data cache once.
+- **The draw:** the packets are REF'd in place as translucent skinned batches of the wound's material, with
+  the source batch's palette and the entity's joints (`DrawModelPasses`). Copying them each frame would not
+  fit (a 20-unit wound is 6 to 10 KB). The block records the chain that last drew it; `RetireOverlayBatches`
+  frees it at once if that chain is done, else after `dma::WaitIdle` (a wound replaced while drawn, rare).
+- **Debug:** `ps2_models wound NAME [MATERIAL [SIZE]]` projects one as a hit does, with no damage; debug
+  builds log each id build (`overlays created`) and each PS2 build (`overlay built`); the `MODELS` line counts
+  `overlays`, `overlay_batches`, `overlays_left_out`, `overlay_builds` and their EE time.
+- **Measured** (debug, PCSX2, the mess hall's seated marines): a 20-unit wound on a body takes 136 to 376
+  triangles, 6 to 10 KB and 0.6 to 1.3 ms of the PS2's build; a 40-unit one 912 triangles, 26 KB and 5.5 ms;
+  a head's 40 to 64 triangles, 2 to 4 KB. id's projection (skinning every vertex of the hit mesh) takes 4.8 ms
+  a body wound and 1.7 to 6 ms a head; four at once 18 ms. Both run once, in the frame after the hit: a
+  shotgun blast's several wounds cost a frame. 14 wounds drew as 150 batches.
+- **Not yet:** red wounds (O2), a gate, and the build's cost (id's projection could skin only the vertices
+  the bounds test keeps; the PS2's batch assignment could sort the triangles once).
 

@@ -73,6 +73,12 @@ struct overlay_t {
 	int					numVerts;
 	overlayVertex_t *	verts;
 	const idMaterial *	material;
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The PS2's batches for this overlay (world_models.cpp: its triangles grouped by the cooked
+	// batches holding them), one heap block built at its first draw, REF'd by the chains that draw it and
+	// freed with it once they have run (FreeOverlay, ps2/renderer/world_overlays.h).
+	void *				ps2Batches;
+#endif
 };
 
 class idRenderModelOverlay {
@@ -86,6 +92,13 @@ public:
 	void						CreateDeferredOverlays( const idRenderModel * model );
 
 	unsigned int				GetNumOverlayDrawSurfs();
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The PS2's model pass draws the overlays itself (world_models.cpp): the live ones,
+	// oldest first, as the decals' FirstDecal/NextDecal.
+	unsigned int				FirstOverlay() const { return firstOverlay; }
+	unsigned int				NextOverlay() const { return nextOverlay; }
+	overlay_t &					Overlay( unsigned int index ) { return overlays[index & ( MAX_OVERLAYS - 1 )]; }
+#endif
 	struct drawSurf_t *			CreateOverlayDrawSurf( const struct viewEntity_t *space, const idRenderModel *baseModel, unsigned int index );
 
 	void						ReadFromDemoFile( class idDemoFile *f );

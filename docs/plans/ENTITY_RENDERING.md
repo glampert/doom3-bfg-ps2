@@ -77,6 +77,7 @@ ps2_models fire NAME                          a game entity's parm4 at the game 
 ps2_models weapons [WEAPON]                   clears the map's no_Weapons, enables the player's weapon, selects WEAPON
 ps2_models flashlight                         presses the flashlight's button (impulse 16): on after weapons, off again
 ps2_models focus [KEY]                        the GUI the player looks at: entity, file, cursor, and with KEY a state value
+ps2_models wound NAME [MATERIAL [SIZE]]       a wound (id's overlay) on a game entity as a hit makes, without the damage
 ```
 
 Joints come from id's code: the bind pose from the model's default pose, a frame from

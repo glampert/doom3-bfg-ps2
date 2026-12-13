@@ -425,13 +425,15 @@ PS2_COLD_FUNC void Status()
     Log(LogLevel::Info,
         "[D3BFG] MODELS scene=%d entities=%u surfaces=%u skipped=%u batches=%u textured=%u triangles=%u vertices=%u skinned=%u skin_us=%u "
         "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u ambient_probed=%u ambient_fallbacks=%u game_entities=%u game_skins=%u translucent=%u sprites=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s "
-        "decals=%u decal_batches=%u decal_vertices=%u decals_left_out=%u\n",
+        "decals=%u decal_batches=%u decal_vertices=%u decals_left_out=%u overlays=%u overlay_batches=%u overlays_left_out=%u "
+        "overlay_builds=%u overlay_create_us=%u overlay_build_us=%u\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
         stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, stats.ambientProbed, stats.ambientFallbacks, stats.gameEntities, stats.gameSkins, stats.translucent, stats.sprites, s_clock, anim.entities, anim.joints,
         Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
         Microseconds(anim.chainCycles), cacheBytes, strcmp(SIMDProcessor->GetName(), "PS2 VU0 joints") == 0 ? 1 : 0,
         stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-", stats.decals,
-        stats.decalBatches, stats.decalVertices, stats.decalsLeftOut);
+        stats.decalBatches, stats.decalVertices, stats.decalsLeftOut, stats.overlays, stats.overlayBatches, stats.overlaysLeftOut, stats.overlayBuilds,
+        Microseconds(stats.overlayCreateCycles), Microseconds(stats.overlayBuildCycles));
 }
 
 PS2_COLD_FUNC void Dump(const SceneEntity & entity)
@@ -772,6 +774,30 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
+    // As a hit does (idAnimatedEntity::AddDamageEffect): a wound of MATERIAL (hurt02, the flesh wound, by
+    // default) SIZE units wide (id's 20) at the entity's centre, projected along the player's view of it,
+    // with no damage. idActor passes it on to its bleeding attachments.
+    if (strcmp(verb, "wound") == 0 && args.Argc() >= 3 && args.Argc() <= 5)
+    {
+        idEntity * const entity = gameLocal.FindEntity(args.Argv(2));
+        const idPlayer * const player = gameLocal.GetLocalPlayer();
+        const float size = args.Argc() == 5 ? static_cast<float>(atof(args.Argv(4))) : 20.0f;
+
+        if (entity == nullptr || player == nullptr || !(size > 0.0f))
+        {
+            Log(LogLevel::Error, "[D3BFG] MODELS wound refused: no game entity %s, no player or a size not above 0\n", args.Argv(2));
+            return;
+        }
+
+        const idVec3 centre = entity->GetPhysics()->GetAbsBounds().GetCenter();
+        idVec3 direction = centre - player->GetEyePosition();
+        direction.Normalize();
+        entity->ProjectOverlay(centre, direction, size, args.Argc() >= 4 ? args.Argv(3) : "textures/decals/hurt02");
+        Log(LogLevel::Info, "[D3BFG] MODELS wound %s at=%d,%d,%d size=%d time=%d\n", args.Argv(2), static_cast<int>(centre.x), static_cast<int>(centre.y),
+            static_cast<int>(centre.z), static_cast<int>(size), gameLocal.time);
+        return;
+    }
+
     if (strcmp(verb, "dump") == 0 && args.Argc() == 3 && Find(args.Argv(2)) >= 0)
     {
         Dump(s_entities[Find(args.Argv(2))]);
@@ -779,7 +805,7 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     }
 
     Log(LogLevel::Error, "[D3BFG] MODELS refused: ps2_models needs add NAME MESH X Y Z YAW, attach NAME MESH PARENT JOINT, pose NAME ANIM TIME, bind NAME, play NAME ANIM, "
-                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME], fire NAME, weapons [WEAPON], flashlight or focus [KEY]\n");
+                    "clock run|stop|MS, weapon NAME 0|1, viewids NAME ALLOW SUPPRESS, skin cpu|vu, clear, status, dump NAME, game [NAME], fire NAME, weapons [WEAPON], flashlight, focus [KEY] or wound NAME [MATERIAL [SIZE]]\n");
 }
 
 } // namespace

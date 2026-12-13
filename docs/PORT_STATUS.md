@@ -7957,6 +7957,27 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Wounds, O1: id's overlays drawn on characters (2026-12-13)
+
+A hit's wound (id's `idRenderModelOverlay`) draws on the character and moves with it, grey for now
+([decals.md](reference/decals.md), "Overlays", survey and "As built (O1)").
+
+- **D3SK v3:** each batch vertex's index in id's surface (a sixth section, 104,888 bytes over mars_city1's 71
+  skins, 6 %), so a wound's triangles (id's vertex numbers) find a cooked batch holding them.
+- **Build:** `CollectModels` runs id's `CreateDeferredOverlays` on a visible game entity's snapshot; each new
+  wound becomes a heap block of packets in the cooked layout (the source batches' vertices, the wound's
+  entries and UVs), REF'd in place by the translucent skinned passes (`model_skin`). id frees a wound through a
+  tagged seam (`RetireOverlayBatches`), which waits for the chain that last drew it.
+- **Measured** (debug, PCSX2): a 20-unit wound on a body is 136 to 376 triangles, 6 to 10 KB, 0.6 to 1.3 ms of
+  the PS2's build and 4.8 ms of id's projection; four at once 18 ms of id's. Both run once, in the frame after
+  the hit. `docs/images/game-wounds-o1-ntsc.png`: a black test wound (`ps2_models wound`, 40 units) on the young
+  marine (top) and four flesh wounds on the other (bottom), before, after and a second later.
+- **Fixed on the way:** the first packets came out a word short of their plan (the assertion caught it);
+  copying the packets each frame (the first design) overflowed the 40 KB buffer with 6 of 14 wounds left out.
+- **Not yet (O2):** red wounds (`hurt02` multiplies by its colour; drawn by luminance), a gate, the hit's cost.
+- **Acceptance:** debug `test-models-retail` and `test-map-characters-retail` pass on NTSC and PAL; release
+  builds; `test-host` (with the vertex numbers' tests) and 495 script tests pass.
+
 ## Decals, D2: blood's colour and a gate (2026-12-13)
 
 Blood splats draw red, and the retail world gate holds a bullet hole and a blood splat to the view without

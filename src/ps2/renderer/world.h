@@ -154,8 +154,8 @@ static constexpr u32 kMaxModelDraws = 1024;
 static constexpr u32 kModelPacketBytes = 256U * 1024U; // the CPU path's packets a frame, per drawing context
 // The quads the EE builds for sprite and tube deforms (muzzle flashes) a frame, per drawing context.
 static constexpr u32 kSpritePacketBytes = 8U * 1024U;
-// The decals' packets (one a decal and pass, about 550 bytes at its 18 vertices) a frame, per drawing
-// context: a full entity's 16 decals take about 9 KB.
+// The decals' packets a frame, per drawing context (one a decal and pass, about 550 bytes at its 18
+// vertices): a full entity's 16 decals take about 9 KB. Wounds keep their own (world_models.cpp).
 static constexpr u32 kDecalPacketBytes = 24U * 1024U;
 // A decal's window depth step toward the eye (GS window units, 16 depth steps each): the GS has no
 // polygon offset, and a decal's triangles are not its surface's, so their depths differ by rounding.
@@ -274,6 +274,15 @@ struct ModelStats
     u32 decalBatches;
     u32 decalVertices;
     u32 decalsLeftOut;
+    // The wounds (id's overlays) drawn, their batches, those left out (no cooked surface or batch holds
+    // them, no pass, no room), and the wounds built this view: the EE cycles id's build took (its
+    // projection, CreateDeferredOverlays) and the PS2's batches.
+    u32 overlays;
+    u32 overlayBatches;
+    u32 overlaysLeftOut;
+    u32 overlayBuilds;
+    u32 overlayCreateCycles;
+    u32 overlayBuildCycles;
     char skippedNames[kMaxModelSkippedNames];
 };
 

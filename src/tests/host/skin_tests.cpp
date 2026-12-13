@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <random>
@@ -398,6 +399,83 @@ bool Eyeball()
     return passed;
 }
 
+// The vertex numbers (v3): each batch vertex's index in id's surface, so an overlay's triangle (id's
+// vertex numbers) finds a batch of its surface that holds all three of its corners.
+bool VertexNumbers()
+{
+    const Md5Model model = Tube(40, 16, 8, 24.0f, 40.0f);
+    std::vector<std::uint8_t> file;
+    SkinStats stats;
+    std::string error;
+    bool passed = Check(CookSkin(model, file, stats, error), "a long tube cooks");
+    std::unique_ptr<std::uint64_t[]> copy(new std::uint64_t[(file.size() + 7) / 8 + 1]);
+    std::memcpy(copy.get(), file.data(), file.size());
+    skin::Sections sections;
+    passed = passed && Check(skin::Validate(static_cast<const std::uint8_t *>(static_cast<const void *>(copy.get())), static_cast<std::uint32_t>(file.size()),
+                                            sections) == nullptr,
+                             "the tube validates");
+
+    if (!passed)
+    {
+        return false;
+    }
+
+    const Md5Mesh & mesh = model.meshes[0];
+    std::uint32_t total = 0;
+    bool inRange = true;
+
+    for (std::uint32_t index = 0; index < sections.batchCount; ++index)
+    {
+        const skin::BatchRecord & batch = sections.batches[index];
+        total += batch.vertexCount;
+
+        for (std::uint32_t vertex = 0; vertex < batch.vertexCount; ++vertex)
+        {
+            inRange = inRange && sections.vertexNumbers[batch.firstVertex + vertex] < mesh.vertices.size();
+        }
+    }
+
+    passed = passed && Check(total == sections.vertexNumberCount && inRange, "every batch vertex names one of the mesh's");
+    bool found = true;
+
+    for (std::size_t corner = 0; corner < mesh.indices.size(); corner += 3)
+    {
+        bool held = false;
+
+        for (std::uint32_t index = 0; index < sections.batchCount && !held; ++index)
+        {
+            const skin::BatchRecord & batch = sections.batches[index];
+            const std::uint16_t * numbers = sections.vertexNumbers + batch.firstVertex;
+            const auto holds = [&](std::uint16_t vertex)
+            {
+                return std::find(numbers, numbers + batch.vertexCount, vertex) != numbers + batch.vertexCount;
+            };
+            held = holds(mesh.indices[corner]) && holds(mesh.indices[corner + 1]) && holds(mesh.indices[corner + 2]);
+        }
+
+        found = found && held;
+    }
+
+    passed = passed && Check(found, "every triangle of the mesh lies in a batch holding its three corners");
+
+    // A batch whose first vertex skips one is refused.
+    if (sections.batchCount > 1)
+    {
+        std::vector<std::uint8_t> bad = file;
+        const std::uint32_t batchesAt = static_cast<std::uint32_t>(static_cast<const std::uint8_t *>(static_cast<const void *>(sections.batches)) -
+                                                                   static_cast<const std::uint8_t *>(static_cast<const void *>(copy.get())));
+        const std::size_t field = batchesAt + sizeof(skin::BatchRecord) + offsetof(skin::BatchRecord, firstVertex);
+        bad[field] = static_cast<std::uint8_t>(bad[field] + 1U);
+        std::memcpy(copy.get(), bad.data(), bad.size());
+        skin::Sections refused;
+        passed = passed && Check(skin::Validate(static_cast<const std::uint8_t *>(static_cast<const void *>(copy.get())), static_cast<std::uint32_t>(bad.size()),
+                                                refused) != nullptr,
+                                 "a batch whose vertex numbers do not follow the last's is refused");
+    }
+
+    return passed;
+}
+
 } // namespace
 
 int main()
@@ -406,7 +484,7 @@ int main()
     // and one with many joints for palettes past one batch's.
     if (!CookedMatchesOriginal(Tube(6, 8, 3, 20.0f, 1.0f), 20.0f, 1.0f, "a small tube") ||
         !CookedMatchesOriginal(Tube(40, 16, 8, 24.0f, 40.0f), 24.0f, 40.0f, "a long tiled tube") ||
-        !CookedMatchesOriginal(Tube(60, 10, 40, 6.0f, 4.0f), 6.0f, 4.0f, "a tube of many joints") || !Refusals() || !Eyeball())
+        !CookedMatchesOriginal(Tube(60, 10, 40, 6.0f, 4.0f), 6.0f, 4.0f, "a tube of many joints") || !Refusals() || !Eyeball() || !VertexNumbers())
     {
         return 1;
     }

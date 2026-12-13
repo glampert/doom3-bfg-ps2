@@ -34,6 +34,10 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "../idlib/geometry/DrawVert_intrinsics.h"
 
+#if defined( ID_PS2 )
+#include "ps2/renderer/world_overlays.h"	// [PS2_D3BFG]: a wound's PS2 batches freed after the chains that drew them
+#endif
+
 /*
 ====================
 idRenderModelOverlay::idRenderModelOverlay
@@ -88,6 +92,10 @@ void idRenderModelOverlay::FreeOverlay( overlay_t & overlay ) {
 	if ( overlay.indexes != NULL ) {
 		Mem_Free( overlay.indexes );
 	}
+#if defined( ID_PS2 )
+	// [PS2_D3BFG]: The PS2's batches for it, freed once no chain in flight reads them.
+	ps2::renderer::world::RetireOverlayBatches( overlay.ps2Batches );
+#endif
 	memset( &overlay, 0, sizeof( overlay ) );
 }
 

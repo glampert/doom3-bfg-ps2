@@ -110,6 +110,7 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
     std::vector<skin::BatchRecord> batches;
     std::vector<std::uint8_t> palette;
     std::vector<std::uint8_t> packets;
+    std::vector<std::uint16_t> vertexNumbers;
 
     for (std::size_t meshIndex = 0; meshIndex < model.meshes.size(); ++meshIndex)
     {
@@ -183,6 +184,8 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
             record.paletteCount = static_cast<std::uint8_t>(plan.joints.size());
             record.entryCount = static_cast<std::uint16_t>(entries);
             record.firstPalette = static_cast<std::uint32_t>(palette.size());
+            record.firstVertex = static_cast<std::uint32_t>(vertexNumbers.size());
+            vertexNumbers.insert(vertexNumbers.end(), plan.vertices.begin(), plan.vertices.end());
             Range(low, high, 3, record.positionOffset, record.positionScale);
             Range(uvLow, uvHigh, 2, record.uvOffset, record.uvScale);
             palette.insert(palette.end(), plan.joints.begin(), plan.joints.end());
@@ -309,9 +312,17 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
     std::memcpy(sections[2].data(), batches.data(), sections[2].size());
     sections[3] = palette;
     sections[4] = packets;
+
+    for (const std::uint16_t number : vertexNumbers)
+    {
+        sections[5].push_back(static_cast<std::uint8_t>(number & 0xFFU));
+        sections[5].push_back(static_cast<std::uint8_t>(number >> 8));
+    }
+
     const std::uint32_t counts[skin::kSectionCount] = { static_cast<std::uint32_t>(strings.size()), static_cast<std::uint32_t>(surfaces.size()),
                                                         static_cast<std::uint32_t>(batches.size()), static_cast<std::uint32_t>(palette.size()),
-                                                        static_cast<std::uint32_t>(packets.size() / 16) };
+                                                        static_cast<std::uint32_t>(packets.size() / 16),
+                                                        static_cast<std::uint32_t>(vertexNumbers.size()) };
     std::uint32_t offsets[skin::kSectionCount] = {};
     std::size_t end = skin::kDirectoryBytes;
 
