@@ -2498,13 +2498,14 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         pack.materialFirstPass.push_back(static_cast<std::uint16_t>(pack.passes.size()));
         std::string passes;
 
-        // A darken stage over a coloured image (blood) draws a pass a channel, the frame's others masked:
-        // the GS darkens by one alpha a pixel, and each channel's is the image's own there.
+        // A darken or multiply stage over a coloured image (blood, a wound) draws a pass a channel, the
+        // frame's others masked: the GS takes one alpha a pixel, and each channel's is the image's own there.
         std::vector<PlannedPass> cookedPasses;
 
         for (const PlannedPass & planned : index < kD3txSky || index == kD3txHidden ? plan.passes : std::vector<PlannedPass>())
         {
-            if (planned.pass.blend != kD3txBlendDarken || planned.source != PassImage::Luminance || !ColouredImage(catalog, planned.image))
+            if ((planned.pass.blend != kD3txBlendDarken && planned.pass.blend != kD3txBlendMultiply) || planned.source != PassImage::Luminance ||
+                !ColouredImage(catalog, planned.image))
             {
                 cookedPasses.push_back(planned);
                 continue;

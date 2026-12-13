@@ -67,9 +67,10 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 - [ ] Particles from 16-byte records (the particle and particle2 deforms); flare, expand, move and
       turbulent deforms (13.1). Sprite, tube and eyeball deforms draw on models already.
-- [ ] Wounds on characters (13.2; O1 2026-12-13 draws them grey, [decals.md](reference/decals.md)): O2, red
-      wounds (`hurt02`'s colour multiply drawn a channel a pass, as D2's darken) and a gate projecting one onto a
-      scene model; a hit's EE cost (id's projection 4.8 ms a body wound, the PS2's build up to 1.3 ms).
+- [ ] A hit's wound costs the EE a frame or so ([decals.md](reference/decals.md), O1): id's projection skins
+      every vertex of the hit mesh (4.8 ms a body wound in PCSX2's debug build, 18 ms four at once); the PS2's
+      batch build takes up to 1.3 ms more. Skin only the vertices the bounds test keeps, and sort the triangles
+      by batch once. id's cull by the bind pose's bounds misses an actor a cinematic carried away.
 - [ ] One bounded subview; `_currentRender` heat haze; the portal sky as the cooked sky box; video
       materials as still frames (the UI cook's ffmpeg decode can serve the world cook). Five GUIs play a
       video and two mask through destination alpha (`gui/static`, `gui/mainmenu/star3`), which the GS

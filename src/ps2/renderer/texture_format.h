@@ -127,9 +127,9 @@ static constexpr std::uint8_t kPackPassTube = 8;
 // A darken pass whose image's alpha is its own (GL_ONE_MINUS_SRC_ALPHA): a decal's fade reaches it
 // through its vertices' alpha; without it, through their colour's luminance, as id's src_color.
 static constexpr std::uint8_t kPackPassFadeAlpha = 16;
-// A darken pass of one colour channel (1 red, 2 green, 3 blue in these bits; 0 all three): id's
-// GL_ONE_MINUS_SRC_COLOR over a coloured image (blood), each channel its own pass, the frame's other
-// channels masked (FBMSK), the image's channel in the alpha.
+// A darken or multiply pass of one colour channel (1 red, 2 green, 3 blue in these bits; 0 all three):
+// id's GL_ONE_MINUS_SRC_COLOR (blood) or GL_DST_COLOR, GL_ZERO (a wound) over a coloured image, each channel
+// its own pass, the frame's other channels masked (FBMSK), the image's channel in the alpha.
 static constexpr std::uint8_t kPackPassChannelShift = 5;
 static constexpr std::uint8_t kPackPassChannelMask = 3U << kPackPassChannelShift;
 static constexpr std::uint32_t kPackMaxParms = 12;

@@ -60,13 +60,16 @@ void PlanModelBatch(Textures * textures, u32 material, bool textured);
 // The phases a world pass draws its material passes in, after its batches. First an opaque
 // material's additive passes over its base pass, depth still written. Then a translucent material's
 // stages over the frame, depth no longer written: its lit diffuse (added, as id lights translucent
-// surfaces before its other stages), then its multiply and darken stages (decals; a coloured darken's
+// surfaces before its other stages), then its multiply and darken stages (decals, wounds; a coloured one's
 // a phase a channel, the frame's other channels masked), add stages and alpha blends.
 enum class PassPhase : u8
 {
     Glow,
     Lit,
     Multiply,
+    MultiplyRed,
+    MultiplyGreen,
+    MultiplyBlue,
     Darken,
     DarkenRed,
     DarkenGreen,
@@ -208,8 +211,8 @@ bool PassMatrixAt(const Textures * textures, u32 material, u32 pass, float time,
 // a decal's fade then reaches it through its vertices' alpha, else through their colour's luminance.
 bool PassFadeAlpha(const Textures * textures, u32 material, u32 pass);
 
-// The colour channel darken pass 'pass' of 'material' darkens (1 red, 2 green, 3 blue; 0 all three,
-// tex::kPackPassChannelMask): a decal's fade reaches it through that channel of its colour.
+// The colour channel a darken or multiply pass 'pass' of 'material' draws (1 red, 2 green, 3 blue; 0 all
+// three, tex::kPackPassChannelMask): a decal's fade reaches a darken one through that channel of its colour.
 u32 PassChannel(const Textures * textures, u32 material, u32 pass);
 
 // A sprite or tube deform pass of 'material' (tex::kPackPassSprite or kPackPassTube), else 0.

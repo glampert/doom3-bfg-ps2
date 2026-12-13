@@ -3,17 +3,19 @@
 # File: test_map_characters_runner.py
 # Brief: Reject false walks past mars_city1's characters: a stop the walk never reached, a stop without
 # its two poses or its MODELS line, a character no model drew textured at, and stops chosen through
-# walls; accept a walk where some characters hold still.
+# walls, and a wound that did not draw or is not red; accept a walk where some characters hold still.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools/scripts"))
 import run_map_characters as runner
 import run_world
+from test_renderer_capture import tga
 
 IDENTITY = "run"
 MEMORY = "Memory baseline=0/0/0 final=0/0/0 peak=1/1 arena=1\n"
@@ -26,10 +28,12 @@ def place(name: str, x: float, y: float, cls: str = "idAI", hidden: int = 0, pos
             f"hands={hands} time=4000\n")
 
 
-def models(game: int = 1, textured: int = 10, dropped: int = 0, sprites: int = 0) -> str:
+def models(game: int = 1, textured: int = 10, dropped: int = 0, sprites: int = 0, overlays: int = 0, left_out: int = 0) -> str:
     values = {field: 0 for field in runner.MODELS_FIELDS}
     values.update({"game_entities": game, "textured": textured, "batches": textured, "dropped": dropped, "sprites": sprites})
-    return "[D3BFG] MODELS " + " ".join(f"{field}={values[field]}" for field in runner.MODELS_FIELDS) + " path=vu skipped_materials=-\n"
+    return ("[D3BFG] MODELS " + " ".join(f"{field}={values[field]}" for field in runner.MODELS_FIELDS) + " path=vu skipped_materials=- "
+            f"decals=0 decal_batches=0 decal_vertices=0 decals_left_out=0 overlays={overlays} overlay_batches={3 * overlays} "
+            f"overlays_left_out={left_out} overlay_builds=0 overlay_create_us=0 overlay_build_us=0\n")
 
 
 def traces(count: int, blocked: int = 0) -> str:
@@ -37,7 +41,8 @@ def traces(count: int, blocked: int = 0) -> str:
                    f"normal=0.000,0.000,0.000 material=-\n" for index in range(count))
 
 
-def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str | None = None, blocked: int = 0, flash: int | None = None) -> str:
+def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str | None = None, blocked: int = 0, flash: int | None = None,
+         wound: int | None = 1) -> str:
     log = f"{IDENTITY}_ready\n" + "".join(place(name, 100.0 * index, 0.0) for index, name in enumerate(names))
     log += place("chair", 50.0, 0.0, cls="idAnimated") + place("hidden_one", 900.0, 0.0, hidden=1)
     if flash is not None:
@@ -55,6 +60,10 @@ def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str |
     log += "".join(lines.get(entry["entity"], "") for entry in order)
     if flash is not None:
         log += "[   3.0] flash gun \n[D3BFG] MODELS fired gun time=5000\n" + models(sprites=flash)
+    wounded = runner.wound_stop(log, IDENTITY)
+    if wound is not None and wounded is not None:
+        name = wounded["entity"]
+        log += f"[   4.0] wound {name} \n[D3BFG] MODELS wound {name} at=0,0,136 size=20 time=6000\n" + models(overlays=wound)
     return log + MEMORY
 
 
@@ -103,6 +112,36 @@ class CharacterWalkTests(unittest.TestCase):
         passed, reason, _ = runner.classify(walk(["a"], flash=0), IDENTITY, "ntsc")
         self.assertFalse(passed)
         self.assertIn("no muzzle flash drew", reason)
+
+    def test_wound_must_draw(self):
+        passed, reason, details = runner.classify(walk(["a", "b"]), IDENTITY, "ntsc")
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["wound"]["entity"], runner.planned_walk(walk(["a", "b"]), IDENTITY)[0]["entity"])
+        for wound in (0, None):
+            with self.subTest(wound=wound):
+                passed, reason, _ = runner.classify(walk(["a", "b"], wound=wound), IDENTITY, "ntsc")
+                self.assertFalse(passed)
+                self.assertIn("wound did not draw", reason)
+
+    def test_wound_captures_must_be_red(self):
+        width, height = 64, 48
+        skin = (150, 150, 150)
+        for loss, message in (((20, 60, 60), None), ((40, 40, 40), "green and blue"), ((0, 0, 0), "changed 0 pixels")):
+            with self.subTest(loss=loss), tempfile.TemporaryDirectory() as directory:
+                off = bytes(skin) * (width * height)
+                on = bytearray(off)
+                for y in range(10, 20):
+                    for x in range(10, 20):
+                        at = 3 * (y * width + x)
+                        for channel in range(3):
+                            on[at + channel] = skin[channel] - loss[channel]
+                Path(directory, runner.wound_name("ntsc", "off")).write_bytes(tga(width, height, off))
+                Path(directory, runner.wound_name("ntsc", "on")).write_bytes(tga(width, height, bytes(on)))
+                if message is None:
+                    self.assertEqual(runner.verify_wound(Path(directory), "ntsc")["pixels"], 100)
+                else:
+                    with self.assertRaisesRegex(ValueError, message):
+                        runner.verify_wound(Path(directory), "ntsc")
 
     def test_walking_holders_flash_is_left_out(self):
         log = walk(["a"], flash=1).replace("anims=-,stand,stand,-,-", "anims=-,walk,walk,-,-")

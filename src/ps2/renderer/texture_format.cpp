@@ -361,7 +361,7 @@ PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass
     const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix | kPackPassSprite | kPackPassTube | kPackPassFadeAlpha | kPackPassChannelMask)) == 0 &&
                        ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd) &&
                        ((pass.flags & kPackPassFadeAlpha) == 0 || pass.blend == kPackBlendDarken) &&
-                       ((pass.flags & kPackPassChannelMask) == 0 || (pass.blend == kPackBlendDarken && (pass.flags & kPackPassFadeAlpha) == 0)) && deform != (kPackPassSprite | kPackPassTube);
+                       ((pass.flags & kPackPassChannelMask) == 0 || ((pass.blend == kPackBlendDarken || pass.blend == kPackBlendMultiply) && (pass.flags & kPackPassFadeAlpha) == 0)) && deform != (kPackPassSprite | kPackPassTube);
 
     if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagsLight8) != 0 || !blend || !flags ||
         pass.nodeCount > kPackMaxNodesPerPass || static_cast<std::uint32_t>(pass.firstNode) + pass.nodeCount > pack.nodeCount) [[unlikely]]

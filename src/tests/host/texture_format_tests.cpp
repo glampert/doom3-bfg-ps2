@@ -709,12 +709,15 @@ static bool TexturePacks()
     darkened.passes[3].flags = kD3txPassFadeAlpha;
     TexturePack fadedAlpha = translucent;
     fadedAlpha.passes[3].flags = kD3txPassFadeAlpha;
-    // A coloured darken's pass a channel (blood): a darken alone names a channel, never with its alpha.
+    // A coloured darken's or multiply's pass a channel (blood, a wound): only they name a channel, a darken
+    // never with its alpha.
     TexturePack channelled = translucent;
     channelled.passes[3].blend = kD3txBlendDarken;
     channelled.passes[3].flags = static_cast<std::uint8_t>(2U << kD3txPassChannelShift);
     TexturePack channelledMultiply = translucent;
     channelledMultiply.passes[1].flags = static_cast<std::uint8_t>(1U << kD3txPassChannelShift);
+    TexturePack channelledBlend = translucent;
+    channelledBlend.passes[3].flags = static_cast<std::uint8_t>(1U << kD3txPassChannelShift);
     TexturePack channelledAlpha = darkened;
     channelledAlpha.passes[3].flags = static_cast<std::uint8_t>(kD3txPassFadeAlpha | (3U << kD3txPassChannelShift));
     passed = passed && WriteD3tx(darkened, file, error) && ReadD3tx(file, read, error) && read.passes == darkened.passes;
@@ -727,7 +730,8 @@ static bool TexturePacks()
     sprite.passes[1].flags = kD3txPassSprite;
     passed = passed && !WriteD3tx(opaqueMultiply, file, error) && !WriteD3tx(litMultiply, file, error) && !WriteD3tx(unknownBlend, file, error) &&
              !WriteD3tx(unknownFlag, file, error) && !WriteD3tx(bothDeforms, file, error) && WriteD3tx(sprite, file, error) &&
-             !WriteD3tx(fadedAlpha, file, error) && !WriteD3tx(channelledMultiply, file, error) && !WriteD3tx(channelledAlpha, file, error);
+             !WriteD3tx(fadedAlpha, file, error) && WriteD3tx(channelledMultiply, file, error) && !WriteD3tx(channelledBlend, file, error) &&
+             !WriteD3tx(channelledAlpha, file, error);
     passed = passed && WriteD3tx(channelled, file, error) && ReadD3tx(file, read, error) && read.passes == channelled.passes;
     std::memcpy(s_aligned, file.data(), file.size());
     passed = passed && ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(file.size()), target, images, 3) == nullptr &&
@@ -749,11 +753,11 @@ static bool TexturePacks()
             return ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(bad.size()), target, images, 3) != nullptr;
         };
 
-        // Material 2 (textured) over the multiply pass; the multiply with vertex colours, darkening by its
-        // alpha or a channel; blend 5.
+        // Material 2 (textured) over the multiply pass; the multiply with vertex colours or darkening by its
+        // alpha; the alpha blend with a channel; blend 5.
         passed = passed && Patched(kD3txHeaderBytes + 2 * kD3txMaterialRecordBytes + 8, 1) &&
                  Patched(passesAt + kD3txPassRecordBytes + 9, kD3txPassVertexColor) && Patched(passesAt + kD3txPassRecordBytes + 9, kD3txPassFadeAlpha) &&
-                 Patched(passesAt + kD3txPassRecordBytes + 9, static_cast<std::uint8_t>(1U << kD3txPassChannelShift)) &&
+                 Patched(passesAt + 3 * kD3txPassRecordBytes + 9, static_cast<std::uint8_t>(1U << kD3txPassChannelShift)) &&
                  Patched(passesAt + 3 * kD3txPassRecordBytes + 8, 5);
     }
 

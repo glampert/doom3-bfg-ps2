@@ -220,6 +220,41 @@ def flash_commands(standard: str, flashes: list) -> list:
     return commands + ["noclip", "wait 2"]
 
 
+# A wound (O2, docs/reference/decals.md): at the first standing character's stop, game time stopped so
+# nothing else moves, a capture, a flesh wound projected as a hit makes (ps2_models wound), another capture.
+# The wound must draw, change enough pixels, and take more of their green and blue than of their red.
+WOUND_MATERIAL = "textures/decals/hurt02"
+WOUND_SIZE = 20
+WOUND_FRAMES = 3
+WOUND_LEVELS = 3
+WOUND_MIN_PIXELS = 30
+WOUND_RED_RATIO = 1.25
+WOUND_RE = re.compile(r"overlays=(\d+) overlay_batches=(\d+) overlays_left_out=(\d+)")
+
+
+def wound_name(standard: str, phase: str) -> str:
+    return f"wound_{phase}_{standard}.tga"
+
+
+def wound_stop(log: str, identity: str) -> dict | None:
+    """The first character of the walk that stands (its listing plays no walk or run) and plays no
+    cinematic (a skipped one leaves its actor posed away from its entity)."""
+    for place in planned_walk(log, identity):
+        if "cinematic" not in place["entity"] and not any(anim.startswith(("walk", "run")) for anim in place["anims"].split(",")):
+            return place
+    return None
+
+
+def wound_commands(standard: str, place: dict | None) -> list:
+    if place is None:
+        return []
+    eye, yaw = stop(place)
+    return ["noclip", "wait 2", f'echo "wound {place["entity"]}"', f"setviewpos {eye[0]:.2f} {eye[1]:.2f} {eye[2]:.2f} {yaw:.2f}", f"wait {STOP_FRAMES}",
+            "g_stopTime 1", "wait 2", f"ps2_capture {wound_name(standard, 'off')}", "wait 1",
+            f"ps2_models wound {place['entity']} {WOUND_MATERIAL} {WOUND_SIZE}", f"wait {WOUND_FRAMES}", f"ps2_capture {wound_name(standard, 'on')}",
+            "wait 1", "ps2_models status", "g_stopTime 0", "noclip", "wait 2"]
+
+
 def driver(identity: str, standard: str, lod: str = "auto"):
     seen = {}
 
@@ -241,7 +276,7 @@ def driver(identity: str, standard: str, lod: str = "auto"):
     yield [command for place in order for command in trace_commands(place)] + [f'echo "{run_world.barrier(identity, "traced")}"'], traced
     order = planned_walk(seen["log"], identity)
     yield (walk_commands(standard, order, heads(seen["log"])) + flash_commands(standard, flash_stops(seen["log"], identity)) +
-           ["disconnect", "wait 2", f'echo "{run_world.barrier(identity, "left")}"'], lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
+           wound_commands(standard, wound_stop(seen["log"], identity)) + ["disconnect", "wait 2", f'echo "{run_world.barrier(identity, "left")}"'], lambda log: run_world.echoed(log, run_world.barrier(identity, "left")))
     yield ["quit"], lambda log: run_headless.SHUTDOWN_COMPLETE in log
 
 
@@ -258,6 +293,7 @@ PLAYER_START = run_map_retail.NPCS_VIEW[:3]
 
 # A stop's echo as it runs (HostFs logs the submitted lines up front, prefixed "]").
 STOP_RE = re.compile(r"\] (?:character|flash) (\S+) *\r?$", re.MULTILINE)
+WOUND_STOP_RE = re.compile(r"\] wound (\S+) *\r?$", re.MULTILINE)
 
 
 def stop_logs(log: str) -> dict:
@@ -302,7 +338,18 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
                         "fired": chunk is not None and f"MODELS fired {place['entity']}" in chunk,
                         "captures": [flash_name(standard, index, "off"), flash_name(standard, index, "on")]})
     unflashed = [flash["entity"] for flash in flashes if flash["sprites"] < 1 or not flash["fired"]]
-    details = {"characters": results, "undrawn": undrawn, "still": still, "flashes": flashes, "unflashed": unflashed, "walking_holders": walking}
+    # The wound's stop, after the flashes': its MODELS line drew it, none left out.
+    wounded = wound_stop(log, identity)
+    wound = None
+    if wounded is not None:
+        marks = list(WOUND_STOP_RE.finditer(log))
+        chunk = log[marks[-1].end():] if marks else ""
+        counts = WOUND_RE.findall(chunk)
+        wound = {"entity": wounded["entity"], "projected": f"MODELS wound {wounded['entity']}" in chunk,
+                 "overlays": int(counts[-1][0]) if counts else 0, "batches": int(counts[-1][1]) if counts else 0,
+                 "left_out": int(counts[-1][2]) if counts else -1}
+    details = {"characters": results, "undrawn": undrawn, "still": still, "flashes": flashes, "unflashed": unflashed, "walking_holders": walking,
+               "wound": wound}
     memory = run_headless.MEMORY_RE.findall(log)
     if len(memory) != 1 or tuple(map(int, memory[0][:3])) != (0, 0, 0):
         return False, "production shutdown did not recover the startup allocation ledger", details
@@ -310,8 +357,10 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
         return False, f"no game model drew textured at the stops of {undrawn}", details
     if unflashed:
         return False, f"no muzzle flash drew when {unflashed} fired", details
+    if wound is None or not wound["projected"] or wound["overlays"] < 1 or wound["left_out"] != 0:
+        return False, f"the wound did not draw: {wound}", details
     return True, (f"walked past {len(results)} characters; {len(results) - len(still)} animated between their captures; "
-                  f"{len(flashes)} muzzle flashes drew"), details
+                  f"{len(flashes)} muzzle flashes drew; a wound drew on {wound['entity']}"), details
 
 
 def verify(output: Path, standard: str) -> dict:
@@ -326,7 +375,30 @@ def verify(output: Path, standard: str) -> dict:
         changed = sum(1 for index in range(0, len(first[2]), 3)
                       if max(abs(first[2][index + channel] - second[2][index + channel]) for channel in range(3)) > 24)
         pairs[path.name] = changed
-    return {"changed_pixels": pairs}
+    return {"changed_pixels": pairs, "wound": verify_wound(output, standard)}
+
+
+def verify_wound(output: Path, standard: str) -> dict:
+    """The wound's captures, game time stopped between them: enough pixels changed, and they lost a larger
+    share of their green and blue than of their red (the flesh wound multiplies by a red image)."""
+    width, _, off = renderer_capture.read_tga(output / wound_name(standard, "off"))
+    _, _, on = renderer_capture.read_tga(output / wound_name(standard, "on"))
+    lost = [0, 0, 0]
+    had = [0, 0, 0]
+    changed = 0
+    for index in range(0, len(off), 3):
+        if max(abs(off[index + channel] - on[index + channel]) for channel in range(3)) <= WOUND_LEVELS:
+            continue
+        changed += 1
+        for channel in range(3):
+            lost[channel] += off[index + channel] - on[index + channel]
+            had[channel] += off[index + channel]
+    share = [lost[channel] / max(had[channel], 1) for channel in range(3)]
+    if changed < WOUND_MIN_PIXELS:
+        raise ValueError(f"the wound changed {changed} pixels; expected at least {WOUND_MIN_PIXELS}")
+    if min(share[1], share[2]) < WOUND_RED_RATIO * max(share[0], 0.01):
+        raise ValueError(f"the wound did not take more of green and blue than of red: {share}")
+    return {"pixels": changed, "shares": [round(value, 3) for value in share], "width": width}
 
 
 def main() -> int:

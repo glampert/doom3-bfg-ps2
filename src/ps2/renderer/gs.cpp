@@ -1116,12 +1116,14 @@ void SetPassBlend(dma::DisplayList & list, DrawContext context, PassBlend blend,
     // vertex alpha 0x80 leaves it as it is). Darken: (0 - Cd) x As + Cd, a channel's with the frame's
     // others masked (FBMSK, the 32-bit pixel's bytes). Alpha: (Cs - Cd) x As + Cd.
     const bool darken = blend == PassBlend::Darken || blend == PassBlend::DarkenRed || blend == PassBlend::DarkenGreen || blend == PassBlend::DarkenBlue;
-    const u32 mask = blend == PassBlend::DarkenRed     ? 0xFFFFFF00U
-                     : blend == PassBlend::DarkenGreen ? 0xFFFF00FFU
-                     : blend == PassBlend::DarkenBlue  ? 0xFF00FFFFU
-                                                       : 0U;
+    const bool multiply =
+        blend == PassBlend::Multiply || blend == PassBlend::MultiplyRed || blend == PassBlend::MultiplyGreen || blend == PassBlend::MultiplyBlue;
+    const u32 mask = blend == PassBlend::DarkenRed || blend == PassBlend::MultiplyRed       ? 0xFFFFFF00U
+                     : blend == PassBlend::DarkenGreen || blend == PassBlend::MultiplyGreen ? 0xFFFF00FFU
+                     : blend == PassBlend::DarkenBlue || blend == PassBlend::MultiplyBlue   ? 0xFF00FFFFU
+                                                                                            : 0U;
     const u64 alpha = blend == PassBlend::Add      ? GS_SET_ALPHA(0, 2, 2, 1, 0x80)
-                      : blend == PassBlend::Multiply ? GS_SET_ALPHA(1, 2, 0, 2, 0)
+                      : multiply                     ? GS_SET_ALPHA(1, 2, 0, 2, 0)
                       : darken                       ? GS_SET_ALPHA(2, 1, 0, 1, 0)
                                                      : GS_SET_ALPHA(0, 1, 0, 1, 0);
     GifWriter writer = list.BeginDirect(6);

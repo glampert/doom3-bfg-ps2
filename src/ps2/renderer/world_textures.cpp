@@ -981,7 +981,8 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
             const tex::PackPass & record = pack.passes[pass];
             textures->passes[pass].phase = material.texture != tex::kPackHidden                ? PassPhase::Glow
                                            : (record.flags & tex::kPackPassVertexColor) != 0   ? PassPhase::Lit
-                                           : record.blend == tex::kPackBlendMultiply           ? PassPhase::Multiply
+                                           : record.blend == tex::kPackBlendMultiply
+                                               ? static_cast<PassPhase>(static_cast<u32>(PassPhase::Multiply) + ((record.flags & tex::kPackPassChannelMask) >> tex::kPackPassChannelShift))
                                            : record.blend == tex::kPackBlendDarken
                                                ? static_cast<PassPhase>(static_cast<u32>(PassPhase::Darken) + ((record.flags & tex::kPackPassChannelMask) >> tex::kPackPassChannelShift))
                                            : record.blend == tex::kPackBlendAlpha              ? PassPhase::Alpha
@@ -2144,7 +2145,10 @@ void BeginPlan(Textures * textures)
 
 gs::PassBlend PhaseBlend(PassPhase phase)
 {
-    return phase == PassPhase::Multiply      ? gs::PassBlend::Multiply
+    return phase == PassPhase::Multiply        ? gs::PassBlend::Multiply
+           : phase == PassPhase::MultiplyRed   ? gs::PassBlend::MultiplyRed
+           : phase == PassPhase::MultiplyGreen ? gs::PassBlend::MultiplyGreen
+           : phase == PassPhase::MultiplyBlue  ? gs::PassBlend::MultiplyBlue
            : phase == PassPhase::Darken      ? gs::PassBlend::Darken
            : phase == PassPhase::DarkenRed   ? gs::PassBlend::DarkenRed
            : phase == PassPhase::DarkenGreen ? gs::PassBlend::DarkenGreen

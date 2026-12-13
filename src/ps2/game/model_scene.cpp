@@ -775,8 +775,9 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     }
 
     // As a hit does (idAnimatedEntity::AddDamageEffect): a wound of MATERIAL (hurt02, the flesh wound, by
-    // default) SIZE units wide (id's 20) at the entity's centre, projected along the player's view of it,
-    // with no damage. idActor passes it on to its bleeding attachments.
+    // default) SIZE units wide (id's 20) at the centre of the entity's posed model (its render bounds, which
+    // follow the animation where a cinematic carries the mesh away from the physics origin), projected along
+    // the player's view of it, with no damage. idActor passes it on to its bleeding attachments.
     if (strcmp(verb, "wound") == 0 && args.Argc() >= 3 && args.Argc() <= 5)
     {
         idEntity * const entity = gameLocal.FindEntity(args.Argv(2));
@@ -789,7 +790,8 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
             return;
         }
 
-        const idVec3 centre = entity->GetPhysics()->GetAbsBounds().GetCenter();
+        const renderEntity_t & parms = *entity->GetRenderEntity();
+        const idVec3 centre = parms.origin + parms.bounds.GetCenter() * parms.axis;
         idVec3 direction = centre - player->GetEyePosition();
         direction.Normalize();
         entity->ProjectOverlay(centre, direction, size, args.Argc() >= 4 ? args.Argv(3) : "textures/decals/hurt02");

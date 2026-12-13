@@ -109,8 +109,8 @@ static constexpr std::uint8_t kD3txPassMatrix = 2;
 static constexpr std::uint8_t kD3txPassSprite = 4;
 static constexpr std::uint8_t kD3txPassTube = 8;
 static constexpr std::uint8_t kD3txPassFadeAlpha = 16;
-// A darken pass of one colour channel (1 red, 2 green, 3 blue in these bits; 0 all three): the frame
-// keeps the others (FBMSK), and the pass's image holds that channel in its alpha.
+// A darken or multiply pass of one colour channel (1 red, 2 green, 3 blue in these bits; 0 all three):
+// the frame keeps the others (FBMSK), and the pass's image holds that channel in its alpha.
 static constexpr std::uint8_t kD3txPassChannelShift = 5;
 static constexpr std::uint8_t kD3txPassChannelMask = 3U << kD3txPassChannelShift;
 // idMaterial's shader parms (MAX_ENTITY_SHADER_PARMS): a Parm node's index is below this.

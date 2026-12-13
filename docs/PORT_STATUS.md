@@ -7957,6 +7957,26 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Wounds, O2: red wounds and a gate (2026-12-13)
+
+Wounds draw red, and the characters' walk holds one to its captures ([decals.md](reference/decals.md), "As
+built (O2)").
+
+- **Colour:** the channel split of D2 extends to multiply: a multiply-by-luminance pass over a coloured image
+  cooks into three channel passes drawn in phases that mask the frame's other channels
+  (`PassPhase::MultiplyRed/Green/Blue`). `hurt02` draws so; mars_city1 splits 37 materials (7 before), its
+  painted coloured multiplies among them, each now three draws.
+- **Gate:** `make test-map-characters-retail` ends at the first standing non-cinematic character, stops game
+  time, and captures without and with a 20-unit flesh wound: drawn, none left out, at least 30 pixels changed,
+  green and blue losing 1.25 times red's share. NTSC: the folded sentry, 4,987 pixels, 31/46/54 % taken; PAL
+  6,464 pixels, 30/47/53 % (`docs/images/game-wound-o2-sentry-ntsc.png`).
+- **The verb** centres a wound on the posed model's render bounds. The first gate run chose Sarge, frozen
+  where his skipped cinematic left him: centred on his physics bounds, the wound missed his mesh, which id's
+  bind-pose cull then refused whole; the gate passes cinematic actors over.
+- **Not yet:** a hit's EE cost ([TODO.md](TODO.md), rendering); the flashlight does not light wounds.
+- **Acceptance:** debug `test-map-characters-retail`, `test-world`, `test-world-retail` and
+  `test-models-retail` pass on NTSC and PAL; release builds; `test-host` and 497 script tests pass.
+
 ## Wounds, O1: id's overlays drawn on characters (2026-12-13)
 
 A hit's wound (id's `idRenderModelOverlay`) draws on the character and moves with it, grey for now

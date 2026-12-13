@@ -120,14 +120,14 @@ with the models.
 
 ## Limits
 
-- **Wounds draw grey** (O1): `hurt02`'s colour multiply is a luminance one until O2.
+- **A hit's wound costs a frame or so of EE** (id's projection, then the PS2's batches): see "As built (O1)".
 - **The flashlight** does not light decals: they draw in the material passes, after the projector phase.
 - **Fade with vertex colours only for darken passes.** A decal's add stage (a scorch's glow) keeps its own
   colour, as id's stage without `vertexColor`; one that has `vertexColor` would not fade.
-- **Coloured multiply stages** (`gl_dst_color, gl_zero` over a coloured image) still multiply by the
-  luminance.
+- **Coloured stages cost three draws**: a darken or multiply stage over a coloured image draws a pass a
+  channel, the map's painted blood and stains (37 materials in mars_city1) included.
 
-## Overlays: wounds on characters (O1 built 2026-12-13)
+## Overlays: wounds on characters (O1 and O2 built 2026-12-13)
 
 The survey that preceded the work, then what O1 built and measured ("As built" below).
 
@@ -242,4 +242,22 @@ The survey that preceded the work, then what O1 built and measured ("As built" b
   shotgun blast's several wounds cost a frame. 14 wounds drew as 150 batches.
 - **Not yet:** red wounds (O2), a gate, and the build's cost (id's projection could skin only the vertices
   the bounds test keeps; the PS2's batch assignment could sort the triangles once).
+
+### As built (O2)
+
+- **Red wounds:** D2's channel split extends to multiply. The cook splits a multiply-by-luminance pass over a
+  coloured image as it splits a darken (`kD3txPassChannelMask` now allowed on either), and the PS2 draws the
+  copies in three phases after the multiply one (`PassPhase::MultiplyRed/Green/Blue`, `SetPassBlend` masking
+  the frame's other channels): the frame's channel times the image's. `hurt02` draws in three passes;
+  mars_city1 splits 37 materials in all (7 before), the map's coloured multiply stages among them.
+- **The gate:** `make test-map-characters-retail` ends at the first standing character of its walk, stops game
+  time (`g_stopTime 1`) so nothing else moves, captures, projects a 20-unit flesh wound
+  (`ps2_models wound`), captures again: the `MODELS` line must count the wound drawn and none left out, at
+  least 30 pixels must change, and they must lose a larger share of green and blue than of red (1.25 times).
+  Cinematic actors are passed over: a skipped cinematic leaves its actor posed far from its entity, where the
+  bind-pose bounds id culls by miss the wound (Sarge's first try drew none). On NTSC the wound lands on the
+  folded sentry (`sentry_leader`): 23 batches, 4,987 pixels, 31 % of their red, 46 % of green and 54 % of blue
+  taken (`docs/images/game-wound-o2-sentry-ntsc.png`).
+- **The verb** centres the wound on the posed model's render bounds, which follow the animation, rather than
+  the physics bounds.
 

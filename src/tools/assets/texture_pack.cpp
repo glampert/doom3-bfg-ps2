@@ -257,7 +257,7 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
     const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix | kD3txPassSprite | kD3txPassTube | kD3txPassFadeAlpha | kD3txPassChannelMask)) == 0 &&
                        ((pass.flags & kD3txPassVertexColor) == 0 || pass.blend == kD3txBlendAdd) &&
                        ((pass.flags & kD3txPassFadeAlpha) == 0 || pass.blend == kD3txBlendDarken) &&
-                       ((pass.flags & kD3txPassChannelMask) == 0 || (pass.blend == kD3txBlendDarken && (pass.flags & kD3txPassFadeAlpha) == 0)) && deform != (kD3txPassSprite | kD3txPassTube);
+                       ((pass.flags & kD3txPassChannelMask) == 0 || ((pass.blend == kD3txBlendDarken || pass.blend == kD3txBlendMultiply) && (pass.flags & kD3txPassFadeAlpha) == 0)) && deform != (kD3txPassSprite | kD3txPassTube);
 
     if (!blend || !flags || pass.nodeCount > kD3txMaxNodesPerPass || static_cast<std::size_t>(pass.firstNode) + pass.nodeCount > pack.nodes.size())
     {
