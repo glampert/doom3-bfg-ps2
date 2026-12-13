@@ -1127,8 +1127,15 @@ As built (2026-12-13, R5's first steps):
   (`docs/images/renderer-projector-4-clipped-depth-before-after-ntsc.png`). `model_skin` is 560
   instructions (460) and the clipper 616: the swap region holds 1,342 of its 1,408, and the clipper
   ends at 2,024 of micro memory's 2,048. The skinned strip path keeps its pipelining (`vu_cost.py
-  --skins` 131,269 cycles against 131,300 over the marine). Models are not culled to the light. The
-  captures held to a reference come next (F5).
+  --skins` 131,269 cycles against 131,300 over the marine). Models are not culled to the light.
+- **The reference** (F5). The projector phase draws lightmapped alone too: the light's image streams
+  with the pages, and the second draw adds the untextured colour (128) weighted by the light, which
+  `world_reference.py` models (`eye_projector`, `rasterize`'s `projector`: the cook's
+  `<stem>.projectors.raw` sampled at the perspective-correct S / Q and T / Q, times the falloff
+  interpolated on screen, added where each triangle won the depth test). The retail world gate's
+  debug runs capture `east` and `corridor` under the eye light: 99.97 % and 99.58 % of their pixels
+  match (NTSC). Runtime decals draw through id's decal path, which the projector does not light: the
+  corridor's mismatches.
 
 Lit and additive passes bind the diffuse with `TEX0.TCC` 0, so `MODULATE` gives `Av = Af`
 and a gloss alpha in the CLUT never scales them; the base, alpha-test and environment passes

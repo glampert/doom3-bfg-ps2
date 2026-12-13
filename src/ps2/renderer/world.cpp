@@ -203,10 +203,13 @@ static bool InProjector(const BatchRecord & batch)
 }
 
 // The projector phase draws when a light is set, its material is a projected light's in this level,
-// and the frame has a destination alpha (32-bit draw buffers, as the layers).
+// the pass draws textured or lightmapped (the light's image streams with either; lightmapped alone,
+// its second draw adds the untextured colour, which the retail gate's reference models), and the
+// frame has a destination alpha (32-bit draw buffers, as the layers).
 static u32 ProjectorMaterial(const Level & level)
 {
-    if (!s_projectorSet || level.textures == nullptr || !s_texturesEnabled || gs::FrameFormatBits(gs::GetFrameFormat()) != 32)
+    if (!s_projectorSet || level.textures == nullptr || !(s_texturesEnabled || s_lightmapsEnabled) ||
+        gs::FrameFormatBits(gs::GetFrameFormat()) != 32)
     {
         return ~0U;
     }
@@ -1025,7 +1028,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
 
         if (InProjector(batch))
         {
-            PlanProjectorBatch(level.textures, batch.material, projector);
+            PlanProjectorBatch(level.textures, batch.material, projector, s_texturesEnabled);
         }
     }
 
@@ -1034,7 +1037,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
     {
         if (ProjectorModel(models[index]))
         {
-            PlanProjectorBatch(level.textures, models[index].material, projector);
+            PlanProjectorBatch(level.textures, models[index].material, projector, s_texturesEnabled);
         }
     }
 

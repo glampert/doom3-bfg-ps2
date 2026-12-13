@@ -2559,6 +2559,69 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         return false;
     }
 
+    // Likewise each projected light's image, by its light material (<stem>.projectors.raw: u32 count,
+    // then per light u32 name bytes, the name, u32 width, u32 height and the texels, row by row).
+    std::vector<std::uint8_t> projectors;
+    std::uint32_t projectorCount = 0;
+    const auto PutProjectorU32 = [&projectors](std::uint32_t value)
+    {
+        for (int shift = 0; shift < 32; shift += 8)
+        {
+            projectors.push_back(static_cast<std::uint8_t>(value >> shift));
+        }
+    };
+
+    PutProjectorU32(0);
+
+    for (std::size_t material = 0; material < materials.size(); ++material)
+    {
+        const std::uint32_t texture = check.materialTextures[material];
+
+        if (texture >= check.textures.size() || check.textureFlags[texture] != kD3txFlagProjector)
+        {
+            continue;
+        }
+
+        GstxV2Texture image;
+
+        if (!ReadGstxV2(check.textures[texture], image, error))
+        {
+            return Fail("projected light " + materials[material] + ": " + error);
+        }
+
+        PutProjectorU32(static_cast<std::uint32_t>(materials[material].size()));
+        projectors.insert(projectors.end(), materials[material].begin(), materials[material].end());
+        PutProjectorU32(static_cast<std::uint32_t>(image.width));
+        PutProjectorU32(static_cast<std::uint32_t>(image.height));
+
+        for (int y = 0; y < image.height; ++y)
+        {
+            for (int x = 0; x < image.width; ++x)
+            {
+                std::uint32_t value = 0;
+
+                if (!SampleGstxV2(image, 0, x, y, value))
+                {
+                    return Fail("projected light " + materials[material] + " cannot be sampled");
+                }
+
+                projectors.push_back(static_cast<std::uint8_t>(value >> 24));
+            }
+        }
+
+        ++projectorCount;
+    }
+
+    for (int shift = 0; shift < 32; shift += 8)
+    {
+        projectors[static_cast<std::size_t>(shift / 8)] = static_cast<std::uint8_t>(projectorCount >> shift);
+    }
+
+    if (!WriteFile(output / (stem + ".projectors.raw"), projectors.data(), projectors.size()))
+    {
+        return false;
+    }
+
     const std::size_t textured = static_cast<std::size_t>(std::count_if(pack.materialTextures.begin(), pack.materialTextures.end(),
                                                                         [](std::uint32_t texture) { return texture < kD3txSky; }));
     const std::string report = "{\n  \"materials\": " + std::to_string(materials.size()) + ",\n  \"textured_materials\": " +

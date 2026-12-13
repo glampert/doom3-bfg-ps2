@@ -717,7 +717,12 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   closed` (as a door closes it: every attribute blocked) and must draw area 2 alone; the portal is
   reopened after its status. Each
   view is then drawn lit by its lightmaps alone (`ps2_world lightmaps on`, `world-<view>-light.tga`
-  two frames later), then textured and lit (`ps2_world textures on`, `world-<view>-lit.tga`), and
+  two frames later); in debug builds `east` and `corridor` again under the flashlight from the eye
+  (`ps2_world projector on`, `world-<view>-flash.tga` six frames later, the light's image streaming
+  in), whose `PROJECTOR` line must name `lights/flashlight5` with batches drawn, and whose capture is
+  held at 99 % or more to the lightmap reference with the projected light added (`world_reference.py`'s
+  `eye_projector`, the cook's `<stem>.projectors.raw`; the gate's runtime decals, which the projector
+  does not light, are the corridor's 0.4 % of mismatches); then textured and lit (`ps2_world textures on`, `world-<view>-lit.tga`), and
   `ps2_world textures status` must report textures and lightmaps enabled, textures and pages
   resident and uploaded, with no batch fallen back to untextured or unlit; its `passes` and `pass_fallbacks` (material
   passes drawn, and left out because the arena could not hold their texture: PAL's north view leaves

@@ -1890,10 +1890,12 @@ static void SubmitGathered(Textures & textures, system::aio::Priority priority)
     }
 }
 
-// Whether this pass reads texture 'index': pages for the lightmap pass, the rest for textured passes.
+// Whether this pass reads texture 'index': pages for the lightmap pass, a projected light's image for
+// either (the projector phase draws lightmapped alone too), the rest for textured passes.
 static bool Streams(const Textures & textures, u32 index, bool textured, bool lightmapped)
 {
-    return (textures.pack.textures[index].flags & tex::kPackFlagLightmap) != 0 ? lightmapped : textured;
+    const u32 flags = textures.pack.textures[index].flags;
+    return flags == tex::kPackFlagProjector ? textured || lightmapped : (flags & tex::kPackFlagLightmap) != 0 ? lightmapped : textured;
 }
 
 // Marks the 'count' textures at 'list' wanted this pass at 'want' (or more).
@@ -2406,7 +2408,7 @@ u32 ProjectorTexture(const Textures * textures, u32 material)
     return texture < textures->pack.textureCount && textures->pack.textures[texture].flags == tex::kPackFlagProjector ? texture : kNoUse;
 }
 
-void PlanProjectorBatch(Textures * textures, u32 material, u32 projector)
+void PlanProjectorBatch(Textures * textures, u32 material, u32 projector, bool textured)
 {
     const u32 light = ProjectorTexture(textures, projector);
 
@@ -2417,7 +2419,7 @@ void PlanProjectorBatch(Textures * textures, u32 material, u32 projector)
 
     PS2_AssertMsg(material < textures->pack.materialCount, "planned projector batch outside the texture package");
     const u32 texture = textures->pack.materials[material].texture;
-    const bool diffuse = texture < textures->pack.textureCount;
+    const bool diffuse = textured && texture < textures->pack.textureCount;
 
     if (diffuse)
     {
@@ -2443,14 +2445,16 @@ const void * ProjectorState(Textures * textures, dma::DisplayList & list, u32 pr
 {
     const u32 texture = ProjectorTexture(textures, projector);
 
-    if (texture == kNoUse || !s_textured)
+    if (texture == kNoUse || (!s_textured && !s_lightmapped))
     {
         return nullptr;
     }
 
     Slot & slot = textures->slots[texture];
 
-    if (!slot.resident && (textures->arenaBlocks == 0 || !MakeResident(*textures, list, texture)))
+    // Until its read lands the light is simply not drawn: a light switched on is no jump the pass
+    // waits for, and it is no texture the pass missed (MakeResident would count each batch's call).
+    if (!slot.resident && (!slot.loaded || textures->arenaBlocks == 0 || !MakeResident(*textures, list, texture)))
     {
         return nullptr;
     }

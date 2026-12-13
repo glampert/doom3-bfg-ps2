@@ -182,6 +182,11 @@ def session(views=None, traces=None, load=None, ingame=True, memory="0/0/0 final
             log += f"[D3BFG] CONSOLE capture={capture} frame={frame} presents={frame} redraws=0 bits=32\n"
         log += WORLD.format(**status)
         log += f"[D3BFG] CONSOLE capture=world-{view.name}-light.tga frame={frame + 5} presents={frame + 5} redraws=0 bits=32\n"
+        # A debug session (the flight's) captures FLASH_VIEWS under the eye light too.
+        if fly is not None and view.name in runner.FLASH_VIEWS:
+            log += f"[D3BFG] CONSOLE capture=world-{view.name}-flash.tga frame={frame + 6} presents={frame + 6} redraws=0 bits=32\n"
+            log += (f"[D3BFG] PROJECTOR light={runner.PROJECTOR_MATERIAL} batches={(fly or {}).get('flash_batches', 40)} "
+                    "culled=60 models=0\n")
         log += f"[D3BFG] CONSOLE capture=world-{view.name}-lit.tga frame={frame + 7} presents={frame + 7} redraws=0 bits=32\n"
         log += textures_line(**(textures or {}).get(view.name, {}))
         log += packets_line(**(packets or {}).get(view.name, {})) + echo(view.name)
@@ -190,7 +195,7 @@ def session(views=None, traces=None, load=None, ingame=True, memory="0/0/0 final
     log += probe_step(**(probes or {}))
     log += tour_step(**(tour or {}))
     if fly is not None:
-        log += flight(frame, **fly)
+        log += flight(frame, **{key: value for key, value in fly.items() if key != "flash_batches"})
     log += decals_line(**(decals[1] or {}))
     log += WORLD.format(event="unloaded", areas=1, portals=0, viewing=0, frame=frame, views=frame, area=0, entities=1, drawn=1,
                         batches=64)
@@ -236,6 +241,11 @@ class RetailWorldRunnerTests(unittest.TestCase):
         self.assertIn("flight status", classify(session(fly={"pose": (moved, yaw, pitch)}), fly=True)[1])
         self.assertIn("flight status", classify(session(fly={"pose": (eye, yaw + 1.0, pitch)}), fly=True)[1])
         self.assertIn("ended in area", classify(session(fly={"area": -1}), fly=True)[1])
+
+    def test_flash_views_need_the_eye_light_drawn(self):
+        # A debug session's FLASH_VIEWS need their capture under the eye light and its PROJECTOR line
+        # with batches drawn.
+        self.assertIn("eye light drew no batches", classify(session(fly={"flash_batches": 0}), fly=True)[1])
 
     def test_view_batches_follow_the_cook_report(self):
         # The strips cook lays the same areas out in more batches: the session must draw those.

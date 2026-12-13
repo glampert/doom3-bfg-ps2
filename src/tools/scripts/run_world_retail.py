@@ -233,15 +233,28 @@ TEXTURE_LOAD_RE = re.compile(rf"\[D3BFG\] world textures {re.escape(MAP)}\.d3tx:
                              r"passes=(\d+) areas=(\d+) bytes=(\d+) tables=(\d+) streamed")
 
 
-def view_commands(identity: str, view: View) -> list[str]:
+# The views captured again under the debug eye light (ps2_world projector, debug builds), lightmapped
+# alone, against the reference with the projected light (RENDERING_ARCHITECTURE.md 8.4): the
+# flashlight's image and falloff from the eye, its second draw the untextured colour. The light's
+# image streams in on its first want, so the capture waits a few frames.
+FLASH_VIEWS = ("east", "corridor")
+FLASH_WAIT = 6
+PROJECTOR_MATERIAL = "lights/flashlight5"
+PROJECTOR_RE = re.compile(r"\[D3BFG\] PROJECTOR light=(\S+) batches=(\d+) culled=(\d+) models=(\d+)")
+
+
+def view_commands(identity: str, view: View, flash: bool = False) -> list[str]:
     # The untextured, unlit capture (compared with the vertex-colour reference) runs two frames after
     # the camera is set and the status two frames after that; then the same view lit by its
-    # lightmaps alone, then textured and lit, and the residency of that pass.
+    # lightmaps alone (and, with 'flash', under the eye light too), then textured and lit, and the
+    # residency of that pass.
     handle = DOORWAY_PORTAL[0]
     portal = [f"ps2_world portal {handle} {view.portal}"] if view.portal else []
     reopen = [f"ps2_world portal {handle} open"] if view.portal else []
+    flashed = (["ps2_world projector on", f"wait {FLASH_WAIT}", f'ps2_capture "world-{view.name}-flash.tga"', "wait 2",
+                "ps2_world projector status", "ps2_world projector off"] if flash and view.name in FLASH_VIEWS else [])
     return [*portal, "ps2_world view " + " ".join(str(value) for value in view.camera), "wait 2", f'ps2_capture "world-{view.name}.tga"',
-            "wait 2", "ps2_world status", "ps2_world lightmaps on", "wait 2", f'ps2_capture "world-{view.name}-light.tga"', "wait 2",
+            "wait 2", "ps2_world status", "ps2_world lightmaps on", "wait 2", f'ps2_capture "world-{view.name}-light.tga"', "wait 2", *flashed,
             "ps2_world textures on", "wait 2", f'ps2_capture "world-{view.name}-lit.tga"', "wait 2",
             "ps2_world textures status", "ps2_world textures off", "ps2_world lightmaps off", *reopen,
             f'echo "{run_world.barrier(identity, view.name)}"']
@@ -492,7 +505,7 @@ def driver(identity: str, fly: bool, probes: dict):
     # Loading the map leaves the front end: two frames later the device draws in the preference.
     yield ["wait 2", f'echo "{run_world.barrier(identity, "ingame")}"'], until("ingame")
     for view in VIEWS:
-        yield view_commands(identity, view), until(view.name)
+        yield view_commands(identity, view, fly), until(view.name)
     yield share_commands(identity), until("share")
     yield probe_commands(identity, probes), until("probes")
     yield tour_commands(), tour_ended
@@ -568,10 +581,16 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
         statuses = [line for line in run_world.world_lines(span) if line["event"] == "status"]
         textures = [dict(zip(TEXTURE_FIELDS, map(int, match))) for match in TEXTURES_RE.findall(span)]
         packets = [dict(zip(PACKET_FIELDS, map(int, match))) for match in PACKETS_RE.findall(span)]
-        if (run_world.SWITCH_RE.search(span) or len(captures) != 3 or captures[0][0] != f"world-{view.name}.tga" or
-                captures[1][0] != f"world-{view.name}-light.tga" or captures[2][0] != f"world-{view.name}-lit.tga" or
+        flashed = fly and view.name in FLASH_VIEWS
+        names = [f"world-{view.name}{suffix}.tga" for suffix in ("", "-light", *(("-flash",) if flashed else ()), "-lit")]
+        if (run_world.SWITCH_RE.search(span) or [capture[0] for capture in captures] != names or
                 len(statuses) != 1 or len(textures) != 1 or len(packets) != 1):
             return False, f"{view.name}: missing capture, world status, texture status or packet status", {}
+        # The eye light drew the flashlight over some of the view's batches and left others out.
+        if flashed:
+            projector = PROJECTOR_RE.findall(span)
+            if len(projector) != 1 or projector[0][0] != PROJECTOR_MATERIAL or int(projector[0][1]) == 0:
+                return False, f"{view.name}: the eye light drew no batches: {projector}", {}
         # Every area the passes drew had its packets: none refused, none drawn without.
         if packets[0]["areas"] == 0 or packets[0]["failures"] != 0 or packets[0]["misses"] != 0:
             return False, f"{view.name}: the passes did not hold their areas' packets: {packets[0]}", {}
@@ -699,7 +718,9 @@ def verify_captures(output: Path, data: Path, world: Path, standard: str, fly: b
     cook's geometry is held to the .bproc by its own checks (max_position_error in the report).
     Every capture lit by the lightmaps alone against the same reference with the lightmap pass:
     each lit batch's page (the cook's <stem>.lightmaps.raw, read back out of the D3TX) sampled at
-    the pixel's lightmap UV and multiplied into its colour."""
+    the pixel's lightmap UV and multiplied into its colour. With 'fly' (debug builds), FLASH_VIEWS'
+    captures under the eye light against that reference with the projected light added (the cook's
+    <stem>.projectors.raw)."""
     job = json.loads(JOB.read_text())
     handle, first, second = DOORWAY_PORTAL
     portals = {entry[0]: entry[1:3] for entry in world_reference.retail_portals(data, job)}
@@ -714,10 +735,11 @@ def verify_captures(output: Path, data: Path, world: Path, standard: str, fly: b
     images.mkdir(exist_ok=True)
     results = {}
 
-    def check(name: str, capture: str, triangles: list, camera: tuple, lit: bool):
+    def check(name: str, capture: str, triangles: list, camera: tuple, lit: bool, projector: tuple | None = None):
+        label = name + ("-flash" if projector is not None else "-light" if lit else "")
         share = world_reference.compare_image(output / capture, triangles, camera, bits, world_reference.CLEAR_RGB, images,
-                                              name + ("-light" if lit else ""), pages if lit else None)
-        results[name + ("-light" if lit else "")] = {"match_percent": round(share, 2), "minimum_percent": MIN_MATCH}
+                                              label, pages if lit else None, projector=projector)
+        results[label] = {"match_percent": round(share, 2), "minimum_percent": MIN_MATCH}
         if share < MIN_MATCH:
             raise ValueError(f"{capture}: {share:.2f}% of the capture matches its reference; expected at least {MIN_MATCH}%")
 
@@ -729,6 +751,15 @@ def verify_captures(output: Path, data: Path, world: Path, standard: str, fly: b
             check(view.name, f"world-{view.name}{'-light' if lit else ''}.tga", triangles, (view.camera[:3], view.camera[3:]), lit)
         if fly:
             check("fly", f"world-fly{'-light' if lit else ''}.tga", everything, fly_camera(), lit)
+    if fly:
+        light = world_reference.load_projectors(world.with_name(world.stem + ".projectors.raw"))[PROJECTOR_MATERIAL]
+        everything = world_reference.load_cooked_triangles(world, lightmaps=True)
+        for view in (view for view in VIEWS if view.name in FLASH_VIEWS):
+            triangles = (everything if view.reference_areas is None else
+                         world_reference.load_cooked_triangles(world, set(view.reference_areas), lightmaps=True))
+            camera = (view.camera[:3], view.camera[3:])
+            check(view.name, f"world-{view.name}-flash.tga", triangles, camera, True,
+                  (world_reference.eye_projector(*camera), light))
     return results
 
 

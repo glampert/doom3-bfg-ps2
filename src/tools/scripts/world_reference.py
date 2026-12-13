@@ -428,6 +428,52 @@ def sample_lightmap(page: tuple, u: float, v: float) -> int:
 # A layer's level steps (world::kLayerSteps).
 LAYER_STEPS = 32
 
+# id's falloff image for a projected light (_noFalloff) is this many texels across.
+FALLOFF_TEXELS = 64
+# The debug eye light's frustum (scene.cpp's EyeProjector, weapon_flashlight_new): 1,280 units ahead,
+# 640 to each side.
+EYE_PROJECTOR_TARGET = 1280.0
+
+
+def load_projectors(path: Path) -> dict:
+    """The cook's <stem>.projectors.raw: each projected light's image by its light material, as
+    (width, height, texels), the texels the GS reads back out of the D3TX (128 = 1.0)."""
+    data = Path(path).read_bytes()
+    count, = struct.unpack_from("<I", data, 0)
+    images, at = {}, 4
+    for _ in range(count):
+        length, = struct.unpack_from("<I", data, at)
+        name = data[at + 4:at + 4 + length].decode()
+        width, height = struct.unpack_from("<II", data, at + 4 + length)
+        at += 12 + length
+        images[name] = (width, height, data[at:at + width * height])
+        at += width * height
+    if at != len(data):
+        raise ValueError(f"{path}: {len(data) - at} bytes past the last image")
+    return images
+
+
+def eye_projector(eye: tuple, target: tuple) -> tuple:
+    """The debug eye light's planes (scene.cpp's EyeProjector) as (normal, d) for S, T, Q and the
+    falloff coordinate F in falloff texels less half a texel: S = x + z / 2, T = z / 2 - y over Q = z,
+    with x, y and z a position's right, up and forward distances from the eye."""
+    forward = _normalize(_sub(target, eye))
+    right = _normalize(_cross(forward, UP))
+    up = _cross(right, forward)
+    s = tuple(r + 0.5 * f for r, f in zip(right, forward))
+    t = tuple(0.5 * f - u for u, f in zip(up, forward))
+    f = tuple(c * FALLOFF_TEXELS / EYE_PROJECTOR_TARGET for c in forward)
+    planes = [(normal, -_dot(normal, eye)) for normal in (s, t, forward, f)]
+    planes[3] = (planes[3][0], planes[3][1] - 0.5)
+    return tuple(planes)
+
+
+def projector_level(planes: tuple, position: tuple) -> int:
+    """A vertex's falloff as world_lm's projector mode writes its alpha: F rising over the falloff
+    image's first texel and falling over its last, times 128, truncated (FTOI0)."""
+    falloff = _dot(planes[3][0], position) + planes[3][1]
+    return int(min(max(min(falloff, FALLOFF_TEXELS - 1 - falloff), 0.0), 1.0) * 128.0)
+
 
 def lightmap_shade(colour: tuple, alpha: int) -> tuple:
     """The lightmap pass's blend: ALPHA (Cd - 0) x As >> 7 + 0, saturated by COLCLAMP."""
@@ -496,7 +542,7 @@ def weapon_depth(distance: float) -> float:
 
 def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: int, background: tuple = (0, 0, 0),
               ties: list | None = None, pages: list | None = None, fov_y: float = FOV_Y_DEGREES, layers: list | None = None,
-              weapon_from: int | None = None) -> tuple:
+              weapon_from: int | None = None, projector: tuple | None = None) -> tuple:
     """The view's pixels (rows of RGB tuples, 'background' where nothing draws) and, per pixel, the
     index of the triangle that won the depth test (None where nothing draws). With 'ties' (an empty
     list), it also receives per pixel the colours of every surface the 16-bit depth buffer could
@@ -507,7 +553,11 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
     (load_cooked_layers, with 'pages') then add the switchable lights where they lie on the nearest
     surface, as the layer phase does: their colour times the layer page's alpha through its ramp
     ((Cs - 0) x Ad + Cd), or for a layer lit per vertex times its level (FIX). Triangles from index
-    'weapon_from' on are a view weapon's: they test and store depth through its depth hack (weapon_depth)."""
+    'weapon_from' on are a view weapon's: they test and store depth through its depth hack (weapon_depth).
+    'projector' ((planes, image): eye_projector's planes and the light's image) then adds the projected
+    light where each triangle won the depth test, as the projector phase draws an untextured pass: the
+    image at the perspective-correct S / Q and T / Q times the falloff interpolated on screen
+    (MODULATE, >> 7) is the frame's alpha, and the untextured colour 128 times it adds."""
     forward = _normalize(_sub(eye, target))  # the camera looks down -forward
     right = _normalize(_cross(UP, forward))
     up = _cross(forward, right)
@@ -589,8 +639,9 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
                         front = 1.0 / depth[y][x]
                         kept = [entry for entry in near_set[y][x] or () if entry[0] >= front - DEPTH_TOLERANCE]
                         near_set[y][x] = kept + [(tested, colour)]
-    # Each pixel's colour before the layers, so the depth ties below take what they added too.
-    unlayered = [row[:] for row in image] if layers else None
+    # Each pixel's colour before the layers and the projector, so the depth ties below take what they
+    # added too.
+    unlayered = [row[:] for row in image] if layers or projector else None
     # A layer's triangles do not overlap (they are its surfaces'): the GS fills a shared edge once.
     lit = set()
     for level, corners, lightmap, layer in layers or ():
@@ -639,6 +690,8 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
                     else:
                         weight = level * 128 // LAYER_STEPS
                     image[y][x] = tuple(min(255, d + ((c * weight) >> 7)) for c, d in zip(rgb, image[y][x]))
+    if projector is not None:
+        _add_projector(triangles, projector, image, owner, eye, right, up, forward, width, height, focal_x, focal_y)
     if ties is not None:
         ties[:] = [[tuple({c for _, c in cell}) if cell else () for cell in row] for row in near_set]
         for y in range(height) if unlayered is not None else ():
@@ -647,6 +700,54 @@ def rasterize(triangles: list, eye: tuple, target: tuple, width: int, height: in
                 if any(added) and ties[y][x]:
                     ties[y][x] = tuple(tuple(min(255, c + d) for c, d in zip(colour, added)) for colour in ties[y][x])
     return image, owner
+
+
+def _add_projector(triangles: list, projector: tuple, image: list, owner: list, eye: tuple, right: tuple, up: tuple, forward: tuple,
+                   width: int, height: int, focal_x: float, focal_y: float) -> None:
+    """rasterize's projector phase (its 'projector'), on the pixels each triangle owns."""
+    planes, (image_width, image_height, texels) = projector
+    light = (image_width, image_height, texels)
+    for index, triangle in enumerate(triangles):
+        polygon = []
+        for position, _ in triangle[1]:
+            offset = _sub(position, eye)
+            stq = [_dot(normal, position) + d for normal, d in planes[:3]]
+            polygon.append(([_dot(offset, right), _dot(offset, up), -_dot(offset, forward)], stq + [projector_level(planes, position)]))
+        clipped = []
+        for k, (a, attributes_a) in enumerate(polygon):
+            b, attributes_b = polygon[(k + 1) % len(polygon)]
+            if a[2] >= NEAR:
+                clipped.append((a, attributes_a))
+            if (a[2] >= NEAR) != (b[2] >= NEAR):
+                t = (NEAR - a[2]) / (b[2] - a[2])
+                clipped.append(([a[q] + (b[q] - a[q]) * t for q in range(3)],
+                                [attributes_a[q] + (attributes_b[q] - attributes_a[q]) * t for q in range(4)]))
+        if len(clipped) < 3 or any(p[2] > FAR for p, _ in clipped):
+            continue
+        for k in range(1, len(clipped) - 1):
+            screen = [(width / 2 + focal_x * p[0] / p[2], height / 2 - focal_y * p[1] / p[2], p[2], c)
+                      for p, c in (clipped[0], clipped[k], clipped[k + 1])]
+            (x0, y0, z0, c0), (x1, y1, z1, c1), (x2, y2, z2, c2) = screen
+            area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+            if abs(area) < 1e-9:
+                continue
+            for y in range(max(0, int(min(y0, y1, y2))), min(height, int(max(y0, y1, y2)) + 2)):
+                for x in range(max(0, int(min(x0, x1, x2))), min(width, int(max(x0, x1, x2)) + 2)):
+                    if owner[y][x] != index:
+                        continue
+                    w0 = ((x1 - x) * (y2 - y) - (x2 - x) * (y1 - y)) / area
+                    w1 = ((x2 - x) * (y0 - y) - (x0 - x) * (y2 - y)) / area
+                    w2 = 1.0 - w0 - w1
+                    if w0 < 0 or w1 < 0 or w2 < 0:
+                        continue
+                    # S, T and Q perspective-correct (the GS divides them per pixel), the falloff
+                    # linear on screen as a vertex colour.
+                    s, t, q = ((w0 * c0[k] / z0 + w1 * c1[k] / z1 + w2 * c2[k] / z2) for k in range(3))
+                    level = int(round(w0 * c0[3] + w1 * c1[3] + w2 * c2[3]))
+                    if q == 0.0 or level == 0:
+                        continue
+                    alpha = (sample_lightmap(light, s / q, t / q) * level) >> 7
+                    image[y][x] = tuple(min(255, c + alpha) for c in image[y][x])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -769,7 +870,8 @@ def scene_triangles(scene: str, data: Path) -> tuple:
 
 def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, background: tuple,
                   images: Path | None = None, label: str = "view", pages: list | None = None,
-                  fov_y: float = FOV_Y_DEGREES, layers: list | None = None, weapon_from: int | None = None) -> float:
+                  fov_y: float = FOV_Y_DEGREES, layers: list | None = None, weapon_from: int | None = None,
+                  projector: tuple | None = None) -> float:
     """The share (percent) of the capture's pixels within the profile's tolerance of the reference
     image from 'camera' (eye, target), or of any colour the 16-bit depth buffer could have kept there
     instead. A half-height capture is a FRAME buffer: its row y is the reference's row 2y."""
@@ -778,7 +880,7 @@ def compare_image(capture: Path, triangles: list, camera: tuple, bits: int, back
     if lines not in renderer_capture.VISIBLE_LINES.values() or width not in renderer_capture.RESOLUTION_WIDTHS:
         raise ValueError(f"{capture} is {width}x{height}, not a world display mode")
     ties = []
-    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages, fov_y, layers, weapon_from)
+    image, _ = rasterize(triangles, camera[0], camera[1], width, lines, background, ties, pages, fov_y, layers, weapon_from, projector)
     step = lines // height
     slack = renderer_capture.tolerance(bits)
     mismatches = 0
