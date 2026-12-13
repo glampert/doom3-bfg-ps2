@@ -102,6 +102,98 @@ DECALS = (((-3632, -3416, 192), (0, 0, -1), 32, 8, "textures/base_floor/sflgrate
 DECALS_EXPECTED = {"entities": 1, "area": 32.0 * 32.0, "bounds": (-3648.0, -3432.0, 192.0, -3616.0, -3400.0, 192.0)}
 
 
+# The decals' step, textured and lit: a bullet hole (grey, one darken pass) and a blood splat (coloured,
+# a darken pass a channel) projected onto the start room's floor grate, inside the load's decal square,
+# the view above them captured with the decals left out (ps2_world models off) and drawn. Every pixel
+# the decals change lies inside their squares on the screen; the hole darkens the floor evenly, the blood
+# its green and blue more than its red. The viewer's clock stays at 0, so no decal fades: the unload
+# finds all three (DECALS_AT_UNLOAD).
+DECAL_FLOOR = 192.0
+DECAL_SIZE = 14
+GATE_DECALS = (((-3640, -3416, 200), (0, 0, -1), DECAL_SIZE, 16, "textures/decals/bulleth02"),
+               ((-3624, -3416, 200), (0, 0, -1), DECAL_SIZE, 16, "textures/decals/dsplat2"))
+DECAL_CAMERA = (-3632, -3460, 250, -3632, -3416, DECAL_FLOOR)
+DECALS_AT_UNLOAD = dict(DECALS_EXPECTED, area=DECALS_EXPECTED["area"] + len(GATE_DECALS) * DECAL_SIZE * DECAL_SIZE)
+DECAL_CAPTURES = ("world-decals-off.tga", "world-decals-on.tga")
+# A channel counts as changed past this many levels (PSMCT32 keeps 8 bits and does not dither: nothing
+# else changes); a square's edge on the screen may move this many pixels with the floor's height.
+DECAL_LEVELS = 3
+DECAL_MARGIN = 6
+DECAL_MIN_PIXELS = 50
+# Darken removes a share of each channel (Cd x As): blood removes at least this much more of green's and
+# blue's than of red's; a bullet hole's shares stay within this part of each other.
+BLOOD_RATIO = 1.25
+GREY_SHARE = 0.25
+
+
+def decal_commands(identity: str) -> list[str]:
+    return ["ps2_world textures on", "ps2_world lightmaps on", *run_world.decal_commands(GATE_DECALS),
+            "ps2_world view " + " ".join(str(value) for value in DECAL_CAMERA), "wait 4", "ps2_world models off", "wait 3",
+            f'ps2_capture "{DECAL_CAPTURES[0]}"', "wait 2", "ps2_world models on", "wait 3", f'ps2_capture "{DECAL_CAPTURES[1]}"', "wait 2",
+            "ps2_world decals", "ps2_world textures off", "ps2_world lightmaps off", f'echo "{run_world.barrier(identity, "decals")}"']
+
+
+def check_decals(span: str) -> tuple[bool, str, dict]:
+    """The decals' step: its two captures, and the decals built (the start's grate decal among them)."""
+    captures = [capture[0] for capture in run_world.CAPTURE_RE.findall(span)]
+    reports = run_world.decal_reports(span)
+    if captures != list(DECAL_CAPTURES) or len(reports) != 1 or reports[0]["decals"] < len(GATE_DECALS):
+        return False, f"the decals' step did not capture both views or build its decals: {captures}, {reports}", {}
+    return True, "", {"decals": reports[0]}
+
+
+def decal_square(origin: tuple, width: int, height: int) -> tuple:
+    """A projected decal's square on the floor, as screen bounds (pixels) widened by DECAL_MARGIN."""
+    half = DECAL_SIZE / 2
+    eye, target = DECAL_CAMERA[:3], DECAL_CAMERA[3:]
+    corners = [world_reference.project_point((origin[0] + dx, origin[1] + dy, DECAL_FLOOR), eye, target, width, height)
+               for dx in (-half, half) for dy in (-half, half)]
+    xs, ys = [corner[0] for corner in corners], [corner[1] for corner in corners]
+    return min(xs) - DECAL_MARGIN, min(ys) - DECAL_MARGIN, max(xs) + DECAL_MARGIN, max(ys) + DECAL_MARGIN
+
+
+def verify_decal_captures(output: Path) -> dict:
+    """The decals' captures (decal_commands): the pixels they change lie inside their squares, the hole
+    darkens grey and the blood red (green and blue darkened more than red)."""
+    width, height, off = renderer_capture.read_tga(output / DECAL_CAPTURES[0])
+    _, _, on = renderer_capture.read_tga(output / DECAL_CAPTURES[1])
+    squares = [decal_square(origin, width, height) for origin, *_ in GATE_DECALS]
+    darkened = [[0, 0, 0, 0] for _ in squares]
+    floor = [[0, 0, 0] for _ in squares]
+    outside = 0
+    for y in range(height):
+        for x in range(width):
+            at = 3 * (y * width + x)
+            delta = [off[at + channel] - on[at + channel] for channel in range(3)]
+            if max(abs(value) for value in delta) <= DECAL_LEVELS:
+                continue
+            inside = [index for index, (left, top, right, bottom) in enumerate(squares) if left <= x <= right and top <= y <= bottom]
+            if not inside:
+                outside += 1
+                continue
+            # The widened squares of neighbouring decals overlap: a pixel counts for the nearer centre.
+            owner = min(inside, key=lambda index: (x - (squares[index][0] + squares[index][2]) / 2) ** 2 +
+                        (y - (squares[index][1] + squares[index][3]) / 2) ** 2)
+            for channel in range(3):
+                darkened[owner][channel] += delta[channel]
+                floor[owner][channel] += off[at + channel]
+            darkened[owner][3] += 1
+    if outside != 0:
+        raise ValueError(f"the decals changed {outside} pixels outside their squares")
+    hole, blood = darkened
+    if hole[3] < DECAL_MIN_PIXELS or blood[3] < DECAL_MIN_PIXELS:
+        raise ValueError(f"the decals changed too few pixels: hole {hole[3]}, blood {blood[3]}")
+    # The share of each channel the decal removed, over the pixels it changed.
+    hole_share = [hole[channel] / max(floor[0][channel], 1) for channel in range(3)]
+    blood_share = [blood[channel] / max(floor[1][channel], 1) for channel in range(3)]
+    if min(hole_share) <= 0 or max(hole_share) - min(hole_share) > GREY_SHARE * max(hole_share):
+        raise ValueError(f"the bullet hole did not darken the floor evenly: {hole_share}")
+    if min(blood_share[1], blood_share[2]) < BLOOD_RATIO * max(blood_share[0], 0.01):
+        raise ValueError(f"the blood did not darken green and blue more than red: {blood_share}")
+    return {"hole_pixels": hole[3], "hole_darkening": [round(value, 3) for value in hole_share], "blood_pixels": blood[3],
+            "blood_darkening": [round(value, 3) for value in blood_share], "squares": [[round(value, 1) for value in square] for square in squares]}
+
+
 # The free-flight step (debug builds): from the east view, ps2_world fly input holds the sticks
 # (left x, left y, right x, right y, -128 to 127), a libpad button mask and a frame count; each
 # frame advances 1/30 s whatever it took. Here: 96 units forward while turning 110 degrees left
@@ -508,6 +600,7 @@ def driver(identity: str, fly: bool, probes: dict):
         yield view_commands(identity, view, fly), until(view.name)
     yield share_commands(identity), until("share")
     yield probe_commands(identity, probes), until("probes")
+    yield decal_commands(identity), until("decals")
     yield tour_commands(), tour_ended
     yield ["set ps2_pipelineFrames 1", "ps2_world loader", "ps2_world textures status", "ps2_world textures off", "ps2_world lightmaps off",
            "ps2_world off", f'echo "{run_world.barrier(identity, "tour")}"'], until("tour")
@@ -543,7 +636,7 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
     if "WORLD load failed" in log:
         return False, "the render world refused the map", {}
     cycles = [f"cycle{index}" for index in range(CYCLES + 1)]
-    markers = (["begin", "loaded", "ingame"] + [view.name for view in VIEWS] + ["share", "probes", "tour"] + (["fly"] if fly else []) +
+    markers = (["begin", "loaded", "ingame"] + [view.name for view in VIEWS] + ["share", "probes", "decals", "tour"] + (["fly"] if fly else []) +
                ["unloaded", "frontend"] + cycles)
     # Echo output, not the submitted line, is the barrier.
     spans = [re.search(re.escape(run_world.barrier(identity, name)) + r" +\r?\n", log) for name in markers]
@@ -628,7 +721,10 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
     passed, failure, probed = check_probes(log[at["share"]:at["probes"]], probes)
     if not passed:
         return False, failure, {}
-    passed, failure, tour = check_tour(log[at["probes"]:at["tour"]])
+    passed, failure, drawn_decals = check_decals(log[at["probes"]:at["decals"]])
+    if not passed:
+        return False, failure, {}
+    passed, failure, tour = check_tour(log[at["decals"]:at["tour"]])
     if not passed:
         return False, failure, {}
     # The package streamed: its EE copies never held the whole file.
@@ -649,7 +745,7 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
     if len(unloads) != 1 or (unloads[0]["areas"], unloads[0]["portals"], unloads[0]["viewing"]) != (1, 0, 0):
         return False, "the world did not unload to the empty single-area world", {}
     decals = run_world.decal_reports(unload_span)
-    if len(decals) != 2 or not run_world.decals_match(decals[0], DECALS_EXPECTED):
+    if len(decals) != 2 or not run_world.decals_match(decals[0], DECALS_AT_UNLOAD):
         return False, f"the floor decal does not cover its square on the grate: {decals[:1]}", {}
     if not run_world.decals_match(decals[1], None):
         return False, "decals outlived the unloaded world", {}
@@ -674,7 +770,7 @@ def classify(log: str, identity: str, standard: str, report: dict, probes: dict,
                   "the frame log, built its floor decal over the mirror, unloaded, cycled the map with an exact ledger and shut down"), \
         {"views": views, "arena_bytes": arena, "decals": decals[0], "flight": flight, "texture_file_bytes": file_bytes, "copy_peak": copy_peak,
          "packet_bytes": packet_bytes, "world_resident_bytes": resident_bytes, "packet_peak": packet_peak,
-         "share": share, "probes": probed, "tour": tour, "cycles": cycled}
+         "share": share, "probes": probed, "drawn_decals": drawn_decals, "tour": tour, "cycles": cycled}
 
 
 def verify_frame_log(output: Path) -> dict:
@@ -843,6 +939,7 @@ def run(args: argparse.Namespace, standard: str, version: str) -> bool:
     def verify(output: Path) -> dict:
         captures = verify_captures(output, args.data, args.world, standard, fly)
         captures["frame_log"] = verify_frame_log(output)
+        captures["decals"] = verify_decal_captures(output)
         return captures
 
     return run_world.run_session(args, standard, version, "world_retail",

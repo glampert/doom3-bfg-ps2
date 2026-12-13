@@ -102,6 +102,15 @@ def echo(name):
 
 # The grate decal as a good session reports it.
 GRATE_DECAL = {"entities": 1, "decals": 1, "vertices": 4, "triangles": 2, "area": 1024.0, "bounds": runner.DECALS_EXPECTED["bounds"]}
+# The decals at the unload: the grate's and the decals' step's, which never fade in the viewer.
+UNLOADED_DECALS = dict(GRATE_DECAL, decals=3, vertices=12, triangles=6, area=runner.DECALS_AT_UNLOAD["area"])
+# The decals' step as a good session reports it.
+STEP_DECALS = dict(UNLOADED_DECALS)
+
+
+def decal_step(captures=runner.DECAL_CAPTURES, decals=STEP_DECALS):
+    log = "".join(f"[D3BFG] CONSOLE capture={name} frame=900 presents=900 redraws=0 bits=32\n" for name in captures)
+    return log + decals_line(**decals) + echo("decals")
 
 
 # A lit pass that held every texture and lightmap page it needed.
@@ -154,7 +163,8 @@ def share_step(frame, shown=None, closed=None):
 
 
 def session(views=None, traces=None, load=None, ingame=True, memory="0/0/0 final=0/0/0", report=REPORT,
-            decals=(None, GRATE_DECAL, None), textures=None, packets=None, fly=None, share=None, probes=None, tour=None, cycles=None):
+            decals=(None, UNLOADED_DECALS, None), textures=None, packets=None, fly=None, share=None, probes=None, tour=None, cycles=None,
+            decal_step_fields=None):
     """A retail world session's log as PCSX2's file log stamps it, with per-view and per-trace overrides."""
     counts = dict(report, **(load or {}))
     log = echo("ready") + echo("begin")
@@ -193,6 +203,7 @@ def session(views=None, traces=None, load=None, ingame=True, memory="0/0/0 final
         frame += 10
     log += share_step(frame, **(share or {}))
     log += probe_step(**(probes or {}))
+    log += decal_step(**(decal_step_fields or {}))
     log += tour_step(**(tour or {}))
     if fly is not None:
         log += flight(frame, **{key: value for key, value in fly.items() if key != "flash_batches"})
@@ -275,14 +286,22 @@ class RetailWorldRunnerTests(unittest.TestCase):
                 self.assertFalse(classify(session(traces={0: change}))[0])
 
     def test_grate_decal_must_cover_its_square(self):
-        self.assertEqual(classify(session())[2]["decals"]["area"], 1024.0)
+        self.assertEqual(classify(session())[2]["decals"]["area"], runner.DECALS_AT_UNLOAD["area"])
         for grate in ({"area": 1000.0}, {"entities": 0, "decals": 0, "triangles": 0}, None):
             with self.subTest(grate=grate):
-                passed, reason, _ = classify(session(decals=(None, None if grate is None else dict(GRATE_DECAL, **grate), None)))
+                passed, reason, _ = classify(session(decals=(None, None if grate is None else dict(UNLOADED_DECALS, **grate), None)))
                 self.assertFalse(passed)
                 self.assertIn("floor decal", reason)
-        self.assertFalse(classify(session(decals=(GRATE_DECAL, GRATE_DECAL, None)))[0])
-        self.assertFalse(classify(session(decals=(None, GRATE_DECAL, GRATE_DECAL)))[0])
+        self.assertFalse(classify(session(decals=(GRATE_DECAL, UNLOADED_DECALS, None)))[0])
+        self.assertFalse(classify(session(decals=(None, UNLOADED_DECALS, UNLOADED_DECALS)))[0])
+
+    def test_decal_step_needs_both_captures_and_its_decals(self):
+        self.assertEqual(classify(session())[2]["drawn_decals"]["decals"]["decals"], 3)
+        for fields in ({"captures": runner.DECAL_CAPTURES[:1]}, {"decals": dict(STEP_DECALS, decals=1)}):
+            with self.subTest(fields=fields):
+                passed, reason, _ = classify(session(decal_step_fields=fields))
+                self.assertFalse(passed)
+                self.assertIn("decals' step", reason)
 
     def test_display_must_enter_the_map_once(self):
         passed, reason, _ = classify(session(ingame=False))
@@ -568,6 +587,52 @@ class ReferenceRuleTests(unittest.TestCase):
         image, owner = world_reference.rasterize([triangle], (0, 0, 0), (0, 1, 0), 64, 48, (7, 7, 7))
         self.assertTrue(all(cell is None for row in owner for cell in row))
         self.assertEqual(image[24][32], (7, 7, 7))
+
+
+class DecalCaptureTests(unittest.TestCase):
+    """The decals' step's captures: changes inside the squares, a grey hole and red blood."""
+
+    WIDTH, HEIGHT = 640, 448
+    FLOOR = (120, 110, 100)
+
+    def write(self, directory, darken):
+        """The step's two captures over a plain floor, 'darken' the (hole, blood) per-channel losses
+        painted over each decal's square (shrunk inside its margin)."""
+        off = bytearray(bytes(self.FLOOR) * (self.WIDTH * self.HEIGHT))
+        on = bytearray(off)
+        for (origin, *_), loss in zip(runner.GATE_DECALS, darken):
+            left, top, right, bottom = runner.decal_square(origin, self.WIDTH, self.HEIGHT)
+            margin = runner.DECAL_MARGIN
+            for y in range(int(top + margin) + 1, int(bottom - margin)):
+                for x in range(int(left + margin) + 1, int(right - margin)):
+                    at = 3 * (y * self.WIDTH + x)
+                    for channel in range(3):
+                        on[at + channel] = max(0, self.FLOOR[channel] - loss[channel])
+        for name, pixels in zip(runner.DECAL_CAPTURES, (off, on)):
+            (Path(directory) / name).write_bytes(tga(self.WIDTH, self.HEIGHT, bytes(pixels)))
+
+    def test_hole_and_blood_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.write(directory, ((40, 40, 40), (10, 60, 60)))
+            result = runner.verify_decal_captures(Path(directory))
+            self.assertGreaterEqual(result["hole_pixels"], runner.DECAL_MIN_PIXELS)
+            self.assertGreater(result["blood_darkening"][1], result["blood_darkening"][0])
+
+    def test_wrong_colours_and_stray_pixels_fail(self):
+        for darken, message in ((((40, 40, 40), (40, 40, 40)), "blood"), (((40, 10, 10), (10, 60, 60)), "evenly"),
+                                (((0, 0, 0), (10, 60, 60)), "too few")):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                self.write(directory, darken)
+                with self.assertRaisesRegex(ValueError, message):
+                    runner.verify_decal_captures(Path(directory))
+        with tempfile.TemporaryDirectory() as directory:
+            self.write(directory, ((40, 40, 40), (10, 60, 60)))
+            _, _, on = runner.renderer_capture.read_tga(Path(directory) / runner.DECAL_CAPTURES[1])
+            stray = bytearray(on)
+            stray[0:3] = bytes((0, 0, 0))
+            (Path(directory) / runner.DECAL_CAPTURES[1]).write_bytes(tga(self.WIDTH, self.HEIGHT, bytes(stray)))
+            with self.assertRaisesRegex(ValueError, "outside their squares"):
+                runner.verify_decal_captures(Path(directory))
 
 
 if __name__ == "__main__":

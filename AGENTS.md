@@ -49,7 +49,7 @@ statement or block; keep the code visually spaced rather than densely packed.
   rendering) and R4's [ENTITY_RENDERING.md](docs/plans/ENTITY_RENDERING.md) (models, skinning,
   animation); [HEAP_ALLOCATOR.md](docs/plans/HEAP_ALLOCATOR.md) (the EE heap, which replaced dlmalloc).
 - [docs/reference/](docs/reference/): how built subsystems work and why (the rules' long forms, and
-  [flashlight.md](docs/reference/flashlight.md)).
+  [flashlight.md](docs/reference/flashlight.md), [decals.md](docs/reference/decals.md)).
 - [docs/CVARS.md](docs/CVARS.md): implemented backend cvars; add each one with its
   debug/release defaults and flags when it exists in code.
 - [.claude/rules/](.claude/rules/) (index below) includes Quake II PS2 reference notes. Their

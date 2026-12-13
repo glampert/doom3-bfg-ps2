@@ -1113,14 +1113,21 @@ void SetPassBlend(dma::DisplayList & list, DrawContext context, PassBlend blend,
     list.FlushPaths();
 
     // Add: (Cs - 0) x FIX + Cd, FIX 1.0. Multiply: (Cd - 0) x As + 0, the texture's alpha (the
-    // vertex alpha 0x80 leaves it as it is). Darken: (0 - Cd) x As + Cd. Alpha: (Cs - Cd) x As + Cd.
+    // vertex alpha 0x80 leaves it as it is). Darken: (0 - Cd) x As + Cd, a channel's with the frame's
+    // others masked (FBMSK, the 32-bit pixel's bytes). Alpha: (Cs - Cd) x As + Cd.
+    const bool darken = blend == PassBlend::Darken || blend == PassBlend::DarkenRed || blend == PassBlend::DarkenGreen || blend == PassBlend::DarkenBlue;
+    const u32 mask = blend == PassBlend::DarkenRed     ? 0xFFFFFF00U
+                     : blend == PassBlend::DarkenGreen ? 0xFFFF00FFU
+                     : blend == PassBlend::DarkenBlue  ? 0xFF00FFFFU
+                                                       : 0U;
     const u64 alpha = blend == PassBlend::Add      ? GS_SET_ALPHA(0, 2, 2, 1, 0x80)
                       : blend == PassBlend::Multiply ? GS_SET_ALPHA(1, 2, 0, 2, 0)
-                      : blend == PassBlend::Darken   ? GS_SET_ALPHA(2, 1, 0, 1, 0)
+                      : darken                       ? GS_SET_ALPHA(2, 1, 0, 1, 0)
                                                      : GS_SET_ALPHA(0, 1, 0, 1, 0);
-    GifWriter writer = list.BeginDirect(4);
+    GifWriter writer = list.BeginDirect(6);
     writer.SetRegister(ContextReg(GS_REG_ALPHA, context), alpha);
     writer.SetRegister(ContextReg(GS_REG_ZBUF, context), DepthState(depthWrites));
+    writer.SetRegister(ContextReg(GS_REG_FRAME, context), FrameState(context, mask));
     list.EndDirect(writer);
 }
 
@@ -1173,10 +1180,12 @@ void EndDepthPass(dma::DisplayList & list, DrawContext context)
 
     list.FlushPaths();
 
-    // The other context gets its own frame back; the 2D path writes the rest per primitive.
+    // The other context gets its own frame back, this one its channels (a pass phase may have masked
+    // them); the 2D path writes the rest per primitive.
     const DrawContext other = OtherContext(context);
-    GifWriter writer = list.BeginDirect(6);
+    GifWriter writer = list.BeginDirect(8);
     writer.SetRegister(ContextReg(GS_REG_ZBUF, context), DepthState(false));
+    writer.SetRegister(ContextReg(GS_REG_FRAME, context), FrameState(context, 0));
     writer.SetRegister(ContextReg(GS_REG_FRAME, other), FrameState(other, 0));
     writer.SetRegister(ContextReg(GS_REG_ZBUF, other), DepthState(false));
     list.EndDirect(writer);

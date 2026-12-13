@@ -67,10 +67,8 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 - [ ] Particles from 16-byte records (the particle and particle2 deforms); flare, expand, move and
       turbulent deforms (13.1). Sprite, tube and eyeball deforms draw on models already.
-- [ ] Decals (13.2; D1 2026-12-13: impact decals draw, grey marks and scorches with their fade):
-      D2, blood's colour (its darken by the inverse colour drawn as three channel passes, as the menu's
-      screen blend), the decal memory measured in a firefight and a gate holding a projected decal to the
-      reference renderer; then overlays (wounds on characters) over the skinned mirror.
+- [ ] Overlays: wounds on characters (`idRenderModelOverlay`) over the skinned mirror, a batch through
+      `model_skin` a wound (13.2). World decals draw since 2026-12-13 ([decals.md](reference/decals.md)).
 - [ ] One bounded subview; `_currentRender` heat haze; the portal sky as the cooked sky box; video
       materials as still frames (the UI cook's ffmpeg decode can serve the world cook). Five GUIs play a
       video and two mask through destination alpha (`gui/static`, `gui/mainmenu/star3`), which the GS

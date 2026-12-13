@@ -982,7 +982,8 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
             textures->passes[pass].phase = material.texture != tex::kPackHidden                ? PassPhase::Glow
                                            : (record.flags & tex::kPackPassVertexColor) != 0   ? PassPhase::Lit
                                            : record.blend == tex::kPackBlendMultiply           ? PassPhase::Multiply
-                                           : record.blend == tex::kPackBlendDarken             ? PassPhase::Darken
+                                           : record.blend == tex::kPackBlendDarken
+                                               ? static_cast<PassPhase>(static_cast<u32>(PassPhase::Darken) + ((record.flags & tex::kPackPassChannelMask) >> tex::kPackPassChannelShift))
                                            : record.blend == tex::kPackBlendAlpha              ? PassPhase::Alpha
                                                                                                : PassPhase::Add;
         }
@@ -2143,7 +2144,13 @@ void BeginPlan(Textures * textures)
 
 gs::PassBlend PhaseBlend(PassPhase phase)
 {
-    return phase == PassPhase::Multiply ? gs::PassBlend::Multiply : phase == PassPhase::Darken ? gs::PassBlend::Darken : phase == PassPhase::Alpha ? gs::PassBlend::Alpha : gs::PassBlend::Add;
+    return phase == PassPhase::Multiply      ? gs::PassBlend::Multiply
+           : phase == PassPhase::Darken      ? gs::PassBlend::Darken
+           : phase == PassPhase::DarkenRed   ? gs::PassBlend::DarkenRed
+           : phase == PassPhase::DarkenGreen ? gs::PassBlend::DarkenGreen
+           : phase == PassPhase::DarkenBlue  ? gs::PassBlend::DarkenBlue
+           : phase == PassPhase::Alpha       ? gs::PassBlend::Alpha
+                                             : gs::PassBlend::Add;
 }
 
 void PlanMaterialPasses(Textures * textures, u32 material, PassPhase phase)
@@ -2692,6 +2699,13 @@ bool PassFadeAlpha(const Textures * textures, u32 material, u32 pass)
     PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
                   "material pass outside the texture package");
     return (textures->pack.passes[textures->pack.materials[material].firstPass + pass].flags & tex::kPackPassFadeAlpha) != 0;
+}
+
+u32 PassChannel(const Textures * textures, u32 material, u32 pass)
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
+                  "material pass outside the texture package");
+    return (textures->pack.passes[textures->pack.materials[material].firstPass + pass].flags & tex::kPackPassChannelMask) >> tex::kPackPassChannelShift;
 }
 
 u8 PassDeform(const Textures * textures, u32 material, u32 pass)

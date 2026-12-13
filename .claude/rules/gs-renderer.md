@@ -269,11 +269,14 @@ coordinates; CLUTs; VRAM and mipmaps.
   ALPHA and ZBUF): depth stays tested GEQUAL and is no longer written. Multiply is `Cd x As` with the
   image's luminance cooked into the texture's alpha (TCC 1, MODULATE with vertex alpha 0x80); darken
   (D3TX v9) is `Cd - Cd x As`, id's `gl_zero, gl_one_minus_src_*`, which fades back to the frame as the
-  alpha goes to zero (a multiply by one minus it goes black); the lit diffuse takes the batch's vertex
+  alpha goes to zero (a multiply by one minus it goes black); over a coloured image (blood) it draws a
+  pass a channel in its own phase, `SetPassBlend` masking the frame's other channels (FBMSK) and
+  `EndDepthPass` restoring them; the lit diffuse takes the batch's vertex
   colours (the unlit page block). Untextured passes draw them as any surface. **Runtime decals**
   (2026-12-13, RENDERING_ARCHITECTURE 13.2 "As built") are EE list packets a pass (`AddDecals`), their
   fade in the vertex colours through the unlit block; the GS has no polygon offset, so their transform's
-  `ModelDepth.bias` adds `kDecalDepthBias` to the window depth. The retail gate's
+  `ModelDepth.bias` adds `kDecalDepthBias` to the window depth ([decals.md](../../docs/reference/decals.md)).
+  The retail gate's
   reference rasterizes the cooked D3WD's own triangles (`world_reference.load_cooked_triangles`),
   since a lit cook's vertex colours are the baked chroma.
 - **Texture hazards:** queued TEX0 references are hazards even before a kick. Dirty reupload,

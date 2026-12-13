@@ -234,8 +234,9 @@ void LimitFill(dma::DisplayList & list, bool limited);
 #endif // PS2_D3BFG_GPU_SAMPLER
 
 // How the world pass's blended batches in 'context' mix with the frame: their colour added (the
-// state BeginDepthPass leaves), the frame multiplied by their alpha (Cd x As), or the two mixed by
-// it. Between batches of a depth pass: the pending batch starts and a VIF FLUSH waits for it. Depth
+// state BeginDepthPass leaves), the frame multiplied by their alpha (Cd x As), darkened by it
+// (Cd - Cd x As; in one channel alone, the frame's others masked, for a coloured darken's passes), or
+// the two mixed by it. Between batches of a depth pass: the pending batch starts and a VIF FLUSH waits for it. Depth
 // stays tested GEQUAL and, past an opaque material's passes, is no longer written. EndDepthPass
 // ends both.
 enum class PassBlend : u8
@@ -243,6 +244,9 @@ enum class PassBlend : u8
     Add,
     Multiply,
     Darken,
+    DarkenRed,
+    DarkenGreen,
+    DarkenBlue,
     Alpha
 };
 

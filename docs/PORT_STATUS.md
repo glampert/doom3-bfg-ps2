@@ -7957,6 +7957,31 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Decals, D2: blood's colour and a gate (2026-12-13)
+
+Blood splats draw red, and the retail world gate holds a bullet hole and a blood splat to the view without
+them ([decals.md](reference/decals.md), the write-up of both steps).
+
+- **A pass a channel:** blood's image is the inverse colour, so its darken (`gl_zero,
+  gl_one_minus_src_color`) differs by channel, and the GS darkens by one alpha a pixel. The cook splits a
+  darken-by-luminance pass over a coloured image (more than 1 % of its texels' channels over 24 levels
+  apart) into three, each with its channel in the alpha and flagged with it (`kD3txPassChannelMask`); 7 of
+  mars_city1's materials (its blood splats and a dirt decal), the report's `channel_split_passes`. The PS2
+  draws them in three phases after the darken one (`PassPhase::DarkenRed/Green/Blue`): `gs::SetPassBlend`
+  masks the frame's other channels (FRAME's FBMSK, written with every phase now) and `gs::EndDepthPass`
+  restores them. A decal's fade reaches each through its own channel.
+- **Memory:** id's non-PC render world keeps a fixed pool of 16 decal stores (`MAX_DECAL_SURFACES`), so a
+  firefight adds none: 211,712 bytes with 16 decals each.
+- **Gate:** `make test-world-retail`'s new decal step projects a bullet hole and a blood splat (14 units,
+  inside the start grate's decal square) and captures the view above them with the decals left out (`ps2_world
+  models off`) and drawn. Every changed pixel lies inside their screen squares; the hole removes the same share
+  of each channel (65.1, 65.0 and 65.2 % NTSC; 64.9, 65.0 and 65.0 PAL), the blood more of green and blue
+  than of red (52, 74 and 77 %; 1.25 times at least). `docs/images/renderer-decals-hole-and-blood-ntsc.png`
+  (brightened three times: the floor is dark).
+- **Not yet:** overlays (wounds on characters); the flashlight does not light decals.
+- **Acceptance:** debug `test-world`, `test-world-retail` and `test-models-retail` pass on NTSC and PAL;
+  release builds; `test-host` and 495 script tests pass.
+
 ## Decals, D1: impact marks drawn (2026-12-13)
 
 Bullet holes and scorch marks draw on the PS2 (RENDERING_ARCHITECTURE.md 13.2 "As built"): id's decal
@@ -7971,8 +7996,9 @@ generation over the world mirror already ran; the decals now cook and draw, and 
   decal is a list packet per pass of its material (`AddDecals`, 24 KB of packets a drawing context),
   under its entity's matrix, its fade in the vertex colours (the darken passes' in the vertex alpha)
   through the unlit page block. The GS has no polygon offset: their transform adds `kDecalDepthBias`, four
-  depth steps, to the window depth. `MAX_DECALS` is 16 on the PS2: an entity's store is 13,232 bytes
-  (25,520 at 32). The `MODELS` line counts `decals`, `decal_batches`, `decal_vertices` and
+  depth steps, to the window depth. `MAX_DECALS` is 16 on the PS2: a decal store is 13,232 bytes
+  (25,520 at 32), and id's non-PC render world keeps a fixed pool of 16 (211,712 bytes, 196,608 less; this
+  record first said every entity hit took one). The `MODELS` line counts `decals`, `decal_batches`, `decal_vertices` and
   `decals_left_out`.
 - **Debug decal command:** `ps2_world decal` stamped its decal with the viewer's clock, so the game's views
   dropped it as expired; it takes the last game view's time while the game draws the world.
@@ -7980,9 +8006,8 @@ generation over the world mirror already ran; the decals now cook and draw, and 
   (`bulleth02`, `ballburn01`) made 21 decals on 2 entities, 40 batches, none left out; the bullet hole
   darkens the floor, the scorch adds its glow, and 10 seconds later both have faded as their `decalInfo`
   says (`docs/images/game-decals-mess-hall-ntsc.png`). No decal flickers against its surface.
-- **Not yet (D2):** blood is grey (its darken by the inverse colour needs three channel passes); the decal
-  memory in a firefight; a gate holding a projected decal to the reference. The flashlight does not light
-  decals. Overlays (wounds on characters) are not generated.
+- **Not yet (D2):** blood is grey (its darken by the inverse colour needs three channel passes); a gate.
+  The flashlight does not light decals. Overlays (wounds on characters) are not generated.
 - **Acceptance:** debug `test-world`, `test-world-retail` and `test-models-retail` pass on NTSC and PAL;
   release builds; `test-host` and 492 script tests pass.
 

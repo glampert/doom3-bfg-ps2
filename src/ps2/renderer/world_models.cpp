@@ -535,8 +535,8 @@ static_assert(4U * ListPacketWords(MAX_DECAL_VERTS, MAX_DECAL_INDEXES) <= kDecal
 // toward the eye): its vertices in the entity's space, their colours id's fade at 'time' (milliseconds,
 // R_CopyDecalSurface's: decalInfo's start colour to its end over its fade time, times each vertex's depth
 // fade). A darken pass takes the fade through the vertex alpha (the colour's luminance, as id's
-// src_color, or its alpha for kPackPassFadeAlpha); another pass takes its own colour, as id draws a stage
-// without vertexColor.
+// src_color, its channel for a pass a channel, or its alpha for kPackPassFadeAlpha); another pass takes
+// its own colour, as id draws a stage without vertexColor.
 void SkipSurface(const idMaterial & material);
 
 void AddDecals(SceneModels & models, u32 context, const Level & level, const idRenderModelDecal & decals, u16 transform, int time)
@@ -630,9 +630,15 @@ void AddDecals(SceneModels & models, u32 context, const Level & level, const idR
                 break;
             }
 
-            const bool darken = PassPhaseOf(level.textures, material, pass) == PassPhase::Darken;
-            const float strength = darken ? (PassFadeAlpha(level.textures, material, pass) ? fade[3] : 0.299f * fade[0] + 0.587f * fade[1] + 0.114f * fade[2])
-                                          : 1.0f;
+            // A darken pass's fade: its colour channel's (a coloured darken drawn a channel a pass), the
+            // alpha (kPackPassFadeAlpha), else the colour's luminance.
+            const PassPhase phase = PassPhaseOf(level.textures, material, pass);
+            const bool darken = phase >= PassPhase::Darken && phase <= PassPhase::DarkenBlue;
+            const u32 darkened = darken ? PassChannel(level.textures, material, pass) : 0U;
+            const float strength = !darken                                         ? 1.0f
+                                   : darkened != 0                                 ? fade[darkened - 1U]
+                                   : PassFadeAlpha(level.textures, material, pass) ? fade[3]
+                                                                                   : 0.299f * fade[0] + 0.587f * fade[1] + 0.114f * fade[2];
 
             for (u32 vertex = 0; vertex < count; ++vertex)
             {

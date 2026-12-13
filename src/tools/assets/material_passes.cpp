@@ -526,6 +526,7 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
             if (planned.source != PassImage::Diffuse)
             {
                 planned.pass.color[3] = PassColorByte(std::clamp(luminance, 0.0f, 1.0f));
+                planned.tint = { std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f), std::clamp(color[2], 0.0f, 1.0f) };
             }
 
             planned.pass.nodeCount = static_cast<std::uint16_t>(planned.nodes.size());

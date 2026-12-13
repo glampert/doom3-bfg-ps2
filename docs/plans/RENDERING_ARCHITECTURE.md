@@ -1883,7 +1883,15 @@ as a list packet per pass of its material (24 KB of them a drawing context): the
 entity's space under its matrix, their colours id's fade (`decalInfo`'s colours over its fade time
 times each vertex's depth fade), carried in the vertex alpha for a darken pass, drawn through the unlit
 page block. The GS has no polygon offset: the entity's transform adds `kDecalDepthBias` (a quarter of a
-window unit, four depth steps) to the window depth. Blood stays grey until D2 draws its colour.
+window unit, four depth steps) to the window depth.
+
+**As built (D2, 2026-12-13):** a darken stage over a coloured image (blood: its image is the inverse
+colour) draws a pass a channel, each with that channel in its alpha (`kD3txPassChannelMask`) in its own
+phase (`PassPhase::DarkenRed/Green/Blue`), the frame's other channels masked by `SetPassBlend`'s FRAME;
+the cook splits only images whose channels differ (7 materials in mars_city1). id's non-PC render world
+keeps 16 decal stores in a fixed pool (`MAX_DECAL_SURFACES`), 211,712 bytes with 16 decals each, so a
+firefight adds no memory. `test-world-retail` holds a bullet hole and a blood splat to captures of the
+same view without them. Details: [decals.md](../reference/decals.md).
 
 ### 13.3 In-game GUIs and subviews
 

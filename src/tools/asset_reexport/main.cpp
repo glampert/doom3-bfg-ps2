@@ -2113,6 +2113,43 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
     return true;
 }
 
+// Whether a stage's image is coloured: more than 1 % of its texels' channels differ by more than the
+// block compression's noise. A darken stage over one (blood) draws a pass a channel; over a grey one
+// (a bullet hole) one pass by its luminance does the same.
+static bool ColouredImage(ResourceCatalog & catalog, const std::string & name)
+{
+    static constexpr int kGreyTolerance = 24;
+
+    for (const int usage : { kTextureUsageDefault, kTextureUsageDiffuse, kTextureUsageFont })
+    {
+        std::vector<std::uint8_t> bytes;
+        RgbaImage pixels;
+        std::string error;
+
+        if (!catalog.Read(GeneratedImageName(name, usage), bytes, error) || !DecodeBimage(bytes, 0, pixels, error))
+        {
+            continue;
+        }
+
+        std::size_t coloured = 0;
+
+        for (int y = 0; y < pixels.height; ++y)
+        {
+            for (int x = 0; x < pixels.width; ++x)
+            {
+                const std::uint8_t * texel = pixels.At(x, y);
+                const int high = std::max({ texel[0], texel[1], texel[2] });
+                const int low = std::min({ texel[0], texel[1], texel[2] });
+                coloured += high - low > kGreyTolerance ? 1U : 0U;
+            }
+        }
+
+        return coloured * 100U > static_cast<std::size_t>(pixels.width) * static_cast<std::size_t>(pixels.height);
+    }
+
+    return false;
+}
+
 static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::string, MaterialInfo> & declared, const MaterialTables & tables,
                               const WorldTextureJob & job, const World & world, const std::vector<float> & density,
                               const std::vector<LightmapPage> & pages, const std::set<std::string> & projectedLights, const fs::path & output,
@@ -2133,6 +2170,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
     std::size_t t4 = 0;
     std::size_t cavities = 0;
     std::size_t dynamicPasses = 0;
+    std::size_t channelSplits = 0;
     // Translucent materials drawn by their passes, and those passes.
     std::size_t translucentDrawn = 0;
     std::size_t translucentPasses = 0;
@@ -2460,14 +2498,41 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         pack.materialFirstPass.push_back(static_cast<std::uint16_t>(pack.passes.size()));
         std::string passes;
 
+        // A darken stage over a coloured image (blood) draws a pass a channel, the frame's others masked:
+        // the GS darkens by one alpha a pixel, and each channel's is the image's own there.
+        std::vector<PlannedPass> cookedPasses;
+
         for (const PlannedPass & planned : index < kD3txSky || index == kD3txHidden ? plan.passes : std::vector<PlannedPass>())
+        {
+            if (planned.pass.blend != kD3txBlendDarken || planned.source != PassImage::Luminance || !ColouredImage(catalog, planned.image))
+            {
+                cookedPasses.push_back(planned);
+                continue;
+            }
+
+            static constexpr PassImage kChannels[3] = { PassImage::Red, PassImage::Green, PassImage::Blue };
+
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                PlannedPass split = planned;
+                split.source = kChannels[channel];
+                split.pass.flags = static_cast<std::uint8_t>(split.pass.flags | ((channel + 1U) << kD3txPassChannelShift));
+                split.pass.color[3] = PassColorByte(planned.tint[channel]);
+                cookedPasses.push_back(std::move(split));
+            }
+
+            ++channelSplits;
+        }
+
+        for (const PlannedPass & planned : cookedPasses)
         {
             const std::string label = material + " stage " + std::to_string(planned.stage);
             std::uint32_t texture = kD3txNoTexture;
             bool opaqueCoverage = false;
 
-            // What the texture holds of the image: opaque for an add, the luminance (or one minus it)
-            // in the alpha over white for a multiply, the image's own alpha for a blend.
+            // What the texture holds of the image: opaque for an add, the luminance in the alpha over white
+            // for a multiply or a darken (or one channel, for a darken a pass a channel), the image's own
+            // alpha for a blend.
             const auto prepare = [&Opaque, &planned](RgbaImage & pixels, bool &, RgbaImage &)
             {
                 if (planned.source == PassImage::Opaque || planned.source == PassImage::Diffuse)
@@ -2482,7 +2547,10 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                     {
                         std::uint8_t * texel = pixels.At(x, y);
                         const int luminance = (77 * texel[0] + 150 * texel[1] + 29 * texel[2] + 128) >> 8;
-                        texel[3] = static_cast<std::uint8_t>(luminance);
+                        texel[3] = planned.source == PassImage::Red     ? texel[0]
+                                   : planned.source == PassImage::Green ? texel[1]
+                                   : planned.source == PassImage::Blue  ? texel[2]
+                                                                        : static_cast<std::uint8_t>(luminance);
                         texel[0] = 255;
                         texel[1] = 255;
                         texel[2] = 255;
@@ -2490,7 +2558,12 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                 }
             };
 
-            const char * suffix = planned.source == PassImage::Luminance ? "#luminance" : planned.source == PassImage::Alpha ? "#alpha" : "";
+            const char * suffix = planned.source == PassImage::Luminance ? "#luminance"
+                                  : planned.source == PassImage::Alpha   ? "#alpha"
+                                  : planned.source == PassImage::Red     ? "#red"
+                                  : planned.source == PassImage::Green   ? "#green"
+                                  : planned.source == PassImage::Blue    ? "#blue"
+                                                                         : "";
 
             // id loads a blend stage's image as TD_DEFAULT (some ship only as diffuse), a diffuse
             // stage's as TD_DIFFUSE.
@@ -2723,7 +2796,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
     const std::string report = "{\n  \"materials\": " + std::to_string(materials.size()) + ",\n  \"textured_materials\": " +
                                std::to_string(textured) + ",\n  \"textures\": " + std::to_string(pack.textures.size()) + ",\n  \"psmt4\": " +
                                std::to_string(t4) + ",\n  \"vram_bytes\": " + std::to_string(vramBytes) + ",\n  \"cavity_baked\": " +
-                               std::to_string(cavities) + ",\n  \"passes\": " + std::to_string(pack.passes.size()) + ",\n  \"dynamic_passes\": " +
+                               std::to_string(cavities) + ",\n  \"passes\": " + std::to_string(pack.passes.size()) + ",\n  \"channel_split_passes\": " + std::to_string(channelSplits) + ",\n  \"dynamic_passes\": " +
                                std::to_string(dynamicPasses) + ",\n  \"translucent_materials\": " + std::to_string(translucentDrawn) +
                                ",\n  \"translucent_passes\": " + std::to_string(translucentPasses) +
                                ",\n  \"expression_nodes\": " + std::to_string(pack.nodes.size()) +

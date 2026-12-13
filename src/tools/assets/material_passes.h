@@ -35,7 +35,12 @@ enum class PassImage : std::uint8_t
     // stage (gl_zero, gl_one_minus_src_color: the frame less itself times it).
     Luminance,
     // The image with its alpha: an alpha-blend stage.
-    Alpha
+    Alpha,
+    // One colour channel in the alpha over white: a darken stage over a coloured image, a pass a
+    // channel (kD3txPassChannelMask), the cook's split of a Luminance one.
+    Red,
+    Green,
+    Blue
 };
 
 // A pass before its texture is cooked: 'image' is the stage's map, cooked as 'source' says. Table
@@ -48,6 +53,9 @@ struct PlannedPass
     PassImage source = PassImage::Opaque;
     // A deform pass's parms stay Parm nodes (the entity's, each view), not the surface's constants.
     bool keepParms = false;
+    // A Luminance pass's constant colour (its luminance is in pass.color[3]): a darken pass split
+    // into channels takes each channel's share.
+    std::array<float, 3> tint = { 1.0f, 1.0f, 1.0f };
     D3txPass pass;
     std::vector<D3txNode> nodes;
     std::vector<std::string> nodeTables;
