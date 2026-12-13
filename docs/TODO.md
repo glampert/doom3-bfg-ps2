@@ -117,6 +117,10 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       state and locks the door behind, under the loading screen. Activations of entities in an unloaded
       section are queued and replayed after it spawns; script events on another section's entities are
       skipped with a warning.
+- [ ] Until the transitions exist, a section loaded directly (`ps2_mapSection N`) can be walked past its
+      edge: its D3WD keeps CPU surfaces only for its own areas and the fringe, so beyond them decals do
+      not form and render-world traces hit nothing (section 1 past area 33 into section 0's area 34,
+      2026-12-13). The transitions close it; the cook keeps no surfaces further out meanwhile.
 - [ ] Two-way sections, if one-way blocks another map: each left section's state kept and reapplied.
 - [ ] Gate: from the menu's New Game, the player walks from the start through `kitchen_door1` and
       `recp_door1` to the exit; every section's ledger holds, and each transition returns the heap to the
