@@ -1,6 +1,6 @@
 # Entity rendering and animation (R4)
 
-Breakdown of [RENDERING_TODO.md](RENDERING_TODO.md)'s R4 (models, skinning, animation) into steps,
+Breakdown of R4 (models, skinning, animation; [RENDERING_ARCHITECTURE.md](RENDERING_ARCHITECTURE.md) section 19) into steps,
 drafted **2026-12-10**. Design background is in [RENDERING_ARCHITECTURE.md](RENDERING_ARCHITECTURE.md)
 sections 5.4 (model objects), 7 (VU1 programs and memory), 8.5 (entity lighting), 11 (animation and
 skinning) and 12.2 (VU0 macro mode); this file decides the order, the references and the gates.
@@ -50,7 +50,7 @@ Three references, from the cheapest to the strictest:
    `world_reference.py`'s rasterizer (flat colour per material, the stage's triangles behind them).
    Untextured captures are held to it at 99.5 % like the world's; a debug dump of the target's
    `jointsInverted` checks the host pose within float tolerance before any pixel comparison.
-3. **The PC.** Comparing against the PC game stays with RENDERING_TODO's open prerequisite (the PC
+3. **The PC.** Comparing against the PC game stays with the open prerequisite in [TODO.md](../TODO.md) (the PC
    capture method, 20.3). R4 does not wait for it; the start-sequence gate (R7) is where the PC
    comparison happens, characters included.
 
@@ -381,8 +381,6 @@ triangles, the path, joints per palette) the runner checks.
       phase under the entity's matrix. 8 KB of packets per drawing context. Debug `ps2_models fire NAME`
       sets an entity's `parm4` as firing does; the characters' walk fires the standing marine's machine gun
       and captures it before and after (`docs/images/game-muzzle-flash-ntsc.png`).
-- [ ] Shading still to do: `shaderParms` colours (a stage colour the entity's parms drive); the scene's
-      models (`ps2_models`) still leave translucent surfaces out.
 - [x] `test-map-retail-guis` (the 128 MB heap: on 32 MB the debug heap's edge refuses the characters'
       skins late in the session) captures the game's models textured and lit after the walk: the window
       guards from a fixed camera, and the player's view with the flashlight's depth hack; each `MODELS`
@@ -405,8 +403,6 @@ triangles, the path, joints per palette) the runner checks.
       named without any `.tga` by id), so heads, hands and clothing had no relief; with them found and the
       bake keeping each texture's mean brightness, fingers, faces and folds show (33 of the 68 character
       materials baked; eyes, teeth, glasses and hair have no normal map or no base pass).
-- [ ] `make test-game` and `test-map` draw their fixtures' entities (the authored maps have no cooked
-      skins yet).
 
 Found on the way (2026-12-12): the PS2's staged startup never registered the `skins` declaration folder
 (id's `Init2`), so every skin an entity names was an implicit default that put `_default` on all its
@@ -424,13 +420,9 @@ skins. The 32 MB debug `test-map-retail` walk still runs out (at the pistol's mo
 
 ### E7: memory, cost and the R4 gate
 
-- [ ] `maploaded` ledgers with the meshes, exact across three reloads; the display-list ring peak with
-      palettes measured and the rings resized (12.1).
-- [ ] Frame log columns for model batches, palette qwords and skinned vertices; a console run's fit
-      prices a skinned vertex and a palette.
-- [ ] The R4 gate as RENDERING_TODO words it, with the references above: the hellknight's idle and walk
-      within one unit of id's pose on sampled joints, `ModelTrace` unchanged, exact ledgers, the ring
-      peak recorded.
+
+R4's open items (shader-parm colours, the scene's translucent surfaces, the fixtures' entities, the
+ledgers and ring peak, the frame log's model columns and the R4 gate) are in [TODO.md](../TODO.md).
 
 ## Decisions
 

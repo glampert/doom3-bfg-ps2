@@ -471,7 +471,7 @@ build/tools/asset_reexport sections --data gamedata/d3_bfg \
 ```
 
 A map too large for the PS2's heap is played a section at a time, the sections meeting at the doors
-the job's `sections` names, each a door team or an entity's name (M3_TODO.md, "Sections at doors").
+the job's `sections` names, each a door team or an entity's name (the M3 sections plan; [docs/TODO.md](../../../docs/TODO.md) has what remains).
 The planner ([`assets/sections.cpp`](../assets/sections.cpp)) reads the `.bproc`, the `.map` and the
 script the job's `lighting` names. Each door must have model bounds (an inline brush model of the
 `.bproc` or a mesh model's binary file) and find one portal as `idRenderWorld::FindPortal` would,

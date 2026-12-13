@@ -1,32 +1,25 @@
 # Doom 3 BFG for PlayStation 2: implementation plan
 
-## Current position — 2026-11-25
+## Current position — 2026-12-13
 
 This is the campaign-level plan. [PORT_STATUS.md](../PORT_STATUS.md) records every accepted
-step with its runs; [AGENT_HANDOVER.md](../AGENT_HANDOVER.md) describes how to continue;
-[RENDERER_2D_PLAN.md](RENDERER_2D_PLAN.md) owns the UI work and
-[RENDERING_ARCHITECTURE.md](RENDERING_ARCHITECTURE.md) with its
-[RENDERING_TODO.md](RENDERING_TODO.md) the 3D work, the selected one. Initial inspection tables
-and proposed source changes below retain their historical context; they do not reopen completed
-portability work.
+step with its runs; [TODO.md](../TODO.md) lists what is pending; [AGENT_HANDOVER.md](../AGENT_HANDOVER.md)
+describes how to continue; [RENDERER_2D_PLAN.md](RENDERER_2D_PLAN.md) owns the UI work and
+[RENDERING_ARCHITECTURE.md](RENDERING_ARCHITECTURE.md) the 3D work, the selected one. Initial
+inspection tables and proposed source changes below retain their historical context; they do not
+reopen completed portability work.
 
 | Milestone | Current acceptance |
 | --- | --- |
-| M0–M2 | Complete: layout/manifests, EE portability, staged core/Common boot; since 2026-11-17 the port's own EE heap (3.1 MB less than dlmalloc at the retail boot), boot from a USB drive or hard disk (PCSX2's emulated USB only), and a debug crash screen with the call stack |
-| M2b | Complete: retained campaign compilation and resident link; production loads the host-cooked retail script program (2026-11-18, 3.8 MB less heap, nine seconds less boot) |
-| M3 | Partial: native game/player fixtures and one authored map/PVS/collision/AAS/idle-AI fixture; full campaign player, animated AI, Common map transitions and retail maps in the game loop pending |
-| M4 / 2D-1–4 | Bounded GS 2D device, capture, console, indexed UI and fonts accepted |
-| 2D-5–8 | Retail cooking and scoped timeline execution; the original dialog and the shell draw in full from resident paletted textures; the native menu through the start, root, Campaign and Settings screens with the pad and a debug USB keyboard. Screens below Campaign/Settings, additive alpha terms, dynamic artwork residency and hardware validation pending |
-| M5 / rendering R0–R2 | The display list, VU1 programs (VUSL, the clipper a resident library), the cooked world (D3WD) in id's render world through the portal flow, mars_city1 from its retail `.bproc` textured (GSTX v2, D3TX) with class A lightmaps, merged static `func_static` models, material passes, cavity-baked bump maps and the sky box; gates `test-world` and `test-world-retail` hold untextured and lightmap-only captures to pixel references. Declarations read their text on demand (2026-11-24, 4.4 MB less boot heap); world textures stream on a background loader; static, GUI and skinned props, rigid entities at rest, chroma subdivision and translucent stages (2026-11-25). The R2 gate's emulator checks pass (probes against the `.bproc`, a door gating sound, exact load cycles, a frame-logged camera tour), and the tour ran on a console from the HDD and USB (2026-11-26: 36 to 37 fps mean, 12% of frames at three fields or more, the cost traced to mid-pass evictions and serial frames); load-game (M3) remains; the PC reference captures wait for R7 |
-| M6–M8 | Models and animation (R4), dynamic lights and shadows (R5–R6), sound, streaming, saves and the campaign sweep pending |
+| M0–M2 | Complete: layout/manifests, EE portability, staged core/Common boot; the port's own EE heap, boot from a USB drive (on a console) or a hard disk (PCSX2), and a debug crash screen with the call stack |
+| M2b | Complete: retained campaign compilation and resident link; production loads the host-cooked retail script program |
+| M3 | Partial: the menu's New Game (or `map game/mars_city1`) loads mars_city1's first section through Common under a loading screen, with the player, the HUD, the pad's commands and game time on the clock; the map is cooked into three sections cut at doors. Transitions between sections, saves, leaving and changing maps pending |
+| M4 / 2D-1–8 | The GS 2D device, console and fonts; the original dialog and shell drawn in full from resident paletted textures; the native menu through the start, root, Campaign, Settings, New Game and Difficulty screens with the pad and a debug USB keyboard. Other screens, additive alpha terms and the full menu's working set pending |
+| M5 / rendering R0–R5 | The display list and VU1 programs (VUSL); the cooked world through id's portal flow, textured with class A lightmaps, material passes, cavity-baked bump maps and the sky box, streamed by area; switchable lights' layers (R3); in-world GUIs (R7's G1–G4); md5 characters skinned on VU1 with animation, ambient probes, eyes and muzzle flashes (R4); the flashlight as a projected light (R5's first part). Gates hold untextured, lightmap-only, layer and flashlight captures to pixel references |
+| M6–M8 | Per-vertex dynamic lights and shadows (R5–R6), particles and decals (R7), sound, saves and the campaign sweep pending |
 
-Production still stays in `NOMAP`: the `ps2_world` viewer loads a cooked map into id's render
-world and draws it from fixed cameras or the debug free-flight camera, but Common does not own a
-loaded map and the game's own views are not drawn. Next (the user's order, 2026-11-25; the console
-run is done, 2026-11-26): M3's Common-owned map in production (which also closes R2's load-game and
-the game's door entity gating sound through the portal it closes; steps in [M3_TODO.md](M3_TODO.md),
-2026-11-27), then R3. The PC reference captures wait for R7's draws (2026-11-24). Preserve headless behavior and
-extend existing fixtures.
+The debug build's map sessions run on PCSX2's 128 MB heap until a memory pass (release keeps
+32 MB). Preserve headless behavior and extend existing fixtures.
 
 ## 1. Objective and scope
 
@@ -510,7 +503,8 @@ Work in small commits; each implementation commit states its behavior change and
 M2b is required before M3. M4 and the host asset inventory can proceed independently after M2 while M2b/M3 mature. The first retail-map trial requires both game initialization and compatible converted content. Optimization should not conceal unresolved loading/gameplay failures.
 
 The 2D renderer and native offline main menu were the selected work through 2026-11-02; since then
-it is the 3D rendering architecture ([RENDERING_TODO.md](RENDERING_TODO.md)).
+it is the 3D rendering architecture ([RENDERING_ARCHITECTURE.md](RENDERING_ARCHITECTURE.md)), with
+M3's map in production from 2026-11-27.
 [RENDERER_2D_PLAN.md](RENDERER_2D_PLAN.md) expands this work into device,
 texture/capture, console, SWF and menu gates. 2D-1–4 passed (the placeholder authored SWF used to prove them was removed 2026-10-29, replaced by the retail sessions), and bounded retail
 resource/timeline profiles, additive blend 8, convex masks and the fully drawn original
@@ -539,108 +533,16 @@ Split each further if it mixes independent fixes. Classic deletion and changes t
 
 ## 13. Open inputs and decision points
 
-- **Current scope:** M0–M2 and M2b compile/link passed. M3 boot/ticks/events, bounded collision/physics, restricted native player ticks and authored native map/world/PVS/AAS/idle-AI startup pass; campaign player, animated AI/gameplay and broader maps remain pending. The user approved the 2D renderer/main-menu roadmap; console/authored SWF, resource/timeline profiles, additive blend 8, convex masks and the fully drawn original dialog now pass in PCSX2. Asset recompression and the 32 MiB cuts landed through 2026-10-31: production boots the retail declarations and scripts and the retail UI converts to resident paletted GSTX textures (debug emulator gates pass). Shell drawing and navigation through Campaign and Settings are accepted (debug gates); the lower menu screens and world rendering remain pending. Preserve headless simulation during subsequent rendering work.
-- **Retail data:** the user supplied BFG assets in `gamedata/d3_bfg/` and separate RoE reference assets in `gamedata/d3_roe/`. Inventory the BFG resource containers and resolve logical runtime paths before a campaign initialization claim. Core and synthetic tests remain independent of them.
-- **Reuse notices:** the user authorizes GPL v3 reuse of reference code they own. Preserve third-party notices and record each import in `docs/REUSE.md`.
-- **Hardware:** establish access and the preferred transfer/storage method before requiring physical-console acceptance. PCSX2 can support the initial milestones.
-- **Campaign scope assumption:** original Doom 3 campaign first; the BFG expansion code may remain where shared, but expansion content is not the first completion target.
-- **Feasibility gate:** after M2/M3 memory measurements and a representative asset inventory, revise the quantitative budgets and streaming plan. If core game state cannot fit, report that evidence and the concrete fidelity/content trade-offs before expanding the implementation.
-
-The initial M0–M2 scope (core compilation and headless boot) is complete. The completed
-M2b slice supplies campaign portability, explicit error/type handling, typed subsystem
-replacements. M3 logical sound samples and explicit headless voices
-are supplied as standalone services; the game fixture now boots and ticks native
-entities/scripts and a restricted native player with exact reload/shutdown accounting. Progress
-and acceptance evidence are recorded in [PORT_STATUS.md](../PORT_STATUS.md).
-The current core runs real `idCommonLocal::Init` / `Shutdown` through completed-stage
-tracking for system, idlib, commands, cvars, fixture filesystem, synchronous jobs and
-one offline user/session. Game/presentation/save stages are deliberately deferred.
-Classic framebuffer residency and portable startup/frame references are removed; the
-static game API import path is exercised by the resident fixture during native game initialization.
-The campaign gate compiles all retained units (280 at the 2026-11-02 audit) in debug and release, including
-campaign achievements with Classic evaluation gated. The logical sound header uses
-`ps2/audio/sound_backend.*` for portable sample/voice/device contracts.
-The first M3 service slice implements bounded loose PCM WAV sample loading, duration,
-60 Hz peak amplitude, generated default data and exact reload/purge ownership. This
-is an authored-fixture prerequisite. The next slice supplies deterministic voice
-start/seek/pause/loop/completion timing with fractional pitch, pre-gain peak queries and
-a bounded 48-slot pool that pins sample lifetimes. It requires an explicit monotonic
-headless clock; native sound-world/channel integration, compressed retail samples and
-physical audio remain pending.
-The production link (`make`) now passes the M2b retained-object gate in both configurations: all
-345 inputs, 11 game/class/cvar registration roots and map inputs are present, without
-unresolved symbols, duplicates or Classic/desktop imports; this whole-object gate link uses no garbage collection, and the runnable is then relinked with `--gc-sections`. No JPEG
-or zlib is linked (removed 2026-10-29): images arrive converted offline, ZIP files are
-unsupported and pipelined save compression waits for the miniz that compressed resource
-packs will bring. The linked entry requires an explicit authored game manifest.
-Native declarations, class/event registries, script compilation/interpreter execution,
-worldspawn map parsing and 331 native frames over three reloads pass in debug/release.
-The first eight frames run the authored logic script; later frames retain its completed state.
-Script-driven native target activation returns a command on frame four; a queued 90 ms
-activation returns another on frame six (100 ms). Script removal on frame seven
-invalidates `idEntityPtr` and cancels a queued 120 ms activation. Target/map-binding
-teardown and warm reload/full shutdown recover exact ledgers.
-The fixture builds native collision data for a fixed floor and wall, initializes clip
-sectors and runs a small native monster-physics probe toward the wall. Point/box traces,
-contents/mask and entity-filter checks pass through raw/text/binary-cache reloads;
-additional native probes verify falling under gravity, floor contacts/rest and grounded
-wall sliding with stepping disabled. A native player-physics probe consumes synthetic
-user commands through `idUserCmdMgr` and verifies acceleration, wall collision,
-reverse input and friction after release, followed by jumping/landing, held-jump
-suppression and rearming, crouch collision shape and unobstructed standing restoration.
-Frames 89–99 spawn a native `idPlayer` in client slot zero through the real factory
-and base entity/actor spawn. Fixture-only setup retains native player physics,
-inventory, script-variable linkage and constructor/state threads without HUD/PDA,
-models, weapons or view effects. The native command pipeline calls the bounded Think
-path, which runs native speed adjustment, movement, conditions and actor script state.
-Forward/neutral commands prove walking/friction and exact consumption; the constructor
-runs once and the idle script advances eleven times. Extra spawn keys, missing script
-fields and attack commands fail explicitly in both configurations. Map teardown
-invalidates the native handle and releases clip/collision ownership.
-Frames 100–195 extend that player with two native jumps, held-jump suppression and
-release/rearming, crouch walking and eye-height interpolation. Authored actor states
-follow linked airborne/crouched conditions; native `getState` confirms seven state
-entries, two landings and one script increment per tick. A missing airborne state
-fails at the native actor transition in both configurations.
-Frames 196–275 place that same player in a separate authored low-ceiling lane, after
-disabling the completed probe bodies. Native movement proves standing collision,
-crouch passage, continued crouch/script/view state after button release under the
-roof, and standing restoration on the tick after the full shape clears it. The
-geometry gate accepts exactly the floor, wall, roof and two step boxes; a changed roof plane
-is an expected fatal before native collision loading.
-Frames 276–331 add a separate step lane using the same player and native step limit
-16. It climbs a 12-unit platform without jumping, then blocks at a further 24-unit
-rise. Signed step height, grounded contacts, native commands, release stopping and
-continuing actor script/view state are checked. A changed step plane is another
-expected fatal before collision loading. Five brushes trigger native axial BSP
-construction; point contents now visits ancestor brushes as well as the leaf.
-The original bounded player fixture keeps null render/sound worlds and a startup
-path separate from `InitFromNewMap`. The native map path below now supplies world/
-PVS/AAS; full campaign player and retail map startup remain pending.
-Common/OS metadata, rejected source
-imports, typed renderer/input interfaces and deferred game/UI providers are supplied.
-Renderer initialization, resource loading, queries requiring
-live state and drawing fail explicitly. Offline multiplayer lifecycle and native save
-description ownership are tested. Native input action metadata is supplied, but sampling
-and player-command generation fail explicitly. Physical saves remain unavailable. The native shell menu and the pad and debug USB keyboard now exist, and multiplayer code is compiled out of the PS2 build.
-The new `game-map` scenario takes a separate path through native `InitFromNewMap`
-and `MapPopulate`, using native CPU world/model ownership and real PVS/AAS data.
-A tagged seam omits automatic lobby-player spawning only for this selected map mode;
-regular game startup and the older bounded player fixture keep their existing behavior.
-The map contains a floor, two logical render areas, one portal, two navigation cells and
-one native `idAI`. Native actor/script startup, idle thinking and AAS reachability run
-without meshes, animation, a player, drawing or playback. An empty native sound world
-satisfies map-startup bookkeeping. Logical renderer frames start above zero and advance
-with game ticks so native model-query caches remain meaningful.
-
-One integrated map scenario replaces the proposed series of additional isolated
-movement fixtures for now. Extend this map with AI navigation/movement and CPU model/
-joint behavior next, then remove the campaign-player/transition blockers and investigate
-one selected retail map. The authored static-data path does not establish full campaign
-loading, animated AI/combat, sound/render output or M3 completion.
-
-The production entry is now separate from fixture drivers. It initializes Common,
-runs paced synchronous command/offline-service frames and performs ordered shutdown
-after a frame-boundary quit request. Campaign test hooks compile only with
-`PS2_D3BFG_TESTS=1` in separate object trees. Native campaign map/game simulation
-will next join this production loop; the current idle loop does not load a map.
+- **Scope today:** see the [current position](#current-position--2026-12-13) and [TODO.md](../TODO.md).
+- **Retail data:** the user supplied BFG assets in `gamedata/d3_bfg/` and separate RoE reference assets
+  in `gamedata/d3_roe/`. Production reads cooked PS2 files and, for what nothing has cooked yet, the
+  retail containers; core and synthetic tests remain independent of them.
+- **Reuse notices:** the user authorizes GPL v3 reuse of reference code they own. Preserve third-party
+  notices and record each import in `docs/REUSE.md`.
+- **Hardware:** a console runs the USB boot (2026-11-23) and the frame-logged tours from USB and the HDD
+  (2026-11-26 to 2026-11-29); PCSX2 carries every gate. Hardware acceptance is recorded per console session.
+- **Campaign scope assumption:** original Doom 3 campaign first; the BFG expansion code may remain where
+  shared, but expansion content is not the first completion target.
+- **Feasibility:** mars_city1 fits release's 32 MB as three sections cut at doors (2026-12-01); the debug
+  build's map sessions need PCSX2's 128 MB heap until a memory pass. Where a map cannot fit, report the
+  evidence and the fidelity or content trade-offs before expanding the implementation.

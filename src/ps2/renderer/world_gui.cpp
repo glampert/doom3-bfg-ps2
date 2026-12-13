@@ -1,6 +1,6 @@
 // ================================================================================================
 // File: world_gui.cpp
-// Brief: The in-world GUIs (RENDERING_TODO R7): which game entities' GUIs the cooked world places
+// Brief: The in-world GUIs (R7; RENDERING_ARCHITECTURE 13.3): which game entities' GUIs the cooked world places
 // (BindEntity), and each pass's GUIs. A GUI in view redraws into the 2D collector (ui::BeginWorldGui)
 // and its triangles become world batch packets of their own, in the cooked packets' format: a run of
 // draws of one material once a pass of it, id's vertex colours times the pass's colour. The world

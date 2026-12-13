@@ -1,124 +1,27 @@
 # Port status and headless acceptance
 
-## Current snapshot — 2026-10-31
+## Current snapshot — 2026-12-13
 
-The port is not playable yet. Release `PT_LOAD` is 4,063,468 bytes (debug 4,779,884) and the stripped release ELF 3.48 MB, with multiplayer code and developer tools compiled out of release and the script arrays on the `TAG_SCRIPT` heap; see [Executable size](#executable-size-2026-10-30) and [BSS cuts, event maps and developer cvars](#bss-cuts-event-maps-and-developer-cvars-2026-10-31).
+The port boots to the original main menu and plays mars_city1's first section: the menu's New Game
+(or `map game/mars_city1`) loads it through Common's map change under the PS2's loading screen,
+and the player walks it with the pad. The VU1 world renderer draws the player's view:
 
-The latest change is the 2026-10-31 release-size work ([BSS cuts, event maps and developer cvars](#bss-cuts-event-maps-and-developer-cvars-2026-10-31)), which passed the debug emulator matrix. The one before it [removed the authored placeholder UI](#authored-ui-and-uipg-removal-2026-10-29)
-(2026-10-29). The one before it [merges the UI gates](#fewer-emulator-launches-for-the-ui-and-common-gates-2026-10-26)
-(2026-10-26): `make test-ui` visits every retail screen in one session per standard, and
-the probes that only confirmed a deferred capability fails were retired. The slice before it brings up the
-[pad and the debug USB keyboard](#pad-and-debug-keyboard-devices-2026-10-24) (2026-10-24):
-both post key events into Common's queue from a visible package. The one before bound the
-[Campaign and Settings screens](#campaign-and-settings-screens-2026-10-24): both open from
-the root, scroll and return, with their text pre-rendered.
-The one before [boots into the native menu](#booting-into-the-native-menu-2026-10-24): a
-package policy opens the original menu at startup, before any command. The one before
-that drew retail text's pad button tags as the
-[original PS3 prompt art](#pad-prompt-icons-in-retail-text-2026-10-24): the quit
-confirmation's `<JOY1>` is the cross icon. The one before that opened the
-[original quit confirmation through Common's dialog manager](#native-quit-dialog-through-commons-dialog-manager-2026-10-24)
-(2026-10-24): the root menu's Quit shows it over the menu, Cancel closes it
-and Accept quits the game. The one before that routed
-[key events to the native menu](#native-shell-menu-key-input-2026-10-23) (2026-10-23):
-injected keyboard keys and pad buttons sign in, move the root menu's focus and return to
-press-start through the game's own event code. The one before that handed the
-shell to the [native menu handler](#native-shell-menu-start-and-root-screens-2026-10-23):
-the original `idMenuHandler_Shell` drives the start screen and the root menu. The one
-before that drew the shell start screen's text from
-[pre-rendered glyphs](#shell-text-sizes-and-glyph-rectangles-2026-10-23), with glyph
-entries that carry their own page rectangles. Earlier that day the port drew the
-[original shell's start screen in full](#original-shell-drawn-in-full-2d-6-fourth-slice)
-(2026-10-23, debug gates), through new GS paths for SWF outlines, additive color terms,
-screen blending and non-convex masks. Before them, the console moved to the
-[original retail charset](#retail-console-charset-2026-10-22) and the dialog's text to
-[pre-rendered glyphs](#pre-rendered-menu-glyphs-2026-10-22) (both accepted in the debug
-gates on 2026-10-22). Before them, the retail UI moved to
-[resident paletted textures](#paletted-retail-ui-textures-2026-10-21) (2026-10-21), the
-first lever of the
-[memory budget investigation](#memory-budget-investigation-ui-formats-and-the-retail-boot-2026-10-20),
-which also boots production on the retail declarations and scripts. Earlier, the
-[original dialog was drawn in full](#original-dialog-drawn-in-full-2d-6-third-slice)
-through native `idSWF::Render` (2026-10-20), after convex SWF masks (`ac9de81`,
-2026-10-18). `1f045d8` moved the authored fixtures into `src/tests/data/` without
-changing their bytes.
-
-| Area | Implemented and verified boundary | Remaining boundary |
+| Area | Done | Records |
 | --- | --- | --- |
-| M0–M2 / M2b | EE core startup, synchronous Common/services, retained campaign compile and resident link | Source inclusion is not campaign playability |
-| M3 game fixtures | Native startup/events/scripts; restricted player movement, jump/crouch/steps over 331-frame reloads; authored map/world/PVS/collision/AAS and one idle AI | Full campaign player, animated AI/gameplay, retail map conversion and Common map transitions |
-| Production loop | Native game initialization, console commands, sustained frames and ordered shutdown; game remains in `NOMAP` | Production map ownership and map simulation |
-| Retail data boot | Retail `_common`/`_ordered` containers, every declaration folder and the full `doom_main.script` reach `NOMAP` with exact shutdown (2026-10-31 debug `startup-game`: 13,240,094 requested / 16,541,204 backing bytes in 75,111 allocations) | Leaves about 8.6 / 9.4 MB (debug/release) before any map, stacks and load peaks; several heap levers applied (see [Executable size](#executable-size-2026-10-30)) |
-| 2D-1–4 | GS device/textures/capture, real console, indexed UI and native fonts (an interactive authored SWF was the bring-up step, removed 2026-10-29) | Physical PS2/performance acceptance |
-| 2D-5 | Retail inventory/cook, English fonts/layout, bounded original dictionaries/text and scoped timeline/AVM1 execution with minimal native widgets | General dynamic resource closure and active artwork working set |
-| 2D-6 | Blends 8 (add) and 4 (screen), RGB color terms, outlines, convex CPU masks plus one depth-buffer mask; the original dialog and the shell's start screen drawn in full from resident paletted textures (debug gates) | Two non-convex masks at once, additive alpha terms; the visual pass over the halved first conversion |
-| 2D-7–8 | The native shell handler drives the start, root, Campaign and Settings screens from keyboard and pad key events, from HostFs and from the pad and debug USB keyboard devices; Quit opens Common's native confirmation, pad button tags draw as PS3 prompt art and a package policy boots into the menu (debug gates) | The screens below Campaign and Settings, a hands-on check of the devices and hardware validation |
+| World | The cooked world (D3WD, D3TX) through id's portal flow: textured, class A lightmaps, material passes, cavity-baked bump maps, the sky box; streamed by area and by texture on the background loader | R2's sections; [RENDERING_ARCHITECTURE.md](plans/RENDERING_ARCHITECTURE.md) |
+| Lights | Switchable lights' layers through destination alpha; the flashlight as a projected light over the world and the characters | R3 L1–L3; [R5: the flashlight](#r5-the-flashlight-2026-12-13) |
+| GUIs | Section 0's 57 in-world screens, with text and texture matrices | R7 G1–G4 |
+| Entities | Doors, movers, moveables and items where the game holds them; md5 characters skinned on VU1 with VU0 joint math, animated, lit by ambient probes, with eyes, hair, lenses and muzzle flashes; the view weapon through its depth hack | R4 E0–E6 ([ENTITY_RENDERING.md](plans/ENTITY_RENDERING.md)) |
+| Game | The player, the HUD, the pad's commands, game time on the clock, three map sections cut at doors (section 0 played) | M3.1–M3.4, "Sections at doors" |
+| UI | The native menu through the start, root, Campaign, Settings, New Game and Difficulty screens from resident paletted textures; the console | 2D-1 to 2D-8 |
 
-`ps2_uiRetail dialog quit` draws the complete original dialog and `ps2_uiRetail draw
-shell` the shell's start screen, with placeholder prompts and labels because no native
-screen runs. `ps2_uiRetail menu` runs the native shell handler instead: its start screen,
-root menu, Campaign and Settings screens, with PlayStation-style prompts, which
-`ps2_uiRetail key NAME` drives with keyboard keys and pad buttons; its Quit opens the
-original confirmation, whose `<JOY1>` prompt draws as the cross icon. `make stage-ui-menu` stages a package that boots into that
-menu. Other retail modes still show isolated native English
-labels and take no events. The dialog draws at about 60 ms per debug PCSX2 frame, the shell at 100–140 ms.
-No world rendering or audible playback is implemented.
+Memory: release plays the map in 32 MB; the debug build's map gates run on PCSX2's 128 MB heap until
+a memory pass. Sound playback, saves, section transitions and the rest of the campaign are pending:
+[TODO.md](TODO.md) lists every open item. The latest records are the R5 flashlight's and R4 E6's
+below; the sections are grouped by subject, not strictly by date.
 
-The last acceptance (2026-10-31) passed the full debug matrix and the release headless, retail headless, game, map and UI gates; see its [record](#bss-cuts-event-maps-and-developer-cvars-2026-10-31). The merged UI sessions of 2026-10-26 are recorded [here](#fewer-emulator-launches-for-the-ui-and-common-gates-2026-10-26). The one before that (2026-10-24, debug only) passed the new `menu-screens` case in NTSC
-and PAL, then the console, font and retail movie gates on the recooked catalog; see its
-[record](#campaign-and-settings-screens-2026-10-24). The one before passed the new
-`menu-boot` case in NTSC and PAL on the prompt-icon matrix's ELF plus the boot hook; see
-its [record](#booting-into-the-native-menu-2026-10-24). The one before that passed the console,
-font, retail movie, authored UI (since removed), headless, game and map gates (62 cases) with the prompt
-icons drawn in the quit dialog in NTSC and PAL; see its
-[record](#pad-prompt-icons-in-retail-text-2026-10-24).
-The one before that passed them with the new `menu-quit` case; see its
-[record](#native-quit-dialog-through-commons-dialog-manager-2026-10-24).
-The one before that passed them (60 cases) with key-driven menu captures; see its
-[record](#native-shell-menu-key-input-2026-10-23). The one before that passed them with
-the native shell handler and the new `menu-render` case; see its
-[record](#native-shell-menu-start-and-root-screens-2026-10-23). An earlier one added the
-start screen's four text sizes per standard, with no unrendered size left on the start
-screen; see its [record](#shell-text-sizes-and-glyph-rectangles-2026-10-23). Earlier
-that day (debug only), another passed every debug emulator gate in NTSC and
-PAL with the new draw paths, a 21-probe pass band in the core renderer test, an authored
-draw-features sprite and the new `shell-render` case; see its
-[record](#original-shell-drawn-in-full-2d-6-fourth-slice). The one before (2026-10-22,
-debug only) replaced the generated console charset
-with the retail `textures/bigchars` from the catalog, which every visible package now
-stages; see its [record](#retail-console-charset-2026-10-22). Earlier that day the
-dialog's text moved to glyphs pre-rendered at their exact sizes: the font, movie and
-authored UI gates pass in NTSC and PAL; see its
-[record](#pre-rendered-menu-glyphs-2026-10-22). The one before
-(2026-10-21, debug only by the user's direction) moved the retail
-UI to converted paletted textures: every debug emulator gate passes in NTSC and PAL,
-with texture counters equal to the cooked files; see its
-[record](#paletted-retail-ui-textures-2026-10-21). The 2026-10-20 one drew the
-original dialog in full in debug/release NTSC/PAL, with reload-stable captures, exact
-warm releases, a negative admission case and the affected regression gates; see its
-[record](#original-dialog-drawn-in-full-2d-6-third-slice). The 2026-10-18 one
-passed debug/release NTSC/PAL with 77 authored UI pixel checks, twelve invalid-resource
-cases, nineteen core renderer cases per build, and bounded/live-quit production
-headless regressions. The fixture-move gate also passed
-334 host regressions plus C++ sanitizer harnesses, generator verification and
-headless/UI staging. See the [convex-mask record](#native-convex-swf-masks-2d-6-second-slice)
-for archive IDs, inspected captures and measured memory. [GitHub Actions](#github-actions-ci-2026-10-19)
-now builds production debug/release on Linux and the host tools on three hosts. Every
-regular target gate [passed again](#script-probe-repair-and-the-rebuilt-toolchain-2026-10-19)
-on the toolchain rebuilt on 2026-10-19, including the repaired script probe.
-
-Continue with [AGENT_HANDOVER.md](AGENT_HANDOVER.md) and the
-[2D roadmap](plans/RENDERER_2D_PLAN.md). The selected work is asset recompression/re-export
-and fitting the game into the 32 MiB budget. Its first lever, paletted UI textures,
-passes the debug gates and awaits the user's visual pass; the dialog's and the start
-screen's text draws from pre-rendered glyphs, whose sizes for later screens are still to
-be collected; the heap and size levers in [Executable size](#executable-size-2026-10-30) are applied, and the remaining buffer cuts wait on measurements. The native shell handler
-draws the start and root screens, takes injected key events, opens the native quit
-confirmation, draws its pad prompts as the PS3 art, opens at boot from a package policy
-and reaches the Campaign and Settings screens; the screens below them and a hands-on
-check of the pad and keyboard devices follow. Required feature/resource admission precedes each
-milestone. Preserve headless simulation and extend existing fixtures; further
-standalone movement fixtures are paused.
+RENDERING_TODO and M3_TODO, the step lists older records name, were folded into [TODO.md](TODO.md) on
+2026-12-13: their completed items are recorded in the sections below and their open ones moved there.
 
 The sections below are an append-only history of acceptance slices. Earlier source
 counts, budgets, limitations and suggested next steps describe their dated slice;
@@ -5267,7 +5170,7 @@ views will be right). At 512x448 the world is drawn 1.17x too wide, at 512x512 P
 0.93x, and FRAME mode's half-height buffers widen the frustum further (the red box enters the
 doorway view). The fix is one line in each (the display's 4:3 aspect), but it moves every world
 reference pixel and brings the doorway portal into the `clip` camera's frustum, so it is left for its
-own change ([RENDERING_TODO.md](plans/RENDERING_TODO.md) R1).
+own change (RENDERING_TODO R1).
 
 ## 640 wide by default and the 32/16 front end (2026-11-06)
 
@@ -6692,7 +6595,7 @@ baselines, compared here with `build/console-2026-11-26/`.
 
 ## M3.1: the retail map's game data on the PS2 (2026-11-27)
 
-The first step of M3 ([M3_TODO.md](plans/M3_TODO.md)): mars_city1's game data loaded as
+The first step of M3 (M3_TODO): mars_city1's game data loaded as
 `idGameLocal::LoadMap` loads it, in production, by the debug command `ps2_mapdata game/mars_city1`.
 - **The text `.map` could not be used.** Its parse on the EE took 51.9 s cold and 12.0 s warm and
   peaked at 18.9 MB, and its geometry CRC came out 0x8876776c against the 0x8b89b51c the retail
@@ -6738,7 +6641,7 @@ The first step of M3 ([M3_TODO.md](plans/M3_TODO.md)): mars_city1's game data lo
 
 ## M3.1 follow-ups: the `.bcm` streamed and the AAS cooked (2026-11-28)
 
-The two follow-ups M3.1 left for its memory peak and load time ([M3_TODO.md](plans/M3_TODO.md)),
+The two follow-ups M3.1 left for its memory peak and load time (M3_TODO),
 measured by the same `ps2_mapdata` cycles (memory-budget reference, "The `.bcm` streamed and the
 AAS cooked"; engine reference, "Retail map game data").
 - **The `.bcm` read in pieces.** `LoadCollisionModelFile` read the 5.4 MB file whole into memory
@@ -8053,6 +7956,30 @@ for the 9,378 vertices it sends (about 575 cycles each; the 48-vertex batches in
 the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 path (E3) leaves the EE
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
+
+## R5: the flashlight (2026-12-13)
+
+The player's flashlight draws as id's projected light, in two passes through the frame's alpha
+([flashlight.md](reference/flashlight.md); RENDERING_ARCHITECTURE 8.4 "As built"). Commits `f373254`
+(the cook's projector texture, D3TX v8; `world_lm`'s projector mode; the world pass's projector phase;
+the game's light picked per view, batches culled to its lit volume), `7f8cb17` (`model_skin`'s projector
+mode: characters and the view weapon), `e18415f` (the clipper selects a pass's vertex Q exactly: clipped
+floor triangles had drawn fully lit at some camera angles, found in a manual session) and `edd2a3b` (the
+reference and its gate).
+
+- **Cost:** `world_lm` 782 instructions (702), `model_skin` 560 (460), the clipper 616: 1,342 of the swap
+  region's 1,408 with both programs. `vu_cost.py`: the base and lightmap passes 91.3 cycles a triangle
+  (90.7); the skinned strip path unchanged. The flashlight's image is 66,560 bytes of VRAM.
+- **Culling:** at three spots in section 0's start the flashlight drew 75, 243 and 34 area batches twice
+  and left out 106, 134 and 44.
+- **Gate:** `make test-world-retail`'s debug runs capture `east` and `corridor` lit by their lightmaps
+  under the eye light (`ps2_world projector on`), held to `world_reference.py`'s projector: 99.97 % and
+  99.58 % NTSC, 99.92 % and 99.59 % PAL. The corridor's mismatches are the gate's runtime decals, which
+  the projector does not light.
+- **Acceptance:** debug `test-world`, `test-world-retail`, `test-models-retail`, `test-headless-retail`,
+  `test-map-retail` (both sessions), `test-map-retail-guis` and `test-map-characters-retail` pass on NTSC
+  and PAL; release, the core and game images build; `test-host` and 492 script tests pass. Captures:
+  `docs/images/renderer-projector-1` to `-4`.
 
 ## Game time follows the clock (2026-12-13)
 

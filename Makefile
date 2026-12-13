@@ -655,7 +655,7 @@ else
 endif
 
 # The map gate's console session on the 128 MB debug heap with the walk past every in-world GUI of
-# section 0 (RENDERING_TODO R7 G4): each stop's ledger, measured against the 32 MB budget.
+# section 0 (R7 G4): each stop's ledger, measured against the 32 MB budget.
 test-map-retail-guis: script-cook-retail sections-retail
 	$(MAKE) BUILD=debug HEAP_ARENA_MB=128
 	$(PYTHON) $(SCRIPTS)/run_map_retail.py --build debug --heap 128 --screens --catalog "$(UI_COOK_OUTPUT)" --data "$(RETAIL_DATA_ROOT)" --emulator $(PCSX2)

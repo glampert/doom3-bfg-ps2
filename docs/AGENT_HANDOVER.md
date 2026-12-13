@@ -1,57 +1,39 @@
 # Agent handover
 
-Reviewed **2026-11-02**, after the pad and debug USB keyboard, the Campaign and
-Settings screens, the merged UI gates, the removal of the authored placeholder UI, the
-target rename, and the memory and release-stripping work of 2026-10-30/31 (release ELF
-3.48 MB), each against the current source manifests.
-This is a continuation guide; [AGENTS.md](../AGENTS.md) supplies the coding, build and
-Git rules. Runtime evidence remains in [PORT_STATUS.md](PORT_STATUS.md).
+Reviewed **2026-12-13**. This is a continuation guide; [AGENTS.md](../AGENTS.md) supplies the
+coding, build and Git rules, [TODO.md](TODO.md) every pending item, and
+[PORT_STATUS.md](PORT_STATUS.md) the runtime evidence of what is done.
 
 ## Read first
 
-1. [Current status](PORT_STATUS.md#current-snapshot--2026-10-31), the latest
-   [console charset acceptance](PORT_STATUS.md#retail-console-charset-2026-10-22), the
-   [pre-rendered glyph acceptance](PORT_STATUS.md#pre-rendered-menu-glyphs-2026-10-22), the
-   [paletted UI acceptance](PORT_STATUS.md#paletted-retail-ui-textures-2026-10-21) and the
-   [full-dialog acceptance](PORT_STATUS.md#original-dialog-drawn-in-full-2d-6-third-slice).
-2. [2D renderer roadmap](plans/RENDERER_2D_PLAN.md), especially implementation progress,
-   next selected work and required mask/blend gates, and the
-   [3D rendering architecture plan](plans/RENDERING_ARCHITECTURE.md), which owns the
-   world renderer, VU1 programs, lighting, shadows, skinning and the asset re-export.
-3. [Retail UI pipeline](RETAIL_UI_PIPELINE.md#scoped-retail-timeline-execution) and
-   [developer controls](DEVELOPMENT.md#production-packages-and-controls).
-4. Applicable [.claude rules](../AGENTS.md#rules-index-clauderules),
-   [build inventory](BUILD_INVENTORY.md) and [reuse inventory](REUSE.md).
+1. [TODO.md](TODO.md), and the [current snapshot](PORT_STATUS.md#current-snapshot--2026-12-13).
+2. The plans: the [3D rendering architecture](plans/RENDERING_ARCHITECTURE.md) (world renderer, VU1
+   programs, lighting, shadows, skinning; "As built" paragraphs for what exists), R4's
+   [entity rendering](plans/ENTITY_RENDERING.md), the [implementation plan](plans/IMPLEMENTATION_PLAN.md)
+   (milestones) and the [2D roadmap](plans/RENDERER_2D_PLAN.md).
+3. The [developer guide](DEVELOPMENT.md) (packages, console controls, debug commands) and the
+   [retail UI pipeline](RETAIL_UI_PIPELINE.md).
+4. The applicable [.claude rules](../AGENTS.md#rules-index-clauderules) and their long forms in
+   [reference/](reference/), the [build inventory](BUILD_INVENTORY.md) and the [reuse inventory](REUSE.md).
 
-Dated sections in PORT_STATUS, BUILD_INVENTORY and the original inspection tables
-are historical records. Do not repeat completed header/RTTI/exception/link work or
-use an old source count/limitation as current guidance. Quake measurements are
+Dated sections in PORT_STATUS, BUILD_INVENTORY and the original inspection tables are historical
+records: do not use an old count or limitation as current guidance. Quake measurements are
 reference observations until reproduced here. CLAUDE.md redirects to AGENTS.md.
 
 ## Starting state
 
-The port is not playable. M0–M2 and the retained campaign compile/link gate M2b are
-complete. M3 is partial: the separate game fixture exercises native initialization,
-scripts/events and a restricted player over 331-frame reloads; the authored map
-fixture covers logical models/world/PVS, collision, AAS and one idle native AI.
-Production loads retail mars_city1 through Common's map change (2026-12-02, headless): `map
-game/mars_city1` plays the first of the three sections the map is cooked into (M3_TODO.md,
-"Sections at doors") with the player, and `disconnect` leaves it.
-
-The user's milestones are: main menu with full 2D drawing, then pad/keyboard input,
-then a level boot without the 3D view but with in-game UI, then 3D rendering. The
-original dialog and the shell's start screen now draw in full. Before the shell, the user selected asset
-recompression/re-export and fitting the game into 32 MiB; its first measurements are
-recorded, and its first lever, paletted UI textures, is implemented (see below). Preserve the
-headless/game fixtures. English is the only initial UI language. Sound playback, world
-rendering, save/load and animated campaign AI remain later work. Extend existing native
-renderer/UI fixtures; the user has asked to avoid adding standalone fixture programs
-for each feature.
+The port boots to the original main menu, and its New Game (or `map game/mars_city1`) loads
+mars_city1's first section through Common, the player's view drawn by the VU1 world renderer:
+lightmapped and textured areas streamed by area, switchable lights' layers, in-world GUI screens,
+animated md5 characters lit by ambient probes, the HUD, the pad's commands and the flashlight. The
+map is cooked into three sections cut at doors; moving between them, saves, sound playback and
+the rest of the campaign are pending ([TODO.md](TODO.md)). English is the only UI language. Extend
+existing fixtures and gates rather than adding standalone fixture programs.
 
 | Profile | Working behavior | Explicit limit |
 | --- | --- | --- |
 | Production headless | Common, native console commands, NOMAP ticks, bounded/live quit and complete shutdown; `map game/mars_city1` loads section 0 with the player through `ExecuteMapChange` and runs it, `disconnect` leaves it (exact ledgers from the second cycle, but for the ragdoll solver's tags since 2026-12-04, `make test-headless-retail`) | No input devices headless (the usercmd generator builds empty commands), no view or HUD (no catalog), no saves (M3.6), the other sections not reached yet (S8) |
-| Visible map load | `map game/mars_city1`, or the menu's New Game (sign in, Campaign, New Game, Doom 3, a difficulty), draws the loading screen (the map's cooked picture letterboxed, a progress bar of the load's stages) and loads section 0, then draws the player's view through `idGameLocal::Draw` (the arrival cinematic's camera first; 2026-12-04, its unlit and lightmap-only captures match the reference), and after the cinematics (92 s) the pad drives the player through id's usercmd generator and console bindings (`ps2_pad input` scripts it, `ps2_usercmd` logs it): the gate walks through Sarge's briefing and the office's door into the corridor, its captures matching the reference; the player's HUD (the retail `hud.bswf`) draws over the view on the game's clock, its weapon icons and every text size it draws cooked (2026-12-05); doors, movers, moveables and items draw where the game holds them, the office's door caught sliding open and gating the sound walk (2026-12-05, 2026-12-06); leaving reopens the menu, signed in (`make test-map-retail`); the vertical slice (2026-12-06): `make run-game-menu` boots into the menu, New Game loads the map with its cinematics skipped (`ps2_skipCinematics`, on by default) and the pad walks the player at once, through the office's door into the corridor (the gate's menu session) | The HUD's objective screenshots (absent from the retail data) and the view's damage and tunnel overlays left out by name; entities spawned in play (a dropped weapon) and md5 models (characters, animated props) draw nothing yet; the debug keyboard's usercmd path unrun in a gate; no fullscreen effects or portal sky (they capture the frame); the in-world GUIs draw with their text and texture matrices (RENDERING_TODO R7 G2 and G3, 2026-12-06 to 2026-12-08) but for the five that play a video and two that mask through destination alpha, G4's gate next; the start room's switchable lights draw as layers (2026-12-06) but stay off in section 0, whose cut leaves out the hangar cinematic that switches them (M3_TODO; the gate switches them by hand); with the view and the HUD drawn the debug map holds 25.82 MB, 1.76 MB of heap gap left (the HUD's multiplayer sprites cooked out and id's sprite commands kept as offsets, 2026-12-06) (the reads in play wait for the background loader, M3_TODO "Reads in play"); no intro movie; Resurrection of Evil and the Lost Mission not cooked |
+| Visible map load | `map game/mars_city1`, or the menu's New Game (sign in, Campaign, New Game, Doom 3, a difficulty), draws the loading screen (the map's cooked picture letterboxed, a progress bar of the load's stages) and loads section 0, then draws the player's view through `idGameLocal::Draw` (the arrival cinematic's camera first; 2026-12-04, its unlit and lightmap-only captures match the reference), and after the cinematics (92 s) the pad drives the player through id's usercmd generator and console bindings (`ps2_pad input` scripts it, `ps2_usercmd` logs it): the gate walks through Sarge's briefing and the office's door into the corridor, its captures matching the reference; the player's HUD (the retail `hud.bswf`) draws over the view on the game's clock, its weapon icons and every text size it draws cooked (2026-12-05); doors, movers, moveables and items draw where the game holds them, the office's door caught sliding open and gating the sound walk (2026-12-05, 2026-12-06); leaving reopens the menu, signed in (`make test-map-retail`); the vertical slice (2026-12-06): `make run-game-menu` boots into the menu, New Game loads the map with its cinematics skipped (`ps2_skipCinematics`, on by default) and the pad walks the player at once, through the office's door into the corridor (the gate's menu session) | The HUD's objective screenshots (absent from the retail data) and the view's damage and tunnel overlays left out by name; no fullscreen effects or portal sky (they capture the frame); five in-world GUIs that play a video and two that mask through destination alpha draw nothing; section 0's cut leaves out the hangar cinematic that switches the start room's lights (the gate switches them by hand); the debug map gates need the 128 MB heap; no intro movie; Resurrection of Evil and the Lost Mission not cooked |
 | Visible console | Native console edit/history, close/reopen, capture/final presentation in NTSC/PAL, drawn with the original `textures/bigchars` charset from the cooked catalog | HostFs injection, the DualShock pad and the debug USB keyboard (hands-on check pending); visible packages need `make ui-cook` |
 | Retail fonts | Five English families, native legacy metrics and resident paletted textures | Font/resource screen only |
 | Retail movie inspection | Original shell/dialog dictionaries, full English dictionary and isolated native edit-text layout | Inactive imported timelines |
@@ -65,185 +47,11 @@ for each feature.
 | Retail data boot | Production mounts `_common`/`_ordered`, loads every retail declaration and the host-cooked retail script program (`make script-cook-retail`, 2026-11-18) into `NOMAP` | 9.81 MB debug / 9.54 MB release heap backing before any map (see memory-budget.md); no retail map or in-game UI yet |
 | Console boot | `iop_boot.cpp` finds the package on `host:`, or resets the IOP and searches the HDD then USB with embedded storage drivers the heap reclaims; later drivers load from `irx/`. The pad takes either port (2026-11-17) | The USB path ran on a console (2026-11-23: a debug mars_city1 viewer package, pad and keyboard up); HDD untested; only debug builds show a fatal error on screen |
 
-Recent implementation: the 2026-10-24 menu and device slices (`ea039bf`, `75b25f7`,
-`b3ec5e3`), the UI gate merge (`76ca5bf`), the placeholder-UI removal (`1559a2a`) and the
-2026-10-30/31 size work (`e49b7bb`, `8a2ce5b`, `7fe5df0`, `862e439`, `6565ac7`). Earlier:
-`dd04ab0` (scoped native timelines/widget owners), `ec0df7a` (additive blending),
-`ac9de81` (convex masks) and `1f045d8` (fixture consolidation). Later README cleanup is preserved. `6843948`
-removed the copied Quake II Makefile; do not restore or link to
-`docs/reference/quake2.Makefile`. The build does not require a sibling checkout. The
-external Quake II repository remains a reuse/reference source when available.
-
 ## Next implementation sequence
 
-Since 2026-11-03 the selected work is 3D rendering, in
-[RENDERING_TODO.md](plans/RENDERING_TODO.md). R2's work items are done (the sky, the
-declaration-text lever, the world texture streaming, the static mesh props merged into the world and
-mid-pass texture eviction, the GUI and skinned props, the rigid entities at rest (doors, movers),
-chroma subdivision and the translucent stages); the moveables and items whose models come from .def
-files, texture matrices on area surfaces (the in-world GUIs apply theirs since 2026-12-08, R7 G3) and
-cube-map stages are what mars_city1 still lacks; the PC reference
-captures wait for R7's draws (the user's call on 2026-11-24). The R2 gate's emulator checks are in
-`make test-world-retail` since 2026-11-25 (probes against the `.bproc`, the door gating sound,
-exact load cycles, a frame-logged tour). Its console run came back on 2026-11-26 (PORT_STATUS,
-"First console frame log": the tour from the HDD and USB, `make BUILD=release
-stage-perf-world-retail`, summarised by `src/tools/scripts/frame_log.py`): mid-pass evictions and
-serial frames cost the most, and RENDERING_TODO lists the fixes by what they cost the tour. Four
-are in (2026-11-26): mid-pass victims no longer walk the plan, the debug keyboard is off unless
-`ps2_keyboard` is set, Common frames pipeline (`ps2_pipelineFrames`) and streaming reads gather
-neighbouring files; splitting VU1 from GS time remains. A later console run compares with
-`frame_log.py --compare`. Load-game waits for M3, which the user chose to do before R3
-(2026-11-25): Common owning a game-loaded map in production. M3 is under way as three sections
-cut at doors (M3_TODO.md, "Sections at doors"): S1 to S6 are done (each section within its memory
-target) and S7's headless part (M3.3's map change through Common) since 2026-12-02. Streaming (2026-11-24) loads textures
-one at a time on the background loader thread, not as the planned dictionaries, which mars_city1's
-measurements ruled out (RENDERING_ARCHITECTURE.md 10.5). Planned, not
-scheduled: the PS2 data package repacks every asset, with no PC, Xbox 360 or PS3 data and the
-declaration text in its own container sorted for loading
-([IMPLEMENTATION_PLAN.md](plans/IMPLEMENTATION_PLAN.md#ps2-data-package-planned-2026-11-24)). The numbered sections below are the earlier UI
-sequence, kept for its open items (screens below Campaign and Settings other than New Game and
-Difficulty, hardware validation).
-
-### 1. Asset recompression and the 32 MiB budget
-
-Selected by the user on 2026-10-20, after the first full UI picture. The first
-measurements are in
-[PORT_STATUS](PORT_STATUS.md#memory-budget-investigation-ui-formats-and-the-retail-boot-2026-10-20):
-
-- **UI pages.** PSMT8 with one CLUT per atlas image is near-lossless (47.5–55.6 dB),
-  while per-page palettes band smooth gradients. Halving images never drawn above
-  about 1.25× is free at the 1280×960 stage's on-screen scale (85–96% of menu and HUD
-  texels). PSMT4 suits only the alpha-only fonts, which need 98 English glyphs each.
-  Candidate per-screen sets are 0.1–1.2 MB and fit GS memory beside the framebuffers,
-  against 1.6–15.7 MB of RGBA32 pages now. Facts and method:
-  [gs-renderer.md](reference/gs-renderer.md#retail-ui-page-format-survey-2026-10-20).
-- **Retail boot.** At 2026-10-20: `make test-headless-retail` reaches `NOMAP` with every retail
-  declaration and the full `doom_main.script`: 13.5 MB of heap backing (14.5 MB arena)
-  before any map, leaving 6.4–6.8 MB. The owners are declaration text (4.76 MB), script
-  (2.83 MB), declaration objects and names (3.0 MB), container tables (1.08 MB) and
-  smoke particles (0.68 MB). Per-allocation overhead accounts for 3.32 MB of the backing.
-  Current ledgers (the cooked script program, multiplayer and developer code compiled out)
-  are in [memory-budget.md](../.claude/rules/memory-budget.md).
-- **Cooked script program (2026-11-18).** Production loads the retail program compiled on the
-  host (`src/tools/script_cook`): 3.62 MB less debug heap backing at `startup-game`, 39,838
-  fewer allocations and about nine seconds less boot. `make test-script-image` proves the host
-  cook equals an EE compile byte for byte. Open: no production gate executes script code yet
-  (production loads no map), and the game test images keep compiling scripts (compiler mode),
-  so the image-mode interpreter structures run only once a production map loads; converting
-  the game fixtures to cooked programs would cover them. Script threads (7,072 bytes each,
-  `LOCALSTACK_SIZE` 6,144) are the next script-memory lever.
-
-Proposed order; the user chose lever 1 first:
-
-1. **Paletted UI textures — accepted in debug on 2026-10-21.** The user asked
-   for a host C++ re-export suite with a shared texture library, everything halved for
-   a first pass (PDA and pause included), English-only fonts, aggressively shared
-   palettes, PSMT4 where it holds and RLE on disc. `asset_reexport` and
-   `src/tools/assets/` convert the UI to GSTX ([pipeline](RETAIL_UI_PIPELINE.md#converted-textures-gstx)):
-   763 KB on disc, 1.98 MB decoded for all 16 textures. The target's `PalettedImage`
-   keeps pages resident. The debug emulator gates pass in NTSC and PAL; the dialog
-   draws a frame in about 60 ms in debug PCSX2 (1.6 s before) with a 1.46 MB smaller
-   loaded heap. Next: the user's visual pass over `build/ui-previews` (halved thin
-   fonts lost their solid stroke interior), and the release gates when asked.
-   **The console** draws the original `textures/bigchars` charset from the catalog since
-   2026-10-22 (full resolution through `texture_policies`); the 5×7 generator is now only
-   the core renderer test's fixture, and every visible package stages the cook.
-   **Menu text** draws from pre-rendered glyphs since 2026-10-22, at the user's choice
-   after the dialog's labels aliased ([pipeline](RETAIL_UI_PIPELINE.md#pre-rendered-glyphs)):
-   `conversion.glyph_sets` lists Sarasori's six dialog sizes and four start-screen sizes,
-   and four Arial Narrow sizes for the start screen. Each screen that draws more text
-   logs its sizes once (`UI glyph size ... prerendered=no`); add them to the profile as
-   the shell's screens come up. Since 2026-10-23 a set image holds one 1:1 band
-   placement per page and each catalog entry carries its glyph's rectangle (UICT4), so a
-   set grows by 20 catalog bytes per glyph and size, up to sixteen 512×512 pages.
-2. Partly done on 2026-10-30/31 (smaller buffers, 16-bit event maps, BSS cuts; see
-   [memory-budget.md](../.claude/rules/memory-budget.md)). Remaining, measured by
-   `test-headless-retail`: a smaller tagged header or
-   small-block pools, heap-string container names, a PS2-sized smoke pool and script
-   limits sized to the retail program.
-3. Done 2026-11-24: declarations read their text on demand from the containers
-   ([PORT_STATUS](PORT_STATUS.md#declaration-text-on-demand-2026-11-24)), 4.4 MB of boot heap.
-4. A retail level's logic state (entities, collision, AAS, PVS topology) beside the
-   in-game movies, with `.map` brush/patch text stripped at cook time.
-
-Record measurements for each lever before and after; prune content only with the
-user's agreement.
-
-### 2. Shell drawing: start screen drawn in full (2026-10-23)
-
-The shell's draw features have GS paths since 2026-10-23
-([GS notes](reference/gs-renderer.md#doom-swf-outlines-color-terms-screen-and-depth-masks-2026-10-23)):
-line records draw as GS lines; RGB additive color terms in a fog-colored second pass;
-screen (mode 4, the PC's `Cd + Cd × S`) one channel per pass with channel CLUTs; masks the
-convex CPU bridge refuses go into the depth buffer, one at a time. Every primitive writes
-TEST with ZTE 1. `ps2_uiRetail draw shell` draws the original shell's start screen in full
-and its gate (now the `shell` step of `make test-ui`) accepts it in NTSC and PAL
-([record](PORT_STATUS.md#original-shell-drawn-in-full-2d-6-fourth-slice)).
-
-Open items, roughly in order:
-
-- **The native screens.** Done for the start and root screens on 2026-10-23: the native
-  handler fills the prompts and the carousel (item 3 below). The minimal owner's
-  `draw shell` mode borrows only the admitted carousel cover and the Credits callback.
-- **Text sizes.** The start and root screens' text draws from pre-rendered glyphs since
-  2026-10-23 (Sarasori at heights 10, 13 and, outlined, 10 and 18; Arial Narrow at 2.5
-  and 3; per standard). Later screens log their missing sizes once
-  (`UI glyph size ... prerendered=no`); add them to `conversion.glyph_sets` as they come
-  up. A set holds at most 32 sizes (raised from 16 on 2026-10-24, before the next
-  screens; Sarasori has 14) and its image at most 16 page bands.
-- **Frame cost.** A debug PCSX2 shell frame takes 100–140 ms with one timeline step per
-  frame and about 330 ms on the real-time clock (up to ten steps per frame); it draws about
-  1,070 triangles and a dozen masks. Every triangle writes its full state and CLUT load,
-  masked content clips on the EE, and outlines draw twice as GL does. Measure release,
-  then batch state.
-- **Limits kept.** Two non-convex masks at once, additive alpha terms and blend modes
-  other than add and screen stay refused; `runtime_ready=false` until the complete
-  feature/resource contract holds.
-
-### 3. Connect the offline native menu
-
-Started 2026-10-23: the native `idMenuHandler_Shell`, with its press-start, root and
-credits screens, owns the admitted shell (`ps2_uiRetail menu`, the `menu` step of `make test-ui`;
-[record](PORT_STATUS.md#native-shell-menu-start-and-root-screens-2026-10-23)). Handlers
-and movies use platform 1, the PS3 layout. Key events reach it through Common's event
-loop (`ps2_uiRetail key NAME`; [record](PORT_STATUS.md#native-shell-menu-key-input-2026-10-23)):
-accept signs in, the arrows move the root's focus and back returns to press-start.
-The root's Quit opens Common's native confirmation through its dialog manager
-([record](PORT_STATUS.md#native-quit-dialog-through-commons-dialog-manager-2026-10-24)),
-and its pad button tags draw as the PS3 prompt art
-([record](PORT_STATUS.md#pad-prompt-icons-in-retail-text-2026-10-24)). A `menu` package
-policy boots into the menu (`make stage-ui-menu`;
-[record](PORT_STATUS.md#booting-into-the-native-menu-2026-10-24)). Next, in order:
-
-- **Other screens.** Credits, Campaign and Settings are bound
-  ([record](PORT_STATUS.md#campaign-and-settings-screens-2026-10-24)), and New Game and
-  Difficulty (2026-12-03, which start the campaign); the other screens below them (Load, Controls,
-  Game Options, System Options) come next, each as a
-  reviewed subset with its text sizes cooked. A move into an unbound screen fails by
-  name until then. Entering Credits (its list read from `base/credits.txt` as it opens) draws and
-  scrolls in release builds (PCSX2, 2026-11-29), but debug builds stop on the owner's
-  "ancestor widget refresh unavailable" check: `updateCredits` rewrites `menuCredits` from
-  a script running inside it, which the admission does not allow yet. Its text sizes
-  are not cooked either (`prerendered=no`).
-- **Keyboard and pad.** Done on 2026-10-24 (`src/ps2/input/`): the pad posts `K_JOY*` and
-  stick keys, the debug USB keyboard posts keys and characters; polled as `quake2-ps2`'s
-  keyboard is. Verified by bring-up logs in the console gate; typing and pad presses in
-  PCSX2 still need a hands-on check ([record](PORT_STATUS.md#pad-and-debug-keyboard-devices-2026-10-24)).
-  The original plan: ps2kbd raw non-blocking reads, polled
-  every 250 ms while idle and every frame only while a key is held or within 10 s of the
-  last key, with capped reads per frame. Each read is an IOP file round trip, so polling
-  every frame has a real cost on hardware. Since 2026-11-26 the keyboard is off unless
-  `ps2_keyboard` is set, and an idle one is read once a second, never while the loader reads
-  (a console's frame log showed its reads waiting behind the loader's).
-
-The minimal owner of the older harness modes borrows a five-slot carousel with only the
-admitted Doom 3 cover and the native Credits callback. Avoid enabling all deferred
-menu/online/save/video paths to satisfy one screen.
-
-2D-7 requires a recognizable original root, at least 600 responsive frames, menu and
-console transitions, quit/confirmation, stable warm ledgers and full shutdown.
-Unavailable campaign/network/save/video actions must be explicit. Physical
-keyboard/pad hands-on verification and real PS2 acceptance remain 2D-8.
+The selected work is the rendering features (the user's direction, 2026-12-12: finish them before a
+memory pass for the debug build's 32 MB map gates). Pick from [TODO.md](TODO.md) with the user, one
+feature at a time; mid-feature run only the debug gates it touches, the full debug set at its end.
 
 ## Code entry points and ownership
 

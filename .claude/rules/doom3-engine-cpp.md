@@ -146,7 +146,7 @@ file keeps only what most engine edits need.
   collision model (no `.preload` manifest, no precache in `CacheDictionaryMedia`, `idTarget_SetModel`
   or `CacheWeapon`'s brass), so a `.bcmodel` loads when a clip model first names it; a weapon's
   `model_view` and `model_world` modelDefs load when `GetWeaponDef` selects it. Both are synchronous
-  reads in play (M3_TODO, "Reads in play"). Reach these models through `LoadModel`/`TrmFromModel` and
+  reads in play ([TODO.md](../../docs/TODO.md), "Reads in play"). Reach these models through `LoadModel`/`TrmFromModel` and
   `SetModel`; never assume a preload made them resident.
 - **Binary models load without silhouette data** (2026-11-29, tagged in `Model.cpp` and
   `Model_md5.cpp`): no silhouette indexes, duplicate vertices or silhouette edges, which only
@@ -223,7 +223,7 @@ file keeps only what most engine edits need.
   binds its def to its cooked layer by name (`world::BindLight`) when it creates it and unbinds it when
   it frees it; a layer's level follows its lights' shader colours, so On/Off, levels and fades show
   with no other call. A light the game never spawns leaves its layer dark. mars_city1's start-room
-  lights stay off in section 0: the hangar cinematic that switches them lies in section 2 (M3_TODO).
+  lights stay off in section 0: the hangar cinematic that switches them lies in section 2 ([TODO.md](../../docs/TODO.md), "Sections and transitions").
 - **No `.skin` files on the PS2: a map's skins are cooked** (2026-12-12): production registers no
   `skins` folder (id's `Init2`, sound shaders too), and the world cook writes `<map>.d3ks`
   (`ps2/game/skin_table_format.h`), the skins the map's entities name with only the remaps of materials

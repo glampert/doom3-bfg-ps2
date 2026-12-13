@@ -71,7 +71,7 @@ struct GameLights
     u32 firstLayerPage = 0;   // the layers' pages follow the static light's
 };
 
-// The in-world GUIs (D3WD v9 Guis, RENDERING_TODO R7), from the game's first bind on: each bound game
+// The in-world GUIs (D3WD v9 Guis, R7; RENDERING_ARCHITECTURE 13.3), from the game's first bind on: each bound game
 // entity's GUI records, and the coming pass's GUIs. Each GUI redraws into the 2D collector and its
 // triangles are packed on the EE into world batch packets of their own (world_gui.cpp), which the
 // pass draws after its glows through the world program under the GUI's matrix: a run of draws of

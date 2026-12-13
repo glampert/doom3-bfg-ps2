@@ -203,7 +203,7 @@ HUD_WEAPON_REGIONS = {"crosshair": HUD_REGIONS["crosshair"], "icon": (0.40, 0.50
 HUD_WEAPON_REQUIRED = {"icon": 500, "pickup": 100, "weapon": 1500}
 GLYPH_FALLBACK_RE = re.compile(r"\[D3BFG\] UI glyph size font=(\S+) scale=(\S+) stroke=(\S+) prerendered=no")
 MATERIAL_LEFT_OUT_RE = re.compile(r"\[D3BFG\] SWF material left out name=(\S+)")
-# The in-world GUIs (RENDERING_TODO R7 G4): each pass's GUIS line, each drawn GUI's corners in the world,
+# The in-world GUIs (R7 G4): each pass's GUIS line, each drawn GUI's corners in the world,
 # and where every bound GUI lies (ps2_world guis list).
 GUIS_RE = re.compile(r"\[D3BFG\] GUIS capture=(\S+) drawn=(\d+) batches=(\d+) dropped=(\d+) packet_bytes=(\d+) peak=(\d+) "
                      r"full_passes=(\d+) text_skipped=(\d+) bound=(\d+) entities=(\S+)")

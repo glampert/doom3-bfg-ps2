@@ -5,9 +5,9 @@ frame pipeline, the VU1 microprogram suite, the seam into id's renderer, lightin
 materials, skinning, the asset re-export and the budgets. It supersedes the renderer rows
 of [IMPLEMENTATION_PLAN.md §8](IMPLEMENTATION_PLAN.md#8-renderer-adaptation) and
 continues from the accepted 2D work in [RENDERER_2D_PLAN.md](RENDERER_2D_PLAN.md).
-Nothing below is implemented yet; every section states what is verified (source, manual,
-retail data) and what is a design decision or an estimate. [RENDERING_TODO.md](RENDERING_TODO.md)
-breaks the gates of section 19 into ordered implementation steps.
+Each section states what is verified (source, manual, retail data) and what is a design decision
+or an estimate; "As built" paragraphs record what the port implements, with dates. Pending work is
+in [TODO.md](../TODO.md); section 19 names the milestones (R0 to R9) its items refer to.
 
 The evidence behind this plan was gathered on 2026-11-02 from id's source in `src/neo`,
 the retail data in `gamedata/d3_bfg`, the GS/EE/VU manuals
@@ -1010,7 +1010,7 @@ Implemented for class A on 2026-11-08 (`assets/light.cpp`, `assets/lightmap.cpp`
   transformed vertices rise 7%, and the lit texels whose rebuilt light misses its colour by more
   than 10% fall from 4.39% to 1.70%. Uniform 64-unit subdivision reaches 1.42% for 63,608
   triangles; the rest is colour that changes within 64 units (shadow edges).
-- Layers (cooked 2026-12-06, RENDERING_TODO R3's L1): each switch group of classes B to D bakes on
+- Layers (cooked 2026-12-06, R3's L1): each switch group of classes B to D bakes on
   copies of the base charts it reaches (same texel grid, its own exposure and chroma), packed onto
   pages after the static ones; a base batch it reaches gets a layer batch of the touched triangles,
   quantised with the base batch's position offset and scale so the GS finds the same depths. The
@@ -1128,6 +1128,7 @@ As built (2026-12-13, R5's first steps):
   instructions (460) and the clipper 616: the swap region holds 1,342 of its 1,408, and the clipper
   ends at 2,024 of micro memory's 2,048. The skinned strip path keeps its pipelining (`vu_cost.py
   --skins` 131,269 cycles against 131,300 over the marine). Models are not culled to the light.
+- **The whole path** is explained in [flashlight.md](../reference/flashlight.md).
 - **The reference** (F5). The projector phase draws lightmapped alone too: the light's image streams
   with the pages, and the second draw adds the untextured colour (128) weighted by the light, which
   `world_reference.py` models (`eye_projector`, `rasterize`'s `projector`: the cook's
@@ -1670,7 +1671,7 @@ to memory images belongs with R8.
     - Prefetch one portal deeper if console runs show misses.
     - The lightmap pages are shared by nearly every area: per-segment pages would let them stream too.
 - **Packets streamed by area (2026-11-30).** The world's batch packets follow the textures (the memory
-  plan's step 8, M3_TODO.md):
+  plan's step 8):
   - **The file.** D3WD v7 puts the packets last, each area's batches' packets together, with their FNV
     in the area record and each batch's area in its record (`world.h`). A map's world reads
     everything before them, 1,997,824 of mars_city1's 5,777,248 bytes (`world::Open`); each area's

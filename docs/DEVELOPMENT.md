@@ -151,8 +151,7 @@ Retail UI commands and staging are described in the
 widget owners while retaining the separate text inspection screen.
 `ps2_uiRetail dialog quit` draws the original dialog in full with Common's quit
 message. `ps2_uiRetail draw shell` draws the original shell, and
-`ps2_uiRetail menu` / `key NAME` open and drive the native menu (`make stage-ui-menu`);
-screens below Campaign and Settings remain pending. To inspect the current
+`ps2_uiRetail menu` / `key NAME` open and drive the native menu (`make stage-ui-menu`). To inspect the current
 original-game resources:
 
 ```sh
@@ -194,9 +193,9 @@ key/console events, the static game API and `idGameLocal::Init`, plus CPU render
 and silent sound bookkeeping. Common processes console events, commands, offline
 services and native `RunFrame` on the calling thread. Headless mode retains approximately
 60 Hz idle pacing; visible mode presents once per completed Common frame and uses GS
-vsync without an additional sleep. The game remains in `NOMAP`, whose native frame
+vsync without an additional sleep. Without a map the game stays in `NOMAP`, whose native frame
 returns without advancing map simulation. Visible packages bring up the native shell menu, the DualShock pad and a debug USB
-keyboard; map transitions remain pending. Startup checks `base/default.cfg` for existence and optionally executes
+keyboard. Startup checks `base/default.cfg` for existence and optionally executes
 `base/d3bfg.cfg`; desktop bindings are not executed. `quit` / `exit` request ordered
 game/world/console shutdown followed by Common shutdown at the frame boundary.
 
@@ -533,7 +532,7 @@ are synced (`fileXioSync`) only by a debug build's log file.
   Makefile's `INSTRUMENT_DEFS`, on in both configurations for now: `PS2_D3BFG_FRAME_LOG` (the frame
   log and the counters only it reads) and `PS2_D3BFG_GPU_SAMPLER` (the GPU sampler and
   `ps2_world fill`). A Profile build that keeps them and a Release without them are planned
-  ([IMPLEMENTATION_PLAN.md](plans/IMPLEMENTATION_PLAN.md#profile-build-todo-2026-11-26)). Build a
+  ([TODO.md](TODO.md), [design](plans/IMPLEMENTATION_PLAN.md#profile-build-todo-2026-11-26)). Build a
   combination with `make BUILD=release OUTPUT_DIR=build/<dir> INSTRUMENT_DEFS="-DPS2_D3BFG_FRAME_LOG=0
   -DPS2_D3BFG_GPU_SAMPLER=0"`.
 - Source lists in `config/sources.mk` are explicit and audited. Register new backend

@@ -1,8 +1,7 @@
 # Retail UI host inventory and cooking
 
-This records the **2D-5** host pipeline and its scoped native resource/timeline
-profiles. Documentation reviewed **2026-11-02**, with runtime evidence through
-**2026-10-24**. Original shell/dialog dictionaries, English text and checked native
+This records the host pipeline that cooks the retail UI (2D-5 onwards) and its scoped native
+resource and timeline profiles (reviewed 2026-12-13). Original shell/dialog dictionaries, English text and checked native
 timelines can load and execute through separate admission profiles. The original dialog
 and the shell draw in full through a third one, their text from
 [pre-rendered glyphs](#pre-rendered-glyphs), and the native shell handler drives the
@@ -17,8 +16,8 @@ of streaming RGBA pages. The cook keeps `runtime_ready=false` because complete
 drawing/resource closure and the active menu working set remain pending. Masks (convex
 ones on the CPU, any other one at a time in the GS depth buffer), additive blend 8, screen
 blend 4, outlines and RGB color terms are implemented; additive alpha terms and a second
-simultaneous non-convex mask remain refused. See the [renderer roadmap](plans/RENDERER_2D_PLAN.md) and
-[agent handover](AGENT_HANDOVER.md) for the next dialog/shell/menu gates.
+simultaneous non-convex mask remain refused. The open UI items are in [TODO.md](TODO.md); the [renderer roadmap](plans/RENDERER_2D_PLAN.md) holds
+the 2D design.
 
 ## Commands and local data
 
@@ -490,7 +489,7 @@ The `inactive` step of `make test-ui` (and `BUILD=release`) covers both standard
 reloads, full shutdown recovery at the session's end and the malformed-resource cases. Captures and all
 retail files remain under ignored `build/`.
 
-## Validation and remaining gates
+## Validation
 
 `make test-host` runs the synthetic format/cook regressions alongside existing host
 checks and sanitizer C++ harnesses; it needs no retail installation. Coverage includes
@@ -514,8 +513,7 @@ The retail font gate (now the `fonts` step of `make test-ui`) passed debug/relea
 fonts at three scales, seven 120-frame phases, preserved legacy layout metrics,
 source-derived glyph probes, warm reloads and full shutdown recovery. Five fresh-process
 invalid-resource cases pass in each build. See the [resource acceptance record](PORT_STATUS.md#native-english-retail-font-resources-2d-5-slice)
-for matched archives, pixel/cache budgets and measured heap peaks. This gate does not
-admit a retail BSWF or activate Shell.
+for matched archives, pixel/cache budgets and measured heap peaks.
 
 The real shell contains 54 mask placements, 29 additive-color placements, blend modes
 0/4/8 and fifteen stroked shapes. Dialog adds ten mask placements and blend modes 0/8.
@@ -524,12 +522,12 @@ foundation. Selected English font/image admission and legacy layout metrics now 
 through the opt-in native resource path. Inactive BSWF dictionaries and isolated
 English text now have a bounded native path.
 The scoped execution path below now adds native timeline and callback ownership for
-initial states. Native blend modes 4 and 8, outlines, RGB color terms, convex CPU masks and a single GS depth mask are implemented; additive alpha terms and a second simultaneous non-convex mask remain refused. Full drawing is admitted per movie from the target preflight (the dialog and the shell). General dynamic resource closure and a measured active-menu working set remain pending. This does not complete milestone
-2D-5 or activate the complete retail menu.
+initial states. Native blend modes 4 and 8, outlines, RGB color terms, convex CPU masks and a single GS depth mask are implemented; additive alpha terms and a second simultaneous non-convex mask remain refused. Full drawing is
+admitted per movie from the target preflight (the dialog and the shell). General dynamic resource
+closure and a measured active-menu working set are open ([TODO.md](TODO.md)).
 
-Retail images keep their converted pages resident; the device's texture budget (2 MiB of owned texels and of texture VRAM)
-remains the global cap, and the measured screens above do not establish the complete
-menu's working set.
+Retail images keep their converted pages resident; the device's texture budget (2 MiB of owned texels
+and of texture VRAM) remains the global cap.
 
 The native menu now opens the shell offline ([native shell menu](#native-shell-menu)). Handlers and movies report platform 1, the PS3 face-button layout, and the minimal owner selects Doom 3 only.
 
@@ -761,8 +759,9 @@ and the [GS rule](reference/gs-renderer.md#retail-ui-page-format-survey-2026-10-
 On 2026-10-20 the user chose that direction as a first pass that accepts some quality
 loss: halve all UI, including the PDA and pause menus; English-only fonts; palettes
 shared aggressively; PSMT4 wherever it holds; RLE on disc. The cook above implements
-it and halves the fonts too, as part of all UI. A later visual pass decides which textures need their resolution or
-color depth back, using the previews; only the conversion policy changes for that.
+it and halves the fonts too, as part of all UI. The visual pass that decides which textures need their
+resolution or colour depth back, using the previews, is open in [TODO.md](TODO.md); only the conversion
+policy changes for it.
 
 ## Cook overview
 

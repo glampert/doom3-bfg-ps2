@@ -199,7 +199,7 @@ coordinates; CLUTs; VRAM and mipmaps.
   layer's ramp at its level (layer pages are only ever read by layers), then adds its diffuse times
   its chroma at `(Cs - 0) x Ad + Cd` with blended tags over the material state's. Only in 32-bit draw
   buffers with lightmaps on; `EndLayerPhase` gives back `BeginDepthPass`'s registers.
-- **Projected lights** (2026-12-13, RENDERING_ARCHITECTURE 8.4 "As built"): the D3TX's projector
+- **Projected lights** (2026-12-13, [flashlight.md](../../docs/reference/flashlight.md)): the D3TX's projector
   textures (v8, `kPackFlagProjector`, Light8 with a black border) are named by their light material;
   `world::SetProjector` has a pass draw a projector phase after the layers, in their blend: each area
   batch into the frame's alpha through `world_lm`'s projector mode (`ProjectorState`, TFX MODULATE,
@@ -211,7 +211,7 @@ coordinates; CLUTs; VRAM and mipmaps.
   `model_skin`'s projector mode, the rows times each entity's transform. Lightmapped alone, the phase
   adds the untextured colour, which the retail world gate holds to `world_reference.py`'s projector.
   Debug `ps2_world projector on|off|status`.
-- **In-world GUIs** (2026-12-06, RENDERING_TODO R7 G2): the game binds each entity's cooked GUI records
+- **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of
   drawing (no flush while it is open). `world_gui.cpp` packs them into world batch packets of the

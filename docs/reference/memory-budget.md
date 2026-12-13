@@ -1262,7 +1262,7 @@ unchanged (8, 10,683 charts).
 
 ## Retail map game data (2026-11-27)
 
-M3.1 (docs/plans/M3_TODO.md): mars_city1's game data loaded the way `idGameLocal::LoadMap` loads
+M3.1: mars_city1's game data loaded the way `idGameLocal::LoadMap` loads
 it, by the debug command `ps2_mapdata game/mars_city1` in the retail headless package, twice. Gate
 run `20261127T123830Z_headless_c4526de5ee87` (debug, requested bytes of the whole ledger; each
 step's peak is its own, `heap::ResetPeaks` between steps):
@@ -1383,7 +1383,7 @@ host-cooked D3AS (`mars_city1.aas48.d3as`, 956,444 bytes) streamed straight into
 
 ### md5 animation frames on first use (2026-11-29)
 
-The memory plan's steps 0 and 1 (M3_TODO). `make HEAP_ARENA_MB=128` now builds the survey's
+The memory plan's steps 0 and 1. `make HEAP_ARENA_MB=128` now builds the survey's
 128 MB debug variant (`build/debug-heap128`; its `PT_LOAD` is 5,202,617, the larger page bitmap),
 and `src/tools/scripts/run_mapspawn.py --heap 128` runs it with `ExtraMemory` set for the one run.
 An md5 animation keeps its header, joints and base frame from `GetAnim` on and reads its bounds
@@ -1677,7 +1677,7 @@ them (gs-renderer rules, "Streamed world packets"). mars_city1's spawn with the 
 
 ### mars_city1 after the memory plan's levers (2026-11-30)
 
-The plan's step 9 (M3_TODO.md, "The memory plan"): `run_mapspawn.py --heap 128 --collision`, debug.
+The memory plan's step 9: `run_mapspawn.py --heap 128 --collision`, debug.
 The spawn takes 33,498,770 bytes requested and, after 60 frames, 35,352,450 (NOMAP 4,398,482; 65.68 MB
 at the M3.2 survey). By owner after the frames: collision 7,397,956 (the world's model 4,083,660, 424
 inline brush models 367,464, 183 model files 1,882,764, the per-trace arrays and the rest), entity
@@ -1687,14 +1687,14 @@ their tables 2,882,320, the render world 2,517,950, lists and hashes 2,455,834, 
 924,104, render entities and lights 670,512, the rest 3,438,675. A drawn game adds the streamed copies
 (the whole tour's peaks: 3,387,072 of textures, 1,572,480 of packets) and the HUD and PDA movies (not
 measured): about 40.5 MB against the 27.2 MB heap. What could page by area totals about 9 MB, of which a
-worst-case view keeps about a third; the decision between paging and sections is in M3_TODO.md.
+worst-case view keeps about a third; the decision went to sections, cut at doors.
 After `MapShutdown` 18,445,702 bytes stay and 15,111,548 after the world unloads, against 4,398,482
 before the map: the models, animations, AAS and declarations id keeps until the next level load
 purges them (M3.3).
 
 ### Section 0 through Common's map change (2026-12-02)
 
-M3.3's first loads (`map game/mars_city1`, debug, the normal 32 MB heap; M3_TODO.md, M3.3 and S7).
+M3.3's first loads (`map game/mars_city1`, debug, the normal 32 MB heap; M3.3 and S7).
 `ExecuteMapChange` loads section 0 with the player, runs its 100 settling frames, and the ledger after
 20 more is 22,845,684 bytes requested (23,033,256 backing, 78,540 allocations; 4,398,802 before the
 map), against the 19,969,698 of `ps2_mapspawn ... section 0` without a player. The player's share:
@@ -1884,7 +1884,7 @@ release, 3,380,984 debug.
   matrices), 496 bytes; a test build with the physics at `-O2` gave 4 and 36 fewer. The same 120 game
   frames ran each cycle, the seed is fixed, and filling idlib's static temp matrices with a pattern
   changed nothing; `HEAD` and the `-O2` build passed by matching on one outcome. The gate now requires
-  only those tags to differ (production.md); finding what the settling depends on is M3_TODO's.
+  only those tags to differ (production.md); finding what the settling depends on is in [TODO.md](../TODO.md).
 
 **Left as levers** (unmeasured unless stated): release `-Os` above; the fixed buffers sized by
 `MAX_GENTITIES` and `MAX_EVENTS` ("Smaller static buffers", later work: the event pool 147,456 bytes,

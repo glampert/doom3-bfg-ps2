@@ -1200,7 +1200,7 @@ list and 53,248 of hash, kept for the game's `#str_` strings. The PS2 now cooks 
 
 M3.4 needed memory, and two of id's caches held models the map's opening never uses (memory-budget
 reference, same title: 1.33 MB). Both now load with their first user, a synchronous file read in
-play (M3_TODO "Reads in play, for the background loader" lists them for the background loader).
+play ([TODO.md](../TODO.md), "Reads in play", lists them for the background loader).
 
 - **No collision model is preloaded.** id loads every model of the map's `.preload` manifest in
   `idCollisionModelManagerLocal::Preload`, and `idGameLocal::CacheDictionaryMedia` calls `LoadModel`
@@ -1295,7 +1295,7 @@ M3.4's first step: the screen draws what the game draws, not the world viewer's 
   section's cooked world from the pose and field of view the `PLAYERVIEW` line logs (`--fov-y`): the
   game's view math (CalcFov on the 4:3 picture, the camera's offset, `RenderScene`) against the
   viewer's. Both match at 100 % in NTSC and PAL. Textured, the camera's whole view is the hangar
-  window, black from the viewer at the same eye too (M3_TODO).
+  window, black from the viewer at the same eye too.
 - **Memory.** A drawn view streams its areas' packets and textures into EE copies (1.5 MiB and
   2 MiB budgets): at the camera's pose 1.98 MB of `TAG_RENDER` in 121 allocations, so the debug map
   holds 24.41 MB at `test-map-retail`'s `maploaded` (22.43 MB undrawn), 3.2 MB of heap gap left.

@@ -13,7 +13,7 @@ sources, three VU microprograms and 370 compile database entries (the GSTX v2 va
 joined core backend and resident support on 2026-11-08). On 2026-11-07 the nine
 renderer frontend units the PS2 renderer replaces (light and model passes, interactions, the
 shadow-volume jobs, deforms and the gui model) moved from campaign runtime to PS2 replacement. The current acceptance state is the "Current snapshot" section of
-[PORT_STATUS.md](PORT_STATUS.md#current-snapshot--2026-10-31). Later
+[PORT_STATUS.md](PORT_STATUS.md#current-snapshot--2026-12-13). Later
 sections retain dated source/size snapshots; their earlier counts are historical.
 
 ## Reviewed upstream projects

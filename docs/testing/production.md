@@ -50,7 +50,7 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   `-Os` in debug (2026-12-04) the third load holds 1 contact constraint and 9 solver matrices fewer
   than the second (496 bytes), a layout with the physics at `-O2` 4 and 36 fewer, while `HEAD` and
   the `-O2` build matched by chance; the same 120 game frames run each cycle and the random seed is
-  fixed (M3_TODO, "Ragdolls settle by layout"). Figures: 2026-12-02, debug: 8.2 s a load, 23,078,432
+  fixed ([TODO.md](../TODO.md), "Correctness"). Figures: 2026-12-02, debug: 8.2 s a load, 23,078,432
   bytes requested loaded and 6,471,316 left, against 3,963,085 at `startup-game`; 2026-12-03, with
   weapons' view models and collision models on first use and the debug heap's lighter poisoning: 6.6
   to 6.8 s, 21,745,255 and 6,290,904; 2026-12-04, debug's id code at `-Os`: 7.5 to 7.7 s, 21,745,591
@@ -100,7 +100,7 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   other the lightmap pass's model with the whole map's pages (`build/world/mars_city1.lightmaps.raw`;
   the section shares the map's D3TX). Then textured with the in-world GUIs
   (`player_textured_<standard>.tga`) and, after `ps2_world guis off`, without them
-  (`player_textured_noguis_<standard>.tga`; RENDERING_TODO R7 G4, 2026-12-08): the camera looks at the
+  (`player_textured_noguis_<standard>.tga`; R7 G4, 2026-12-08): the camera looks at the
   traffic monitoring console's screen. Each player-view capture logs `[D3BFG] GUIS` (with the drawn
   GUIs' `entities=`) and a `[D3BFG] GUIVIEW` per drawn GUI with its four world corners; projected through
   the capture's pose, every pixel the GUIs change (by more than 24 in a channel) lies within 3 pixels of
@@ -131,7 +131,7 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   where two layers that start on draw (2026-12-06: 99.97 / 99.70 % NTSC, 99.97 / 99.73 % PAL). Release builds lack
   `trigger`: there the session sends none, and the start room's layer must stay dark in both captures
   (2026-12-08; before, release failed here).
-- The walk past the screens (`make test-map-retail-guis`, `--screens`, RENDERING_TODO R7 G4, 2026-12-08): the console
+- The walk past the screens (`make test-map-retail-guis`, `--screens`, R7 G4, 2026-12-08): the console
   session alone, on the 128 MB debug heap (`make HEAP_ARENA_MB=128`; `run_map_retail.py --heap 128` sets
   PCSX2's `ExtraMemory` for the run and restores it), since through the walk the 32 MB debug heap keeps
   0-100 KB of gap and the GUIs' page-outs tip it over at varying stops. After the pistol, `ps2_world guis
@@ -142,7 +142,7 @@ Detailed acceptance for the production ELF's packages: `make test-headless`,
   area) and `GUISKIPS` (candidates left out by reason), and `ps2_memory guiwalk` its ledger. Every stop
   must draw its GUI with no draw left out; the stop nearest the corridor north of the office is captured
   with and without its GUI and checked as the arrival view's. All 57 of section 0's GUIs draw at their
-  stop (2026-12-10; 44 before inline GUI-only entities had a model to cull by, RENDERING_TODO R7 G4);
+  stop (2026-12-10; 44 before inline GUI-only entities had a model to cull by, R7 G4);
   requested bytes run 27.23-27.91 MB (debug) along the walk; the stop nearest the corridor is the
   office's console (`tim_func_static_2627`), 52,590 / 59,779 pixels changed (NTSC / PAL), none outside.
   On a heap above 32 MB, after the pistol (2026-12-12, ENTITY_RENDERING E6), the game's md5 models, which
