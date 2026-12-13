@@ -49,6 +49,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -748,7 +749,28 @@ struct WorldTextureJob
     int skyExtent = 128;
     // A projected light's image: one level of at most this size. A flashlight spreads it over a wall.
     int projectorExtent = 256;
+    // Image paths (prefixes under generated/images/) cooked at their source size, for what the player sees
+    // up close (an arcade cabinet's screen and panel): the job's scale does not apply to them.
+    std::vector<std::string> fullResolution;
 };
+
+// Whether an image (its bimage path, generated/images/<name>#__<flags>.bimage) is one the job keeps at its
+// source size.
+static bool FullResolutionImage(const WorldTextureJob & job, const std::string & image)
+{
+    static constexpr std::string_view kPrefix = "generated/images/";
+    const std::string_view path = std::string_view(image).substr(image.starts_with(kPrefix) ? kPrefix.size() : 0);
+
+    for (const std::string & prefix : job.fullResolution)
+    {
+        if (path.starts_with(prefix))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 static bool ParseTextureJob(const JsonValue & value, WorldTextureJob & output)
 {
@@ -760,7 +782,7 @@ static bool ParseTextureJob(const JsonValue & value, WorldTextureJob & output)
     for (const std::string & key : value.keys)
     {
         if (key != "material_containers" && key != "scale" && key != "min_extent" && key != "max_extent" && key != "min_mip_extent" &&
-            key != "cavity" && key != "cavity_light" && key != "sky_extent")
+            key != "cavity" && key != "cavity_light" && key != "sky_extent" && key != "full_resolution")
         {
             return Fail("unknown textures field: " + key);
         }
@@ -849,6 +871,24 @@ static bool ParseTextureJob(const JsonValue & value, WorldTextureJob & output)
         }
 
         output.skyExtent = size;
+    }
+
+    if (const JsonValue * prefixes = value.Find("full_resolution"))
+    {
+        if (prefixes->type != JsonValue::Type::Array)
+        {
+            return Fail("textures.full_resolution must be an array of image path prefixes");
+        }
+
+        for (const JsonValue & item : prefixes->items)
+        {
+            if (!RelativeDataPath(&item))
+            {
+                return Fail("textures.full_resolution must be relative image paths without '..'");
+            }
+
+            output.fullResolution.push_back(item.text);
+        }
     }
 
     output.enabled = true;
@@ -2105,6 +2145,11 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         GstxV2Texture check;
         TexturePolicy policy = custom != nullptr ? *custom : job.policy;
         policy.formatSource = reference.width > 0 ? &reference : nullptr;
+
+        if (custom == nullptr && FullResolutionImage(job, image))
+        {
+            policy.scale = 1.0;
+        }
 
         if (!CookTexture(pixels, policy, GstxUsage::Diffuse, texture, error) || !WriteGstxV2(texture.image, file, error) ||
             !ReadGstxV2(file, check, error))

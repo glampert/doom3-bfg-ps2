@@ -1973,7 +1973,7 @@ colour set of 518 images, the manifest's 630 animations and the world):
 
 | | Q1 fidelity | **Q2 balanced (default)** | Q3 tight |
 | --- | --- | --- | --- |
-| Colour textures | retail size, `PSMT8`, mips | halved but never below 64 a side (smaller sources kept), `PSMT4` where the error allows (mars_city1's diffuse set: 72 %), mips | halved, all `PSMT4`, mips |
+| Colour textures | retail size, `PSMT8`, mips | halved but never below 64 a side (smaller sources kept), `PSMT4` where the error allows (mars_city1's diffuse set: 72 %), mips; a world job's `full_resolution` image prefixes keep their retail size (mars_city1: the arcade cabinet and its game's sprites) | halved, all `PSMT4`, mips |
 | Whole-level textures | 28.8 MiB | 5.6 MiB | 3.6 MiB |
 | Worst area ring (1-ring) textures | 4.49 MiB | 0.88 MiB | 0.55 MiB |
 | World vertex | 28 B float | 20 B (WA) | 20 B |

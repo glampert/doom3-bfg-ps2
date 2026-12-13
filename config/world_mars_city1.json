@@ -32,7 +32,8 @@
     "scale": 0.5,
     "max_extent": 256,
     "cavity": 1.0,
-    "sky_extent": 256
+    "sky_extent": 256,
+    "full_resolution": ["guis/assets/sttp/", "models/mapobjects/arcade_machine/"]
   },
   "projected_lights": [
     "weapon_flashlight_new"

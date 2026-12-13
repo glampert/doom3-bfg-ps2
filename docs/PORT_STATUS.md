@@ -7974,6 +7974,12 @@ record were already cooked; the first interactive screen exercised on the PS2 ne
   320,216 in GUI units) and each R2 (`ps2_pad input 0 0 0 0 512 4`) punches: the score went 10, 60, 345
   over six presses, with the turkey's bob, the score popups and the gibs drawn
   (`docs/images/game-arcade-turkey-puncher-ntsc.png`). Section 1 loaded in 7.5 s on the 128 MB build.
+- **Full-resolution textures:** played up close, the halved cook blurred the game's logo, its high-score
+  table and the cabinet's panel. A world job's `textures.full_resolution` (image path prefixes under
+  `generated/images/`) cooks those images at their source size; mars_city1's lists
+  `guis/assets/sttp/` and `models/mapobjects/arcade_machine/`: 21 textures, 350,720 bytes more VRAM over
+  the map (about 200 KB while the cabinet is in view), 351,232 more of D3TX. The logo's lettering and the
+  table's names now read on screen.
 - **Not yet:** its sounds and music (no playback); the cursor over an action shows id's Xbox button glyph;
   no gate runs the arcade ([TODO.md](TODO.md), UI).
 - **Acceptance:** debug `test-world-retail` and `test-map-retail` (both sessions) pass on NTSC and PAL;
