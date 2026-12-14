@@ -134,16 +134,14 @@ class MachineTests(unittest.TestCase):
         self.assertNotIn(base + 4, memory)
 
 
-@unittest.skipUnless((vu_cost.VU_BUILD / "world_lm.vsm").is_file() and (vu_cost.VU_BUILD / "world_strips.vsm").is_file(),
-                     "make vu builds the programs")
+@unittest.skipUnless((vu_cost.VU_BUILD / "world_lm.vsm").is_file(), "make vu builds the programs")
 class WorldProgramTests(unittest.TestCase):
     def test_every_vertex_is_sent_across_kicks(self):
         # Short batches fit one window; long ones kick and resend two vertices per extra window.
-        for name, indexed, length in (("world_lm", True, 6), ("world_lm", True, 72), ("world_strips", False, 6),
-                                      ("world_strips", False, 70)):
-            with self.subTest(program=name, vertices=length):
-                cycles, kicks, sent = vu_cost.batch_cycles(vu_cost.load_program(name), batch_packet(strip_of(length), indexed))
-                padded = 4 * ((length + 3) // 4) if indexed else length
+        for length in (6, 72):
+            with self.subTest(vertices=length):
+                cycles, kicks, sent = vu_cost.batch_cycles(vu_cost.load_program("world_lm"), batch_packet(strip_of(length), True))
+                padded = 4 * ((length + 3) // 4)
                 self.assertEqual(sent, padded + 2 * (kicks - 1))
                 self.assertEqual(kicks, 1 if length <= 48 else 2)
                 # A floor, not a pin: each vertex is transformed and sent.
@@ -177,21 +175,15 @@ class WorldProgramTests(unittest.TestCase):
                 self.assertEqual(unlit[1:], (base_kicks, base_sent))
                 self.assertEqual(lit[1:], (2 * base_kicks, 2 * base_sent))
                 self.assertGreater(lit[0], unlit[0] + 8 * length)
-        # world_strips draws no lightmap pass.
-        strips = vu_cost.load_program("world_strips")
-        self.assertEqual(vu_cost.batch_cycles(strips, batch_packet(strip_of(6), False), lit=True)[1:],
-                         vu_cost.batch_cycles(strips, batch_packet(strip_of(6), False))[1:])
 
-    def test_plain_strips_transform_every_repeat(self):
+    def test_shared_vertices_transform_once(self):
         # Two strips sharing two vertices, against two of the same length over distinct ones: the
-        # indexed program transforms each shared vertex once, so the repeats cost it less; the plain
-        # one transforms every entry, so they cost it the same.
+        # indexed program transforms each shared vertex once, so the repeats cost it less.
         shared = [(0, True), (1, True), (2, False), (3, False), (2, True), (3, True), (4, False), (5, False)]
         distinct = [(0, True), (1, True), (2, False), (3, False), (4, True), (5, True), (6, False), (7, False)]
-        lm, strips = vu_cost.load_program("world_lm"), vu_cost.load_program("world_strips")
-        cost = lambda program, strip, indexed: vu_cost.batch_cycles(program, batch_packet(strip, indexed))[0]
-        self.assertLess(cost(lm, shared, True), cost(lm, distinct, True))
-        self.assertEqual(cost(strips, shared, False), cost(strips, distinct, False))
+        lm = vu_cost.load_program("world_lm")
+        cost = lambda strip: vu_cost.batch_cycles(lm, batch_packet(strip, True))[0]
+        self.assertLess(cost(shared), cost(distinct))
 
 
 class DecoderTests(unittest.TestCase):

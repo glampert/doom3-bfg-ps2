@@ -748,9 +748,7 @@ D3TX (2,713,792 bytes) in 4.3 s (about 0.65 MB/s, the load's own work included),
   before the next view. Each lightmap capture must match the reference with the lightmap pass
   modelled (below); the textured captures are checked by eye: no reference models the diffuse
   textures yet. The
-  runner names each view's areas and takes their batches from the cook report's `area_list`, so
-  `make test-world-retail WORLD_TOPOLOGY=strips WORLD_COOK_OUTPUT=build/world-strips` checks a
-  plain-strips cook drawn by `world_strips.vusl` the same way.
+  runner names each view's areas and takes their batches from the cook report's `area_list`.
 - Debug builds then fly (`fly` barrier): from the `east` view, `ps2_world fly on` must log the
   start's pose (yaw 0, pitch 0), and `ps2_world fly input 0 -63 -119 34 0 30` (96 units forward
   while turning 110 degrees left and looking 11.5 degrees down, 30 frames of 1/30 s) must end, by

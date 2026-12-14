@@ -607,7 +607,6 @@ def job_text():
     job = {
         "version": 1,
         "map": "maps/graybox",
-        "topology": "hybrid",
         "shading": {"light": list(LIGHT_DIRECTION), "ambient": AMBIENT},
         "default_color": [0.5, 0.5, 0.5],
         "materials": {name: list(color) for name, color in MATERIALS.items()},

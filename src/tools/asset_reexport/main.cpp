@@ -1071,7 +1071,7 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
 
     for (const std::string & key : root.keys)
     {
-        if (key != "version" && key != "map" && key != "containers" && key != "topology" && key != "shading" && key != "default_color" &&
+        if (key != "version" && key != "map" && key != "containers" && key != "shading" && key != "default_color" &&
             key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
             key != "extra_materials" && key != "models" && key != "entity_meshes" && key != "projected_lights")
         {
@@ -1176,16 +1176,6 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
 
             containers.push_back(item.text);
         }
-    }
-
-    if (const JsonValue * topology = root.Find("topology"))
-    {
-        if (topology->type != JsonValue::Type::String || (topology->text != "hybrid" && topology->text != "strips"))
-        {
-            return Fail("topology must be \"hybrid\" or \"strips\"");
-        }
-
-        policy.topology = topology->text == "strips" ? WorldTopology::Strips : WorldTopology::IndexedStrips;
     }
 
     if (const JsonValue * shading = root.Find("shading"))
@@ -3628,9 +3618,7 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
     return WriteFile(output / (stem + ".lights.json"), report.data(), report.size());
 }
 
-// 'topology', when not empty, replaces the job's ("hybrid" or "strips", already checked).
-static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const fs::path & output, const std::string & topology,
-                          const fs::path & previews)
+static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & previews)
 {
     std::string jobText;
     JsonValue root;
@@ -3654,11 +3642,6 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
     if (!ParseWorldJob(root, map, containers, policy, textures, lightingJob))
     {
         return false;
-    }
-
-    if (!topology.empty())
-    {
-        policy.topology = topology == "strips" ? WorldTopology::Strips : WorldTopology::IndexedStrips;
     }
 
     const JsonValue * const procOverride = root.Find("proc");
@@ -3995,8 +3978,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
     }
 
     std::string report = "{\n  \"map\": " + JsonString(map) + ",\n  \"source\": " + JsonString(source) +
-                         ",\n  \"topology\": \"" +
-                         (policy.topology == WorldTopology::Strips ? std::string("strips") : std::string("hybrid")) + "\",\n";
+                         ",\n";
     report += "  \"areas\": " + std::to_string(world.areas.size()) + ",\n  \"surfaces\": " + std::to_string(world.surfaces.size()) +
               ",\n  \"materials\": " + std::to_string(world.materials.size()) + ",\n  \"portals\": " + std::to_string(world.portals.size()) +
               ",\n  \"nodes\": " + std::to_string(world.nodes.size()) + ",\n  \"skipped_models\": " + std::to_string(stats.skippedModels) +
@@ -5392,7 +5374,7 @@ static bool CookAnims(const fs::path & data, const fs::path & jobPath, const fs:
 static void Usage()
 {
     std::cout << "Usage: asset_reexport ui --data DIR --job FILE.json --output DIR [--previews DIR]\n"
-                 "       asset_reexport world --data DIR --job FILE.json --output DIR [--topology hybrid|strips] [--previews DIR]\n"
+                 "       asset_reexport world --data DIR --job FILE.json --output DIR [--previews DIR]\n"
                  "       asset_reexport map --data DIR --job FILE.json --output DIR\n"
                  "       asset_reexport sections --data DIR --job FILE.json --output DIR [--world FILE.d3wd]\n"
                  "       asset_reexport models --data DIR --output DIR\n"
@@ -5404,8 +5386,8 @@ static void Usage()
                  "--previews also writes <output>.original.png and <output>.converted.png per texture.\n"
                  "world cooks <data>/<map>.proc, the map the job names, into <output>/<name>.d3wd and\n"
                  "<name>.report.json; with containers listed, it reads generated/<map>.bproc from them.\n"
-                 "--topology replaces the job's batch topology. A job with a textures section also cooks\n"
-                 "each material's diffuse image into <name>.d3tx and <name>.textures.json; --previews then\n"
+                 "A job with a textures section also cooks each material's diffuse image into <name>.d3tx\n"
+                 "and <name>.textures.json; --previews then\n"
                  "writes each texture's original and cooked level 0 as PNGs.\n"
                  "map cooks a world job's <map>.map into <output>/<name>.d3me: its entities and the geometry\n"
                  "CRC its generated/<map>.bcm was built against, for the PS2's idMapFile; and each of the\n"
@@ -5446,7 +5428,6 @@ static int Run(int argc, char ** argv)
     fs::path job;
     fs::path output;
     fs::path previews;
-    fs::path topology;
     fs::path world;
 
     for (int index = 2; index < argc; ++index)
@@ -5456,7 +5437,6 @@ static int Run(int argc, char ** argv)
                             : argument == "--job"                        ? &job
                             : argument == "--output"                     ? &output
                             : argument == "--previews"                   ? &previews
-                            : argument == "--topology" && command == "world" ? &topology
                             : argument == "--world" && command == "sections" ? &world
                                                                          : nullptr;
 
@@ -5506,13 +5486,7 @@ static int Run(int argc, char ** argv)
 
     if (command == "world")
     {
-        if (!topology.empty() && topology != "hybrid" && topology != "strips")
-        {
-            Fail("--topology must be hybrid or strips");
-            return 2;
-        }
-
-        return CookWorldFile(data, job, output, topology.string(), previews) ? 0 : 1;
+        return CookWorldFile(data, job, output, previews) ? 0 : 1;
     }
 
     if (command == "map")

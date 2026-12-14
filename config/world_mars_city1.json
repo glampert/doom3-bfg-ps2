@@ -4,7 +4,6 @@
   "containers": [
     "maps/mars_city1.resources"
   ],
-  "topology": "hybrid",
   "sections": [
     "kitchen_door1",
     "recp_door1"

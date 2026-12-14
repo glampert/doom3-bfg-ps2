@@ -1,9 +1,10 @@
 # VU microprograms and VU0 inline asm
 
 Doom's VU1 programs are VUSL, a GLSL-like language for VU1, since 2026-11-21 (VCL before):
-`passthrough.vusl`, `world_lm.vusl` (cooked D3WD world batches, indexed strips),
-`world_strips.vusl` (plain-strips cooks, for the topology comparison) and `model_skin.vusl` (cooked
-D3SK skinned batches, R4 E3), and the clipper library `clipper.vusl` the other three call. They share
+`passthrough.vusl`, `world_lm.vusl` (cooked D3WD world batches, indexed strips) and `model_skin.vusl`
+(cooked D3SK skinned batches, R4 E3), and the clipper library `clipper.vusl` the other two call.
+`world_strips.vusl`, which drew R1's plain-strips comparison cooks, left on 2026-12-14 with the
+plain-strips topology; the measurements below that name it are history. They share
 `vu_memory.vush` (the data memory map), `world.vush` (the output windows) and `clipper.vush` (the
 library's interface); `world_lm` and `model_skin` also share phase 2, the strip and list passes over a
 batch's stream (`batch_passes.vush`, included after each program's `Batch`). The world
@@ -68,7 +69,7 @@ region ends at 1408 (2020-2047 stay unused).
   VI02-VI09. oxide-vcl gives those values their registers first, and saves the ones that do not
   fit only across the calls: stored when written and loaded back after each call, in their
   registers everywhere else. `world_lm` saves the XTOP base, its list walk's counters and its
-  window state, `world_strips` the XTOP base and its flag masks (0x8000, 0x4000); the strip paths,
+  window state; the strip paths,
   which never call, keep them all in registers. The build notes each one ("crosses a library
   call"); check a new program's notes after adding a call.
 - **The value cache forgets memory at a call**, `uniform` memory apart: a value read before the
@@ -77,8 +78,8 @@ region ends at 1408 (2020-2047 stay unused).
   both and uploads neither again. Its phase 1 is 49 cycles a vertex (`vu_cost.py --skins`, the upper
   pipe's: four joints' rows blended, then the view-projection rows weighted lane by lane); the EE
   unpacks each batch's palette after its vertices (`DisplayList::DrawSkinnedBatch`).
-- Without the library each world program inlines its own clipper: `world_lm` would be 1,520
-  instructions, which leaves the swap region no room for `world_strips`.
+- Without the library `world_lm` would inline its own clipper: 1,520 instructions, more than the
+  swap region holds beside `model_skin`.
 
 ## Writing VUSL for these programs
 
@@ -126,7 +127,7 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   the half under the GIF. `passthrough.vusl` kicks a null GIF tag (NLOOP 0, EOP 1, which
   outputs nothing) second, since an XGKICK stalls until the previous PATH1 transfer ends.
 
-## Doom's world batches (world_lm.vusl, world_strips.vusl)
+## Doom's world batches (world_lm.vusl)
 
 - A cooked packet ends with `ITOP N` and starts nothing: `world::Draw` puts `MSCAL` in the next
   tag's VIFcode (the next batch's REF runs it before its data reaches the other half). Keep
@@ -148,8 +149,8 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   qword 0 `.w` (the clip position's w); the clipper's seed rebuilds w as 1/Q (`div` per corner) and
   blends the pass's UV by the pass float. A lit batch walks its stream again for the lightmap
   pass (ST, RGBAQ and XYZ2 like the base pass: the RGBAQ write is what stores a PACKED ST's Q).
-  `world_lm` is 648 instructions and `world_strips` 370 (2026-11-21, `.vutext` of their objects),
-  both in the swap region; passthrough is resident and the clipper fixed at 1408.
+  `world_lm` was 648 instructions (2026-11-21, `.vutext` of its object), in the swap region;
+  passthrough is resident and the clipper fixed at 1408.
 - The two output windows are absolute (652, 803) and keep alternating across batches through
   `Frame.window` (qword 7); `DisplayList::SetFrameConstants` resets them per frame. Never reopen
   window A per batch: the window a batch writes first must be the one drained by the previous
@@ -171,7 +172,11 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   `model_skin`'s projector mode (F4) runs its base pass's code with the light in the base lanes and the
   vertex's Q in STQ .w (the clipper's `pass` -1), drawing in the other context through the lightmap
   pass's tags the EE gives: 560 instructions, 1,342 of the swap region's 1,408 with `world_lm`; the
-  clipper (616) ends at 2,024. Room is now tight: measure both after any change.
+  clipper (616) ends at 2,024. Room is now tight: measure both after any change. Their shared passes
+  (`batch_passes.vush`) are inlined per call: 566 of `world_lm`'s instructions, 274 of `model_skin`'s.
+  One program for both, the passes written once, freed 158 instructions and cost world batches 12.8 %
+  more VU1 cycles (2026-12-14); a pass chosen at run time ran out of VU registers. Swapping the two
+  programs between phases instead (each upload about 4.5 KB) is the untried way to more room.
 - **A pass drawn over another must reproduce its depth bit for bit** (2026-12-13): the projector and
   the layers' second draws test GEQUAL against the base pass's depth. The clipper first picked the
   vertex's Q for the projector as `z + (x - z)`, a rounding step off `x`: clipped floor triangles near
@@ -187,8 +192,6 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   distance is 0 or at least one ulp of the near distance times `kClipDistanceScale`, which is the
   1/16 the clip passes compare against from a near plane of 1/8 up (`vu::kClipMinNear`).
   `scene::ViewProjection` clamps the near plane there (assertion builds stop).
-- Plain strips keep ADC (0x8000) and the outside flag (0x4000) apart in XYZ2's `.w`; the list
-  path clears the word for its triangles.
 - **world_lm keeps each vertex's six clip flags** in XYZ2's `.w` (`clipbits()`, oxide-vcl `dca192e`:
   FCGET masked to the newest judgement; 0 inside the guard band). The list path sends a triangle
   whole when the OR of its corners' flags is 0 and drops it when their AND is not: corners sharing

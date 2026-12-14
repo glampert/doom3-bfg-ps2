@@ -57,7 +57,6 @@ struct MicroCode
 // side fails the build instead of mis-rendering.
 #include "passthrough.vusl.h"
 #include "world_lm.vusl.h"
-#include "world_strips.vusl.h"
 #include "model_skin.vusl.h"
 #include "clipper.vusl.h"
 
@@ -66,7 +65,6 @@ namespace ps2::renderer::vu
 
 // The generated layouts, by program.
 namespace lm          = vusl::world_lm;
-namespace strips      = vusl::world_strips;
 namespace skinning    = vusl::model_skin;
 namespace passthrough = vusl::passthrough;
 namespace clipper     = vusl::clipper;
@@ -77,9 +75,8 @@ static constexpr u32 kMicroMemInstructions = 2048U;
 // The clipper library (clipper.vush): compiled once, uploaded at the micro address its
 // #pragma library gives, and called there by both world programs. Everything else lives below it.
 static constexpr u32 kClipperAddress = clipper::kMicroAddress;
-static_assert(lm::kClipperMicroAddress == kClipperAddress && strips::kClipperMicroAddress == kClipperAddress &&
-                  skinning::kClipperMicroAddress == kClipperAddress,
-              "the world programs and model_skin call the clipper where it is uploaded");
+static_assert(lm::kClipperMicroAddress == kClipperAddress && skinning::kClipperMicroAddress == kClipperAddress,
+              "world_lm and model_skin call the clipper where it is uploaded");
 static_assert(kClipperAddress + clipper::kInstructions <= kMicroMemInstructions, "the clipper fits micro memory");
 
 // ------------------------------------------------------------------------------------------------
@@ -112,8 +109,7 @@ static_assert(kClipperAddress + clipper::kInstructions <= kMicroMemInstructions,
 using FrameConstants = lm::Frame;
 
 // Every program includes one vu_memory.vush, so their Frame is one type.
-static_assert(std::is_same_v<FrameConstants, strips::Frame> && std::is_same_v<FrameConstants, passthrough::Frame> &&
-                  std::is_same_v<FrameConstants, skinning::Frame> && std::is_same_v<FrameConstants, clipper::Frame>,
+static_assert(std::is_same_v<FrameConstants, passthrough::Frame> && std::is_same_v<FrameConstants, skinning::Frame> && std::is_same_v<FrameConstants, clipper::Frame>,
               "every program reads one Frame");
 static_assert(sizeof(FrameConstants::mvp) == sizeof(math::Mat4), "the transform is copied in from a math::Mat4");
 
@@ -136,7 +132,7 @@ static constexpr u32 kProjectorQword = offsetof(FrameConstants, projector) / 16U
 using Projector = lm::Projector;
 static constexpr u32 kProjectorQwords = sizeof(FrameConstants::projector) / 16U;
 
-static_assert(strips::kFrameAddress == kFrameConstantsAddr && passthrough::kFrameAddress == kFrameConstantsAddr &&
+static_assert(passthrough::kFrameAddress == kFrameConstantsAddr &&
                   skinning::kFrameAddress == kFrameConstantsAddr && clipper::kFrameAddress == kFrameConstantsAddr,
               "every program reads the frame constants at one address");
 static_assert(offsetof(FrameConstants, windowStep) == offsetof(FrameConstants, window) + 4U &&
@@ -151,7 +147,7 @@ static_assert(offsetof(FrameConstants, windowStep) == offsetof(FrameConstants, w
 static constexpr u32 kInputBase = lm::kBatchVifBase;
 static constexpr u32 kInputHalfQwords = lm::kBatchVifOffset;
 
-static_assert(strips::kBatchVifBase == kInputBase && strips::kBatchVifOffset == kInputHalfQwords && skinning::kBatchVifBase == kInputBase &&
+static_assert(skinning::kBatchVifBase == kInputBase &&
                   skinning::kBatchVifOffset == kInputHalfQwords && passthrough::kPacketVifBase == kInputBase &&
                   passthrough::kPacketVifOffset == kInputHalfQwords,
               "every program reads the one double buffer");
@@ -169,9 +165,9 @@ static constexpr u32 kBatchLightmapQwords = 2U;
 static constexpr u32 kBatchStateOffset = lm::kBatchState;
 static constexpr u32 kBatchStateQwords = 9U;
 
-static_assert(strips::kBatchLightmap == kBatchLightmapOffset && strips::kBatchState == kBatchStateOffset &&
-              strips::kBatchListTag == lm::kBatchListTag,
-              "both world programs read the batch state at the same offsets");
+static_assert(skinning::kBatchLightmap == kBatchLightmapOffset && skinning::kBatchState == kBatchStateOffset &&
+              skinning::kBatchListTag == lm::kBatchListTag,
+              "world_lm and model_skin read the batch state at the same offsets");
 static_assert(skinning::kBatchLightmap == kBatchLightmapOffset && skinning::kBatchState == kBatchStateOffset && skinning::kBatchStripTag == lm::kBatchStripTag &&
                   skinning::kBatchListTag == lm::kBatchListTag,
               "model_skin reads the batch state where the world programs do");
@@ -196,7 +192,7 @@ static_assert(kBatchLightmapOffset + kBatchLightmapQwords == kBatchStateOffset &
 static constexpr u32 kWindowA = lm::kWindowsAddress;
 static constexpr u32 kWindowQwords = sizeof(lm::Window) / 16U;
 
-static_assert(strips::kWindowsAddress == kWindowA, "both world programs write the same windows");
+static_assert(skinning::kWindowsAddress == kWindowA, "world_lm and model_skin write the same windows");
 static_assert(kInputBase + 2U * kInputHalfQwords == kWindowA && kWindowA + sizeof(lm::Windows) / 16U == lm::kScratchAddress &&
               lm::kScratchAddress + sizeof(lm::Scratch) / 16U == clipper::kClipAddress,
               "the windows follow the double buffer, then the scratch and the clipper's buffers");
@@ -225,7 +221,6 @@ enum class Program : u8
 {
     Passthrough,
     WorldLightmapped, // world_lm.vusl: one cooked D3WD batch per MSCAL
-    WorldStrips,      // world_strips.vusl: the same in plain strips (gate R1's topology comparison)
     ModelSkin,        // model_skin.vusl: one cooked D3SK skinned batch per MSCAL, its palette unpacked per draw
     Count
 };

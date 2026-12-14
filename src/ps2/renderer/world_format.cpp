@@ -324,7 +324,6 @@ static const char * CheckRecords(Sections & s)
 
     std::uint32_t nextPacket = 0;
     std::uint32_t batchArea = 0;
-    s.indexedStrips = s.batchCount != 0 && (s.batches[0].flags & kFlagIndexedStrips) != 0;
 
     for (std::uint32_t index = 0; index < s.batchCount; ++index)
     {
@@ -336,10 +335,10 @@ static const char * CheckRecords(Sections & s)
             ++batchArea;
         }
 
-        // One program draws the whole pass.
-        if (((batch.flags & kFlagIndexedStrips) != 0) != s.indexedStrips) [[unlikely]]
+        // world_lm draws indexed strips only.
+        if ((batch.flags & kFlagIndexedStrips) == 0) [[unlikely]]
         {
-            return "batches mix topologies";
+            return "batch is not indexed strips";
         }
 
         // A layer batch: one of its area's last ones, of a layer the file has.

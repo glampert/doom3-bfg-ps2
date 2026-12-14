@@ -407,17 +407,12 @@ struct Fit
     std::size_t strips = 0;
 };
 
-int InputQwords(WorldTopology topology, std::size_t vertices, std::size_t indices)
+int InputQwords(std::size_t vertices, std::size_t indices)
 {
-    if (topology == WorldTopology::Strips)
-    {
-        return kWorldHeaderQwords + kWorldVertexQwords * static_cast<int>(indices);
-    }
-
     return kWorldHeaderQwords + static_cast<int>((indices + 3) / 4) + kWorldVertexQwords * static_cast<int>(vertices);
 }
 
-bool TryFit(const std::vector<SourceTriangle> & triangles, std::span<const std::size_t> run, WorldTopology topology, Fit & fit)
+bool TryFit(const std::vector<SourceTriangle> & triangles, std::span<const std::size_t> run, Fit & fit)
 {
     fit = {};
     std::map<std::uint32_t, std::uint8_t> local;
@@ -450,14 +445,14 @@ bool TryFit(const std::vector<SourceTriangle> & triangles, std::span<const std::
         fit.triangles.push_back(triangle);
     }
 
-    if (topology == WorldTopology::IndexedStrips && fit.vertices.size() > static_cast<std::size_t>(kWorldMaxIndexedVertices))
+    if (fit.vertices.size() > static_cast<std::size_t>(kWorldMaxIndexedVertices))
     {
         return false;
     }
 
     fit.stream = BuildStrips(fit.triangles, fit.strips);
     return fit.stream.size() <= static_cast<std::size_t>(kWorldMaxStripIndices) &&
-           InputQwords(topology, fit.vertices.size(), fit.stream.size()) <= kWorldBatchQwords;
+           InputQwords(fit.vertices.size(), fit.stream.size()) <= kWorldBatchQwords;
 }
 
 // A breadth-first walk over shared edges, falling back to the nearest remaining triangle, so each
@@ -989,7 +984,7 @@ private:
             {
                 const std::size_t middle = (low + high + 1) / 2;
 
-                if (TryFit(triangles, rest.first(middle), m_policy.topology, fit))
+                if (TryFit(triangles, rest.first(middle), fit))
                 {
                     low = middle;
                 }
@@ -999,7 +994,7 @@ private:
                 }
             }
 
-            if (!TryFit(triangles, rest.first(low), m_policy.topology, fit))
+            if (!TryFit(triangles, rest.first(low), fit))
             {
                 return Fail("a triangle does not fit a VU1 input half");
             }
@@ -1053,7 +1048,7 @@ private:
                 pieces.pop_back();
                 Fit fit;
 
-                if (TryFit(triangles, piece, m_policy.topology, fit))
+                if (TryFit(triangles, piece, fit))
                 {
                     const LayerSource layer = { &lit, &base };
 
@@ -1091,7 +1086,7 @@ private:
         WorldBatch batch;
         batch.material = static_cast<std::uint16_t>(record.material);
         batch.lightmapPage = page;
-        batch.flags = kBatchLayoutWorldLightmapped | (m_policy.topology == WorldTopology::IndexedStrips ? kBatchFlagIndexedStrips : 0U);
+        batch.flags = kBatchLayoutWorldLightmapped | kBatchFlagIndexedStrips;
 
         if (layer != nullptr)
         {
@@ -1223,24 +1218,9 @@ private:
             Extend(record.bounds, batch.bounds, recordEmpty);
         }
 
-        // The vertex stream: unique vertices for indexed strips, strip order for plain strips.
-        std::vector<Encoded> stream;
-        std::vector<std::uint8_t> indices;
-
-        if (m_policy.topology == WorldTopology::IndexedStrips)
-        {
-            stream = encoded;
-            indices = fit.stream;
-        }
-        else
-        {
-            for (const std::uint8_t entry : fit.stream)
-            {
-                Encoded vertex = encoded[entry & 0x7FU];
-                vertex.position[3] = (entry & kStripIndexAdc) != 0 ? kStripVertexAdc : std::int16_t(0);
-                stream.push_back(vertex);
-            }
-        }
+        // The vertex stream: the unique vertices, and the strip index stream over them.
+        const std::vector<Encoded> & stream = encoded;
+        const std::vector<std::uint8_t> & indices = fit.stream;
 
         const std::uint32_t count = static_cast<std::uint32_t>(stream.size());
         const std::uint32_t indexQwords = static_cast<std::uint32_t>((indices.size() + 3) / 4);
@@ -2559,15 +2539,15 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
             return fail("bad batch record");
         }
 
+        // world_lm draws indexed strips only.
+        if ((batch.flags & kBatchFlagIndexedStrips) == 0)
+        {
+            return fail("batch is not indexed strips");
+        }
+
         if (!CheckPacket(packets.subspan(batch.packetOffset, static_cast<std::size_t>(batch.packetQwords) * 16), batch, error))
         {
             return fail(error + " in batch " + std::to_string(index));
-        }
-
-        // One VU1 program draws a world's whole pass.
-        if (index != 0 && ((batch.flags ^ world.batches.front().flags) & kBatchFlagIndexedStrips) != 0)
-        {
-            return fail("batches mix topologies");
         }
 
         nextPacket += static_cast<std::size_t>(batch.packetQwords) * 16;

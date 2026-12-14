@@ -1,7 +1,6 @@
 {
   "version": 1,
   "map": "maps/graybox",
-  "topology": "hybrid",
   "shading": {
     "light": [
       0.35,

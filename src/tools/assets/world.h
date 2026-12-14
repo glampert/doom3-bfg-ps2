@@ -170,7 +170,6 @@ static constexpr std::uint16_t kBatchNoLightmap = 0xFFFF;
 // BuildStrips and WalkStrips number vertices 0..127 with the ADC flag in bit 7; packets use bit 15.
 static constexpr std::uint8_t kStripIndexAdc = 0x80;
 static constexpr std::uint32_t kStripEntryAdc = 0x8000;
-static constexpr std::int16_t kStripVertexAdc = -32768;
 
 // VU1 data memory (ps2/renderer/vu1progs/vu_memory.vush, plan section 7.2): each input half is 306
 // qwords, of which the last 11 receive the batch's state from the display list (the lightmap
@@ -308,14 +307,6 @@ struct World
     std::vector<WorldProbeGrid> probes;
 };
 
-enum class WorldTopology : std::uint8_t
-{
-    // Unique vertices plus a strip index stream (the plan's default).
-    IndexedStrips,
-    // Vertices repeated in strip order, for the VU1 cost comparison of gate R1.
-    Strips
-};
-
 struct WorldMaterialColor
 {
     std::string material;
@@ -371,7 +362,6 @@ struct WorldLighting
 // base * (ambient + (1 - ambient) * max(0, N.L)).
 struct WorldPolicy
 {
-    WorldTopology topology = WorldTopology::IndexedStrips;
     std::array<float, 3> light = { 0.0f, 0.0f, 1.0f };
     float ambient = 0.5f;
     std::array<float, 3> defaultColor = { 0.5f, 0.5f, 0.5f };

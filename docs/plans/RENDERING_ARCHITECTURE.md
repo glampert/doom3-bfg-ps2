@@ -510,7 +510,8 @@ A better stripper (the greedy one averages three triangles per strip) improves i
 The simulations ran at caps of 48 to 96 vertices (2,626 to 2,094 batches); the 88 cap of
 section 7.2 lands near 2,150 batches for the whole level.
 
-Measured at gate R1 (2026-11-07): the cook writes either topology (`asset_reexport world
+Measured at gate R1 (2026-11-07; plain strips, `--topology` and `world_strips` were removed on
+2026-12-14, the hybrid being the only cooked topology since R1): the cook wrote either topology (`asset_reexport world
 --topology hybrid|strips`, `make world-cook-retail WORLD_TOPOLOGY=strips`), `world_strips.vcl`
 draws plain strips with the same two phases as `world_lm.vcl` (transform in place, then the strip
 or the clipped list path, sequential instead of indexed), and both pass `make test-world-retail`
@@ -2244,7 +2245,7 @@ src/ps2/renderer/
   model.{h,cpp}            model_format.h             skinning.{h,cpp}
   lights.{h,cpp}           shadows.{h,cpp}            materials.{h,cpp}
   anim.{h,cpp}             texture_stream.{h,cpp}     gstx2_format.h
-  vu1progs/ vu_memory.vush world.vush clipper.vush clipper.vusl world_lm.vusl world_strips.vusl
+  vu1progs/ vu_memory.vush world.vush clipper.vush clipper.vusl world_lm.vusl model_skin.vusl
             passthrough.vusl (VUSL since 2026-11-21) world_lit model_rigid model_skin2 model_skin4
             shadow_volume shadow_planar particles ui_2d
 src/ps2/math/ math.h vec_mat.{h,cpp}; src/ps2/qwords.h  (imported from quake2-ps2, 2026-11-03)
@@ -2326,7 +2327,7 @@ R0 and R1 use the test executable's authored map until then: the graybox map
 | Chain rings (2026-11-03) | Each frame's chain starts at offset 0 of its ring; a full ring kicks, waits and restarts at 0 | A continuous ring wrapped by one NEXT tag | Two full-size rings make the wrap pointless; a restart is a counted, debuggable event and the DIRECT path keeps its drain statistic |
 | First level (2026-11-04) | An authored graybox map generated with its `.proc` (`graybox_fixture.py`) | The `headless_map` fixture's `.proc` | That one is two floor quads without walls or shapes, and its portal winding faces area 1, so the view flood would pass it from neither side; it stays as `make test-map`'s fixture |
 | Strip restarts (2026-11-04) | u16 index entries: the vertex's qword offset in the input half with the GS ADC flag in bit 15 (first two entries of each strip) | u8 indices with a restart marker | VU1 has no integer multiply or shift: the program adds the entry to XTOP and writes the flag into XYZ2 as they stand; one byte per entry more on the wire, none in VU memory |
-| Batch topology (decided 2026-11-07) | The unique-vertex strip index hybrid (`world_lm.vcl`) | Plain strips (`asset_reexport world --topology strips`, `world_strips.vcl` in the swap region), cooked and drawn live | Measured on mars_city1 (section 6.1): 93.0 against 122.5 VU1 cycles per triangle, 1.61 against 1.92 MB of packets, 2,138 against 2,286 batches. Both programs' transform is openvcl's unpipelined 51 cycles per vertex, so transforming 1.28 rather than 1.76 vertices per triangle wins; a pipelined transform with plain strips emitting from it could reverse that (an estimate of 25 against 34 cycles), so R9 re-measures before batches are merged |
+| Batch topology (decided 2026-11-07) | The unique-vertex strip index hybrid (`world_lm.vcl`) | Plain strips (`asset_reexport world --topology strips`, `world_strips.vcl` in the swap region), cooked and drawn live until 2026-12-14, when the topology and its program were removed | Measured on mars_city1 (section 6.1): 93.0 against 122.5 VU1 cycles per triangle, 1.61 against 1.92 MB of packets, 2,138 against 2,286 batches. Both programs' transform is openvcl's unpipelined 51 cycles per vertex, so transforming 1.28 rather than 1.76 vertices per triangle wins; a pipelined transform with plain strips emitting from it could reverse that (an estimate of 25 against 34 cycles), so R9 re-measures before batches are merged |
 | Batch packet tail (2026-11-04) | `ITOP N` in the cooked packet; `MSCAL` in the next tag's VIFcode | `MSCNT` or a cooked `MSCAL` address | Packets stay valid whatever micro memory layout `vu::Init` measures, the program keeps openvcl's single exit, and the start costs no qword |
 | Clipped batches (2026-11-04) | A batch with any vertex outside the guard band goes out as a triangle list, its outside triangles through the clipper's fan | Mark clipped triangles ADC inside the strips and append their fans | One extra path, chosen per batch, keeps the strip walk free of flag tests; batches touching the near plane or the band are a few per frame |
 | Cooked map load (2026-11-05) | `InitFromMap` builds areas, portals, nodes and the `_areaN` models from `maps/<name>.d3wd` when it exists; a refused file fails the load; a map without one loads its `.proc` | Always parse the `.proc`, cook only the batches | The PS2 never holds the `.proc` geometry; `make test-map`'s authored map keeps its `.proc` path |

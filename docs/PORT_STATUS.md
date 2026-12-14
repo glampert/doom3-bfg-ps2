@@ -7957,6 +7957,23 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## world_strips removed; VU1 swap room measured (2026-12-14)
+
+- **Removed:** `world_strips.vusl` and the plain-strips topology (the cook's `topology` job key and `--topology`, the
+  Makefile's `WORLD_TOPOLOGY`). Every cook was indexed strips since R1; a level bound one program or the other, so
+  `world_strips` never shared micro memory with `world_lm` and its removal frees none. Both D3WD readers refuse a
+  batch without the indexed flag. mars_city1's D3WD cooks byte for byte as before.
+- **Where the swap region goes** (`world_lm` 782 + `model_skin` 560 of 1,408, 66 free): the shared strip and list
+  passes (`batch_passes.vush`) are inlined at every call: 566 of `world_lm`'s instructions (base and lightmap pass,
+  strip and list) and 274 of `model_skin`'s.
+- **Tried, not adopted:** one program for both with the passes written once after either phase 1: 1,184
+  instructions (158 freed), but world batches cost 102.9 VU1 cycles a triangle against 91.2 (`vu_cost.py` over
+  mars_city1, +12.8 %). The pass chosen at run time, one copy each, runs out of VU registers. A library of the passes
+  would take their pass at run time too, and the library rules (no writes to memory its callers bind, the frame's
+  window state) make it awkward.
+- **Acceptance:** debug `test-world`, `test-world-retail` and `test-models-retail` pass on NTSC and PAL; debug,
+  release, the 128 MB debug build and the core and game test images build; `test-host` passes.
+
 ## Grates cast their pattern in the baked light (2026-12-14)
 
 The light bake's shadow rays pass through alpha-tested casters by their texture's coverage (RENDERING_ARCHITECTURE

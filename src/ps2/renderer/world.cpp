@@ -1,7 +1,7 @@
 // ================================================================================================
 // File: world.cpp
 // Brief: Load a cooked world (its tables, its packets streamed by area, or the whole file) and draw its
-// batches through world_lm.vusl (or world_strips.vusl): frame constants, the depth pass state, one
+// batches through world_lm.vusl: frame constants, the depth pass state, one
 // program bind, then one REF'd batch per cooked packet.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -424,7 +424,7 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
 
     if (skinned)
     {
-        list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
+        list.SetProgram(vu::Program::WorldLightmapped);
     }
 }
 
@@ -476,7 +476,7 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
 
                 if (program)
                 {
-                    list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
+                    list.SetProgram(vu::Program::WorldLightmapped);
                     program = false;
                 }
 
@@ -603,7 +603,7 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
 
     if (program)
     {
-        list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
+        list.SetProgram(vu::Program::WorldLightmapped);
     }
 }
 
@@ -1183,7 +1183,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
     }
 
     gs::BeginDepthPass(list, context);
-    list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
+    list.SetProgram(vu::Program::WorldLightmapped);
 }
 
 bool PlanArea(const Level & level, u32 area)
@@ -1575,7 +1575,7 @@ void EndPass()
 
         if (program)
         {
-            list.SetProgram(level.sections.indexedStrips ? vu::Program::WorldLightmapped : vu::Program::WorldStrips);
+            list.SetProgram(vu::Program::WorldLightmapped);
         }
 
         gs::EndLayerPhase(list, context);

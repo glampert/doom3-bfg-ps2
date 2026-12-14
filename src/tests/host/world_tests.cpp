@@ -948,10 +948,9 @@ static bool ReadText(const char * path, std::string & output)
     return static_cast<bool>(stream);
 }
 
-static WorldPolicy GrayboxPolicy(WorldTopology topology)
+static WorldPolicy GrayboxPolicy()
 {
     WorldPolicy policy;
-    policy.topology = topology;
     policy.light = { 0.35f, 0.25f, 0.9f };
     policy.ambient = 0.45f;
     policy.colors.push_back({ "textures/graybox/floor_light", { 0.62f, 0.62f, 0.60f } });
@@ -1166,10 +1165,9 @@ static bool Graybox()
 
     bool passed = Check(proc.areaCount == 2 && proc.portals.size() == 1 && proc.nodes.size() == 11, "graybox has two areas, a portal and 11 nodes");
 
-    for (const WorldTopology topology : { WorldTopology::IndexedStrips, WorldTopology::Strips })
     {
-        const char * label = topology == WorldTopology::IndexedStrips ? "indexed strips" : "plain strips";
-        const WorldPolicy policy = GrayboxPolicy(topology);
+        const char * label = "indexed strips";
+        const WorldPolicy policy = GrayboxPolicy();
         World world;
         WorldCookStats stats;
         std::vector<std::uint8_t> file;
@@ -1187,9 +1185,8 @@ static bool Graybox()
         const char * targetError = TargetValidate(file, sections);
         passed = Check(targetError == nullptr && sections.areaCount == world.areas.size() && sections.batchCount == world.batches.size() &&
                            sections.surfaceCount == world.surfaces.size() && sections.nodeCount == world.nodes.size() &&
-                           sections.packetBytes == world.packets.size() && sections.mirrorIndexCount == world.mirrorIndices.size() &&
-                           sections.indexedStrips == (topology == WorldTopology::IndexedStrips),
-                       "the target validator admits the graybox and names its topology") &&
+                           sections.packetBytes == world.packets.size() && sections.mirrorIndexCount == world.mirrorIndices.size(),
+                       "the target validator admits the graybox") &&
                  passed;
 
         if (targetError != nullptr)
@@ -1251,7 +1248,7 @@ static bool Graybox()
     WorldCookStats stats;
     std::vector<std::uint8_t> file;
     World read;
-    passed = Check(CookWorld(merged, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && WriteD3wd(world, file, error) &&
+    passed = Check(CookWorld(merged, GrayboxPolicy(), world, stats, error) && WriteD3wd(world, file, error) &&
                        ReadD3wd(file, read, error) && read.entities.size() == 3 && read.entities[0].name == "crate_1" &&
                        read.entities[0].model == crate.model && read.entities[0].axis[1][0] == -1.0f && read.entities[0].folded &&
                        !read.entities[1].folded && !read.entities[2].folded && read.entities[1].partial &&
@@ -1357,7 +1354,7 @@ static bool LargeWorlds()
         std::vector<std::uint8_t> file;
         World read;
         std::string error;
-        const WorldPolicy policy = GrayboxPolicy(WorldTopology::IndexedStrips);
+        const WorldPolicy policy = GrayboxPolicy();
         const bool cooked = CookWorld(proc, policy, world, stats, error) && WriteD3wd(world, file, error) && ReadD3wd(file, read, error);
         passed = Check(cooked && CheckCookedWorld(proc, read, policy, grid.name), grid.name) && passed;
     }
@@ -1373,7 +1370,7 @@ static bool Corruption()
     std::vector<std::uint8_t> file;
     World read;
     std::string error;
-    const WorldPolicy policy = GrayboxPolicy(WorldTopology::IndexedStrips);
+    const WorldPolicy policy = GrayboxPolicy();
 
     if (!Check(CookWorld(proc, policy, world, stats, error) && WriteD3wd(world, file, error), "corruption base cooks"))
     {
@@ -1426,30 +1423,17 @@ static bool Corruption()
                  passed;
     }
 
-    // One program draws a world's pass: the last batch swapped for its plain-strips cook, which is
-    // valid on its own, makes a world neither program can draw.
+    // world_lm draws indexed strips only: a batch record without the flag is refused by both readers.
     const ProcFile large = GridProc(24, 0.0f, 64.0f, 1.0f);
-    World hybrid;
-    World strips;
-    WorldCookStats stripStats;
-    passed = Check(CookWorld(large, policy, hybrid, stats, error) && CookWorld(large, GrayboxPolicy(WorldTopology::Strips), strips, stripStats, error) &&
-                       hybrid.batches.size() >= 2,
-                   "a grid of several batches cooks in both topologies") &&
-             passed;
-    World mixed = hybrid;
-    const WorldBatch & plain = strips.batches.back();
-    WorldBatch & last = mixed.batches.back();
-    mixed.packets.resize(last.packetOffset);
-    mixed.packets.insert(mixed.packets.end(), strips.packets.begin() + plain.packetOffset, strips.packets.end());
-    const std::uint32_t offset = last.packetOffset;
-    last = plain;
-    last.packetOffset = offset;
-    std::vector<std::uint8_t> mixedFile;
-    const bool written = WriteD3wd(mixed, mixedFile, error);
-    const bool hostRefused = written && !ReadD3wd(mixedFile, read, error) && error.find("batches mix topologies") != std::string::npos;
-    const char * targetError = written ? TargetValidate(mixedFile, sections) : nullptr;
-    passed = Check(hostRefused && targetError != nullptr && std::string(targetError) == "batches mix topologies",
-                   "a world mixing topologies is refused") &&
+    World plain;
+    passed = Check(CookWorld(large, policy, plain, stats, error) && plain.batches.size() >= 2, "a grid of several batches cooks") && passed;
+    plain.batches.back().flags &= ~kBatchFlagIndexedStrips;
+    std::vector<std::uint8_t> plainFile;
+    const bool written = WriteD3wd(plain, plainFile, error);
+    const bool hostRefused = written && !ReadD3wd(plainFile, read, error) && error.find("batch is not indexed strips") != std::string::npos;
+    const char * targetError = written ? TargetValidate(plainFile, sections) : nullptr;
+    passed = Check(hostRefused && targetError != nullptr && std::string(targetError) == "batch is not indexed strips",
+                   "a batch that is not indexed strips is refused") &&
              passed;
 
     return passed;
@@ -1466,7 +1450,7 @@ static bool StreamedValidation()
     std::vector<std::uint8_t> file;
     std::string error;
 
-    if (!Check(CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && WriteD3wd(world, file, error) &&
+    if (!Check(CookWorld(proc, GrayboxPolicy(), world, stats, error) && WriteD3wd(world, file, error) &&
                    world.batches.size() >= 2,
                "a grid of several batches cooks"))
     {
@@ -1595,7 +1579,7 @@ static bool LitGraybox()
     WorldCookStats stats;
     std::vector<std::uint8_t> file;
     World read;
-    const WorldPolicy policy = GrayboxPolicy(WorldTopology::IndexedStrips);
+    const WorldPolicy policy = GrayboxPolicy();
     bool passed = CookWorld(proc, policy, world, stats, error, &lighting) && WriteD3wd(world, file, error) && ReadD3wd(file, read, error) &&
                   world.lightmapPages == 2 && read.lightmapPages == 2 && stats.litBatches == world.batches.size() && stats.triangles == 1516;
 
@@ -1700,7 +1684,7 @@ static bool LayeredGraybox()
     WorldCookStats stats;
     std::vector<std::uint8_t> file;
     World read;
-    const WorldPolicy policy = GrayboxPolicy(WorldTopology::IndexedStrips);
+    const WorldPolicy policy = GrayboxPolicy();
     bool passed = CookWorld(proc, policy, world, stats, error, &lighting) && WriteD3wd(world, file, error) && ReadD3wd(file, read, error) &&
                   layered > 0 && stats.layerBatches > 0 && stats.batchesPerLayer.size() == 1 && stats.batchesPerLayer[0] == stats.layerBatches &&
                   read.layers.size() == 1 && read.layers[0].lights == layer.lights && read.layers[0].colors == layer.colors && read.layers[0].lightClass == 2;
@@ -1798,7 +1782,7 @@ static bool GuiSurfaces()
     WorldCookStats stats;
     std::vector<std::uint8_t> file;
     World read;
-    bool passed = CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && WriteD3wd(world, file, error) &&
+    bool passed = CookWorld(proc, GrayboxPolicy(), world, stats, error) && WriteD3wd(world, file, error) &&
                   ReadD3wd(file, read, error) && read.guiSurfaces.size() == 2 && read.guiSurfaces[0].entity == "func_static_7" &&
                   read.guiSurfaces[0].gui == 2 && read.guiSurfaces[0].rows == screen.rows && read.guiSurfaces[1].entity == "panel";
     ps2::renderer::world::Sections sections = {};
@@ -1868,7 +1852,7 @@ static bool ProbeGrids()
 
     World world;
     WorldCookStats stats;
-    bool passed = CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error);
+    bool passed = CookWorld(proc, GrayboxPolicy(), world, stats, error);
     WorldLightLayer layer;
     layer.lights = { "lamp" };
     layer.colors = { { 1.0f, 0.5f, 0.25f } };
@@ -1948,7 +1932,7 @@ static bool ParmVariants()
     green[2] = 0.0f;
     proc.parmSets.push_back(green);
 
-    WorldPolicy policy = GrayboxPolicy(WorldTopology::IndexedStrips);
+    WorldPolicy policy = GrayboxPolicy();
     policy.stageColor = [](const std::string &, const ShaderParms & parms)
     {
         return parms[0] == 0.0f ? std::array<float, 3>{ 0.5f, 1.0f, 0.5f } : std::array<float, 3>{ 1.0f, 1.0f, 1.0f };
@@ -2003,7 +1987,7 @@ static bool SectionWorlds()
     std::string error;
 
     if (!Check(ReadText(kGrayboxProc, text) && ParseProc(text, proc, error) &&
-                   CookWorld(proc, GrayboxPolicy(WorldTopology::IndexedStrips), world, stats, error) && world.areas.size() == 2 &&
+                   CookWorld(proc, GrayboxPolicy(), world, stats, error) && world.areas.size() == 2 &&
                    world.areas[0].surfaceCount > 0 && world.areas[1].surfaceCount > 0,
                "the graybox cooks for its sections"))
     {

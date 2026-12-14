@@ -66,9 +66,7 @@ command cooks a map's `.proc` into a D3WD world file; `make world-cook` cooks th
 graybox map (`src/tests/data/graybox_map/`) into `build/world/`, and `make world-cook-retail`
 cooks mars_city1's binary `.bproc` from the retail installation (`config/world_mars_city1.json`,
 `RETAIL_DATA_ROOT`) there too, with its diffuse textures and the lightmap pages of its class A
-lights as `mars_city1.d3tx` (`mars_city1.lights.json` classifies every light; `WORLD_TOPOLOGY=strips`
-cooks plain strips instead, drawn without a lightmap pass; give it its own
-`WORLD_COOK_OUTPUT`). Its `map` command cooks the same job's `.map` into a D3ME file of its entities
+lights as `mars_city1.d3tx` (`mars_city1.lights.json` classifies every light). Its `map` command cooks the same job's `.map` into a D3ME file of its entities
 (`make map-cook-retail`: `build/map/mars_city1.d3me`), with the geometry CRC its `.bcm` and `.aas48`
 were built against, each of the map's AAS files into a D3AS (`mars_city1.aas48.d3as`), and the map's
 loading picture into a paletted GSTX (`mars_city1.loadscreen.gstx`, drawn by the loading screen);

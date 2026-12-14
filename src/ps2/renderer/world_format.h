@@ -271,8 +271,6 @@ struct Sections
     std::uint32_t probeShareCount;
     // The map's D3TX holds this many Light8 pages; a batch names one or kNoLightmap.
     std::uint32_t lightmapPages;
-    // Every batch has the strip index stream (world_lm.vusl), or none has (world_strips.vusl).
-    bool indexedStrips;
 };
 
 // An area's packets: its batches' packets, contiguous in batch order, from 'start' bytes into the

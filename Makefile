@@ -65,7 +65,6 @@
 #   make model-census-retail     # the R4 census of every retail md5 mesh and animation (build/models/models.census.{txt,json})
 #   make script-cook             # compile the authored headless script into the cooked program (D3SP) packages load
 #   make script-cook-retail      # compile the retail game script (RETAIL_DATA_ROOT) into its cooked program
-#                                # (WORLD_TOPOLOGY=strips cooks plain strips; pair it with another WORLD_COOK_OUTPUT)
 #   make ui-inventory            # inspect local retail UI dependencies and feature gaps
 #   make ui-cook                 # cook the ignored local retail English resource package
 #   make audit-sources           # audit explicit source lists and exclusions
@@ -609,7 +608,7 @@ world-cook: build/tools/asset_reexport
 	build/tools/asset_reexport world --data "$(WORLD_DATA_ROOT)" --job "$(WORLD_COOK_JOB)" --output "$(WORLD_COOK_OUTPUT)"
 
 world-cook-retail: build/tools/asset_reexport
-	build/tools/asset_reexport world --data "$(RETAIL_DATA_ROOT)" --job "$(WORLD_RETAIL_JOB)" --output "$(WORLD_COOK_OUTPUT)" $(if $(WORLD_TOPOLOGY),--topology $(WORLD_TOPOLOGY))
+	build/tools/asset_reexport world --data "$(RETAIL_DATA_ROOT)" --job "$(WORLD_RETAIL_JOB)" --output "$(WORLD_COOK_OUTPUT)"
 
 map-cook-retail: build/tools/asset_reexport
 	build/tools/asset_reexport map --data "$(RETAIL_DATA_ROOT)" --job "$(WORLD_RETAIL_JOB)" --output "$(MAP_COOK_OUTPUT)"

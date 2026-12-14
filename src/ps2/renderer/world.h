@@ -497,7 +497,7 @@ vu::FrameConstants MakeFrameConstants(const math::Mat4 & viewProjection, gs::Dra
 // area refused is left out), orders their batches by texture and lightmap page and plans them, their
 // textures and pages going resident before anything draws (world_textures.h), then sets the frame
 // constants, draws the sky box when 'sky' (a planned area shows the sky), then the depth test and the
-// level's program once (world_lm.vusl, or world_strips.vusl for a plain-strips cook). DrawAreaSky
+// level's program once (world_lm.vusl). DrawAreaSky
 // writes the depth of one area's sky surfaces, for every such area before EndPass, so whatever lies
 // behind a sky surface stays hidden. EndPass sends every planned batch after its texture state
 // (uploading textures as they become needed), then each batch's material passes, and starts the last

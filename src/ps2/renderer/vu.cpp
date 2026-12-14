@@ -62,7 +62,6 @@ Source SourceOf(Program program)
     {
         case Program::Passthrough:      return { "passthrough",  passthrough_Code(),  true, false };
         case Program::WorldLightmapped: return { "world_lm",     world_lm_Code(),     false, true };
-        case Program::WorldStrips:      return { "world_strips", world_strips_Code(), false, true };
         case Program::ModelSkin:        return { "model_skin",   model_skin_Code(),   false, true };
         case Program::Count:            break;
     }

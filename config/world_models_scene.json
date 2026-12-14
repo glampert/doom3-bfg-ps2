@@ -2,7 +2,6 @@
   "version": 1,
   "map": "maps/graybox",
   "proc": "../src/tests/data/graybox_map/maps/graybox.proc",
-  "topology": "hybrid",
   "shading": {
     "light": [
       0.35,

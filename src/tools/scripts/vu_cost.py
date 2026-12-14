@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # ================================================================================================
 # File: vu_cost.py
-# Brief: Count the VU1 cycles a world program spends on each cooked batch, for gate R1's topology
-# comparison (world_lm.vusl over indexed strips, world_strips.vusl over plain strips). PCSX2 reports
+# Brief: Count the VU1 cycles world_lm.vusl spends on each cooked batch (indexed strips). PCSX2 reports
 # no VU1 cycles, but oxide-vcl's output is scheduled: every instruction pair is one cycle, and a
 # pair the VU stalls on (a result not yet landed, the divider busy) carries the stall in its
 # listing comment, 'STALL_LATENCY ?N'. This script unpacks each batch's VIF packet into data
@@ -17,14 +16,13 @@
 # walk for the console's fit (frame_log.py --vu-fit), which prices the clipper. Every vertex outside
 # the same plane prices the list path's reject: world_lm drops every triangle before the clipper.
 # XGKICK stalls depend on the GS and
-# are not charged; both topologies send the same vertices. A batch with a lightmap page runs the
-# lightmap pass too (world_lm.vusl; world_strips.vusl draws none). --skins counts model_skin.vusl
+# are not charged. A batch with a lightmap page runs the lightmap pass too. --skins counts model_skin.vusl
 # over cooked D3SK skinned meshes the same way: phase 1's joint loads and the strip path, with the
 # batch colour written to every vertex first (a textured batch's) unless --joint-colors.
 # This source code is released under the GNU GPL-3.0-or-later license.
 # ================================================================================================
 
-"""Count VU1 cycles of the world programs over cooked D3WD batches, and of model_skin over cooked
+"""Count VU1 cycles of world_lm over cooked D3WD batches, and of model_skin over cooked
 D3SK batches (the strip path)."""
 
 import argparse
@@ -371,9 +369,11 @@ def main() -> int:
     for path in args.worlds:
         world = d3wd.load(path)
         report = json.loads(path.with_name(path.stem + ".report.json").read_text())
-        program = load_program("world_lm" if world.indexed() else "world_strips", args.vu)
+        if not world.indexed():
+            parser.error(f"{path}: not indexed strips, which world_lm draws")
+        program = load_program("world_lm", args.vu)
         costs = measure(world, program, not args.no_lightmaps)
-        entry = {"program": program.name, "topology": report["topology"], "map": summary(world, report, costs)}
+        entry = {"program": program.name, "map": summary(world, report, costs)}
         for areas in args.areas or []:
             entry["areas " + " ".join(str(area) for area in areas)] = summary(world, report, costs, areas)
         if args.list_path:
