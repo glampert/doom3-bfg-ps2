@@ -48,6 +48,6 @@
     "chroma_edge": 64.0,
     "chroma_error": 0.1,
     "alpha_shadows": true,
-    "mask_luxel": 4.0
+    "pattern_luxel": 4.0
   }
 }

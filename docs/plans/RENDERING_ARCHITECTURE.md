@@ -1059,13 +1059,18 @@ triangle multiplies its light by the mask at the hit's UV (repeating, bilinear),
 texels span the ray's footprint there (the texel's sample spacing, narrowed toward the light), so a ray from
 a far surface takes the share of light the pattern lets through and a near one its bars. Solid casters still
 stop a ray. A stage with a texture matrix keeps id's whole shadow (`fanspin`, the one refused). Probes read
-the same visibility. mars_city1: 44 masks, 2,569 masked triangles. A pattern's bars are a few units wide, so
-16-unit texels average them into an even dimming: a chart some of whose rays a mask filtered bakes again at
-`"mask_luxel"` (4 units) and keeps the finer texels when at least a fifth of them differ from the coarse bake
-by more than 0.08 of intensity (`kMaskDetailShare`). 458 of mars_city1's 1,055 candidates pass: 142,090 more
-texels, 12 lightmap pages instead of 10 (798,720 bytes of VRAM over the map against 665,600), and 5.0 M rays;
-large charts a pattern touches in a corner keep their 16-unit texels (a share of 0.1 kept 86 % of the detail
-against 63 %, for twice the texels).
+the same visibility. mars_city1: 44 masks, 2,569 masked triangles.
+
+A pattern's bars are a few units wide, so 16-unit texels average them into an even dimming. id also paints
+grates into some lights' projected images (`lights/newalphagrate3` over the corridor past Marine Command, area 50,
+whose light sits under its ceiling grate, so no ray crosses the grate). A chart is a pattern candidate when a mask
+filtered some of its rays or a patterned light reaches it (a projected image whose brightness differs from a blurred
+copy by at least a tenth of its mean, `kPatternedLight`: 8 of mars_city1's 456 lights, its `grate8`, `dropship`,
+`newalphagrate3` and `newalphagrate3b`). A candidate bakes again at `"pattern_luxel"` (4 units) and keeps the finer
+texels when at least a tenth of them differ from the coarse bake by more than 0.08 of intensity
+(`kPatternDetailShare`): 927 charts, 373,332 more texels, 18 lightmap pages instead of 10 (1,198,080 bytes of VRAM
+over the map against 665,600), 6.1 M rays. The share is the knob that trades VRAM for detail: at 0.2 the masks alone
+kept 63 % of their detail for half the texels (142,090, 12 pages), and left area 50's floor, at 0.166, blurred.
 
 ### 8.4 Dynamic lights on VU1
 

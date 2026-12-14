@@ -7969,11 +7969,13 @@ The light bake's shadow rays pass through alpha-tested casters by their texture'
   mask with box-averaged levels (`assets::BuildShadowMask`); a ray crossing a masked triangle takes the mask at its
   hit's UV, at the level its footprint spans there, and solid casters still stop it. 44 masks, 2,569 masked triangles
   (`fanspin` refused: its texture spins). With the masks off the bake is bit-identical to before.
-- **Finer charts** (`"mask_luxel": 4`): 16-unit texels average a grate's bars into an even dimming, so a chart a mask
-  filtered rays for bakes again at 4 units and keeps it when a fifth of its texels show detail the coarse bake lacks:
-  458 charts, 142,090 more texels, 12 lightmap pages instead of 10 (798,720 bytes of VRAM over the map, 665,600
-  before), 5.0 M rays (`make sections-retail` 49 s, 26 s with the masks alone). Large charts a pattern covers in part keep their texels (TODO,
-  "Grate patterns on large charts").
+- **Finer charts** (`"pattern_luxel": 4`): 16-unit texels average a pattern's bars into an even dimming, so a
+  chart a mask filtered rays for, or that a patterned light reaches (id paints grates into some lights' projected
+  images: `newalphagrate3` over area 50's corridor, whose lights sit under its ceiling grate), bakes again at 4 units
+  and keeps it when a tenth of its texels show detail the coarse bake lacks: 8 patterned lights, 927 charts, 373,332
+  more texels, 18 lightmap pages instead of 10 (1,198,080 bytes of VRAM over the map, 665,600 before), 6.1 M rays.
+  The share (`kPatternDetailShare`) trades VRAM for detail: 0.2 kept 12 pages and left area 50's floor blurred.
+  Large charts a pattern covers in part keep their texels (TODO, "Grate patterns on large charts").
 - **Seen** (PCSX2, debug 128 MB build, `ps2_world view`): a grid of light on the panel under area 11's ceiling grate
   with the hanging wires' shadow across it, and the bars of area 15's grate on its orange-lit wall
   (`docs/images/renderer-grate-shadows-ntsc.png`: textured, then the lightmap alone).

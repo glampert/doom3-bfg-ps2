@@ -29,10 +29,15 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 ### Lights (R5, R3's rest)
 
-- [ ] Grate patterns on large charts: a chart a grate's pattern covers only in part keeps its 16-unit texels
-      (the mask luxel's share rule), so a big floor or ceiling under a perforated panel shows an even dimming
+- [ ] Grate patterns on large charts: a chart a pattern covers only in part keeps its 16-unit texels (the
+      pattern luxel's share rule), so a big floor or ceiling under a perforated panel shows an even dimming
       (area 49's ceiling, area 35's floor). Splitting such a chart around the pattern, or refining the texels
       under it alone, would bring the bars there too.
+
+- [ ] Lightmap VRAM for patterns: the patterns' finer charts take mars_city1's lightmaps from 10 pages (665,600
+      bytes) to 18 (1,198,080). If the texture arena needs the room (PAL's already loads textures mid-pass), raise
+      `kPatternDetailShare` (lightmap.cpp, 0.1; 0.2 halves the masks' texels and keeps 63 % of their detail) or
+      coarsen `"pattern_luxel"`.
 
 - [ ] Per-vertex dynamic lights: the four strongest lights per batch or entity (light binding by
       intensity times falloff), in `world_lm` and `model_skin` (8.4, 8.5), over the probes' ambient for

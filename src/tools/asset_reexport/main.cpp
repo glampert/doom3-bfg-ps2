@@ -928,7 +928,7 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
             key != "ray_offset" && key != "min_exposure" && key != "flat_steps" && key != "shadows" && key != "static_models" &&
             key != "mesh_models" && key != "chroma_edge" && key != "chroma_error" && key != "probe_spacing" && key != "probe_height" &&
             key != "probe_facing" && key != "probe_spread" && key != "probe_ceiling" &&
-            key != "alpha_shadows" && key != "mask_luxel")
+            key != "alpha_shadows" && key != "pattern_luxel")
         {
             return Fail("unknown lighting field: " + key);
         }
@@ -1035,14 +1035,14 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
         output.alphaShadows = alphaShadows->boolean;
     }
 
-    if (const JsonValue * maskLuxel = value.Find("mask_luxel"))
+    if (const JsonValue * patternLuxel = value.Find("pattern_luxel"))
     {
-        if (maskLuxel->type != JsonValue::Type::Number || maskLuxel->number < 0.0)
+        if (patternLuxel->type != JsonValue::Type::Number || patternLuxel->number < 0.0)
         {
-            return Fail("lighting.mask_luxel must be a number of units, 0 or more");
+            return Fail("lighting.pattern_luxel must be a number of units, 0 or more");
         }
 
-        output.policy.maskLuxel = static_cast<float>(maskLuxel->number);
+        output.policy.patternLuxel = static_cast<float>(patternLuxel->number);
     }
 
     if (const JsonValue * steps = value.Find("flat_steps"))
@@ -3597,8 +3597,8 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
                                std::to_string(shadowed) + ",\n  \"baked_dark\": " + std::to_string(dark) + ",\n  \"entity_occluder_models\": " +
                                std::to_string(staticModels) + ",\n  \"occluders\": " + std::to_string(stats.occluders) + ",\n  \"masked_occluders\": " +
                                std::to_string(stats.maskedOccluders) + ",\n  \"masked_hits\": " + std::to_string(stats.maskedHits) +
-                               ",\n  \"mask_charts\": " + std::to_string(stats.maskCharts) + ",\n  \"mask_texels\": " +
-                               std::to_string(stats.maskTexels) + ",\n  \"shadow_masks\": " + std::to_string(scene.masks.size()) + ",\n  \"shadow_mask_refusals\": " +
+                               ",\n  \"patterned_lights\": " + std::to_string(stats.patternedLights) + ",\n  \"pattern_charts\": " +
+                               std::to_string(stats.patternCharts) + ",\n  \"pattern_texels\": " + std::to_string(stats.patternTexels) + ",\n  \"shadow_masks\": " + std::to_string(scene.masks.size()) + ",\n  \"shadow_mask_refusals\": " +
                                std::to_string(maskRefusals) + ",\n  \"shadow_mask_materials\": [" + maskList + "\n  ],\n  \"lit_surfaces\": " +
                                std::to_string(stats.litSurfaces) + ",\n  \"vertex_lit_surfaces\": " + std::to_string(stats.vertexLitSurfaces) +
                                ",\n  \"lights_per_lit_surface\": " + Ratio(stats.surfaceLights, stats.litSurfaces) +

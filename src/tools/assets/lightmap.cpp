@@ -32,14 +32,19 @@ static constexpr float kChromaDark = 0.02f;
 static constexpr float kOffColor = 0.1f;
 // A vertex or triangle no chart took (degenerate triangles).
 static constexpr std::size_t kNoChart = std::numeric_limits<std::size_t>::max();
-// A chart baked again at the mask luxel keeps its finer texels only when at least kMaskDetailTexels of them,
-// and kMaskDetailShare of them all, differ from its coarse bake by more than kMaskDetail of intensity (1.0 the
-// light's full colour): a grate's pattern resolved, not an even dimming the coarse texels already hold, nor a
-// large chart a pattern touches in a corner (mars_city1 at 4 units: 458 of 1,055 candidates, 142,090 more
-// texels, 63% of the detail; a share of 0.1 kept 86% for twice the texels).
-static constexpr float kMaskDetail = 0.08f;
-static constexpr std::size_t kMaskDetailTexels = 8;
-static constexpr float kMaskDetailShare = 0.2f;
+// A chart baked again at the pattern luxel keeps its finer texels only when at least kPatternDetailTexels of
+// them, and kPatternDetailShare of them all, differ from its coarse bake by more than kPatternDetail of
+// intensity (1.0 the light's full colour): a pattern resolved, not an even dimming the coarse texels already
+// hold, nor a large chart a pattern touches in a corner. The share is the knob that trades memory for detail
+// (mars_city1's grate masks at 4 units: 0.1 kept 86% of the detail for 283,207 more texels, 0.2 63% for half
+// of them).
+static constexpr float kPatternDetail = 0.08f;
+static constexpr std::size_t kPatternDetailTexels = 8;
+static constexpr float kPatternDetailShare = 0.1f;
+// A light whose projected image scores at least this (ImageDetail) is patterned: mars_city1's grate8,
+// dropship, newalphagrate3 and newalphagrate3b (0.15 to 0.41); smooth spots and squares score about 0.04,
+// soft triangles and lamps 0.05 to 0.08.
+static constexpr float kPatternedLight = 0.1f;
 
 static Vec3 Add(const Vec3 & a, const Vec3 & b)
 {
@@ -1822,9 +1827,9 @@ static bool LayerTouches(const Chart & chart)
 }
 
 // A chart whose texels vary by at most 'steps' becomes one texel (3x3 with its border).
-// How many of a finer bake's texels its coarse bake misses by more than kMaskDetail of intensity, the
+// How many of a finer bake's texels its coarse bake misses by more than kPatternDetail of intensity, the
 // coarse texels read bilinearly where the fine texel's centre falls: the detail the finer texels show.
-static std::size_t MaskDetail(const Chart & coarse, const Chart & fine)
+static std::size_t PatternDetail(const Chart & coarse, const Chart & fine)
 {
     const auto coarseAt = [&coarse](int x, int y)
     {
@@ -1854,11 +1859,69 @@ static std::size_t MaskDetail(const Chart & coarse, const Chart & fine)
             const float actual =
                 static_cast<float>(fine.texels[static_cast<std::size_t>(y) * static_cast<std::size_t>(fine.width) + static_cast<std::size_t>(x)]) / 128.0f *
                 fine.exposure;
-            detail += std::fabs(actual - expected) > kMaskDetail ? 1U : 0U;
+            detail += std::fabs(actual - expected) > kPatternDetail ? 1U : 0U;
         }
     }
 
     return detail;
+}
+
+// How patterned a light's projected image is: the mean difference between its brightness and a copy box
+// blurred over an eighth of its size, over its mean brightness. id paints grate and fan shadows into some
+// lights' images (lights/newalphagrate3), which 16-unit texels blur; a smooth spot or square scores near 0.
+static float ImageDetail(const LightImage & image)
+{
+    if (image.width <= 0 || image.height <= 0 || image.rgb.size() < static_cast<std::size_t>(image.width) * static_cast<std::size_t>(image.height) * 3U)
+    {
+        return 0.0f;
+    }
+
+    const int width = image.width;
+    const int height = image.height;
+    std::vector<float> brightness(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+
+    for (std::size_t index = 0; index < brightness.size(); ++index)
+    {
+        brightness[index] = std::max(image.rgb[index * 3], std::max(image.rgb[index * 3 + 1], image.rgb[index * 3 + 2]));
+    }
+
+    // A summed-area table, for box sums of any size.
+    std::vector<double> sums(static_cast<std::size_t>(width + 1) * static_cast<std::size_t>(height + 1), 0.0);
+    const auto at = [width](int x, int y)
+    {
+        return static_cast<std::size_t>(y) * static_cast<std::size_t>(width + 1) + static_cast<std::size_t>(x);
+    };
+
+    for (int y = 0; y < height; ++y)
+    {
+        for (int x = 0; x < width; ++x)
+        {
+            sums[at(x + 1, y + 1)] = static_cast<double>(brightness[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)]) +
+                                     sums[at(x, y + 1)] + sums[at(x + 1, y)] - sums[at(x, y)];
+        }
+    }
+
+    const int radiusX = std::max(1, width / 16);
+    const int radiusY = std::max(1, height / 16);
+    double difference = 0.0;
+    double total = 0.0;
+
+    for (int y = 0; y < height; ++y)
+    {
+        for (int x = 0; x < width; ++x)
+        {
+            const int x0 = std::max(0, x - radiusX);
+            const int x1 = std::min(width, x + radiusX + 1);
+            const int y0 = std::max(0, y - radiusY);
+            const int y1 = std::min(height, y + radiusY + 1);
+            const double blurred = (sums[at(x1, y1)] - sums[at(x0, y1)] - sums[at(x1, y0)] + sums[at(x0, y0)]) / static_cast<double>((x1 - x0) * (y1 - y0));
+            const double value = static_cast<double>(brightness[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)]);
+            difference += std::fabs(value - blurred);
+            total += value;
+        }
+    }
+
+    return total > 0.0 ? static_cast<float>(difference / total) : 0.0f;
 }
 
 static void CollapseFlat(Chart & chart, const LightmapPolicy & policy)
@@ -2276,7 +2339,7 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
     stats = {};
 
     if (scene.proc == nullptr || policy.pageSize < 16 || policy.pageSize > 512 || policy.border < 0 || !(policy.luxelSize > 0.0f) ||
-        !(policy.maskLuxel >= 0.0f) ||
+        !(policy.patternLuxel >= 0.0f) ||
         !(policy.minExposure > 0.0f) || policy.minExposure > kMaxScale || !(policy.chromaEdge >= 0.0f) || !(policy.chromaError > 0.0f))
     {
         error = "bad lightmap policy";
@@ -2360,6 +2423,20 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
     }
 
     const Bvh bvh(std::move(occluders), scene.masks);
+
+    // Lights whose projected image has a pattern painted in: a chart they reach is a pattern candidate.
+    std::vector<bool> patterned(scene.lights.size(), false);
+
+    for (std::size_t light = 0; light < scene.lights.size(); ++light)
+    {
+        for (const LightImage * image : scene.lights[light].images)
+        {
+            patterned[light] = patterned[light] || (image != nullptr && ImageDetail(*image) >= kPatternedLight);
+        }
+
+        stats.patternedLights += patterned[light] ? 1U : 0U;
+    }
+
     stats.occluders = bvh.Size();
     stats.maskedOccluders = bvh.Masked();
     const std::vector<std::vector<std::size_t> > areaLights = AreaLights(proc, scene.lights, areaBounds);
@@ -2527,11 +2604,15 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                 const std::size_t offColorBefore = stats.offColorTexels;
                 baker.Bake(surface, lights, chart);
 
-                // A grate's pattern falls on it: again at the mask luxel, so the texels resolve its bars.
-                if (policy.maskLuxel > 0.0f && policy.maskLuxel < chart.luxel && !chart.point && bvh.MaskedHits() > maskedBefore)
+                // A pattern may fall on it (a grate's mask filtered its rays, or a patterned light reaches it):
+                // again at the pattern luxel, so the texels resolve the bars.
+                const bool candidate = bvh.MaskedHits() > maskedBefore ||
+                                       std::any_of(lights.begin(), lights.end(), [&patterned](std::size_t light) { return patterned[light]; });
+
+                if (policy.patternLuxel > 0.0f && policy.patternLuxel < chart.luxel && !chart.point && candidate)
                 {
                     Chart fine = geometry;
-                    fine.luxel = policy.maskLuxel;
+                    fine.luxel = policy.patternLuxel;
                     fit(fine);
 
                     if (!fine.point && fine.luxel < chart.luxel)
@@ -2542,10 +2623,10 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                         const float peak = stats.maxIntensity;
                         baker.Bake(surface, lights, fine);
 
-                        const std::size_t detail = MaskDetail(chart, fine);
-                        const std::size_t candidate = static_cast<std::size_t>(fine.width) * static_cast<std::size_t>(fine.height);
+                        const std::size_t detail = PatternDetail(chart, fine);
+                        const std::size_t fineCount = static_cast<std::size_t>(fine.width) * static_cast<std::size_t>(fine.height);
 
-                        if (detail >= kMaskDetailTexels && static_cast<float>(detail) >= kMaskDetailShare * static_cast<float>(candidate))
+                        if (detail >= kPatternDetailTexels && static_cast<float>(detail) >= kPatternDetailShare * static_cast<float>(fineCount))
                         {
                             // The finer bake's texels replace the coarse one's in the counts.
                             const std::size_t coarse = static_cast<std::size_t>(chart.width) * static_cast<std::size_t>(chart.height);
@@ -2554,8 +2635,8 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
                             stats.offColorTexels = offColorBefore + (stats.offColorTexels - offColorCoarse);
                             geometry = fineGeometry;
                             chart = std::move(fine);
-                            ++stats.maskCharts;
-                            stats.maskTexels += fineTexels - std::min(coarse, fineTexels);
+                            ++stats.patternCharts;
+                            stats.patternTexels += fineTexels - std::min(coarse, fineTexels);
                         }
                         else
                         {

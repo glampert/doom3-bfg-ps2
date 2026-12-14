@@ -37,9 +37,11 @@ struct LightmapPolicy
     int shadowSamples = 4;
     // Ray origins leave the surface by this much, along its normal.
     float rayOffset = 0.5f;
-    // A chart some of whose rays an alpha-tested caster's mask filtered (a grate's pattern falls on it)
-    // bakes again at this many units a texel, when finer than its own; 0 keeps every chart's.
-    float maskLuxel = 0.0f;
+    // A chart a pattern may fall on bakes again at this many units a texel, when finer than its own, and
+    // keeps it where the finer texels show detail (lightmap.cpp, kPatternDetailShare): one some of whose
+    // rays an alpha-tested caster's mask filtered (a grate), or one a patterned light reaches (a projected
+    // image with a grate painted in, lightmap.cpp's kPatternedLight). 0 keeps every chart's.
+    float patternLuxel = 0.0f;
     // A chart whose texels stay within this many steps of each other becomes one texel.
     int flatSteps = 1;
     // The chart exposure E, the vertex colour's share of the light (texels hold I / E; each side
@@ -154,9 +156,11 @@ struct LightmapStats
     // Occluders an alpha test's mask filters, and the ray hits on them that let some light through.
     std::size_t maskedOccluders = 0;
     std::size_t maskedHits = 0;
-    // Charts baked again at the mask luxel, and the texels they added.
-    std::size_t maskCharts = 0;
-    std::size_t maskTexels = 0;
+    // Lights whose projected image is patterned; charts baked again at the pattern luxel, and the texels they
+    // added.
+    std::size_t patternedLights = 0;
+    std::size_t patternCharts = 0;
+    std::size_t patternTexels = 0;
     std::size_t rays = 0;
     // Texels or vertex colours the exposure range clipped.
     std::size_t clippedTexels = 0;

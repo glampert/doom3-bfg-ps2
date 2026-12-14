@@ -555,7 +555,7 @@ static bool GrateShadow()
              Texel(48.0f, 0.0f) > 0.9f * open;
     passed = Check(passed, "a grate between a light and the floor casts its stripes") && passed;
 
-    // Stripes of 2 texels (16 units on the floor) blur in 16-unit texels; at a mask luxel of 4 the floor's
+    // Stripes of 2 texels (16 units on the floor) blur in 16-unit texels; at a pattern luxel of 4 the floor's
     // chart bakes again and resolves them (stripe 8's bar over x 0..16, stripe 9's gap over 16..32).
     for (int y = 0; y < 16; ++y)
     {
@@ -566,8 +566,8 @@ static bool GrateShadow()
     }
 
     BuildShadowMask(16, 16, alpha, 0.5f, scene.masks[0]);
-    policy.maskLuxel = 4.0f;
-    passed = BakeLightmaps(scene, policy, lighting, pages, stats, error) && stats.maskCharts == 1 && stats.maskTexels > 0;
+    policy.patternLuxel = 4.0f;
+    passed = BakeLightmaps(scene, policy, lighting, pages, stats, error) && stats.patternCharts == 1 && stats.patternTexels > 0;
 
     if (!passed)
     {
@@ -583,6 +583,97 @@ static bool GrateShadow()
     // A material naming a mask the scene lacks.
     scene.masks.clear();
     passed = Check(!BakeLightmaps(scene, policy, lighting, pages, stats, error), "a shadow mask the scene lacks is refused") && passed;
+    return passed;
+}
+
+// A light whose projected image has a grate painted in (stripes 2 texels wide in 64, 16 units on the floor
+// under a 256-unit point light) is patterned: the floor's chart bakes again at the pattern luxel and resolves
+// the stripes; the same light with a flat image refines nothing.
+static bool PatternedLight()
+{
+    ProcFile proc;
+    proc.areaCount = 1;
+    ProcModel model;
+    model.name = "_area0";
+    ProcSurface floor;
+    floor.material = "floor";
+    AddQuad(floor, { -256.0f, -256.0f, 0.0f }, { 256.0f, -256.0f, 0.0f }, { 256.0f, 256.0f, 0.0f }, { -256.0f, 256.0f, 0.0f }, { 0.0f, 0.0f, 1.0f });
+    model.surfaces = { floor };
+    proc.models.push_back(model);
+
+    LightImage stripes = Flat(64, 1.0f);
+
+    for (int y = 0; y < 64; ++y)
+    {
+        for (int x = 0; x < 64; ++x)
+        {
+            const float value = (x / 2) % 2 == 0 ? 0.0f : 1.0f;
+
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                stripes.rgb[(static_cast<std::size_t>(y) * 64U + static_cast<std::size_t>(x)) * 3U + channel] = value;
+            }
+        }
+    }
+
+    const LightImage white = Flat(64, 1.0f);
+    LightmapScene scene;
+    scene.proc = &proc;
+    scene.materials["floor"] = { true, true, false };
+    scene.lights.push_back(PointSource({ 0.0f, 0.0f, 128.0f }, 256.0f, { 1.0f, 1.0f, 1.0f }, &stripes, &white));
+
+    LightmapPolicy policy;
+    policy.chromaEdge = 0.0f;
+    policy.probeSpacing = 0.0f;
+    policy.patternLuxel = 4.0f;
+    WorldLighting lighting;
+    std::vector<LightmapPage> pages;
+    LightmapStats stats;
+    std::string error;
+    bool passed = BakeLightmaps(scene, policy, lighting, pages, stats, error) && stats.patternedLights == 1 && stats.patternCharts == 1;
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "patterned light bake: %s\n", error.c_str());
+        return Check(false, "a patterned light refines the chart it reaches");
+    }
+
+    const auto Texel = [&](float x, float y)
+    {
+        const WorldLitSurface & lit = lighting.areas[0][0];
+        const LightmapPage & page = pages[lit.pages[0]];
+        const auto & a = lit.vertices[0].lightmapUv;
+        const auto & c = lit.vertices[2].lightmapUv;
+        const int tx = static_cast<int>((a[0] + (c[0] - a[0]) * (x + 256.0f) / 512.0f) * static_cast<float>(page.size));
+        const int ty = static_cast<int>((a[1] + (c[1] - a[1]) * (y + 256.0f) / 512.0f) * static_cast<float>(page.size));
+        return static_cast<float>(page.texels[static_cast<std::size_t>(ty * page.size + tx)]) / 128.0f * lit.vertices[0].color[2];
+    };
+
+    // Across the stripes (along x or y, whichever the projection maps them to) the light swings from dark to
+    // full; at 16-unit texels it would hold near half.
+    float swing = 0.0f;
+
+    for (const bool alongX : { true, false })
+    {
+        float low = 1e9f;
+        float high = 0.0f;
+
+        for (float at = -60.0f; at <= 60.0f; at += 2.0f)
+        {
+            const float value = alongX ? Texel(at, 4.0f) : Texel(4.0f, at);
+            low = std::min(low, value);
+            high = std::max(high, value);
+        }
+
+        swing = std::max(swing, high > 0.0f ? (high - low) / high : 0.0f);
+    }
+
+    passed = Check(swing > 0.8f, "a patterned light refines the chart it reaches") && passed;
+
+    // A flat image: no pattern, nothing refined.
+    scene.lights[0].images[0] = &white;
+    passed = Check(BakeLightmaps(scene, policy, lighting, pages, stats, error) && stats.patternedLights == 0 && stats.patternCharts == 0,
+                   "a smooth light refines nothing") && passed;
     return passed;
 }
 
@@ -1328,6 +1419,7 @@ int main()
     passed = Bake() && passed;
     passed = LayerBake() && passed;
     passed = GrateShadow() && passed;
+    passed = PatternedLight() && passed;
     passed = Probes() && passed;
     passed = ChromaSubdivision() && passed;
     passed = StaticModels() && passed;
