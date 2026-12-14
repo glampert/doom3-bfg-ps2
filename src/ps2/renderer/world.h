@@ -12,6 +12,7 @@
 #include "ps2/common.h"
 #include "ps2/math/vec_mat.h"
 #include "ps2/renderer/gs.h"
+#include "ps2/renderer/quad_format.h"
 #include "ps2/renderer/skin_format.h"
 #include "ps2/renderer/vu.h"
 #include "ps2/renderer/world_format.h"
@@ -300,6 +301,11 @@ struct ModelStats
     // Entities fading after their death (their opaque batches drawn blended), and those faded out whole.
     u32 fading;
     u32 fadedOut;
+    // Entity quads drawn (flares, sprite flares, lock lights: at least one pass drew), their batches, and
+    // those left out (no material, no room, a flare seen from behind).
+    u32 entityQuads;
+    u32 entityQuadBatches;
+    u32 entityQuadsLeftOut;
     char skippedNames[kMaxModelSkippedNames];
 };
 
@@ -422,6 +428,20 @@ struct Ambient
 
 Ambient AmbientLight(const Level & level, int area, const float (&point)[3]);
 
+// The map's entity quads (D3EQ, quad_format.h: flares, sprite flares, lock lights), when it has a file:
+// the file, each quad's world material (kNoQuadMaterial when the world has none of its name), and per game
+// entity its quads (BindEntityQuads), which CollectModels builds each view with the entity's parms.
+static constexpr u16 kNoQuadMaterial = 0xFFFF;
+
+struct EntityQuads
+{
+    void * file = nullptr;
+    quads::View view;
+    u16 * materials = nullptr;
+    u16 first[kMaxGameEntities];
+    u16 count[kMaxGameEntities];
+};
+
 struct Level
 {
     void * storage = nullptr;
@@ -440,6 +460,8 @@ struct Level
     GameLights * lights = nullptr;
     // Null until the game binds an entity with GUI records: no GUI draws without the game.
     GameGuis * guis = nullptr;
+    // Null for a map without entity quads.
+    EntityQuads * quads = nullptr;
 };
 
 // Reads and validates 'path' whole (every build); false, with nothing held, if it cannot be used.
@@ -615,6 +637,10 @@ int BoundRecord(const Level & level, const renderEntity_s & entity);
 // Binds the game's entity 'entityNumber' registered as 'name' (null: removed) to the GUI records named
 // like it (BindEntity's half for the GUIs).
 PS2_COLD_FUNC void BindEntityGuis(Level & level, int entityNumber, const char * name);
+
+// Reads the map's entity quads (D3EQ at 'name', a game path) for 'level', validated in every build;
+// nothing held (logged) when the file is missing or refused.
+PS2_COLD_FUNC void LoadEntityQuads(Level & level, const char * name);
 
 // Collects the GUIs of 'view''s entities for the coming pass (world_gui.cpp), after PlanArea and
 // PlanEntity and before BeginPass with 'viewProjection': each GUI record of a bound entity in view

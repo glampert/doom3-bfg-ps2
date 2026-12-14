@@ -358,7 +358,7 @@ PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass
 {
     const bool blend = pass.blend == kPackBlendAdd || pass.blend == kPackBlendMultiply || pass.blend == kPackBlendAlpha || pass.blend == kPackBlendDarken;
     const std::uint8_t deform = pass.flags & (kPackPassSprite | kPackPassTube);
-    const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix | kPackPassSprite | kPackPassTube | kPackPassFadeAlpha | kPackPassChannelMask)) == 0 &&
+    const bool flags = (pass.flags & ~(kPackPassVertexColor | kPackPassMatrix | kPackPassSprite | kPackPassTube | kPackPassFadeAlpha | kPackPassChannelMask | kPackPassEntity)) == 0 &&
                        ((pass.flags & kPackPassVertexColor) == 0 || pass.blend == kPackBlendAdd) &&
                        ((pass.flags & kPackPassFadeAlpha) == 0 || pass.blend == kPackBlendDarken) &&
                        ((pass.flags & kPackPassChannelMask) == 0 || ((pass.blend == kPackBlendDarken || pass.blend == kPackBlendMultiply) && (pass.flags & kPackPassFadeAlpha) == 0)) && deform != (kPackPassSprite | kPackPassTube);
@@ -399,7 +399,8 @@ PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass
                 valid = node.a == 0 && node.b == 0 && node.count == 0 && node.flags == 0 && node.value == 0.0f;
                 break;
             case PackOp::Parm:
-                valid = deform != 0 && node.a < kPackMaxParms && node.b == 0 && node.count == 0 && node.flags == 0 && node.value == 0.0f;
+                valid = (deform != 0 || (pass.flags & kPackPassEntity) != 0) && node.a < kPackMaxParms && node.b == 0 && node.count == 0 && node.flags == 0 &&
+                        node.value == 0.0f;
                 break;
             case PackOp::Table:
                 valid = earlierA && (node.flags & ~(kPackTableSnap | kPackTableClamp)) == 0 && node.count >= 2 &&

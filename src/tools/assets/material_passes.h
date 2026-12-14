@@ -74,8 +74,10 @@ struct MaterialPassPlan
 
 // Plans an opaque or alpha-tested material with a diffuse stage (its additive stages), or a
 // translucent one (every stage the GS can draw, over the frame: no base pass); for any other the plan
-// is empty but for its colour. Conditions false under 'parms' drop their stage.
-MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderParms & parms, const MaterialTables & tables);
+// is empty but for its colour. Conditions false under 'parms' drop their stage. With 'entityParms' (an
+// entity quad's material, the map's D3EQ) a translucent material's passes keep their Parm nodes, the
+// entity's each view (kD3txPassEntity), and a flare deform draws (the EE builds its quads).
+MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderParms & parms, const MaterialTables & tables, bool entityParms = false);
 
 // Appends a planned pass to 'pack' with its cooked 'texture': its nodes after the pack's, their
 // tables' values once per table ('tableOffsets' remembers where), and the pass's node indices

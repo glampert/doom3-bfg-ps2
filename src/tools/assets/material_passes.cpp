@@ -347,7 +347,8 @@ static const char * PassRefusal(const MaterialStage & stage, bool translucent, P
         return "a cube map, texgen, video, render map or program";
     }
 
-    if (stage.map.empty() || stage.map[0] == '_')
+    // id's _quadratic (its flares') is the one intrinsic image the cook makes (QuadraticImage).
+    if (stage.map.empty() || (stage.map[0] == '_' && stage.map != "_quadratic"))
     {
         return "no image, or an intrinsic one";
     }
@@ -412,7 +413,7 @@ std::uint8_t PassColorByte(float value)
     return static_cast<std::uint8_t>(std::clamp(std::round(value * 128.0f), 0.0f, 255.0f));
 }
 
-MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderParms & parms, const MaterialTables & tables)
+MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderParms & parms, const MaterialTables & tables, bool entityParms)
 {
     MaterialPassPlan plan;
 
@@ -443,7 +444,9 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
     const bool eyeball = material.deform == "eyeball";
     const std::uint8_t deform = material.deform == "sprite" ? kD3txPassSprite : material.deform == "tube" ? kD3txPassTube : 0;
 
-    if (translucent && (material.mirror || (!material.deform.empty() && !eyeball && deform == 0)))
+    const bool flare = entityParms && material.deform == "flare";
+
+    if (translucent && (material.mirror || (!material.deform.empty() && !eyeball && deform == 0 && !flare)))
     {
         plan.skipped.push_back(material.mirror ? "a mirror" : "a deform (" + material.deform + ")");
         return plan;
@@ -466,8 +469,8 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
         PlannedPass planned;
         planned.stage = static_cast<int>(index);
         planned.image = stage.map;
-        planned.keepParms = translucent && deform != 0;
-        planned.pass.flags = translucent ? deform : 0;
+        planned.keepParms = translucent && (deform != 0 || entityParms);
+        planned.pass.flags = static_cast<std::uint8_t>((translucent ? deform : 0) | (translucent && entityParms ? kD3txPassEntity : 0));
         const char * refusal = PassRefusal(stage, translucent, planned);
 
         if (refusal != nullptr)

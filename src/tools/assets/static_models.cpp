@@ -316,6 +316,90 @@ static bool GuiPlacement(const ProcSurface & surface, std::array<std::array<floa
 
 // Records a GUI surface the entity keeps in its model (ProcFile::guiSurfaces): an entity GUI's; a
 // GUI file a material names is counted and left out.
+// Keeps a parm-coloured translucent surface's quads for its entity (ProcFile::entityQuads): each pair of
+// triangles sharing an edge, its corners in winding order (id's R_WindingFromTriangles for a quad). A flare
+// deform takes exactly one quad (id draws nothing of another); a surface of no quads is counted refused.
+static void RecordEntityQuads(ProcFile & proc, const MapEntity & entity, const ProcSurface & surface,
+                              const std::map<std::string, MaterialInfo> & materials, StaticModelStats & stats)
+{
+    const auto found = materials.find(Lower(surface.material));
+
+    if (found == materials.end() || found->second.gui)
+    {
+        return;
+    }
+
+    const std::string & deform = found->second.deform;
+    const std::uint32_t kind = deform == "flare" ? 2U : deform == "sprite" ? 1U : 0U;
+
+    if (surface.indices.empty())
+    {
+        return;
+    }
+
+    if ((!deform.empty() && kind == 0) || surface.indices.size() % 6 != 0 ||
+        (kind == 2 && (surface.vertices.size() != 4 || surface.indices.size() != 6)))
+    {
+        ++stats.entityQuadsRefused;
+        return;
+    }
+
+    std::vector<ProcEntityQuad> quads;
+    // id's flare spread: the deform register with the entity's parms (r_flareSize 1).
+    ExpressionInputs inputs;
+    inputs.parms = EntityShaderParms(entity);
+    const float spread = kind == 2 ? std::max(0.0f, EvaluateExpression(found->second.deformValue, inputs, 16.0f)) : 0.0f;
+
+    for (std::size_t first = 0; first < surface.indices.size(); first += 6)
+    {
+        const std::uint32_t * const a = &surface.indices[first];
+        const std::uint32_t * const b = &surface.indices[first + 3];
+        const auto InSecond = [b](std::uint32_t vertex)
+        {
+            return vertex == b[0] || vertex == b[1] || vertex == b[2];
+        };
+
+        int shared = -1;
+
+        for (int edge = 0; edge < 3 && shared < 0; ++edge)
+        {
+            shared = InSecond(a[edge]) && InSecond(a[(edge + 1) % 3]) ? edge : -1;
+        }
+
+        std::uint32_t extra = b[0];
+
+        for (int corner = 0; corner < 3; ++corner)
+        {
+            extra = b[corner] != a[0] && b[corner] != a[1] && b[corner] != a[2] ? b[corner] : extra;
+        }
+
+        if (shared < 0 || extra == a[0] || extra == a[1] || extra == a[2])
+        {
+            ++stats.entityQuadsRefused;
+            return;
+        }
+
+        // Across the shared edge from the first triangle's third corner.
+        const std::uint32_t winding[4] = { a[shared], extra, a[(shared + 1) % 3], a[(shared + 2) % 3] };
+        ProcEntityQuad quad;
+        quad.entity = entity.String("name");
+        quad.material = surface.material;
+        quad.kind = kind;
+        quad.spread = spread;
+
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            quad.corners[static_cast<std::size_t>(corner)] = surface.vertices[winding[corner]].position;
+            quad.uvs[static_cast<std::size_t>(corner)] = surface.vertices[winding[corner]].uv;
+        }
+
+        quads.push_back(std::move(quad));
+    }
+
+    stats.entityQuads += quads.size();
+    proc.entityQuads.insert(proc.entityQuads.end(), quads.begin(), quads.end());
+}
+
 static void RecordGuiSurface(ProcFile & proc, const MapEntity & entity, const ProcSurface & surface,
                              const std::map<std::string, MaterialInfo> & materials, StaticModelStats & stats)
 {
@@ -379,6 +463,14 @@ static void PlaceModel(ProcFile & proc, const std::vector<std::size_t> & areaMod
         if (SurfaceStaysWithEntity(entity, surface, materials))
         {
             RecordGuiSurface(proc, entity, surface, materials, stats);
+
+            if (const auto known = materials.find(surface.material); known != materials.end() && !known->second.gui)
+            {
+                ++stats.parmMaterials[surface.material];
+            }
+
+            RecordEntityQuads(proc, entity, surface, materials, stats);
+
             kept.push_back(surface);
             continue;
         }
@@ -981,6 +1073,14 @@ bool PlaceEntityModels(ProcFile & proc, const std::vector<MapEntity> & entities,
             if (SurfaceStaysWithEntity(entity, surface, materials) || surface.indices.empty())
             {
                 RecordGuiSurface(proc, entity, surface, materials, stats);
+
+                if (const auto known = materials.find(surface.material); known != materials.end() && !known->second.gui)
+                {
+                    ++stats.parmMaterials[surface.material];
+                }
+
+                RecordEntityQuads(proc, entity, surface, materials, stats);
+
                 continue;
             }
 

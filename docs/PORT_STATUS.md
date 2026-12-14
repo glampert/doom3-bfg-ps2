@@ -7957,6 +7957,30 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Flares, sprite flares and lock lights coloured by their entity (2026-12-14)
+
+The translucent surfaces id colours by their entity's shader parms draw (RENDERING_ARCHITECTURE 13.1, "As built
+(SP1)").
+
+- **Survey** (the cook's `kept_parm_materials`): 517 surfaces in mars_city1 the merge kept out of the world, 369 of
+  them light flares (`deform flare`), 80 glass panes (a heat haze and a mask of the frame's alpha), 25 door lock
+  lights (red or green by `parm7`), 14 sprite flares, 2 lettering decals.
+- **Cook:** each becomes a quad of its entity's model space in `<map>.d3eq` (new: `ps2/renderer/quad_format.h`):
+  488 quads, 51,316 bytes, glass left out (no pass). Their materials join the D3TX keeping their Parm nodes (D3TX
+  v10, `kPackPassEntity`); a flare's spread is id's deform register at the entity's spawn parms; id's `_quadratic`
+  image is cooked.
+- **PS2:** the file loads with the world (an entity without a model gets a bounds-only one), each game entity binds
+  its quads by name, and each view builds them under its entity's matrix: id's flare deform (16 vertices, 18
+  triangles, faded by the angle to the eye), the sprite turn, or the quad as cooked, each pass's colour and condition
+  from the entity's live parms. The `MODELS` line gains `entity_quads`, `entity_quad_batches` and
+  `entity_quads_left_out`. Memory: the file and a 16 KB binding table.
+- **Seen:** the start room's ceiling and orange fixture flares (`docs/images/game-flares-sp1-ntsc.png`, without and
+  with).
+- **Not yet:** glass; parm surfaces of entities the merge refuses (bound, hidden, targeted, scripted).
+- **Acceptance:** debug `test-world`, `test-world-retail`, `test-models-retail`, `test-map-characters-retail` and
+  `test-map-retail` pass on NTSC and PAL; debug and release build; `test-host` passes, with the quad file's round trip
+  and refusals.
+
 ## Dead bodies and gibs fade (2026-12-14)
 
 A dead character's body and its gib pieces fade out where id burns them away (ENTITY_RENDERING.md E6).

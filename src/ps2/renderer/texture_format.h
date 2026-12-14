@@ -68,7 +68,7 @@ PS2_COLD_FUNC const char * ValidateImage(const std::uint8_t * file, std::uint32_
 // material, pass, texture, lightmap page, expression node, table value and sky tables, then each
 // texture validated as an Image. 64-byte aligned like the D3WD.
 static constexpr std::uint32_t kPackMagic = 0x58543344;
-static constexpr std::uint32_t kPackVersion = 9;
+static constexpr std::uint32_t kPackVersion = 10;
 static constexpr std::uint32_t kPackConverterVersion = 9;
 static constexpr std::uint32_t kPackHeaderBytes = 52;
 static constexpr std::uint32_t kPackMaterialBytes = 16;
@@ -130,6 +130,8 @@ static constexpr std::uint8_t kPackPassFadeAlpha = 16;
 // A darken or multiply pass of one colour channel (1 red, 2 green, 3 blue in these bits; 0 all three):
 // id's GL_ONE_MINUS_SRC_COLOR (blood) or GL_DST_COLOR, GL_ZERO (a wound) over a coloured image, each channel
 // its own pass, the frame's other channels masked (FBMSK), the image's channel in the alpha.
+// A pass whose Parm nodes are its entity's (an entity quad's, D3EQ), evaluated with its live shaderParms.
+static constexpr std::uint8_t kPackPassEntity = 128;
 static constexpr std::uint8_t kPackPassChannelShift = 5;
 static constexpr std::uint8_t kPackPassChannelMask = 3U << kPackPassChannelShift;
 static constexpr std::uint32_t kPackMaxParms = 12;

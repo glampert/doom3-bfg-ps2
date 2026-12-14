@@ -26,6 +26,7 @@
 #include "assets/model_census.h"
 #include "assets/skin.h"
 #include "ps2/game/skin_table_format.h"
+#include "ps2/renderer/quad_format.h"
 #include "assets/png.h"
 #include "assets/resources.h"
 #include "assets/sections.h"
@@ -2381,10 +2382,39 @@ static bool ColouredImage(ResourceCatalog & catalog, const std::string & name)
     return false;
 }
 
+// id's _quadratic (Image_intrinsic.cpp, R_QuadraticImage): 32 by 4, a quadratic falloff across from the
+// middle, which its flares sample along s (0.5 bright, 0 dark). False for any other name.
+static bool QuadraticImage(const std::string & name, RgbaImage & pixels)
+{
+    if (name != "_quadratic")
+    {
+        return false;
+    }
+
+    static constexpr int kWidth = 32;
+    static constexpr int kHeight = 4;
+    pixels.Allocate(kWidth, kHeight);
+
+    for (int y = 0; y < kHeight; ++y)
+    {
+        for (int x = 0; x < kWidth; ++x)
+        {
+            float d = std::fabs(static_cast<float>(x) - (kWidth / 2 - 0.5f)) - 0.5f;
+            d = 1.0f - d / (kWidth / 2);
+            const int value = std::clamp(static_cast<int>(d * d * 255.0f), 0, 255);
+            std::uint8_t * texel = pixels.At(x, y);
+            texel[0] = texel[1] = texel[2] = static_cast<std::uint8_t>(value);
+            texel[3] = 255;
+        }
+    }
+
+    return true;
+}
+
 static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::string, MaterialInfo> & declared, const MaterialTables & tables,
                               const WorldTextureJob & job, const World & world, const std::vector<float> & density,
-                              const std::vector<LightmapPage> & pages, const std::set<std::string> & projectedLights, const fs::path & output,
-                              const std::string & stem, const fs::path & previews)
+                              const std::vector<LightmapPage> & pages, const std::set<std::string> & projectedLights,
+                              const std::set<std::string> & entityMaterials, const fs::path & output, const std::string & stem, const fs::path & previews)
 {
     const std::vector<std::string> & materials = world.materials;
     const std::vector<ShaderParms> & parms = world.materialParms;
@@ -2436,7 +2466,11 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         std::vector<std::uint8_t> bytes;
         RgbaImage pixels;
 
-        if (!catalog.Read(image, bytes, error) || !DecodeBimage(bytes, 0, pixels, error, face))
+        if (QuadraticImage(label, pixels))
+        {
+            // An intrinsic image no container holds.
+        }
+        else if (!catalog.Read(image, bytes, error) || !DecodeBimage(bytes, 0, pixels, error, face))
         {
             index = kD3txNoTexture;
             return true;
@@ -2655,7 +2689,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         // A translucent material has no base pass: its stages draw over the frame as passes.
         if (hidden)
         {
-            plan = PlanMaterialPasses(found->second, parms[materialIndex], tables);
+            plan = PlanMaterialPasses(found->second, parms[materialIndex], tables, entityMaterials.count(Lowercase(material)) != 0);
         }
 
         if (sky)
@@ -3708,6 +3742,52 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         MarkFoldedEntities(proc, entities, context, staticModels);
     }
 
+    // The quads the merge kept for their entities' parms (flares, lock lights): <stem>.d3eq, their
+    // materials in the D3TX with their Parm nodes kept (the entity's each view).
+    std::set<std::string> entityMaterials;
+
+    if (lightingJob.staticModels)
+    {
+        std::vector<ps2::renderer::quads::QuadSource> quads;
+
+        for (const ProcEntityQuad & quad : proc.entityQuads)
+        {
+            const std::string material = Lowercase(quad.material);
+            const auto info = declared.find(material);
+
+            // A material the PS2 draws no pass of (glass: a heat haze and a mask of the frame's alpha).
+            if (info == declared.end() || PlanMaterialPasses(info->second, WorldShaderParms(), tables, true).passes.empty())
+            {
+                continue;
+            }
+
+            ps2::renderer::quads::QuadSource cooked;
+            cooked.entity = quad.entity;
+            cooked.material = material;
+            cooked.kind = quad.kind;
+            cooked.spread = quad.spread;
+            cooked.corners = quad.corners;
+            cooked.uvs = quad.uvs;
+            quads.push_back(std::move(cooked));
+
+            if (entityMaterials.insert(material).second && std::find(policy.extraMaterials.begin(), policy.extraMaterials.end(), material) ==
+                                                               policy.extraMaterials.end())
+            {
+                policy.extraMaterials.push_back(material);
+            }
+        }
+
+        std::vector<std::uint8_t> quadFile;
+
+        if (!ps2::renderer::quads::Write(quads, quadFile, error) || !WriteFile(output / (stem + ".d3eq"), quadFile.data(), quadFile.size()))
+        {
+            return Fail(stem + ".d3eq: " + (error.empty() ? std::string("cannot write") : error));
+        }
+
+        std::cout << stem << ".d3eq: " << quads.size() << " entity quads, " << entityMaterials.size() << " materials, " << quadFile.size()
+                  << " bytes\n";
+    }
+
     // The md5 meshes the game's entities draw, and their materials and the game's decals in the D3TX.
     std::size_t decalMaterials = 0;
     ParticleMaterials particleMaterials;
@@ -3853,6 +3933,14 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
             foldKept += std::string(foldKept.empty() ? "" : ", ") + JsonString(reason) + ": " + std::to_string(count);
         }
 
+        std::string parmMaterials;
+
+        for (const auto & [material, count] : staticModels.parmMaterials)
+        {
+            parmMaterials += std::string(parmMaterials.empty() ? "" : ", ") + JsonString(material) + ": " + std::to_string(count);
+        }
+
+        report += "  \"kept_parm_materials\": { " + parmMaterials + " },\n";
         report += "  \"static_models\": { \"inline\": " + std::to_string(staticModels.inlineModels) + ", \"merged\": " +
                   std::to_string(staticModels.merged) + ", \"partial\": " + std::to_string(staticModels.partial) + ", \"kept_surfaces\": " +
                   std::to_string(staticModels.keptSurfaces) + ", \"parm_surfaces\": " + std::to_string(staticModels.parmSurfaces) + ", \"parm_sets\": " +
@@ -3945,6 +4033,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
 
     return !textures.enabled ||
            CookWorldTextures(materialCatalog, declared, tables, textures, world, MaterialUvDensity(proc, world.materials, modelTotals), pages, projectedLights,
+                             entityMaterials,
                              output, stem, previews);
 }
 

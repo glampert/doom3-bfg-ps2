@@ -1879,6 +1879,20 @@ strength in the vertex alpha, as the decals do. A deformed material or one with 
 build and a view of 232 took 1.9 ms (`particle_us` on the `MODELS` line). The VU program stays the plan
 if a console's frame log asks for it.
 
+**As built (SP1, 2026-12-14): entity quads.** id colours some small translucent surfaces by their entity's
+shader parms: light flares (`deform flare`, `colored`, `if ( parm7 == 0 )`), sprite flares and door lock
+lights (red or green by `parm7`). The merge keeps them out of the world (`SurfaceStaysWithEntity`); the cook
+now writes each as a quad in its entity's model space, named by the entity, into the map's `<map>.d3eq`
+(`ps2/renderer/quad_format.h`, `RecordEntityQuads`): 488 in mars_city1, 51 KB, flares with their spread
+(id's deform register, evaluated with the entity's spawn parms). Their materials join the D3TX with their
+Parm nodes kept (D3TX v10, `kPackPassEntity`), and id's `_quadratic` image is cooked (`QuadraticImage`).
+The PS2 reads the file with the world, gives an entity without a model a bounds-only one (as the GUIs'),
+binds each game entity to its quads by name, and each view `CollectModels` builds them under the entity's
+matrix (`AddEntityQuad`): id's flare deform (16 vertices, 18 triangles, faded by the angle to the eye), the
+sprite deform's turn, or the quad as cooked; each pass that the entity's live parms let draw, its colour
+from them in the vertex colours, as list packets in the particles' buffer. Glass (a heat haze and a mask of
+the frame's alpha) has no pass and is left out.
+
 ### 13.2 Decals and overlays
 
 Impact decals (world) keep id's generation over the world mirror (`MAX_DECALS 32`,

@@ -2644,7 +2644,7 @@ bool BaseTextured(const Textures * textures, u32 material)
     return texture != tex::kPackHidden && texture != tex::kPackSky && texture != tex::kPackNoTexture;
 }
 
-bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4])
+bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4], const float * parms)
 {
     PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount && pass < textures->pack.materials[material].passCount,
                   "material pass outside the texture package");
@@ -2662,7 +2662,7 @@ bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, 
 
     // As EvaluatePasses will at the pass's BeginTextures.
     float registers[tex::kPackMaxNodesPerPass];
-    tex::EvaluatePassNodes(textures->pack, record, time, registers);
+    tex::EvaluatePassNodes(textures->pack, record, time, registers, parms);
 
     for (u32 channel = 0; channel < 4; ++channel)
     {

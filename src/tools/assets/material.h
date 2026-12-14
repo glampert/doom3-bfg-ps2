@@ -185,6 +185,8 @@ struct MaterialInfo
     // 'deform X', lowercase (sprite, tube, flare and the like: the renderer rebuilds the geometry), and
     // 'mirror' (a subview): empty and false without.
     std::string deform;
+    // A flare deform's spread (id's deform register 0: 'deform flare (16 + parm4)').
+    MaterialExpression deformValue;
     bool mirror = false;
     // Light material keywords.
     std::string lightFalloffImage;

@@ -35,6 +35,11 @@ struct StaticModelStats
     std::size_t partial = 0;
     // Translucent surfaces left in their entity's model because their materials read its parms.
     std::size_t keptSurfaces = 0;
+    // Those surfaces (merged or placed models', GUI surfaces apart) by material.
+    std::map<std::string, std::size_t> parmMaterials;
+    // Their quads kept for the entity to draw (ProcFile::entityQuads), and the surfaces that are no quads.
+    std::size_t entityQuads = 0;
+    std::size_t entityQuadsRefused = 0;
     // Opaque surfaces merged although their materials read parms the entity sets: they join area
     // surfaces of their material and parms (ProcSurface::parms), so the material passes see them.
     std::size_t parmSurfaces = 0;

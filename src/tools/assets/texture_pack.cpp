@@ -254,7 +254,7 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
 
     const bool blend = pass.blend == kD3txBlendAdd || pass.blend == kD3txBlendMultiply || pass.blend == kD3txBlendAlpha || pass.blend == kD3txBlendDarken;
     const std::uint8_t deform = pass.flags & (kD3txPassSprite | kD3txPassTube);
-    const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix | kD3txPassSprite | kD3txPassTube | kD3txPassFadeAlpha | kD3txPassChannelMask)) == 0 &&
+    const bool flags = (pass.flags & ~(kD3txPassVertexColor | kD3txPassMatrix | kD3txPassSprite | kD3txPassTube | kD3txPassFadeAlpha | kD3txPassChannelMask | kD3txPassEntity)) == 0 &&
                        ((pass.flags & kD3txPassVertexColor) == 0 || pass.blend == kD3txBlendAdd) &&
                        ((pass.flags & kD3txPassFadeAlpha) == 0 || pass.blend == kD3txBlendDarken) &&
                        ((pass.flags & kD3txPassChannelMask) == 0 || ((pass.blend == kD3txBlendDarken || pass.blend == kD3txBlendMultiply) && (pass.flags & kD3txPassFadeAlpha) == 0)) && deform != (kD3txPassSprite | kD3txPassTube);
@@ -292,10 +292,10 @@ static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::stri
         const bool leaf = op == ExpressionOp::Constant || op == ExpressionOp::Time;
         valid = CookedOp(node.op) && std::isfinite(node.value);
 
-        // Only a deform pass keeps parms (its entity's, each view).
+        // Only a deform pass or an entity quad's keeps parms (its entity's, each view).
         if (op == ExpressionOp::Parm)
         {
-            valid = valid && deform != 0 && node.a < kD3txMaxParms && node.b == 0 && node.count == 0 && node.flags == 0;
+            valid = valid && (deform != 0 || (pass.flags & kD3txPassEntity) != 0) && node.a < kD3txMaxParms && node.b == 0 && node.count == 0 && node.flags == 0;
         }
         else if (op == ExpressionOp::Table)
         {

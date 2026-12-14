@@ -200,8 +200,9 @@ bool HasBasePass(const Textures * textures, u32 material);
 bool BaseTextured(const Textures * textures, u32 material);
 
 // The colour pass 'pass' of 'material' draws with at 'time' (0x80 = 1.0, as BeginTextures evaluates
-// it), and whether it draws then.
-bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4]);
+// it), and whether it draws then; 'parms' an entity's shaderParms for a pass that reads them
+// (tex::kPackPassEntity, an entity quad's).
+bool PassColorAt(const Textures * textures, u32 material, u32 pass, float time, u32 (&color)[4], const float * parms = nullptr);
 
 // The texture matrix pass 'pass' of 'material' draws with at 'time' (s' = m0 s + m1 t + m2,
 // t' = m3 s + m4 t + m5); false for a pass without one.

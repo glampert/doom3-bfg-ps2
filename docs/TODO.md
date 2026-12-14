@@ -14,10 +14,11 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       GUIs apply theirs; constant ones could fold into the UVs; mars_city1 has two diffuse stages with
       `scale`, `chiglass1blue` among them), cube-map and texgen stages (the gloss and environment pass,
       10.3: glass reflections), stage `clamp`, heat-haze programs and mirrors.
-- [ ] Shader-parm colours: stage colours an entity's `shaderParms` drive. The `func_static` flares, glass
-      and glow decals the cook leaves out (189 in mars_city1) are coloured this way, and the 93 merged
-      opaque surfaces whose glow stages read their surface's parms need them per surface. The muzzle
-      flashes' parm nodes (D3TX v7) are most of the mechanism. A dead body's burn-away (`parm7`) fades it
+- [ ] Shader-parm colours, the rest (the flares, sprite flares and lock lights draw since 2026-12-14, the
+      map's D3EQ): glass (80 quads of `textures/glass/*` in mars_city1: a heat-haze program and a mask of
+      the frame's alpha, no pass the GS draws); the parm-coloured surfaces of entities the merge refuses
+      (bound, hidden, targeted, scripted), which keep their inline models whole; and the 93 merged opaque
+      surfaces whose glow stages read their surface's parms, folded at the spawn's parms. A dead body's burn-away (`parm7`) fades it
       instead (2026-12-14, `DeathFade`); its dissolve pattern and burning edge would take a pass that
       cuts the body by the dissolve image's alpha (the frame's alpha as a mask, the GS's destination
       alpha test), if the fade looks wrong.

@@ -35,6 +35,7 @@
 #include "ps2/game/aas_format.h"
 #include "ps2/game/map_format.h"
 #include "ps2/game/skin_table_format.h"
+#include "ps2/renderer/quad_format.h"
 
 #include <cmath>
 #include <cstdint>
@@ -1105,6 +1106,44 @@ static bool ParticleDeclValues()
     return passed;
 }
 
+// A map's entity quads: written sorted by lowercased entity, read back in place, an entity's run found
+// by name; a bad kind, a tampered byte and a negative spread are refused.
+static bool EntityQuadFiles()
+{
+    namespace quads = ps2::renderer::quads;
+    std::vector<quads::QuadSource> sources(3);
+    sources[0].entity = "Func_Static_9";
+    sources[0].material = "textures/sfx/flare";
+    sources[0].kind = quads::kFlare;
+    sources[0].spread = 16.0f;
+    sources[0].corners = { { { 0, 0, 0 }, { 0, 8, 0 }, { 0, 8, 8 }, { 0, 0, 8 } } };
+    sources[1].entity = "door_1";
+    sources[1].material = "models/doorlock";
+    sources[2] = sources[0];
+    sources[2].spread = 4.0f;
+    std::vector<std::uint8_t> file;
+    std::string error;
+    quads::View view;
+    const char * refused = nullptr;
+    bool passed = Check(quads::Write(sources, file, error) && quads::Validate(file.data(), file.size(), view, refused) && view.header->quadCount == 3,
+                        "an entity quad file round-trips");
+    std::uint32_t first = 0;
+    const std::uint32_t count = passed ? quads::FindEntity(view, "func_static_9", first) : 0U;
+    passed = Check(count == 2 && first == 1 && view.quads[1].spread == 16.0f && view.quads[2].spread == 4.0f && view.quads[1].kind == quads::kFlare &&
+                       quads::FindEntity(view, "door_1", first) == 1 && first == 0 && quads::FindEntity(view, "missing", first) == 0,
+                   "an entity's quads are found in their order by its lowercased name") && passed;
+
+    std::vector<std::uint8_t> tampered = file;
+    tampered.back() ^= 1U;
+    passed = Check(!quads::Validate(tampered.data(), tampered.size(), view, refused), "a tampered quad file is refused") && passed;
+    sources[1].kind = 7;
+    passed = Check(!quads::Write(sources, file, error), "a quad of no known kind is refused") && passed;
+    sources[1].kind = quads::kPlain;
+    sources[1].spread = -1.0f;
+    passed = Check(!quads::Write(sources, file, error), "a negative spread is refused") && passed;
+    return passed;
+}
+
 // A map's skin table: written sorted, read back in place, found by name; a wildcard remap; a name
 // given twice, a tampered byte, names out of order and a string past the block are refused.
 static bool SkinTables()
@@ -1161,6 +1200,7 @@ int main()
     passed = EntityDefReading() && passed;
     passed = ModelDefWalk() && passed;
     passed = ParticleDeclValues() && passed;
+    passed = EntityQuadFiles() && passed;
     passed = SkinTables() && passed;
     passed = CollisionFiles() && passed;
     passed = AasSections() && passed;

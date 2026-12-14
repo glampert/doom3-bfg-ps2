@@ -91,6 +91,20 @@ struct ProcGuiSurface
     std::array<std::array<float, 3>, 4> rows = {};
 };
 
+// A translucent quad of an entity's model that its parms colour (static_models.h): kept with the entity,
+// which draws it each view (a light flare, a sprite flare, a lock light). Its corners in winding order, in
+// the model's space; 'kind' 0 as cooked, 1 a sprite deform's, 2 a flare deform's.
+struct ProcEntityQuad
+{
+    std::string entity;
+    std::string material;
+    std::uint32_t kind = 0;
+    // A flare's spread: id's deform register, evaluated with the entity's parms.
+    float spread = 0.0f;
+    std::array<std::array<float, 3>, 4> corners = {};
+    std::array<std::array<float, 2>, 4> uvs = {};
+};
+
 struct ProcPortal
 {
     // The winding faces the first area, from which the second is seen through it.
@@ -121,6 +135,8 @@ struct ProcFile
     std::vector<ProcMergedEntity> mergedEntities;
     // The GUI surfaces of the entities the cook merged or placed, which their GUIs draw on.
     std::vector<ProcGuiSurface> guiSurfaces;
+    // The quads the merge kept with their entities for their parms (ProcEntityQuad).
+    std::vector<ProcEntityQuad> entityQuads;
 };
 
 // A surface's parms.

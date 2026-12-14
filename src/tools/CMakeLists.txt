@@ -125,6 +125,7 @@ add_library(assets STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/game/aas_format.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/game/anim_format.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/game/skin_table_format.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/renderer/quad_format.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../ps2/renderer/skin_format.cpp)
 apply_tool_options(assets)
 # The shared format readers (skin_format.cpp) include ps2/common.h, which tests the build switches.

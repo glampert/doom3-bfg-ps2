@@ -1138,6 +1138,11 @@ bool ScanMaterials(std::string_view text, std::map<std::string, MaterialInfo> & 
                 scan.noShadows = scan.noShadows || deform == "sprite" || deform == "tube" || deform == "flare";
                 scan.info.deform = deform;
                 at += 2;
+
+                if (deform == "flare")
+                {
+                    ParseStageExpression(tokens, at, scan.info.deformValue, scan.info);
+                }
             }
             else if (depth == 1 && word == "mirror")
             {

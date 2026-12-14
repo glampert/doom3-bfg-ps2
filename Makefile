@@ -870,8 +870,8 @@ build/tests/resource_unpack: $(RESOURCE_UNPACK_SRC) src/tools/assets/resources.h
 	$(HOST_CXX) $(HOST_TEST_FLAGS) -Isrc/tools $(RESOURCE_UNPACK_SRC) -o $@
 
 # The shared host asset library under sanitizers, with its unit tests.
-ASSET_LIB_SRC = $(sort $(wildcard src/tools/assets/*.cpp)) src/ps2/game/aas_format.cpp src/ps2/game/anim_format.cpp src/ps2/game/skin_table_format.cpp src/ps2/renderer/skin_format.cpp
-ASSET_LIB_HEADERS = $(sort $(wildcard src/tools/assets/*.h)) src/ps2/game/aas_format.h src/ps2/game/anim_format.h src/ps2/game/skin_table_format.h src/ps2/renderer/skin_format.h src/ps2/renderer/world_format.h
+ASSET_LIB_SRC = $(sort $(wildcard src/tools/assets/*.cpp)) src/ps2/game/aas_format.cpp src/ps2/game/anim_format.cpp src/ps2/game/skin_table_format.cpp src/ps2/renderer/skin_format.cpp src/ps2/renderer/quad_format.cpp
+ASSET_LIB_HEADERS = $(sort $(wildcard src/tools/assets/*.h)) src/ps2/game/aas_format.h src/ps2/game/anim_format.h src/ps2/game/skin_table_format.h src/ps2/renderer/skin_format.h src/ps2/renderer/world_format.h src/ps2/renderer/quad_format.h
 
 build/tests/.asset-flags.json: FORCE $(SCRIPTS)/build_metadata.py Makefile
 	@$(PYTHON) $(SCRIPTS)/build_metadata.py stamp $@ $(HOST_CXX) $(HOST_TEST_FLAGS) --sources $(ASSET_LIB_SRC) src/tests/host/asset_tests.cpp

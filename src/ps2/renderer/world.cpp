@@ -864,6 +864,13 @@ PS2_COLD_FUNC void Unload(Level & level)
     system::heap::Free(level.lights);
     system::heap::Free(level.guis);
 
+    if (level.quads != nullptr)
+    {
+        system::heap::Free(level.quads->file);
+        system::heap::Free(level.quads->materials);
+        system::heap::Free(level.quads);
+    }
+
     if (level.storage != nullptr)
     {
         system::heap::Free(level.storage);

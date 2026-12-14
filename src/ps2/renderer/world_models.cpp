@@ -883,6 +883,213 @@ bool AddParticleSurface(SceneModels & models, u32 context, const Level & level, 
 }
 
 // ------------------------------------------------------------------------------------------------
+// Entity quads: flares, sprite flares, lock lights (the map's D3EQ)
+// ------------------------------------------------------------------------------------------------
+
+// id's flare (R_FlareDeform): 16 vertices and 18 triangles around the quad, fanned out by the spread.
+static constexpr u32 kFlareVertices = 16;
+static constexpr u32 kFlareEntries = 54;
+static constexpr u16 kFlareTriangles[kFlareEntries] = { 0,  4, 5,  0, 5,  6,  0, 6, 7,  0, 7,  1,  1, 7, 8,  1, 8,  9,  15, 4, 0, 15, 0,  3, 3, 0, 1,
+                                                        3,  1, 2,  2, 1,  9,  2, 9, 10, 14, 15, 3, 14, 3, 13, 13, 3, 2, 13, 2, 12, 12, 2, 11, 11, 2, 10 };
+static constexpr float kQuadPositionUnits = 256.0f;
+static_assert(4U * ListPacketWords(kFlareVertices, kFlareEntries) <= kParticlePacketBytes, "a flare outgrows the particle packets");
+
+// Draws entity quad 'index' under 'transform' for the entity whose render parms are 'parms': each pass of
+// its material that its entity's parms let draw, its colour from them (and a flare's fade by the angle
+// to the eye, its vertex colours) in the vertices, as list packets in the particles' buffer.
+bool AddEntityQuad(SceneModels & models, u32 context, const Level & level, u32 index, const renderEntity_t & parms, u16 transform, const idVec3 & eye,
+                   const LocalView & local, float seconds)
+{
+    const quads::QuadRecord & quad = level.quads->view.quads[index];
+    const u16 material = level.quads->materials[index];
+
+    if (material == kNoQuadMaterial || PassCount(level.textures, material) == 0)
+    {
+        return false;
+    }
+
+    float positions[kFlareVertices][3];
+    float uvs[kFlareVertices][2];
+    u8 shade[kFlareVertices];
+    u16 entries[kFlareEntries];
+    u32 count = 4;
+    u32 entryCount = 6;
+    const idVec3 corner[4] = { idVec3(quad.corners[0][0], quad.corners[0][1], quad.corners[0][2]),
+                               idVec3(quad.corners[1][0], quad.corners[1][1], quad.corners[1][2]),
+                               idVec3(quad.corners[2][0], quad.corners[2][1], quad.corners[2][2]),
+                               idVec3(quad.corners[3][0], quad.corners[3][1], quad.corners[3][2]) };
+
+    const auto Set = [&](u32 vertex, const idVec3 & at, float s, float t, u8 value)
+    {
+        positions[vertex][0] = at.x;
+        positions[vertex][1] = at.y;
+        positions[vertex][2] = at.z;
+        uvs[vertex][0] = s;
+        uvs[vertex][1] = t;
+        shade[vertex] = value;
+    };
+
+    if (quad.kind == quads::kFlare)
+    {
+        // The quad's plane faces the eye, or the flare draws nothing.
+        idPlane plane;
+        plane.FromPoints(corner[0], corner[1], corner[2]);
+        const float distance = eye * plane.Normal() + plane[3];
+
+        if (distance <= 0.0f)
+        {
+            return false;
+        }
+
+        const idVec3 centre = (corner[0] + corner[1] + corner[2] + corner[3]) * 0.25f;
+        idVec3 toCentre = eye - centre;
+        toCentre.Normalize();
+        const int angle = idMath::Ftoi(toCentre * plane.Normal() * 8.0f * 256.0f);
+        const u8 value = static_cast<u8>(angle > 255 ? 255 : angle < 0 ? 0 : angle);
+        idVec3 edges[4][3];
+
+        for (u32 vertex = 0; vertex < 4; ++vertex)
+        {
+            Set(vertex, corner[vertex], 0.5f, 0.5f, value);
+            idVec3 toEye = corner[vertex] - eye;
+            toEye.Normalize();
+            idVec3 next = corner[(vertex + 1U) % 4U] - eye;
+            next.Normalize();
+            edges[vertex][2].Cross(toEye, next);
+            edges[vertex][2].Normalize();
+            edges[vertex][2] = vec3_origin - edges[vertex][2];
+            idVec3 previous = corner[(vertex + 3U) % 4U] - eye;
+            previous.Normalize();
+            edges[vertex][0].Cross(toEye, previous);
+            edges[vertex][0].Normalize();
+            edges[vertex][1] = edges[vertex][0] + edges[vertex][2];
+            edges[vertex][1].Normalize();
+        }
+
+        for (u32 vertex = 4; vertex < kFlareVertices; ++vertex)
+        {
+            const u32 from = (vertex - 4U) / 3U;
+            idVec3 at = corner[from] + quad.spread * edges[from][(vertex - 4U) % 3U];
+            idVec3 direction = at - eye;
+            const float length = direction.Normalize();
+            const float along = direction * plane.Normal();
+            const float reach = along != 0.0f ? -(distance / along) : -1.0f;
+
+            // Kept on the eye's side of the plane.
+            if (reach > 0.0f && reach < length)
+            {
+                at = eye + direction * reach;
+            }
+
+            Set(vertex, at, 0.0f, 0.5f, value);
+        }
+
+        count = kFlareVertices;
+        entryCount = kFlareEntries;
+
+        for (u32 entry = 0; entry < entryCount; ++entry)
+        {
+            entries[entry] = static_cast<u16>(kFlareTriangles[entry] | (entry % 3U < 2U ? kEntryAdc : 0U));
+        }
+    }
+    else
+    {
+        if (quad.kind == quads::kSprite)
+        {
+            // Turned to the view, as wide as its first corner is from its centre.
+            const idVec3 mid = (corner[0] + corner[1] + corner[2] + corner[3]) * 0.25f;
+            const float radius = (corner[0] - mid).Length() * idMath::SQRT_1OVER2;
+            const idVec3 left = local.left * radius;
+            const idVec3 up = local.up * radius;
+            Set(0, mid + left + up, 0.0f, 0.0f, 255);
+            Set(1, mid - left + up, 1.0f, 0.0f, 255);
+            Set(2, mid - left - up, 1.0f, 1.0f, 255);
+            Set(3, mid + left - up, 0.0f, 1.0f, 255);
+        }
+        else
+        {
+            for (u32 vertex = 0; vertex < 4; ++vertex)
+            {
+                Set(vertex, corner[vertex], quad.uvs[vertex][0], quad.uvs[vertex][1], 255);
+            }
+        }
+
+        static constexpr u16 kQuad[6] = { 0, 1, 2, 0, 2, 3 };
+
+        for (u32 entry = 0; entry < entryCount; ++entry)
+        {
+            entries[entry] = static_cast<u16>(kQuad[entry] | (entry % 3U < 2U ? kEntryAdc : 0U));
+        }
+    }
+
+    float low[3] = { positions[0][0], positions[0][1], positions[0][2] };
+    float high[3] = { low[0], low[1], low[2] };
+
+    for (u32 vertex = 1; vertex < count; ++vertex)
+    {
+        for (u32 axis = 0; axis < 3; ++axis)
+        {
+            low[axis] = math::Minf(low[axis], positions[vertex][axis]);
+            high[axis] = math::Maxf(high[axis], positions[vertex][axis]);
+        }
+    }
+
+    const float extent = math::Maxf(math::Maxf(high[0] - low[0], high[1] - low[1]), high[2] - low[2]) * 0.5f;
+    const float units = extent * kQuadPositionUnits > 32000.0f ? 32000.0f / extent : kQuadPositionUnits;
+    const u32 room = (4U * ListPacketWords(count, entryCount) + 15U) & ~15U;
+    bool drawn = false;
+
+    for (u32 pass = 0; pass < PassCount(level.textures, material); ++pass)
+    {
+        u32 color[4];
+
+        if (!PassColorAt(level.textures, material, pass, seconds, color, parms.shaderParms))
+        {
+            continue;
+        }
+
+        if (models.drawCount == kMaxModelDraws || models.particleBytes + room > kParticlePacketBytes)
+        {
+            return drawn;
+        }
+
+        u8 colors[kFlareVertices][4];
+
+        for (u32 vertex = 0; vertex < count; ++vertex)
+        {
+            for (u32 channel = 0; channel < 3; ++channel)
+            {
+                colors[vertex][channel] = static_cast<u8>((color[channel] * shade[vertex] + 127U) / 255U);
+            }
+
+            colors[vertex][3] = static_cast<u8>(color[3]);
+        }
+
+        const ListBatch batch = { count,
+                                  entryCount,
+                                  positions,
+                                  uvs,
+                                  colors,
+                                  entries,
+                                  { (low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, (low[2] + high[2]) * 0.5f },
+                                  units };
+        u32 * const start = static_cast<u32 *>(static_cast<void *>(models.particlePackets + context * kParticlePacketBytes + models.particleBytes));
+        const u32 qwords = WriteListPacket(start, batch);
+        models.particleBytes += qwords * 16U;
+        models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), transform, material, 0, nullptr, nullptr, nullptr, 0, 0, 0, true, nullptr, true,
+                                             static_cast<u8>(pass), true };
+        drawn = true;
+        ++s_stats.entityQuadBatches;
+        ++s_stats.batches;
+        ++s_stats.textured;
+        s_stats.triangles += entryCount / 3U;
+        s_stats.vertices += count;
+    }
+
+    return drawn;
+}
+
+// ------------------------------------------------------------------------------------------------
 // Overlays: wounds on characters (docs/reference/decals.md)
 // ------------------------------------------------------------------------------------------------
 
@@ -1897,6 +2104,49 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                                    { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
                 models->depths[transform] = { 1.0f, 0.0f, kDecalDepthBias };
                 AddDecals(*models, context, level, *def->decals, static_cast<u16>(transform), view.renderView.time[0]);
+            }
+        }
+
+        // The entity's quads (flares, lock lights), under its matrix, the eye in its space.
+        const int entityNumber = def->parms.entityNum;
+        const u32 quadCount = level.quads != nullptr && entityNumber >= 0 && entityNumber < static_cast<int>(kMaxGameEntities)
+                                  ? level.quads->count[entityNumber]
+                                  : 0U;
+
+        if (quadCount != 0 && level.textures != nullptr && TexturesEnabled())
+        {
+            if (!Begin())
+            {
+                break;
+            }
+
+            if (models->transformCount == kMaxModelTransforms)
+            {
+                s_stats.entityQuadsLeftOut += quadCount;
+            }
+            else
+            {
+                const u32 transform = models->transformCount++;
+                const renderEntity_t & parms = def->parms;
+                const idMat3 & axis = parms.axis;
+                models->transforms[transform] = {{ { axis[0].x, axis[0].y, axis[0].z, 0.0f },
+                                                   { axis[1].x, axis[1].y, axis[1].z, 0.0f },
+                                                   { axis[2].x, axis[2].y, axis[2].z, 0.0f },
+                                                   { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
+                models->depths[transform] = { 1.0f, parms.modelDepthHack, 0.0f };
+                const idVec3 & left = view.renderView.viewaxis[1];
+                const idVec3 & up = view.renderView.viewaxis[2];
+                const idVec3 eye = view.renderView.vieworg - parms.origin;
+                const LocalView local = { idVec3(left * axis[0], left * axis[1], left * axis[2]), idVec3(up * axis[0], up * axis[1], up * axis[2]),
+                                          idVec3(eye * axis[0], eye * axis[1], eye * axis[2]) };
+                const u32 first = level.quads->first[entityNumber];
+
+                for (u32 quad = first; quad < first + quadCount; ++quad)
+                {
+                    const bool drawn = AddEntityQuad(*models, context, level, quad, parms, static_cast<u16>(transform), local.origin, local, time);
+                    s_stats.entityQuads += drawn ? 1U : 0U;
+                    s_stats.entityQuadsLeftOut += drawn ? 0U : 1U;
+                }
             }
         }
 

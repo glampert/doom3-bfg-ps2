@@ -284,6 +284,53 @@ PS2_COLD_FUNC bool idRenderWorldLocal::InitFromCookedMap(const char * name, bool
         }
     }
 
+    // The map's entity quads (flares, lock lights), and for an entity whose inline model the cook kept
+    // only for them a bounds-only model under its name, as for the GUIs: covering its quads and their
+    // flares' spread.
+    idStrStatic<MAX_OSPATH> quadsName = name;
+    quadsName.SetFileExtension(".d3eq");
+    ps2::renderer::world::LoadEntityQuads(*level, quadsName.c_str());
+
+    for (u32 index = 0; level->quads != nullptr && index < level->quads->view.header->quadCount;)
+    {
+        const ps2::renderer::quads::View & view = level->quads->view;
+        const char * const entity = view.strings + view.quads[index].entity;
+        idBounds bounds;
+        bounds.Clear();
+        u32 end = index;
+
+        for (; end < view.header->quadCount && std::strcmp(view.strings + view.quads[end].entity, entity) == 0; ++end)
+        {
+            for (u32 corner = 0; corner < 4; ++corner)
+            {
+                const float * const at = view.quads[end].corners[corner];
+                bounds.AddPoint(idVec3(at[0], at[1], at[2]));
+            }
+
+            bounds.ExpandSelf(view.quads[end].spread);
+        }
+
+        index = end;
+
+        if (renderModelManager->CheckModel(entity) != nullptr)
+        {
+            continue;
+        }
+
+        idRenderModel * model = renderModelManager->AllocModel();
+        auto * staticModel = ps2::DynCast<idRenderModelStatic *>(model);
+
+        if (staticModel == nullptr) [[unlikely]]
+        {
+            ps2::FatalError("the model manager did not allocate a static model for an entity's quads");
+        }
+
+        model->InitEmpty(entity);
+        staticModel->bounds = bounds.Expand(1.0f);
+        renderModelManager->AddModel(model);
+        localModels.Append(model);
+    }
+
     cookedLevel = level;
     return true;
 }
@@ -600,6 +647,60 @@ void ps2::renderer::world::UpdateLayers(const Level & level, const idRenderWorld
     }
 }
 
+PS2_COLD_FUNC void ps2::renderer::world::LoadEntityQuads(Level & level, const char * name)
+{
+    idFile * const file = fileSystem->OpenFileRead(name);
+
+    if (file == nullptr)
+    {
+        return;
+    }
+
+    const int length = file->Length();
+    void * const storage = length > 0 && static_cast<u32>(length) <= quads::kMaxFileBytes ? system::heap::TryAlloc(static_cast<size_t>(length), TAG_RENDER, 16)
+                                                                                          : nullptr;
+    const bool read = storage != nullptr && file->Read(storage, length) == length;
+    fileSystem->CloseFile(file);
+    auto * const entityQuads = read ? static_cast<EntityQuads *>(system::heap::TryAlloc(sizeof(EntityQuads), TAG_RENDER)) : nullptr;
+    const char * refused = nullptr;
+
+    if (entityQuads == nullptr || !quads::Validate(storage, static_cast<size_t>(length), entityQuads->view, refused)) [[unlikely]]
+    {
+        Log(LogLevel::Error, "[D3BFG] entity quads %s refused: %s\n", name, refused != nullptr ? refused : read ? "no memory" : "unreadable");
+        system::heap::Free(entityQuads);
+        system::heap::Free(storage);
+        return;
+    }
+
+    // Each quad's world material, by name (the D3WD's are lowercase, like the file's).
+    const quads::View & view = entityQuads->view;
+    const u32 count = view.header->quadCount;
+    entityQuads->file = storage;
+    entityQuads->materials = static_cast<u16 *>(system::heap::Alloc(sizeof(u16) * (count != 0 ? count : 1U), TAG_RENDER));
+    u32 resolved = 0;
+
+    for (u32 index = 0; index < count; ++index)
+    {
+        const char * const material = view.strings + view.quads[index].material;
+        entityQuads->materials[index] = kNoQuadMaterial;
+
+        for (u32 candidate = 0; candidate < level.sections.materialCount; ++candidate)
+        {
+            if (std::strcmp(level.sections.strings + level.sections.materials[candidate].nameOffset, material) == 0)
+            {
+                entityQuads->materials[index] = static_cast<u16>(candidate);
+                ++resolved;
+                break;
+            }
+        }
+    }
+
+    std::memset(static_cast<void *>(entityQuads->first), 0, sizeof(entityQuads->first));
+    std::memset(static_cast<void *>(entityQuads->count), 0, sizeof(entityQuads->count));
+    level.quads = entityQuads;
+    Log(LogLevel::Info, "[D3BFG] entity quads %s: quads=%u materials=%u bytes=%d\n", name, count, resolved, length);
+}
+
 PS2_COLD_FUNC void ps2::renderer::world::BindEntity(
 idRenderWorld * renderWorld, int entityNumber, const char * name)
 {
@@ -611,6 +712,19 @@ idRenderWorld * renderWorld, int entityNumber, const char * name)
     }
 
     BindEntityGuis(*level, entityNumber, name);
+
+    // The entity's quads (flares, lock lights), by its lowercased name.
+    if (level->quads != nullptr)
+    {
+        EntityQuads & quads = *level->quads;
+        char lower[MAX_STRING_CHARS];
+        idStr::Copynz(lower, name != nullptr ? name : "", sizeof(lower));
+        idStr::ToLower(lower);
+        std::uint32_t first = 0;
+        const std::uint32_t count = lower[0] != '\0' ? quads::FindEntity(quads.view, lower, first) : 0U;
+        quads.first[entityNumber] = static_cast<u16>(first);
+        quads.count[entityNumber] = static_cast<u16>(count);
+    }
 
     if (level->entities == nullptr)
     {

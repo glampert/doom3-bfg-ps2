@@ -72,7 +72,7 @@ namespace assets
 //            -Y, +Z, -Z in id's world axes, each face's S and T as GL's cube map lookup takes them),
 //            u8 x 4 the RGBA colour they draw with (0x80 = 1.0), u32 0.
 static constexpr std::uint32_t kD3txMagic = 0x58543344;
-static constexpr std::uint16_t kD3txVersion = 9;
+static constexpr std::uint16_t kD3txVersion = 10;
 static constexpr std::uint32_t kD3txConverterVersion = 9;
 static constexpr std::size_t kD3txHeaderBytes = 52;
 static constexpr std::size_t kD3txMaterialRecordBytes = 16;
@@ -111,6 +111,8 @@ static constexpr std::uint8_t kD3txPassTube = 8;
 static constexpr std::uint8_t kD3txPassFadeAlpha = 16;
 // A darken or multiply pass of one colour channel (1 red, 2 green, 3 blue in these bits; 0 all three):
 // the frame keeps the others (FBMSK), and the pass's image holds that channel in its alpha.
+// A pass whose Parm nodes are its entity's (an entity quad's, the map's quad file): they stay nodes.
+static constexpr std::uint8_t kD3txPassEntity = 128;
 static constexpr std::uint8_t kD3txPassChannelShift = 5;
 static constexpr std::uint8_t kD3txPassChannelMask = 3U << kD3txPassChannelShift;
 // idMaterial's shader parms (MAX_ENTITY_SHADER_PARMS): a Parm node's index is below this.
