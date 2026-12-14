@@ -79,6 +79,7 @@ struct GameLights
 // one material once a pass of it, in the GUI's order, blended as the pass's phase, depth tested and
 // not written.
 static constexpr u32 kMaxGuiViews = 8;              // GUIs a pass draws at most
+static constexpr u16 kNoGuiRecord = 0xFFFF;         // GameGuis::viewRecords: a GUI on a model's surface
 static constexpr u32 kMaxGuiDraws = 384;            // their batches
 static constexpr u32 kGuiPacketBytes = 64U * 1024U;  // a frame's GUI packets, per drawing context
 static constexpr u32 kGuiMaterialCache = 64;        // materials found by their idMaterial, direct mapped
@@ -112,7 +113,9 @@ struct GameGuis
     u8 * packets;          // kGuiPacketBytes per drawing context, 64-byte aligned
     GuiDraw * draws;
     math::Mat4 * transforms; // per GUI: GUI space (640x480) to world, row vectors
-    u16 viewRecords[kMaxGuiViews]; // per GUI: its record (Sections::guis), for the GUIS log line
+    u16 viewRecords[kMaxGuiViews]; // per GUI: its record (Sections::guis), for the GUIS log line; kNoGuiRecord for
+                                   // a GUI on a model's surface (a view weapon's display)
+    float depthScales[kMaxGuiViews]; // per GUI: its entity's depth squeeze (ModelDepth::scale; 1 for none)
     u32 viewCount;
     u32 drawCount;
     // The renderer frame and drawing context whose packets the buffer holds, and its bytes used.

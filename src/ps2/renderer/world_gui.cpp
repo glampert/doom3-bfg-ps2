@@ -556,6 +556,7 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
         idVec3 normal;
         idVec3 origin;
         float distanceSquared;
+        float depthScale;
         u16 record;
     };
 
@@ -580,7 +581,82 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
         }
 
         const GuiBinding * const binding = FindBinding(*guis, parms.entityNum);
-        guis->skippedUnbound += binding == nullptr ? 1U : 0U;
+        u32 modelCandidates = 0;
+        Candidate modelCandidate[1];
+
+        // No cooked record: a GUI on an animated model's surface (a view weapon's ammo display), placed
+        // each view as id's R_RenderGuiSurf places it, from the instantiated model's guiSurf surface
+        // (R_SurfaceToTextureAxis skins its first triangle through the snapshot's joints).
+        if (binding == nullptr && parms.hModel != nullptr && parms.hModel->IsDynamicModel() != DM_STATIC)
+        {
+            const idRenderModel * const model = R_EntityDefDynamicModel(entity->entityDef);
+
+            for (int index = 0; model != nullptr && modelCandidates == 0 && index < model->NumSurfaces(); ++index)
+            {
+                const modelSurface_t * const surface = model->Surface(index);
+                const idMaterial * const shader = surface != nullptr ? R_RemapShaderBySkin(surface->shader, parms.customSkin, parms.customShader) : nullptr;
+                const int which = shader != nullptr && shader->HasGui() ? shader->GetEntityGui() : 0;
+
+                if (which <= 0 || which > MAX_RENDERENTITY_GUI || parms.gui[which - 1] == nullptr || surface->geometry == nullptr ||
+                    surface->geometry->numIndexes < 3)
+                {
+                    continue;
+                }
+
+                idVec3 origin;
+                idVec3 axis[3];
+                R_SurfaceToTextureAxis(surface->geometry, origin, axis);
+
+                if (axis[2].LengthSqr() == 0.0f)
+                {
+                    continue;
+                }
+
+                Candidate & candidate = modelCandidate[0];
+                candidate.gui = parms.gui[which - 1];
+                candidate.record = kNoGuiRecord;
+                candidate.x = (axis[0] * (1.0f / 640.0f)) * parms.axis;
+                candidate.y = (axis[1] * (1.0f / 480.0f)) * parms.axis;
+                candidate.normal = axis[2] * parms.axis;
+                candidate.origin = origin * parms.axis + parms.origin;
+                candidate.depthScale = parms.weaponDepthHack ? kWeaponDepthScale : 1.0f;
+                modelCandidates = 1;
+            }
+        }
+
+        guis->skippedUnbound += binding == nullptr && modelCandidates == 0 ? 1U : 0U;
+
+        for (u32 entry = 0; entry < modelCandidates; ++entry)
+        {
+            Candidate candidate = modelCandidate[entry];
+            const idVec3 toEye = eye - (candidate.origin + candidate.x * 320.0f + candidate.y * 240.0f);
+            candidate.distanceSquared = toEye.LengthSqr();
+
+            if (candidate.distanceSquared > kMaxGuiDistance * kMaxGuiDistance)
+            {
+                ++guis->skippedFar;
+                continue;
+            }
+
+            // The nearest of all: a view weapon's display goes first, and drops the farthest when full.
+            u32 slot = candidateCount;
+
+            if (candidateCount == kMaxGuiCandidates)
+            {
+                slot = 0;
+
+                for (u32 index = 1; index < candidateCount; ++index)
+                {
+                    slot = candidates[index].distanceSquared > candidates[slot].distanceSquared ? index : slot;
+                }
+            }
+            else
+            {
+                ++candidateCount;
+            }
+
+            candidates[slot] = candidate;
+        }
 
         for (u32 entry = 0; binding != nullptr && entry < binding->count; ++entry)
         {
@@ -601,6 +677,7 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
             candidate.y = idVec3(record.rows[1][0], record.rows[1][1], record.rows[1][2]) * parms.axis;
             candidate.normal = idVec3(record.rows[2][0], record.rows[2][1], record.rows[2][2]) * parms.axis;
             candidate.origin = idVec3(record.rows[3][0], record.rows[3][1], record.rows[3][2]) * parms.axis + parms.origin;
+            candidate.depthScale = 1.0f;
             const idVec3 toEye = eye - (candidate.origin + candidate.x * 320.0f + candidate.y * 240.0f);
             candidate.distanceSquared = toEye.LengthSqr();
 
@@ -655,11 +732,13 @@ void CollectGuis(const Level & level, const viewDef_t & view, const math::Mat4 &
     {
         const Candidate & candidate = candidates[index];
 
-        // The GUI floats two depth steps (and a fiftieth of a unit) off its surface, towards the eye.
-        const float lift = 0.02f + candidate.distanceSquared * 2.0f / (zNear * 65535.0f);
+        // The GUI floats two depth steps (and a fiftieth of a unit) off its surface, towards the eye; a
+        // squeezed depth range has coarser steps.
+        const float lift = (0.02f + candidate.distanceSquared * 2.0f / (zNear * 65535.0f)) / candidate.depthScale;
         const idVec3 lifted = candidate.origin + candidate.normal * lift;
         const u32 transform = guis->viewCount++;
         guis->viewRecords[transform] = candidate.record;
+        guis->depthScales[transform] = candidate.depthScale;
         const idVec3 & x = candidate.x;
         const idVec3 & y = candidate.y;
         const idVec3 & normal = candidate.normal;

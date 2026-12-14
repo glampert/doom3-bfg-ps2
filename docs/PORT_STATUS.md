@@ -7957,6 +7957,23 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## The weapons' ammo displays (2026-12-15)
+
+The machine gun's, chaingun's, plasma gun's and BFG's displays draw on the view weapon with the player's
+ammo, as on PC.
+
+- **What was missing:** the GUIs load (mars_city1's `.bgui` holds them) and the game updates their state,
+  but nothing drew a GUI on an animated model's surface, and the cook gathered no materials or fonts for them.
+- **Cook:** every class with a view model and a `gui` key adds its GUI file to the ones whose materials and
+  fonts the D3TX takes (`gui/weapons/*`).
+- **PS2:** `CollectGuis` takes an entity with GUIs and no cooked record whose model animates, finds the
+  instantiated model's `guiSurf` surface and places the GUI as id's `R_RenderGuiSurf` does
+  (`R_SurfaceToTextureAxis`, which skins the surface's first triangle through the snapshot's joints), with
+  the view weapon's depth squeeze and a lift scaled to it. `GUIS` lists it as `model/1`.
+- **Seen** (PCSX2, debug 128 MB, section 1): `60 540` on the machine gun, `540 60` on the chaingun, `50 450` on
+  the plasma gun, each the HUD's (`docs/images/game-weapon-ammo-displays-ntsc.png`).
+- **Acceptance:** GATES_PENDING
+
 ## Dynamic lights through the projector (DL1, 2026-12-14)
 
 Weapon muzzle flashes and the map's lights bound to movers draw as projector lights, the flashlight's path

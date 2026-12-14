@@ -2207,9 +2207,12 @@ static std::vector<std::uint32_t> StreamingOrder(const TexturePack & pack, const
 // coloured by the vertex, clamped), added to 'declared'. The windows' filled rectangles and borders
 // draw idDeviceContext's own white material, which no GUI file names. 'files' counts the GUI files
 // read, 'missing' those the catalog lacks.
+// 'modelGuis' are GUI files drawn on models' surfaces besides the world's GUI surfaces (the weapons'
+// ammo displays, their classes' "gui" keys).
 static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const ProcFile & proc,
-                               const std::map<std::string, std::string> & fontAliases, std::map<std::string, MaterialInfo> & declared,
-                               std::vector<std::string> & materials, std::size_t & files, std::size_t & missing, std::size_t & fonts)
+                               const std::vector<std::string> & modelGuis, const std::map<std::string, std::string> & fontAliases,
+                               std::map<std::string, MaterialInfo> & declared, std::vector<std::string> & materials, std::size_t & files,
+                               std::size_t & missing, std::size_t & fonts)
 {
     std::map<std::string, const MapEntity *> byName;
 
@@ -2230,6 +2233,14 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
         if (!file.empty() && seen.insert(file).second)
         {
             queue.push_back(file);
+        }
+    }
+
+    for (const std::string & file : modelGuis)
+    {
+        if (seen.insert(Lowercase(file)).second)
+        {
+            queue.push_back(Lowercase(file));
         }
     }
 
@@ -4059,8 +4070,27 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
             return Fail("strings/english.lang: " + error);
         }
 
-        if (!GatherGuiMaterials(materialCatalog, entities, proc, fontAliases, declared, policy.extraMaterials, guiFiles, guiFilesMissing,
-                                guiFonts))
+        // The weapons' ammo displays: every class with a view model and a "gui" key (the player's weapons).
+        std::vector<std::string> modelGuis;
+
+        if (defs.empty() && !ScanCatalogEntityDefs(materialCatalog, defs))
+        {
+            return false;
+        }
+
+        for (const auto & [className, def] : defs)
+        {
+            const std::string * gui = FindEntityDefKey(defs, className, "gui");
+            const std::string * view = FindEntityDefKey(defs, className, "model_view");
+
+            if (gui != nullptr && !gui->empty() && view != nullptr && !view->empty())
+            {
+                modelGuis.push_back(*gui);
+            }
+        }
+
+        if (!GatherGuiMaterials(materialCatalog, entities, proc, modelGuis, fontAliases, declared, policy.extraMaterials, guiFiles,
+                                guiFilesMissing, guiFonts))
         {
             return false;
         }

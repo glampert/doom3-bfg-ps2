@@ -234,7 +234,11 @@ coordinates; CLUTs; VRAM and mipmaps.
   `ps2_world guis status` the last pass's line with `GUISKIPS` (candidates left out by reason). An
   entity reaches a view only through its area references, placed by its model's bounds: an inline
   model the cook keeps whole (a GUI-only `func_static`) has no model the game loads, so the cooked world
-  registers a bounds-only one under the GUI's entity name (`GuiBoundsModel`, 2026-12-10).
+  registers a bounds-only one under the GUI's entity name (`GuiBoundsModel`, 2026-12-10). A GUI on an animated
+  model's surface (the view weapons' ammo displays, 2026-12-15) has no cooked record: `CollectGuis` places it
+  each view from the instantiated model's `guiSurf` surface through id's `R_SurfaceToTextureAxis`, its view
+  taking the entity's depth squeeze (`GameGuis::depthScales`, `UseMatrix`); `GUIS` names it `model/1`. The cook
+  gathers the weapons' GUI files (classes with `model_view` and `gui`) with the world's.
 - **Scene models** (R4 E1 and E3, 2026-12-10, `world_models.cpp`): `ps2_models` (debug) registers render
   entities drawn after the areas' batches under each entity's matrix, through one of two paths (`ps2_models
   skin cpu|vu`). The CPU path (debug and test builds only) instantiates them through id's CPU skinning and

@@ -644,6 +644,12 @@ PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture)
     // The GUIs the last pass drew: each record's entity and which of its GUIs (1-3).
     for (u32 view = 0; view < guis.viewCount; ++view)
     {
+        if (guis.viewRecords[view] == world::kNoGuiRecord)
+        {
+            drawn += drawn.IsEmpty() ? "model/1" : ",model/1";
+            continue;
+        }
+
         const world::GuiRecord & record = sections.guis[guis.viewRecords[view]];
         drawn += va(drawn.IsEmpty() ? "%s/%u" : ",%s/%u", sections.guiNames + record.nameOffset, static_cast<u32>(record.gui));
     }
@@ -658,7 +664,8 @@ PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture)
     for (u32 view = 0; view < guis.viewCount; ++view)
     {
         const math::Mat4 & rows = guis.transforms[view];
-        const world::GuiRecord & record = sections.guis[guis.viewRecords[view]];
+        const bool onModel = guis.viewRecords[view] == world::kNoGuiRecord;
+        const world::GuiRecord * const record = onModel ? nullptr : &sections.guis[guis.viewRecords[view]];
         idStr corners;
 
         for (u32 corner = 0; corner < 4; ++corner)
@@ -671,8 +678,8 @@ PS2_COLD_FUNC void LogGuis(const idRenderWorld & world, const char * capture)
                           static_cast<double>(point[2]));
         }
 
-        Log(LogLevel::Info, "[D3BFG] GUIVIEW capture=%s entity=%s/%u corners=%s\n", capture, sections.guiNames + record.nameOffset,
-            static_cast<u32>(record.gui), corners.c_str());
+        Log(LogLevel::Info, "[D3BFG] GUIVIEW capture=%s entity=%s/%u corners=%s\n", capture, onModel ? "model" : sections.guiNames + record->nameOffset,
+            onModel ? 1U : static_cast<u32>(record->gui), corners.c_str());
     }
 }
 

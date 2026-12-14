@@ -271,6 +271,14 @@ static void UseMatrix(dma::DisplayList & list, const Level & level, u32 draw)
     alignas(16) math::Mat4 mvp = transform * s_viewProjection;
     alignas(16) math::Vec4 window[vu::kWindowQwordCount] = { s_window[0], s_window[1] };
 
+    // A GUI on a view weapon takes its depth squeeze (CollectGuis).
+    if (draw >= kGuiMatrix && draw < kModelMatrix && level.guis->depthScales[draw - kGuiMatrix] != 1.0f)
+    {
+        const float scale = level.guis->depthScales[draw - kGuiMatrix];
+        window[1].z += window[0].z * (1.0f - scale);
+        window[0].z *= scale;
+    }
+
     // A scene model's depth hacks (ModelDepth): its window depth squeezed toward the near plane's,
     // its clip z offset.
     if (draw >= kModelMatrix)
