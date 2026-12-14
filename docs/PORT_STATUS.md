@@ -7957,6 +7957,31 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Particles, P1: id's quads drawn (2026-12-14)
+
+Particle systems draw: emitters (`func_emitter`, `func_fx`, a projectile's `model_detonate`) and the game's
+smoke (muzzle smoke, impact smoke, blood puffs), from the quads id's code builds on the EE
+(RENDERING_ARCHITECTURE 13.1, "As built").
+
+- **Cook:** the world cook adds the stage materials of every particle system the map's entities and every
+  class name, and of the fx declarations those name (`assets::ParseDeclValues`): 107 systems (3 named but
+  undeclared) and 67 materials in mars_city1, the report's `particle_systems`, `particle_systems_missing` and
+  `particle_materials`.
+- **Drawing:** `CollectModels` runs `R_EntityDefDynamicModel` for an `idRenderModelPrt` entity or the
+  smoke's snapshot and writes its quads as list packets of 12 quads a pass (`AddParticleSurface`), drawn in
+  the translucent pass phases with id's colours through `vertexColor`. The model store holds 32 KB of
+  particle packets a drawing context (64 KB more). A deformed stage or one with no cooked pass (the hot
+  grate's heat haze) is left out and named on the `MODELS` line, which gains `particles`,
+  `particle_batches`, `particle_quads`, `particles_left_out` and `particle_us`.
+- **Measured** (PCSX2, debug, section 0): the exhaust vent, 1 system of 10 quads, 76 µs of id's build; the
+  infirmary's fridge fog, 3 systems of 30 quads, 239 µs; Marine Command Access, 3 systems of 78 quads,
+  1.0 ms; a view of 11 systems and 232 quads, 1.9 ms. `docs/images/game-particles-p1-vent-and-fridge-ntsc.png`
+  (each view without, then with them).
+- **Not yet:** heat haze (`_currentRender`); dynamic lights from fx, explosions and muzzle flashes; the
+  smoke from shooting was not exercised by a scripted run.
+- **Acceptance:** debug `test-models-retail`, `test-map-characters-retail` and `test-world-retail` pass on
+  NTSC and PAL; release builds; `test-host` passes, with a test of the particle and fx declaration reader.
+
 ## Wounds, O2: red wounds and a gate (2026-12-13)
 
 Wounds draw red, and the characters' walk holds one to its captures ([decals.md](reference/decals.md), "As

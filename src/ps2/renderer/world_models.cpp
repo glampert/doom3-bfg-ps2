@@ -29,6 +29,7 @@
 #include <renderer/Model_local.h>
 #include <renderer/RenderWorld_local.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace ps2::renderer::world
@@ -691,6 +692,189 @@ void AddDecals(SceneModels & models, u32 context, const Level & level, const idR
 
         s_stats.decals += drawn ? 1U : 0U;
     }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Particles (RENDERING_ARCHITECTURE.md 13.1)
+// ------------------------------------------------------------------------------------------------
+
+// A particle batch: 12 of id's quads (four vertices and six indexes each), whose list packet fits the
+// input half.
+static constexpr u32 kParticleBatchVertices = 48;
+static constexpr u32 kParticleBatchEntries = 72;
+static constexpr float kParticlePositionUnits = 256.0f;
+static_assert(4U * ListPacketWords(kParticleBatchVertices, kParticleBatchEntries) <= kParticlePacketBytes,
+              "a particle batch outgrows the particle packets");
+
+// The smoke the game emits (idSmokeParticles: muzzle smoke, impact smoke, blood puffs) is one render
+// entity whose callback builds every live puff into this model.
+static constexpr const char * kSmokeSnapshotName = "_SmokeParticle_Snapshot_";
+
+bool IsParticleModel(const idRenderModel & model)
+{
+    return ps2::DynCast<const idRenderModelPrt *>(&model) != nullptr || idStr::Cmp(model.Name(), kSmokeSnapshotName) == 0;
+}
+
+// A particle surface (id's quads, built on the EE by idRenderModelPrt or the smoke's callback, in the
+// entity's space) as list packets of 12 quads, each drawn once a pass of its material under 'transform'.
+// The quads' colours are id's (the stage's colour, fades and the entity's), which the materials take
+// through vertexColor: an add or alpha pass multiplies its colour by them; a darken pass (blood's
+// gl_zero, gl_one_minus_src_color) takes them as its strength in the vertex alpha, as AddDecals does.
+// False when a batch found no room.
+bool AddParticleSurface(SceneModels & models, u32 context, const Level & level, const srfTriangles_t & tri, u16 transform, u16 material, float seconds)
+{
+    const u32 passes = PassCount(level.textures, material);
+    const u32 triangles = static_cast<u32>(tri.numIndexes) / 3U;
+    u32 triangle = 0;
+
+    while (triangle < triangles)
+    {
+        // The batch's vertex range starts at its first triangle's lowest index: id's quads are
+        // consecutive, so the next triangles' corners stay within the batch's 48 vertices.
+        const triIndex_t * const first = tri.indexes + triangle * 3U;
+        const u32 base = std::min(std::min(static_cast<u32>(first[0]), static_cast<u32>(first[1])), static_cast<u32>(first[2]));
+        u32 top = base;
+        u16 entries[kParticleBatchEntries];
+        u32 entryCount = 0;
+
+        while (triangle < triangles && entryCount + 3U <= kParticleBatchEntries)
+        {
+            const triIndex_t * const corners = tri.indexes + triangle * 3U;
+            bool inside = true;
+
+            for (u32 corner = 0; corner < 3; ++corner)
+            {
+                const u32 index = static_cast<u32>(corners[corner]);
+                inside = inside && index >= base && index < base + kParticleBatchVertices;
+            }
+
+            if (!inside)
+            {
+                break;
+            }
+
+            for (u32 corner = 0; corner < 3; ++corner)
+            {
+                const u32 index = static_cast<u32>(corners[corner]);
+                top = std::max(top, index);
+                entries[entryCount] = static_cast<u16>((index - base) | (corner < 2U ? kEntryAdc : 0U));
+                ++entryCount;
+            }
+
+            ++triangle;
+        }
+
+        if (entryCount == 0)
+        {
+            // A triangle wider than a batch: id's quads never are.
+            ++triangle;
+            continue;
+        }
+
+        const u32 count = top - base + 1U;
+        float positions[kParticleBatchVertices][3];
+        float st[kParticleBatchVertices][2];
+        float uvs[kParticleBatchVertices][2];
+        u8 colors[kParticleBatchVertices][4];
+        const idDrawVert * const verts = tri.verts + base;
+        float low[3] = { verts[0].xyz.x, verts[0].xyz.y, verts[0].xyz.z };
+        float high[3] = { low[0], low[1], low[2] };
+
+        for (u32 vertex = 0; vertex < count; ++vertex)
+        {
+            const idVec2 texCoord = verts[vertex].GetTexCoord();
+            positions[vertex][0] = verts[vertex].xyz.x;
+            positions[vertex][1] = verts[vertex].xyz.y;
+            positions[vertex][2] = verts[vertex].xyz.z;
+            st[vertex][0] = texCoord.x;
+            st[vertex][1] = texCoord.y;
+
+            for (u32 axis = 0; axis < 3; ++axis)
+            {
+                low[axis] = math::Minf(low[axis], positions[vertex][axis]);
+                high[axis] = math::Maxf(high[axis], positions[vertex][axis]);
+            }
+        }
+
+        const float extent = math::Maxf(math::Maxf(high[0] - low[0], high[1] - low[1]), high[2] - low[2]) * 0.5f;
+        const float units = extent * kParticlePositionUnits > 32000.0f ? 32000.0f / extent : kParticlePositionUnits;
+        const u32 room = (4U * ListPacketWords(count, entryCount) + 15U) & ~15U;
+
+        for (u32 pass = 0; pass < passes; ++pass)
+        {
+            u32 color[4];
+
+            if (!PassColorAt(level.textures, material, pass, seconds, color))
+            {
+                continue;
+            }
+
+            if (models.drawCount == kMaxModelDraws || models.particleBytes + room > kParticlePacketBytes)
+            {
+                return false;
+            }
+
+            const PassPhase phase = PassPhaseOf(level.textures, material, pass);
+            const bool darken = phase >= PassPhase::Darken && phase <= PassPhase::DarkenBlue;
+            const u32 darkened = darken ? PassChannel(level.textures, material, pass) : 0U;
+            const bool fadeAlpha = darken && PassFadeAlpha(level.textures, material, pass);
+
+            for (u32 vertex = 0; vertex < count; ++vertex)
+            {
+                const u8 * const rgba = verts[vertex].color;
+
+                for (u32 channel = 0; channel < 4; ++channel)
+                {
+                    float value = static_cast<float>(color[channel]) * static_cast<float>(rgba[channel]) * (1.0f / 255.0f);
+
+                    if (darken)
+                    {
+                        const float strength = darkened != 0 ? static_cast<float>(rgba[darkened - 1U])
+                                               : fadeAlpha   ? static_cast<float>(rgba[3])
+                                                             : 0.299f * static_cast<float>(rgba[0]) + 0.587f * static_cast<float>(rgba[1]) +
+                                                                 0.114f * static_cast<float>(rgba[2]);
+                        // A darken pass's colour is its alpha alone (the blend reads As).
+                        value = channel == 3 ? static_cast<float>(color[3]) * strength * (1.0f / 255.0f) : static_cast<float>(kAlpha);
+                    }
+
+                    colors[vertex][channel] = static_cast<u8>(math::Minf(value + 0.5f, 255.0f));
+                }
+            }
+
+            float matrix[6];
+            const bool transformed = PassMatrixAt(level.textures, material, pass, seconds, matrix);
+
+            for (u32 vertex = 0; vertex < count; ++vertex)
+            {
+                const float s = st[vertex][0];
+                const float t = st[vertex][1];
+                uvs[vertex][0] = transformed ? matrix[0] * s + matrix[1] * t + matrix[2] : s;
+                uvs[vertex][1] = transformed ? matrix[3] * s + matrix[4] * t + matrix[5] : t;
+            }
+
+            const ListBatch batch = { count,
+                                      entryCount,
+                                      positions,
+                                      uvs,
+                                      colors,
+                                      entries,
+                                      { (low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, (low[2] + high[2]) * 0.5f },
+                                      units };
+            u32 * const start = static_cast<u32 *>(static_cast<void *>(models.particlePackets + context * kParticlePacketBytes + models.particleBytes));
+            const u32 qwords = WriteListPacket(start, batch);
+            models.particleBytes += qwords * 16U;
+            models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), transform, material, 0, nullptr, nullptr, nullptr, 0, 0, 0, true, nullptr, true,
+                                                 static_cast<u8>(pass), true };
+            ++s_stats.particleBatches;
+            ++s_stats.batches;
+            ++s_stats.textured;
+            s_stats.triangles += entryCount / 3U;
+            s_stats.vertices += count;
+            s_stats.particleQuads += pass == 0 ? entryCount / 6U : 0U;
+        }
+    }
+
+    return true;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1532,6 +1716,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
     u32 start = 0;
     u32 spriteStart = 0;
     u32 decalStart = 0;
+    u32 particleStart = 0;
     bool full = false;
     // Material time, as id's views take it (a muzzle flash's parm4 is the game time it fired).
     const float time = static_cast<float>(view.renderView.time[0]) * 0.001f;
@@ -1575,11 +1760,13 @@ void CollectModels(const Level & level, const viewDef_t & view)
             models->packetBytes = 0;
             models->spriteBytes = 0;
             models->decalBytes = 0;
+            models->particleBytes = 0;
         }
 
         start = models->packetBytes;
         spriteStart = models->spriteBytes;
         decalStart = models->decalBytes;
+        particleStart = models->particleBytes;
         return true;
     };
 
@@ -1617,6 +1804,79 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 models->depths[transform] = { 1.0f, 0.0f, kDecalDepthBias };
                 AddDecals(*models, context, level, *def->decals, static_cast<u16>(transform), view.renderView.time[0]);
             }
+        }
+
+        // A particle system (id's particle model, the game's smoke): the quads id builds on the EE this
+        // view, under the entity's matrix, drawn by their materials' passes (a textured pass only).
+        if (def->parms.hModel != nullptr && SceneModel(def->index) < 0 && IsParticleModel(*def->parms.hModel))
+        {
+            if (level.textures == nullptr || !TexturesEnabled())
+            {
+                continue;
+            }
+
+            if (!Begin())
+            {
+                break;
+            }
+
+            if (models->transformCount == kMaxModelTransforms)
+            {
+                ++s_stats.particlesLeftOut;
+                continue;
+            }
+
+            const u32 buildStart = gs::ReadCycles();
+            const idRenderModel * const model = R_EntityDefDynamicModel(def);
+            s_stats.particleCycles += gs::ReadCycles() - buildStart;
+
+            if (model == nullptr || model->NumSurfaces() == 0)
+            {
+                continue;
+            }
+
+            const renderEntity_t & parms = def->parms;
+            const u32 transform = models->transformCount++;
+            const idMat3 & axis = parms.axis;
+            models->transforms[transform] = {{ { axis[0].x, axis[0].y, axis[0].z, 0.0f },
+                                               { axis[1].x, axis[1].y, axis[1].z, 0.0f },
+                                               { axis[2].x, axis[2].y, axis[2].z, 0.0f },
+                                               { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
+            models->depths[transform] = { 1.0f, parms.modelDepthHack, 0.0f };
+            bool drawn = false;
+
+            for (int index = 0; index < model->NumSurfaces(); ++index)
+            {
+                const modelSurface_t * const surface = model->Surface(index);
+                const idMaterial * const material = R_RemapShaderBySkin(surface->shader, parms.customSkin, parms.customShader);
+
+                if (material == nullptr || surface->geometry == nullptr || surface->geometry->verts == nullptr || surface->geometry->numIndexes < 3 ||
+                    !material->IsDrawn())
+                {
+                    continue;
+                }
+
+                // A deform rebuilds geometry the PS2 does not; a stage of the frame's own pixels (heat
+                // haze, _currentRender) cooks no pass.
+                const u16 drawMaterial = FindMaterial(level, material);
+
+                if (material->Deform() != DFRM_NONE || drawMaterial == kNoModelMaterial || PassCount(level.textures, drawMaterial) == 0)
+                {
+                    ++s_stats.particlesLeftOut;
+                    SkipSurface(*material);
+                    continue;
+                }
+
+                if (!AddParticleSurface(*models, context, level, *surface->geometry, static_cast<u16>(transform), drawMaterial, time))
+                {
+                    ++s_stats.particlesLeftOut;
+                }
+
+                drawn = true;
+            }
+
+            s_stats.particleSystems += drawn ? 1U : 0U;
+            continue;
         }
 
         // A scene entity draws through the scene's path with its registered skin; a game entity's md5
@@ -1894,6 +2154,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
     {
         u8 * const buffer = models->decalPackets + context * kDecalPacketBytes;
         SyncDCache(buffer + decalStart, buffer + models->decalBytes);
+    }
+
+    if (models->particleBytes != particleStart)
+    {
+        u8 * const buffer = models->particlePackets + context * kParticlePacketBytes;
+        SyncDCache(buffer + particleStart, buffer + models->particleBytes);
     }
 
     if (models->transformCount != 0)

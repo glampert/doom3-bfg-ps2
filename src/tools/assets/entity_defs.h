@@ -53,6 +53,13 @@ using ModelDefs = std::map<std::string, ModelDef>;
 // mesh, inherit and skin words of its block; anims, channels and their frame blocks are skipped.
 bool ParseModelDefs(std::string_view text, ModelDefs & defs, std::string & error);
 
+// Adds, for every declaration of 'type' (lowercase: "particle", "fx") in a declaration file's text (as
+// ParseEntityDefs finds declarations), the word after each of 'keys' (lowercase) anywhere in its block:
+// a particle system's stage materials ("material"), an fx's models and particles ("model", "particle").
+// Names and values lowercase; a declaration defined twice keeps its first.
+bool ParseDeclValues(std::string_view text, std::string_view type, const std::vector<std::string_view> & keys,
+                     std::map<std::string, std::vector<std::string> > & values, std::string & error);
+
 // The md5 mesh (lowercase) a model value draws: the value itself when it names an .md5mesh, else the
 // mesh of the modelDef it names, through its parents; empty for anything else (a brush model, an
 // .lwo or .ase, a particle).

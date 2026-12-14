@@ -1864,6 +1864,21 @@ deforms are the same program with an axis; flare, expand,
 move and eyeball deforms stay EE-side (few vertices); the four `turbulent` materials get a
 VU UV wobble.
 
+**As built (P1, 2026-12-14):** the EE draws the quads id already builds there, without the VU program
+above. The world cook adds the stage materials of every particle system the map's entities and every
+class name (a value ending `.prt`), and of the models and particles of the fx declarations those values
+name (`func_fx`): 107 systems and 67 materials in mars_city1 (`particle_systems`, `particle_materials`
+in the cook's report). `CollectModels` takes an entity whose model is an `idRenderModelPrt` (emitters,
+`model_detonate`) or the smoke's snapshot model (`idSmokeParticles`: muzzle smoke, impact smoke, blood
+puffs), runs `R_EntityDefDynamicModel` for its quads, and writes them as list packets of 12 quads a pass
+of each material (`AddParticleSurface`, 32 KB of packets a drawing context) under the entity's matrix and
+`modelDepthHack`, drawn in the translucent pass phases. The materials take id's quad colours through
+`vertexColor`: an add or alpha pass multiplies its colour by them, a darken pass (blood) takes them as its
+strength in the vertex alpha, as the decals do. A deformed material or one with no cooked pass (heat haze,
+`_currentRender`) is left out and named. In PCSX2's debug build a view of 116 quads took 1.3 ms of id's
+build and a view of 232 took 1.9 ms (`particle_us` on the `MODELS` line). The VU program stays the plan
+if a console's frame log asks for it.
+
 ### 13.2 Decals and overlays
 
 Impact decals (world) keep id's generation over the world mirror (`MAX_DECALS 32`,

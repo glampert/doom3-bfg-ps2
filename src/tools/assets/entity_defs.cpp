@@ -318,6 +318,99 @@ bool ParseModelDefs(std::string_view text, ModelDefs & defs, std::string & error
     return true;
 }
 
+bool ParseDeclValues(std::string_view text, std::string_view type, const std::vector<std::string_view> & keys,
+                     std::map<std::string, std::vector<std::string> > & values, std::string & error)
+{
+    std::vector<DeclToken> tokens;
+
+    if (!TokenizeDecls(text, tokens, error))
+    {
+        return false;
+    }
+
+    const auto SkipBlock = [&tokens](std::size_t at)
+    {
+        int depth = 0;
+
+        do
+        {
+            depth += IsBrace(tokens[at], '{') ? 1 : IsBrace(tokens[at], '}') ? -1 : 0;
+            ++at;
+        } while (at < tokens.size() && depth > 0);
+
+        return at;
+    };
+
+    std::size_t at = 0;
+
+    // The same walk as ParseEntityDefs: [type] name { ... }.
+    while (at < tokens.size())
+    {
+        if (IsBrace(tokens[at], '{'))
+        {
+            at = SkipBlock(at);
+            continue;
+        }
+
+        const std::string word = tokens[at].quoted ? std::string() : Lower(tokens[at].text);
+        bool known = false;
+
+        for (const char * declType : kDeclTypes)
+        {
+            known = known || word == declType;
+        }
+
+        const std::string found = known ? word : "entitydef";
+        at += known ? 1U : 0U;
+
+        if (at >= tokens.size())
+        {
+            break;
+        }
+
+        if (IsBrace(tokens[at], '{'))
+        {
+            at = SkipBlock(at);
+            continue;
+        }
+
+        const std::string name = Lower(tokens[at].text);
+        ++at;
+
+        if (at >= tokens.size() || !IsBrace(tokens[at], '{'))
+        {
+            continue;
+        }
+
+        const std::size_t end = SkipBlock(at);
+
+        if (found == type && values.count(name) == 0)
+        {
+            std::vector<std::string> & named = values[name];
+
+            for (std::size_t token = at; token + 1 < end; ++token)
+            {
+                if (tokens[token].quoted || IsBrace(tokens[token + 1], '{') || IsBrace(tokens[token + 1], '}'))
+                {
+                    continue;
+                }
+
+                const std::string key = Lower(tokens[token].text);
+
+                if (std::find(keys.begin(), keys.end(), key) != keys.end())
+                {
+                    named.push_back(Lower(tokens[token + 1].text));
+                    ++token;
+                }
+            }
+        }
+
+        at = end;
+    }
+
+    return true;
+}
+
 std::string ModelMesh(const ModelDefs & models, std::string_view value)
 {
     std::string name = Lower(value);

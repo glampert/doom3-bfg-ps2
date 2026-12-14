@@ -276,6 +276,9 @@ coordinates; CLUTs; VRAM and mipmaps.
   (2026-12-13, RENDERING_ARCHITECTURE 13.2 "As built") are EE list packets a pass (`AddDecals`), their
   fade in the vertex colours through the unlit block; the GS has no polygon offset, so their transform's
   `ModelDepth.bias` adds `kDecalDepthBias` to the window depth ([decals.md](../../docs/reference/decals.md)).
+  **Particles** (P1, 2026-12-14, RENDERING_ARCHITECTURE 13.1 "As built"): an entity whose model is an
+  `idRenderModelPrt` or the smoke's snapshot (`_SmokeParticle_Snapshot_`) draws id's EE-built quads as list
+  packets of 12 quads a pass (`AddParticleSurface`), their colours id's through the materials' `vertexColor`.
   **Wounds** (id's overlays, O1) are copies of the cooked batches holding their triangles, built once and
   REF'd in place: id frees one through `RetireOverlayBatches`, which waits for the chain that last drew it.
   The retail gate's

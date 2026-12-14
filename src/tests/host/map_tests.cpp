@@ -1074,6 +1074,30 @@ static bool ModelDefWalk()
     return passed;
 }
 
+// Particle and fx declarations: a particle system's stage materials (each stage's, quoted or bare, its
+// other words skipped), an fx's models and particles; another declaration type, a declaration defined
+// twice (the first kept) and an entityDef in the same text add nothing.
+static bool ParticleDeclValues()
+{
+    static const char kParticles[] =
+        "particle Steam { { count 10 material textures/particles/SmokePuff time 1.5 } { material \"textures/particles/drop2\" size { 1 to 2 } } }\n"
+        "particle steam { { material textures/other } }\n"
+        "table material_like { { 0, 1 } }\n"
+        "entityDef emitter { \"model\" \"steam.prt\" }\n";
+    static const char kFx[] = "fx fx/Sparks { { delay 0 light \"lights/x\", 1, 1, 1, 96 } { model \"sparks.prt\" } { particle \"Fire.prt\" } }\n";
+    std::map<std::string, std::vector<std::string> > particles;
+    std::map<std::string, std::vector<std::string> > effects;
+    std::string error;
+    bool passed = Check(ParseDeclValues(kParticles, "particle", { "material" }, particles, error) &&
+                            ParseDeclValues(kFx, "fx", { "model", "particle" }, effects, error),
+                        "particle and fx declarations parse");
+    passed = Check(particles.size() == 1 && particles["steam"] == std::vector<std::string>{ "textures/particles/smokepuff", "textures/particles/drop2" },
+                   "a particle system's stage materials, its first definition kept") && passed;
+    passed = Check(effects.size() == 1 && effects["fx/sparks"] == std::vector<std::string>{ "sparks.prt", "fire.prt" }, "an fx's models and particles") &&
+             passed;
+    return passed;
+}
+
 // A map's skin table: written sorted, read back in place, found by name; a wildcard remap; a name
 // given twice, a tampered byte, names out of order and a string past the block are refused.
 static bool SkinTables()
@@ -1129,6 +1153,7 @@ int main()
     passed = SectionPlanning() && passed;
     passed = EntityDefReading() && passed;
     passed = ModelDefWalk() && passed;
+    passed = ParticleDeclValues() && passed;
     passed = SkinTables() && passed;
     passed = CollisionFiles() && passed;
     passed = AasSections() && passed;

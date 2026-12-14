@@ -157,6 +157,9 @@ static constexpr u32 kSpritePacketBytes = 8U * 1024U;
 // The decals' packets a frame, per drawing context (one a decal and pass, about 550 bytes at its 18
 // vertices): a full entity's 16 decals take about 9 KB. Wounds keep their own (world_models.cpp).
 static constexpr u32 kDecalPacketBytes = 24U * 1024U;
+// The particles' packets a frame, per drawing context (id's particle models and the game's smoke, quads
+// the EE built, a list packet per 12 quads and pass, about 1.2 KB each): about 300 quads of one pass.
+static constexpr u32 kParticlePacketBytes = 32U * 1024U;
 // A decal's window depth step toward the eye (GS window units, 16 depth steps each): the GS has no
 // polygon offset, and a decal's triangles are not its surface's, so their depths differ by rounding.
 static constexpr float kDecalDepthBias = 0.25f;
@@ -283,6 +286,14 @@ struct ModelStats
     u32 overlayBuilds;
     u32 overlayCreateCycles;
     u32 overlayBuildCycles;
+    // The particle systems drawn (id's particle models, the game's smoke), their batches (one a 12 quads
+    // and pass), quads and surfaces left out (no pass, a deform, no room), and the EE cycles id's
+    // particle build took (R_EntityDefDynamicModel: the quads and the smoke's callback).
+    u32 particleSystems;
+    u32 particleBatches;
+    u32 particleQuads;
+    u32 particlesLeftOut;
+    u32 particleCycles;
     char skippedNames[kMaxModelSkippedNames];
 };
 
@@ -309,6 +320,8 @@ struct SceneModels
     u32 spriteBytes;    // used of this frame's context
     u8 * decalPackets;  // kDecalPacketBytes per drawing context
     u32 decalBytes;     // used of this frame's context
+    u8 * particlePackets; // kParticlePacketBytes per drawing context
+    u32 particleBytes;    // used of this frame's context
     u8 * packets;
     qword_t * colors;
     void * packer;

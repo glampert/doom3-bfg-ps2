@@ -65,8 +65,13 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 ### Particles, decals and the rest (R7)
 
-- [ ] Particles from 16-byte records (the particle and particle2 deforms); flare, expand, move and
-      turbulent deforms (13.1). Sprite, tube and eyeball deforms draw on models already.
+- [ ] Particles draw from id's quads on the EE (P1, 13.1). Measure them on a console's frame log; if
+      they cost, the VU program from 16-byte records, or fixed buffers for id's build, which allocates
+      each system's surface every frame. The particle and particle2 deforms; flare, expand, move and
+      turbulent deforms. Sprite, tube and eyeball deforms draw on models already.
+- [ ] Dynamic point lights (explosion flashes, fire flicker, muzzle lights, fx lights): survey the options
+      (point lights through the flashlight's alpha path, or their light added to entities' ambient and
+      vertex colours) before building any.
 - [ ] A hit's wound costs the EE a frame or so ([decals.md](reference/decals.md), O1): id's projection skins
       every vertex of the hit mesh (4.8 ms a body wound in PCSX2's debug build, 18 ms four at once); the PS2's
       batch build takes up to 1.3 ms more. Skin only the vertices the bounds test keeps, and sort the triangles

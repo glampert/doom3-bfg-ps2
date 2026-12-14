@@ -1595,6 +1595,117 @@ static std::size_t AddDecalMaterials(const EntityDefs & defs, const std::map<std
     return added;
 }
 
+// What AddParticleMaterials found, for the report.
+struct ParticleMaterials
+{
+    std::size_t systems = 0;   // particle systems named and declared
+    std::size_t missing = 0;   // particle systems named but declared by no file
+    std::size_t materials = 0; // their stage materials that joined
+};
+
+// The particle systems the game may draw (RENDERING_ARCHITECTURE.md 13.1): every value naming a .prt
+// in the map's entities and in every class (emitters, impacts, smoke trails, muzzle smoke, blood puffs:
+// any weapon or monster may reach the map), and the models and particles of the fx declarations those
+// values name (func_fx). Their stages' materials, when declared, join 'extraMaterials' so the map's
+// D3TX cooks them. False when a particle or fx file does not read or parse.
+static bool AddParticleMaterials(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const EntityDefs & defs,
+                                 const std::map<std::string, MaterialInfo> & declared, std::vector<std::string> & extraMaterials,
+                                 ParticleMaterials & report)
+{
+    std::map<std::string, std::vector<std::string> > particles;
+    std::map<std::string, std::vector<std::string> > effects;
+    std::vector<std::uint8_t> bytes;
+    std::string error;
+
+    for (const auto & [name, entry] : catalog.Entries())
+    {
+        const bool particleFile = name.rfind("particles/", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".prt") == 0;
+        const bool fxFile = name.rfind("fx/", 0) == 0 && name.size() > 3 && name.compare(name.size() - 3, 3, ".fx") == 0;
+
+        if (!particleFile && !fxFile)
+        {
+            continue;
+        }
+
+        if (!catalog.Read(name, bytes, error) ||
+            !ParseDeclValues(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), particleFile ? "particle" : "fx",
+                             particleFile ? std::vector<std::string_view>{ "material" } : std::vector<std::string_view>{ "model", "particle" },
+                             particleFile ? particles : effects, error))
+        {
+            return Fail(entry.name + ": " + error);
+        }
+    }
+
+    // A value names a particle system by its file name (sparks.prt), an fx by its declaration's.
+    std::set<std::string> systems;
+
+    const auto AddValue = [&](const std::string & raw)
+    {
+        const std::string value = Lowercase(raw);
+
+        if (value.size() > 4 && value.compare(value.size() - 4, 4, ".prt") == 0)
+        {
+            systems.insert(value.substr(0, value.size() - 4));
+            return;
+        }
+
+        const auto effect = effects.find(value);
+
+        if (effect == effects.end())
+        {
+            return;
+        }
+
+        for (const std::string & named : effect->second)
+        {
+            if (named.size() > 4 && named.compare(named.size() - 4, 4, ".prt") == 0)
+            {
+                systems.insert(named.substr(0, named.size() - 4));
+            }
+        }
+    };
+
+    for (const MapEntity & entity : entities)
+    {
+        for (const auto & [key, value] : entity.keys)
+        {
+            AddValue(value);
+        }
+    }
+
+    for (const auto & [className, def] : defs)
+    {
+        for (const auto & [key, value] : def.keys)
+        {
+            AddValue(value);
+        }
+    }
+
+    for (const std::string & system : systems)
+    {
+        const auto found = particles.find(system);
+
+        if (found == particles.end())
+        {
+            ++report.missing;
+            continue;
+        }
+
+        ++report.systems;
+
+        for (const std::string & material : found->second)
+        {
+            if (declared.count(material) != 0 && std::find(extraMaterials.begin(), extraMaterials.end(), material) == extraMaterials.end())
+            {
+                extraMaterials.push_back(material);
+                ++report.materials;
+            }
+        }
+    }
+
+    return true;
+}
+
 // The md5 meshes the map's entities draw (ENTITY_RENDERING.md E6): each entity's (its keys over its
 // class's), the classes they name to draw with them (heads, attachments, weapons) and the player's
 // (worldspawn's def_player, else player_doommarine, with its weapons' view and world models). Each
@@ -3479,6 +3590,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
 
     // The md5 meshes the game's entities draw, and their materials and the game's decals in the D3TX.
     std::size_t decalMaterials = 0;
+    ParticleMaterials particleMaterials;
 
     if (const JsonValue * entityMeshes = root.Find("entity_meshes"); entityMeshes != nullptr && entityMeshes->boolean)
     {
@@ -3503,6 +3615,11 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         }
 
         decalMaterials = AddDecalMaterials(defs, declared, policy.extraMaterials);
+
+        if (!AddParticleMaterials(materialCatalog, entities, defs, declared, policy.extraMaterials, particleMaterials))
+        {
+            return false;
+        }
     }
 
     // What the in-world GUIs draw, named by the world so its D3TX cooks them; their fonts follow
@@ -3629,7 +3746,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   ", \"drawn_triangles\": " + std::to_string(staticModels.drawnTriangles) + ", \"gui_surfaces\": " +
                   std::to_string(staticModels.guiSurfaces) + ", \"gui_surfaces_left_out\": " + std::to_string(staticModels.guiSurfacesLeftOut) +
                   ", \"gui_files\": " + std::to_string(guiFiles) + ", \"gui_files_missing\": " + std::to_string(guiFilesMissing) +
-                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size() - namedMaterials) + ", \"decal_materials\": " + std::to_string(decalMaterials) + ", \"gui_fonts\": " + std::to_string(guiFonts) +
+                  ", \"gui_materials\": " + std::to_string(policy.extraMaterials.size() - namedMaterials) + ", \"decal_materials\": " + std::to_string(decalMaterials) + ", \"particle_systems\": " + std::to_string(particleMaterials.systems) +
+                  ", \"particle_systems_missing\": " + std::to_string(particleMaterials.missing) + ", \"particle_materials\": " + std::to_string(particleMaterials.materials) + ", \"gui_fonts\": " + std::to_string(guiFonts) +
                   ", \"drawn_kept\": { " + drawnKept + " }, \"merged_entities\": " + std::to_string(staticModels.mergedEntities) +
                   ", \"folded_entities\": " + std::to_string(staticModels.foldedEntities) + ", \"fold_kept\": { " + foldKept + " } },\n";
 
