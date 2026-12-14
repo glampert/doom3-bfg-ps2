@@ -70,11 +70,14 @@ std::string ModelMesh(const ModelDefs & models, std::string_view value);
 std::string ModelSkin(const ModelDefs & models, std::string_view value);
 
 // The md5 meshes a class draws and those of the classes it names to draw with it, as the game spawns
-// them: its model, view and world models (model, model_view, model_world), its head (def_head names
-// the head's model) and, through the classes in its def_attach* and def_weapon* keys, theirs. 'keys'
-// overrides the class's own (a map entity's). Adds them to 'meshes' (lowercase, each once), and to
-// 'skins' the skins they may draw with: their models' default skins and every skin* key's value.
+// them: its model, view, world and gib models (model, model_view, model_world, model_gib: the skeleton a
+// gibbed body becomes), its head (def_head names the head's model) and, through the classes in its
+// def_attach*, def_weapon*, def_projectile*, def_drop* (gib pieces, dropped items and articulated
+// figures), def_debris* and def_ejectBrass keys, theirs. 'keys' overrides the class's own (a map
+// entity's). Adds them to 'meshes' (lowercase, each once), and to 'skins' the skins they may draw with:
+// their models' default skins and every skin* key's value. With 'rigid', the mesh models (.lwo, .ase,
+// lowercase, each once) those classes draw join it: the game spawns them in play.
 void AddClassMeshes(const EntityDefs & defs, const ModelDefs & models, const std::map<std::string, std::string> & keys, std::vector<std::string> & meshes,
-                    std::vector<std::string> & skins);
+                    std::vector<std::string> & skins, std::vector<std::string> * rigid = nullptr);
 
 } // namespace assets

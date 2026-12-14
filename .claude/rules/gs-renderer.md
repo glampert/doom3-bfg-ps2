@@ -276,6 +276,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   (2026-12-13, RENDERING_ARCHITECTURE 13.2 "As built") are EE list packets a pass (`AddDecals`), their
   fade in the vertex colours through the unlit block; the GS has no polygon offset, so their transform's
   `ModelDepth.bias` adds `kDecalDepthBias` to the window depth ([decals.md](../../docs/reference/decals.md)).
+  **Rigid models spawned in play** (2026-12-14: gib pieces, dropped items, brass, projectiles): the world
+  cook makes each mesh model the classes spawn (and the map places none of) a one-joint `.d3sk`;
+  `CollectModels` draws a static model with one and no cooked record through `model_skin` with an
+  identity joint (`RigidModelCooked`).
   **Particles** (P1, 2026-12-14, RENDERING_ARCHITECTURE 13.1 "As built"): an entity whose model is an
   `idRenderModelPrt` or the smoke's snapshot (`_SmokeParticle_Snapshot_`) draws id's EE-built quads as list
   packets of 12 quads a pass (`AddParticleSurface`), their colours id's through the materials' `vertexColor`.

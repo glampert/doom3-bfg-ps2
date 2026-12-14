@@ -1038,7 +1038,8 @@ static bool EntityDefReading()
 
 // A character and its classes: the meshes and skins the walk finds, as the game spawns them. The
 // character's model declaration inherits its mesh and skin; def_head names a head model (its own
-// skin); an attachment class and a weapon class bring their models; skin keys add their skins; a
+// skin); an attachment class and a weapon class bring their models; skin keys add their skins; the
+// gib model adds the skeleton, and the gib piece's and the weapon's world .lwo are rigid models; a
 // brush model and a missing class add nothing.
 static bool ModelDefWalk()
 {
@@ -1050,7 +1051,9 @@ static bool ModelDefWalk()
         "entityDef npc_black { \"model\" \"npc_black\" }\n";
     static const char kDefs[] =
         "entityDef npc_black { \"model\" \"npc_black\" \"def_head\" \"head_black\" \"def_attach\" \"flashlight\" "
-        "\"def_weapon0\" \"weapon_gun\" \"skin_alt\" \"skins/npc_alt\" \"def_attach2\" \"missing_class\" }\n"
+        "\"def_weapon0\" \"weapon_gun\" \"skin_alt\" \"skins/npc_alt\" \"def_attach2\" \"missing_class\" "
+        "\"model_gib\" \"models/md5/chars/skeleton.md5mesh\" \"def_dropGibItem1\" \"gib_head\" }\n"
+        "entityDef gib_head { \"model\" \"models/gibs/Head.lwo\" }\n"
         "entityDef flashlight { \"model\" \"models/md5/items/flashlight.md5mesh\" }\n"
         "entityDef weapon_gun { \"model_view\" \"gun_view\" \"model_world\" \"models/gun.lwo\" }\n";
     ModelDefs models;
@@ -1063,12 +1066,16 @@ static bool ModelDefWalk()
 
     std::vector<std::string> meshes;
     std::vector<std::string> skins;
-    AddClassMeshes(defs, models, EntityDefKeys(defs, "npc_black"), meshes, skins);
-    const std::vector<std::string> expectMeshes = { "models/md5/chars/body.md5mesh", "models/md5/heads/h6.md5mesh",
+    std::vector<std::string> rigid;
+    AddClassMeshes(defs, models, EntityDefKeys(defs, "npc_black"), meshes, skins, &rigid);
+    const std::vector<std::string> expectMeshes = { "models/md5/chars/body.md5mesh", "models/md5/chars/skeleton.md5mesh", "models/md5/heads/h6.md5mesh",
                                                     "models/md5/items/flashlight.md5mesh", "models/md5/weapons/view.md5mesh" };
     std::sort(meshes.begin(), meshes.end());
     std::sort(skins.begin(), skins.end());
-    passed = Check(meshes == expectMeshes, "a class's model, head, attachments and weapons give their meshes") && passed;
+    std::sort(rigid.begin(), rigid.end());
+    passed = Check(meshes == expectMeshes, "a class's model, gib model, head, attachments and weapons give their meshes") && passed;
+    passed = Check(rigid == std::vector<std::string>{ "models/gibs/head.lwo", "models/gun.lwo" }, "the mesh models of the classes it spawns give the rigid models") &&
+             passed;
     passed = Check(skins == std::vector<std::string>{ "skins/npc_alt", "skins/npc_base.skin", "skins\\npcs\\head_black.skin" },
                    "their models' skins and the skin keys give the skins") && passed;
     return passed;

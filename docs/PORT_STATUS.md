@@ -7957,6 +7957,26 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Gibs and rigid models spawned in play (2026-12-14)
+
+A gibbed character draws its skeleton and its eight gib pieces; so can any mesh model a class spawns in play
+(ENTITY_RENDERING.md E6).
+
+- **Cook:** the mesh walk follows `model_gib` and the classes a class spawns (`def_projectile*`, `def_drop*`,
+  `def_debris*`, `def_ejectBrass`). The skeleton (`models/md5/chars/skeleton.md5mesh`, which a play session
+  asked for and found uncooked) is cooked with the other md5 meshes; the spawned mesh models the map places
+  none of become one-joint skins: 23 in mars_city1, 105,440 bytes (the 8 gib pieces, shells, rockets, world
+  weapons, the flashlight's world model).
+- **Drawing:** a static model with a `.d3sk` that no cooked record draws goes through `model_skin` with an
+  identity joint and its entity's probe light (`RigidModelCooked` probes a model's file once).
+- **Checked** (PCSX2, debug, `damage NAME 1000`, id's crush damage, which gibs): the skeleton and all eight
+  pieces loaded and drew on two characters with no error; the body and pieces go 4 seconds after the hit,
+  as id removes them (`SpawnGibs`, `Gib`). `docs/images/game-gibs-marine-ntsc.png` (before, just after,
+  later). id burns them away meanwhile through `parm7`, which the PS2 does not draw yet (TODO, "Shader-parm
+  colours").
+- **Acceptance:** debug `test-models-retail` and `test-map-characters-retail` pass on NTSC and PAL; release
+  builds; `test-host` passes, the mesh walk's test now with a gib model and a spawned piece.
+
 ## Particles, P1: id's quads drawn (2026-12-14)
 
 Particle systems draw: emitters (`func_emitter`, `func_fx`, a projectile's `model_detonate`) and the game's

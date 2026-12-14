@@ -420,6 +420,18 @@ meshes draw (64 left out), 6,120 bytes; loaded with the map, freed at its shutdo
 skins. The 32 MB debug `test-map-retail` walk still runs out (at the pistol's model declaration after
 `give`, 27.3 MB live): its debug runs moved to the 128 MB heap until a memory pass.
 
+- [x] Gibs and the rigid models the game spawns in play (2026-12-14). The mesh walk follows `model_gib`
+      (the skeleton a gibbed body draws beside it, `idAFEntity_Gibbable::Present`) and the classes a
+      class spawns: `def_projectile*`, `def_drop*` (gib pieces, dropped items and articulated figures),
+      `def_debris*` and `def_ejectBrass`. Their mesh models (.lwo, .ase) the map places none of are cooked
+      as one-joint skins, every vertex on the joint (`CookEntityMeshes`, `"rigid": true` in the skins
+      report): 23 in mars_city1 (the 8 gib pieces, shells, rockets, world weapons, the flashlight), 105 KB.
+      `CollectModels` draws a static model whose `.d3sk` exists and that no cooked record draws through
+      `model_skin` with an identity joint and the entity's probe light (`RigidModelCooked`, which
+      remembers the models it found uncooked). id removes a gibbed body and its pieces 4 seconds after
+      the hit; its materials burn them away meanwhile through `parm7` (time of death), which the PS2 does
+      not draw yet (TODO, "Shader-parm colours").
+
 ### E7: memory, cost and the R4 gate
 
 

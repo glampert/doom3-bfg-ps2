@@ -499,7 +499,7 @@ std::map<std::string, std::string> EntityDefKeys(const EntityDefs & defs, std::s
 }
 
 void AddClassMeshes(const EntityDefs & defs, const ModelDefs & models, const std::map<std::string, std::string> & keys, std::vector<std::string> & meshes,
-                    std::vector<std::string> & skins)
+                    std::vector<std::string> & skins, std::vector<std::string> * rigid)
 {
     std::set<std::string> visited;
 
@@ -514,10 +514,17 @@ void AddClassMeshes(const EntityDefs & defs, const ModelDefs & models, const std
     const auto Visit = [&](const auto & self, const std::map<std::string, std::string> & own, int depth) -> void
     {
         // def_head names the head's model (idActor::SetupHead), the rest models outright.
-        for (const char * key : { "model", "model_view", "model_world", "def_head" })
+        for (const char * key : { "model", "model_view", "model_world", "model_gib", "def_head" })
         {
             const auto found = own.find(key);
             const std::string mesh = found != own.end() ? ModelMesh(models, found->second) : std::string();
+            const std::string value = found != own.end() ? Lower(found->second) : std::string();
+            const bool meshModel = value.size() > 4 && (value.compare(value.size() - 4, 4, ".lwo") == 0 || value.compare(value.size() - 4, 4, ".ase") == 0);
+
+            if (rigid != nullptr && meshModel && std::string_view(key) != "def_head" && std::find(rigid->begin(), rigid->end(), value) == rigid->end())
+            {
+                rigid->push_back(value);
+            }
 
             if (!mesh.empty() && std::find(meshes.begin(), meshes.end(), mesh) == meshes.end())
             {
@@ -546,7 +553,11 @@ void AddClassMeshes(const EntityDefs & defs, const ModelDefs & models, const std
 
         for (const auto & [key, value] : own)
         {
-            if (key.rfind("def_head", 0) != 0 && key.rfind("def_attach", 0) != 0 && key.rfind("def_weapon", 0) != 0)
+            const bool follows = key.rfind("def_head", 0) == 0 || key.rfind("def_attach", 0) == 0 || key.rfind("def_weapon", 0) == 0 ||
+                                 key.rfind("def_projectile", 0) == 0 || key.rfind("def_drop", 0) == 0 || key.rfind("def_debris", 0) == 0 ||
+                                 key == "def_ejectbrass";
+
+            if (!follows)
             {
                 continue;
             }

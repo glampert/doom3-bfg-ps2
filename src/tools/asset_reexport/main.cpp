@@ -1726,6 +1726,8 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
 
     std::vector<std::string> meshes;
     std::vector<std::string> skins;
+    std::vector<std::string> rigid;
+    std::set<std::string> placed;
     std::string playerClass = "player_doommarine";
 
     for (const MapEntity & entity : entities)
@@ -1744,11 +1746,25 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
             continue;
         }
 
-        AddClassMeshes(defs, models, keys, meshes, skins);
+        // A model the map places draws through the world's records or merged areas, never this path.
+        const auto model = keys.find("model");
+
+        if (model != keys.end())
+        {
+            placed.insert(Lowercase(model->second));
+        }
+
+        AddClassMeshes(defs, models, keys, meshes, skins, &rigid);
     }
 
-    AddClassMeshes(defs, models, EntityDefKeys(defs, playerClass), meshes, skins);
+    AddClassMeshes(defs, models, EntityDefKeys(defs, playerClass), meshes, skins, &rigid);
     std::sort(meshes.begin(), meshes.end());
+    std::sort(rigid.begin(), rigid.end());
+    rigid.erase(std::remove_if(rigid.begin(), rigid.end(), [&placed](const std::string & model)
+                               {
+                                   return placed.count(model) != 0;
+                               }),
+                rigid.end());
 
     // The materials the skins put on them (idDeclSkin's targets), when declared, and the map's skin
     // table the PS2 fills those skins from (<stem>.d3ks).
@@ -1878,7 +1894,111 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
         totalBatches += stats.batches;
     }
 
-    report += "\n  ],\n  \"missing\": [" + missing + "],\n  \"undeclared_materials\": [" + undeclared + "],\n  \"vertices\": " + std::to_string(totalVertices) + ",\n  \"batches\": " +
+    // The mesh models the game spawns in play (gib pieces, dropped items, debris, brass, projectiles):
+    // each a one-joint skinned mesh, every vertex on the joint, which the PS2 draws through model_skin
+    // with an identity joint and the entity's pose (ENTITY_RENDERING.md, rigid models in play).
+    std::size_t rigidCooked = 0;
+
+    for (const std::string & rigidModel : rigid)
+    {
+        const std::string name = GeneratedModelName(rigidModel);
+        std::vector<std::uint8_t> bytes;
+        std::string error;
+        ProcModel source;
+
+        if (name.empty() || catalog.Find(name) == nullptr)
+        {
+            missing += std::string(missing.empty() ? "" : ", ") + JsonString(rigidModel);
+            continue;
+        }
+
+        if (!catalog.Read(name, bytes, error) || !ParseBinaryModel(bytes, source, error))
+        {
+            return Fail(name + ": " + error);
+        }
+
+        Md5Model model;
+        model.jointNames = { "origin" };
+        model.parents = { -1 };
+        model.defaultPose.resize(1);
+        model.invertedDefaultPose.assign(2, Md5JointMat{ 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f });
+
+        for (const ProcSurface & surface : source.surfaces)
+        {
+            Md5Mesh mesh;
+            mesh.material = surface.material;
+            mesh.meshJoints = { 0 };
+
+            for (const ProcVertex & vertex : surface.vertices)
+            {
+                Md5Vertex out;
+                out.position = vertex.position;
+                out.uv = vertex.uv;
+                out.joints = { 0, 0, 0, 0 };
+                out.weights = { 255, 0, 0, 0 };
+                mesh.vertices.push_back(out);
+                mesh.maxJointVertDist = std::max(mesh.maxJointVertDist, std::sqrt(vertex.position[0] * vertex.position[0] +
+                                                                                  vertex.position[1] * vertex.position[1] +
+                                                                                  vertex.position[2] * vertex.position[2]));
+            }
+
+            for (const std::uint32_t index : surface.indices)
+            {
+                mesh.indices.push_back(static_cast<std::uint16_t>(index));
+            }
+
+            model.meshes.push_back(std::move(mesh));
+        }
+
+        std::vector<std::uint8_t> file;
+        SkinStats stats;
+
+        if (!CookSkin(model, file, stats, error))
+        {
+            return Fail(name + ": " + error);
+        }
+
+        for (const Md5Mesh & surface : model.meshes)
+        {
+            const std::string material = Lowercase(surface.material);
+            AddMeshAreas(surface, totals[material]);
+
+            if (declared.count(material) == 0)
+            {
+                if (undeclared.find(JsonString(material)) == std::string::npos)
+                {
+                    undeclared += std::string(undeclared.empty() ? "" : ", ") + JsonString(material);
+                }
+
+                continue;
+            }
+
+            if (std::find(extraMaterials.begin(), extraMaterials.end(), material) == extraMaterials.end())
+            {
+                extraMaterials.push_back(material);
+            }
+        }
+
+        const fs::path target = output / "skins" / fs::path(rigidModel).replace_extension(".d3sk");
+        std::error_code status;
+        fs::create_directories(target.parent_path(), status);
+
+        if (status || !WriteFile(target, file.data(), file.size()))
+        {
+            return Fail("cannot write " + target.string());
+        }
+
+        report += std::string(cooked == 0 ? "" : ",") + "\n    { \"mesh\": " + JsonString(rigidModel) + ", \"rigid\": true, \"surfaces\": " +
+                  std::to_string(stats.surfaces) + ", \"batches\": " + std::to_string(stats.batches) + ", \"vertices\": " + std::to_string(stats.vertices) +
+                  ", \"triangles\": " + std::to_string(stats.triangles) + ", \"file_bytes\": " + std::to_string(stats.fileBytes) + " }";
+        ++cooked;
+        ++rigidCooked;
+        totalBytes += stats.fileBytes;
+        totalVertices += stats.vertices;
+        totalBatches += stats.batches;
+    }
+
+    report += "\n  ],\n  \"rigid_meshes\": " + std::to_string(rigidCooked) + ",\n  \"missing\": [" + missing + "],\n  \"undeclared_materials\": [" + undeclared + "],\n  \"vertices\": " + std::to_string(totalVertices) + ",\n  \"batches\": " +
               std::to_string(totalBatches) + ",\n  \"file_bytes\": " + std::to_string(totalBytes) + ",\n  \"eyeballs\": " + std::to_string(eyeballs) +
               ",\n  \"eyeball_refusals\": [" + eyeballRefusals + "]\n}\n";
     // The table keeps a remap only for a material the map's meshes draw (or "*"): a skin written for

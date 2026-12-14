@@ -105,6 +105,11 @@ static constexpr u32 kSkinRetryFrames = 60;
 static GameSkinEntry * s_gameSkins = nullptr;
 static u32 s_gameSkinCount = 0;
 static u32 s_gameSkinsLoaded = 0;
+// Mesh models known to have no cooked skin (the map's merged and placed models): probed once each, so a
+// view never opens their files again.
+static constexpr u32 kMaxUncookedRigid = 512;
+static const idRenderModel * s_uncookedRigid[kMaxUncookedRigid] = {};
+static u32 s_uncookedRigidCount = 0;
 
 // The world material named like 'material' (the D3WD's names are lowercase), or kNoModelMaterial.
 u16 FindMaterial(const Level & level, const idMaterial * material)
@@ -1501,7 +1506,10 @@ const SceneSkin * GameSkin(const idRenderModel & model)
                                  : storage == nullptr && length > 0 && static_cast<u32>(length) <= skin::kMaxFileBytes ? "no memory for it"
                                                                                                                        : "unreadable";
 
-    if (refused != nullptr || entry.skin.sections.jointCount != static_cast<u32>(model.NumJoints())) [[unlikely]]
+    // A mesh model the game spawns in play (a gib piece) is cooked with one joint its vertices all weight.
+    const u32 joints = model.NumJoints() == 0 ? 1U : static_cast<u32>(model.NumJoints());
+
+    if (refused != nullptr || entry.skin.sections.jointCount != joints) [[unlikely]]
     {
         Log(LogLevel::Error, "[D3BFG] MODELS skin %s refused: %s\n", path.c_str(), refused != nullptr ? refused : "not the mesh's joints");
 
@@ -1569,6 +1577,7 @@ PS2_COLD_FUNC void FreeGameModels()
     s_gameSkins = nullptr;
     s_gameSkinCount = 0;
     s_gameSkinsLoaded = 0;
+    s_uncookedRigidCount = 0;
     s_cachedLevel = nullptr;
 
     u32 handleCount = 0;
@@ -1691,6 +1700,48 @@ Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
     }
 
     return result;
+}
+
+// The rigid models the game spawns in play (gib pieces, dropped items, debris, brass, projectiles: mesh
+// models no cooked record draws) are cooked as one-joint skins (the world cook's rigid meshes); the
+// joint's matrix is the identity, the entity's pose doing the rest.
+alignas(16) static const float kIdentityJoint[12] = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+
+bool RigidModelCooked(const idRenderModel & model)
+{
+    for (u32 index = 0; index < s_uncookedRigidCount; ++index)
+    {
+        if (s_uncookedRigid[index] == &model)
+        {
+            return false;
+        }
+    }
+
+    for (u32 index = 0; index < s_gameSkinCount; ++index)
+    {
+        if (s_gameSkins[index].model == &model)
+        {
+            return true;
+        }
+    }
+
+    idStrStatic<MAX_OSPATH> path = model.Name();
+    idStrStatic<16> type;
+    path.ExtractFileExtension(type);
+    bool cooked = false;
+
+    if (type.Icmp("lwo") == 0 || type.Icmp("ase") == 0)
+    {
+        path.SetFileExtension(".d3sk");
+        cooked = fileSystem->ReadFile(path.c_str(), nullptr, nullptr) > 0;
+    }
+
+    if (!cooked && s_uncookedRigidCount < kMaxUncookedRigid)
+    {
+        s_uncookedRigid[s_uncookedRigidCount++] = &model;
+    }
+
+    return cooked;
 }
 
 void CollectModels(const Level & level, const viewDef_t & view)
@@ -1885,6 +1936,8 @@ void CollectModels(const Level & level, const viewDef_t & view)
         const int scene = SceneModel(def->index);
         const idRenderModel * const hModel = def->parms.hModel;
         const SceneSkin * skin = nullptr;
+        // A mesh model the game spawned (a gib piece) that no cooked record draws: its one-joint skin.
+        bool rigid = false;
 
         if (scene >= 0)
         {
@@ -1897,8 +1950,14 @@ void CollectModels(const Level & level, const viewDef_t & view)
         }
         else
         {
-            if (hModel == nullptr || hModel->IsDynamicModel() != DM_CACHED || hModel->NumJoints() == 0 ||
-                (skinning == ModelSkinning::Cpu && handleCount != 0))
+            if (hModel == nullptr || (skinning == ModelSkinning::Cpu && handleCount != 0))
+            {
+                continue;
+            }
+
+            rigid = hModel->IsDynamicModel() == DM_STATIC && hModel->NumJoints() == 0 && BoundRecord(level, def->parms) < 0 && RigidModelCooked(*hModel);
+
+            if (!rigid && (hModel->IsDynamicModel() != DM_CACHED || hModel->NumJoints() == 0))
             {
                 continue;
             }
@@ -1960,13 +2019,16 @@ void CollectModels(const Level & level, const viewDef_t & view)
             continue;
         }
 
-        // The VU path draws from the snapshot's jointsInverted (16-byte aligned, three qwords a joint).
-        const idRenderModelStatic * const snapshot = vu ? ps2::DynCast<const idRenderModelStatic *>(model) : nullptr;
+        // The VU path draws from the snapshot's jointsInverted (16-byte aligned, three qwords a joint), a
+        // rigid model from the identity joint.
+        const idRenderModelStatic * const snapshot = vu && !rigid ? ps2::DynCast<const idRenderModelStatic *>(model) : nullptr;
 
-        if (vu && (snapshot == nullptr || snapshot->jointsInverted == nullptr))
+        if (vu && !rigid && (snapshot == nullptr || snapshot->jointsInverted == nullptr))
         {
             continue;
         }
+
+        const float * const joints = rigid ? kIdentityJoint : snapshot != nullptr ? snapshot->jointsInverted->ToFloatPtr() : nullptr;
 
         const renderEntity_t & parms = def->parms;
         const u32 transform = models->transformCount++;
@@ -2058,7 +2120,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
 
             const u16 drawMaterial = level.textures != nullptr ? FindMaterial(level, material) : kNoModelMaterial;
 
-            if (translucent && (snapshot == nullptr || scene >= 0 || drawMaterial == kNoModelMaterial || !TexturesEnabled() ||
+            if (translucent && (joints == nullptr || scene >= 0 || drawMaterial == kNoModelMaterial || !TexturesEnabled() ||
                                 PassCount(level.textures, drawMaterial) == 0))
             {
                 SkipSurface(*material);
@@ -2100,12 +2162,13 @@ void CollectModels(const Level & level, const viewDef_t & view)
 
             ++s_stats.surfaces;
 
-            if (snapshot != nullptr)
+            if (joints != nullptr)
             {
-                PS2_AssertMsg((reinterpret_cast<uiptr>(snapshot->jointsInverted) & 15U) == 0, "jointsInverted is not qword aligned");
+                PS2_AssertMsg((reinterpret_cast<uiptr>(joints) & 15U) == 0, "jointsInverted is not qword aligned");
 
-                if (!AddSkinnedSurface(*models, *skin, surface->id, snapshot->jointsInverted->ToFloatPtr(), static_cast<u16>(transform), drawMaterial,
-                                       textured, translucent, eyeball))
+                // A rigid model's cooked meshes are its surfaces in order.
+                if (!AddSkinnedSurface(*models, *skin, rigid ? index : surface->id, joints, static_cast<u16>(transform), drawMaterial, textured,
+                                       translucent, eyeball))
                 {
                     SkipSurface(*material);
                 }

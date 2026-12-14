@@ -17,13 +17,22 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 - [ ] Shader-parm colours: stage colours an entity's `shaderParms` drive. The `func_static` flares, glass
       and glow decals the cook leaves out (189 in mars_city1) are coloured this way, and the 93 merged
       opaque surfaces whose glow stages read their surface's parms need them per surface. The muzzle
-      flashes' parm nodes (D3TX v7) are most of the mechanism.
+      flashes' parm nodes (D3TX v7) are most of the mechanism. Stage conditions and alpha tests that read
+      them too: a dead character's materials swap their stages on `parm7` (time of death) and burn the
+      body and its gib pieces away through `alphaTest 0.3 * (time - parm7)` over id's 4 seconds; the PS2
+      draws the living stage until id removes them.
 - [ ] PAL's texture budget: area 2 alone needs 898 KB of textures and pages before the sky, the north
       view 1.13 MB, against PAL's 917,504-byte arena; the retail gate's PAL views upload 1.3 to 3.1 MB
       over a few frames. Measure on hardware; the levers are a tighter policy for prop textures, PAL
       in-game at 32/16, or smaller copies past an upload budget.
 
 ### Lights (R5, R3's rest)
+
+- [ ] Baked light through alpha-tested surfaces (grates, fences, perforated panels): the bake's shadow rays
+      treat such a surface as solid, or as nothing when its material says `noShadows`, so a light behind a
+      grate casts none of its pattern. Testing the ray's hit against the stage's texture alpha and
+      `alphaTest` would bake the pattern into the lightmaps and vertex light at no run-time cost; the
+      16-unit lightmap texels may need finer charts on the surfaces such shadows fall on.
 
 - [ ] Per-vertex dynamic lights: the four strongest lights per batch or entity (light binding by
       intensity times falloff), in `world_lm` and `model_skin` (8.4, 8.5), over the probes' ambient for
