@@ -7957,6 +7957,36 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Dynamic lights through the projector (DL1, 2026-12-14)
+
+Weapon muzzle flashes and the map's lights bound to movers draw as projector lights, the flashlight's path
+(RENDERING_ARCHITECTURE 8.4, "Dynamic lights").
+
+- **Survey:** about 13 weapon flash lights (`muzzleflash`, 120 units, orange; the wide ones 400), projectile
+  and explosion lights (96 to 320 units), 31 fx declarations with lights, and in mars_city1 27 lights bound
+  to movers or joints (the kitchen's and corridors' swinging lights, ship headlights) the bake leaves out
+  (class E) and nothing drew. Per-vertex lighting on VU1 was dropped as the plan: the cooked world has no
+  vertex normals and VU1's swap region had 66 instructions free; a Doom 3 point light is a projected image
+  over its box times a falloff along z, which the projector draws.
+- **Cook** (`"dynamic_lights": true`): every weapon's flash shader and every bound map light's shader become
+  projector textures: 7 in mars_city1 (171,008 bytes of VRAM over the map), 5 refused (a fog light, two with
+  their own falloff images, one with a texture matrix, one with two image stages). Bound lights now spawn:
+  `UnspawnedLights` left them out as baked.
+- **PS2:** `idLight` marks its light defs baked unless bound (`world::MarkLightDef`, tagged); the scene takes
+  up to three lights a view from those the portal flow reached that are not baked, with a projector material,
+  allowed in the view and shining (id's registers: the flash's flicker tables play), ranked by brightness
+  over one plus the eye's distance squared in the light's reach; the world pass draws a projector phase per
+  light. A point light's falloff is a tent peaking at its height. Debug `ps2_world dynamic on|off`;
+  `ps2_world projector status` adds `lights=` and lists the drawable lights (`PROJLIGHT`).
+- **Seen** (PCSX2, debug 128 MB, section 1): the swinging light by Central Access lights the pipe and wall
+  beside it (90 area batches, 8 model batches); the machine gun's flash lights the mess hall's shelves, the
+  two seated marines and the gun (58 area batches, about 145 model batches each frame of a burst)
+  (`docs/images/renderer-dynamic-lights-dl1-ntsc.png`: the swinging light off and on; a frame of the burst
+  and its difference from the frame before, times 6). The kitchen's swinging lights start off (`start_off`).
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail`,
+  `test-headless-retail` and `test-map-characters-retail` pass on NTSC and PAL; debug, release, the 128 MB debug
+  build and the core and game test images build; `test-host` passes, with bound lights kept spawned.
+
 ## world_strips removed; VU1 swap room measured (2026-12-14)
 
 - **Removed:** `world_strips.vusl` and the plain-strips topology (the cook's `topology` job key and `--topology`, the

@@ -165,9 +165,10 @@ bool PlanSections(const ProcFile & proc, const std::vector<MapEntity> & entities
                   const ModelBoundsReader & readBounds, const ClassModelTest & classHasModel, SectionPlan & plan, std::string & error);
 
 // The lights a PS2 spawn leaves out, per map entity: a light (class light) with no model and no sound
-// key (s_ or snd_), named by no other entity's value and by no string or $name of the map script. Its
-// light is baked into the cooked world and the PS2 draws no dynamic light, so spawning it would cost
-// its entity, render light and dict for nothing. The map cook and the section cook leave them out.
+// key (s_ or snd_), bound to no mover or joint, named by no other entity's value and by no string or
+// $name of the map script. Its light is baked into the cooked world, so spawning it would cost its
+// entity, render light and dict for nothing. A bound light moves: the bake leaves it out and the PS2
+// draws it as a projector light. The map cook and the section cook leave the others out.
 std::vector<bool> UnspawnedLights(const std::vector<MapEntity> & entities, std::string_view script);
 
 // The entities a section spawns, in map order: worldspawn and every entity whose sections hold it,

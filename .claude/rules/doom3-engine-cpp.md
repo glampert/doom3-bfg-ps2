@@ -174,9 +174,11 @@ file keeps only what most engine edits need.
   by the cook (`assets::MarkFoldedEntities`), which then keeps it; check with `ps2_mapspawn ... cliphash`
   against `ps2_foldStatics 0`.
 - **Lights nothing names are not in the D3ME** (2026-12-02, `assets::UnspawnedLights`): a `light` with no
-  model and no sound key, named by no other entity's value and no string or `$name` of the map script,
-  is left out of the map's and its sections' D3MEs (its light is baked; the PS2 draws no dynamic
-  light). Data or code that names a light must be seen by the cook, which then keeps it.
+  model and no sound key, bound to no mover or joint, named by no other entity's value and no string or
+  `$name` of the map script, is left out of the map's and its sections' D3MEs (its light is baked; a bound
+  light moves and draws through the projector, so it spawns). Data or code that names a light must be seen
+  by the cook, which then keeps it. `idLight` marks the light defs it creates baked unless bound
+  (`world::MarkLightDef`, tagged in `Light.cpp`).
 - **`map MAP` runs id's `ExecuteMapChange`** (2026-12-02, `FrameProduction`): a sectioned map
   loads section 0, `UnloadMap` frees the render world's map, `MapShutdown` the AAS, and leaving
   (`disconnect`, `LeaveGame`) runs id's level purge without the shell. No wipe, preload manifest,

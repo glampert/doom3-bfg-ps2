@@ -1495,8 +1495,10 @@ std::vector<bool> UnspawnedLights(const std::vector<MapEntity> & entities, std::
     for (std::size_t index = 1; index < entities.size(); ++index)
     {
         const MapEntity & entity = entities[index];
+        // A light bound to a mover or joint moves: the bake leaves it out (class E) and the PS2 draws it
+        // as a projector light, so it spawns.
         bool keep = Lower(entity.String("classname")) != "light" || !entity.String("model").empty() ||
-                    named.count(Lower(entity.String("name"))) != 0;
+                    named.count(Lower(entity.String("name"))) != 0 || entity.Find("bind") != nullptr || entity.Find("bindtojoint") != nullptr;
 
         for (const auto & [key, value] : entity.keys)
         {

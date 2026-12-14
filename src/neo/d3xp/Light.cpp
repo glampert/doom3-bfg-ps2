@@ -726,9 +726,11 @@ void idLight::PresentLightDefChange() {
 		gameRenderWorld->UpdateLightDef( lightDefHandle, &renderLight );
 	} else {
 		lightDefHandle = gameRenderWorld->AddLightDef( &renderLight );
-// [PS2_D3BFG]: A light the cook baked into a layer draws it at its level from now on.
+// [PS2_D3BFG]: A light the cook baked into a layer draws it at its level from now on, and the projector
+// lights leave out every light the cook baked (one not bound to a mover or joint, as the bake classes it).
 #if defined( ID_PS2 )
 		ps2::renderer::world::BindLight( gameRenderWorld, name.c_str(), lightDefHandle );
+		ps2::renderer::world::MarkLightDef( gameRenderWorld, lightDefHandle, spawnArgs.FindKey( "bind" ) == NULL && spawnArgs.FindKey( "bindToJoint" ) == NULL );
 #endif
 	}
 }
@@ -850,6 +852,10 @@ idLight::FreeLightDef
 void idLight::FreeLightDef() {
 	if ( lightDefHandle != -1 ) {
 		gameRenderWorld->FreeLightDef( lightDefHandle );
+// [PS2_D3BFG]: Its handle may go to a light the cook did not bake.
+#if defined( ID_PS2 )
+		ps2::renderer::world::MarkLightDef( gameRenderWorld, lightDefHandle, false );
+#endif
 		lightDefHandle = -1;
 // [PS2_D3BFG]: Its layer goes dark with it.
 #if defined( ID_PS2 )

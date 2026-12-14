@@ -33,6 +33,7 @@ static Stats s_stats = {};
 
 #if PS2_D3BFG_DEBUG
 static const char * s_eyeProjector = nullptr;
+static bool s_dynamicLights = true;
 #endif
 
 #if PS2_D3BFG_DEBUG
@@ -70,19 +71,22 @@ static vu::Projector EyeProjector(const renderView_t & camera)
 }
 #endif // PS2_D3BFG_DEBUG
 
-// The projector rows (vu_memory.vush's Projector) of a projected light: id's lightProject planes in
-// world space, S, T and Q in the first three (the image's UV S / Q and T / Q) and in the fourth the
-// falloff coordinate from 0 at the light's start to 1 at its end, which the rows give in the 64
-// texels of id's falloff image, less half a texel.
+// The projector rows (vu_memory.vush's Projector) of a light: id's lightProject planes in world space,
+// S, T and Q in the first three (the image's UV S / Q and T / Q) and the falloff coordinate in the
+// fourth. A projected light's falloff runs from 0 at its start to 1 at its end, which the rows give in
+// the 64 texels of id's falloff image, less half a texel: the world programs' tent of one texel at
+// each end is all but flat. A point light's runs across its box along z; scaled to 0..2 the tent
+// peaks at the light's height and fades to its top and bottom, as id's default falloff image does.
 static vu::Projector LightProjector(const idRenderLightLocal & light)
 {
-    static constexpr float kFalloffTexels = 64.0f;
+    const bool point = light.parms.pointLight;
+    const float falloffScale = point ? 2.0f : 64.0f;
     math::Mat4 m = {};
 
     for (u32 column = 0; column < 4; ++column)
     {
         const idPlane & plane = light.lightProject[column];
-        const float scale = column == 3 ? kFalloffTexels : 1.0f;
+        const float scale = column == 3 ? falloffScale : 1.0f;
 
         for (u32 axis = 0; axis < 4; ++axis)
         {
@@ -90,18 +94,59 @@ static vu::Projector LightProjector(const idRenderLightLocal & light)
         }
     }
 
-    m.m[3][3] -= 0.5f;
+    if (!point)
+    {
+        m.m[3][3] -= 0.5f;
+    }
+
     alignas(16) vu::Projector projector = {};
     CopyQwords<4>(&projector.rows, &m);
-    projector.falloffEnd = kFalloffTexels - 1.0f;
+    projector.falloffEnd = point ? 2.0f : falloffScale - 1.0f;
     return projector;
 }
 
-// Gives the world pass the projected light 'view' sees: a projected (not point or parallel) light
-// whose shader is one of the level's projected lights' materials and that this view may see
-// (allowLightInViewID, suppressLightInViewID), the nearest to the eye; or none. Its colour is its
-// shader parms' (the light materials the cook keeps take them, 'colored'), 0x80 = 1.0.
-static void ApplyProjector(const idRenderWorldLocal & world, const world::Level & level, const viewDef_t & view)
+// A light's colour as id's front end evaluates its shader for the view (R_AddSingleLight): every stage
+// whose condition holds, its colour registers summed per channel (each under 0.001 dropped).
+static idVec3 LightColor(const idRenderLightLocal & light, const viewDef_t & view)
+{
+    const idMaterial * const shader = light.lightShader;
+    idVec3 color(0.0f, 0.0f, 0.0f);
+
+    if (shader == nullptr || shader->GetNumRegisters() <= 0)
+    {
+        return color;
+    }
+
+    float * const registers = static_cast<float *>(R_FrameAlloc(shader->GetNumRegisters() * static_cast<int>(sizeof(float)), FRAME_ALLOC_SHADER_REGISTER));
+    shader->EvaluateRegisters(registers, light.parms.shaderParms, view.renderView.shaderParms, static_cast<float>(view.renderView.time[0]) * 0.001f,
+                              light.parms.referenceSound);
+
+    for (int stage = 0; stage < shader->GetNumStages(); ++stage)
+    {
+        const shaderStage_t * const lightStage = shader->GetStage(stage);
+
+        if (registers[lightStage->conditionRegister] == 0.0f)
+        {
+            continue;
+        }
+
+        for (int channel = 0; channel < 3; ++channel)
+        {
+            const float value = registers[lightStage->color.registers[channel]];
+            color[channel] += value >= 0.001f ? value : 0.0f;
+        }
+    }
+
+    return color;
+}
+
+// Gives the world pass the lights it projects this view (RENDERING_ARCHITECTURE.md 8.4): of the lights
+// the portal flow reached (viewCount), those the cook did not bake (world::IsBakedLightDef: the
+// player's flashlight, muzzle flashes, lights bound to movers), whose shader is one of the level's
+// projector materials, that this view may see (allowLightInViewID, suppressLightInViewID), and that
+// shine (a colour above zero), the world::kMaxProjectors that give the eye the most: the brightest
+// channel over one plus the eye's distance squared in units of the light's reach.
+static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level & level, const viewDef_t & view)
 {
     static constexpr u8 kWhite[4] = {0x80, 0x80, 0x80, 0x80};
     const renderView_t & camera = view.renderView;
@@ -110,51 +155,91 @@ static void ApplyProjector(const idRenderWorldLocal & world, const world::Level 
     if (s_eyeProjector != nullptr)
     {
         const vu::Projector projector = EyeProjector(camera);
-        world::SetProjector(&projector, kWhite, s_eyeProjector);
+        world::SetProjector(0, &projector, kWhite, s_eyeProjector);
+        world::SetProjector(1, nullptr, kWhite, nullptr);
+        return;
+    }
+
+    if (!s_dynamicLights)
+    {
+        world::SetProjector(0, nullptr, kWhite, nullptr);
         return;
     }
 #endif
 
-    const idRenderLightLocal * best = nullptr;
-    float bestDistance = 0.0f;
+    struct Chosen
+    {
+        const idRenderLightLocal * light;
+        idVec3 color;
+        float score;
+    };
+
+    Chosen chosen[world::kMaxProjectors] = {};
+    u32 count = 0;
 
     for (int index = 0; index < world.lightDefs.Num(); ++index)
     {
         const idRenderLightLocal * const light = world.lightDefs[index];
 
-        if (light == nullptr || light->parms.pointLight || light->parms.parallel || light->lightShader == nullptr ||
+        if (light == nullptr || light->viewCount != tr.viewCount || light->parms.parallel || light->lightShader == nullptr ||
+            light->lightShader->IsFogLight() || light->lightShader->IsBlendLight() || light->lightShader->IsAmbientLight() ||
             (light->parms.allowLightInViewID != 0 && light->parms.allowLightInViewID != camera.viewID) ||
             (light->parms.suppressLightInViewID != 0 && light->parms.suppressLightInViewID == camera.viewID) ||
-            !world::IsProjectorMaterial(level, light->lightShader->GetName()))
+            world::IsBakedLightDef(level, index) || !world::IsProjectorMaterial(level, light->lightShader->GetName()))
         {
             continue;
         }
 
-        const float distance = (light->parms.origin - camera.vieworg).LengthSqr();
+        const idVec3 color = LightColor(*light, view);
+        const float brightest = Max(color.x, Max(color.y, color.z));
 
-        if (best == nullptr || distance < bestDistance)
+        if (brightest <= 0.0f)
         {
-            best = light;
-            bestDistance = distance;
+            continue;
+        }
+
+        const idVec3 & radius = light->parms.lightRadius;
+        const float reach = light->parms.pointLight ? Max(radius.x, Max(radius.y, radius.z)) : light->parms.target.Length();
+        const float distanceSquared = (light->parms.origin - camera.vieworg).LengthSqr();
+        const float score = brightest / (1.0f + distanceSquared / Max(reach * reach, 1.0f));
+
+        // Kept best first.
+        u32 at = count < world::kMaxProjectors ? count++ : world::kMaxProjectors;
+
+        while (at > 0 && chosen[at - 1].score < score)
+        {
+            if (at < world::kMaxProjectors)
+            {
+                chosen[at] = chosen[at - 1];
+            }
+
+            --at;
+        }
+
+        if (at < world::kMaxProjectors)
+        {
+            chosen[at] = { light, color, score };
         }
     }
 
-    if (best == nullptr)
+    for (u32 slot = 0; slot < count; ++slot)
     {
-        world::SetProjector(nullptr, kWhite, nullptr);
-        return;
+        u8 color[4] = {0x80, 0x80, 0x80, 0x80};
+
+        for (int channel = 0; channel < 3; ++channel)
+        {
+            const float value = chosen[slot].color[channel] * 128.0f;
+            color[channel] = static_cast<u8>(value <= 0.0f ? 0.0f : value >= 255.0f ? 255.0f : value + 0.5f);
+        }
+
+        const vu::Projector projector = LightProjector(*chosen[slot].light);
+        world::SetProjector(slot, &projector, color, chosen[slot].light->lightShader->GetName());
     }
 
-    u8 color[4] = {0x80, 0x80, 0x80, 0x80};
-
-    for (u32 channel = 0; channel < 3; ++channel)
+    if (count < world::kMaxProjectors)
     {
-        const float value = best->parms.shaderParms[channel] * 128.0f;
-        color[channel] = static_cast<u8>(value <= 0.0f ? 0.0f : value >= 255.0f ? 255.0f : value + 0.5f);
+        world::SetProjector(count, nullptr, kWhite, nullptr);
     }
-
-    const vu::Projector projector = LightProjector(*best);
-    world::SetProjector(&projector, color, best->lightShader->GetName());
 }
 
 // id projects to a far plane at infinity, which the clip space cannot hold; world_lm.vusl skips a
@@ -413,7 +498,7 @@ void RenderView(const viewDef_t & view)
         world::CollectModels(*level, view);
 
         // The projected light this view sees (the player's flashlight), or the debug light.
-        ApplyProjector(renderWorld, *level, view);
+        ApplyProjectors(renderWorld, *level, view);
 
         // World surfaces are time group 0 (renderEntity_t::timeGroup), in milliseconds.
         world::BeginPass(*level, viewProjection, static_cast<float>(view.renderView.time[0]) * 0.001f, sky, view.areaNum);
@@ -680,17 +765,31 @@ PS2_COLD_FUNC void LogProjectedLights(const idRenderWorld & base)
     {
         const idRenderLightLocal * const light = world.lightDefs[index];
 
-        if (light == nullptr || light->parms.pointLight || light->parms.parallel)
+        if (light == nullptr || light->parms.parallel)
         {
             continue;
         }
 
         const char * const shader = light->lightShader != nullptr ? light->lightShader->GetName() : "none";
         const bool known = world.cookedLevel != nullptr && world::IsProjectorMaterial(*world.cookedLevel, shader);
-        Log(LogLevel::Info, "[D3BFG] PROJLIGHT %d shader=%s origin=%.1f,%.1f,%.1f allow=%d suppress=%d projector=%d\n", index, shader,
-            static_cast<double>(light->parms.origin.x), static_cast<double>(light->parms.origin.y), static_cast<double>(light->parms.origin.z),
-            light->parms.allowLightInViewID, light->parms.suppressLightInViewID, known ? 1 : 0);
+        const bool baked = world.cookedLevel != nullptr && world::IsBakedLightDef(*world.cookedLevel, index);
+
+        // The lights the projector could draw: not baked, with a cooked image.
+        if (baked || !known)
+        {
+            continue;
+        }
+
+        Log(LogLevel::Info, "[D3BFG] PROJLIGHT %d shader=%s point=%d origin=%.1f,%.1f,%.1f allow=%d suppress=%d seen=%d\n", index, shader,
+            light->parms.pointLight ? 1 : 0, static_cast<double>(light->parms.origin.x), static_cast<double>(light->parms.origin.y),
+            static_cast<double>(light->parms.origin.z), light->parms.allowLightInViewID, light->parms.suppressLightInViewID,
+            light->viewCount == tr.viewCount ? 1 : 0);
     }
+}
+
+PS2_COLD_FUNC void SetDynamicLights(bool on)
+{
+    s_dynamicLights = on;
 }
 
 PS2_COLD_FUNC void SetEyeProjector(const char * material)
@@ -700,7 +799,7 @@ PS2_COLD_FUNC void SetEyeProjector(const char * material)
     if (material == nullptr)
     {
         static constexpr u8 kWhite[4] = {0x80, 0x80, 0x80, 0x80};
-        world::SetProjector(nullptr, kWhite, nullptr);
+        world::SetProjector(0, nullptr, kWhite, nullptr);
     }
 }
 #endif // PS2_D3BFG_DEBUG

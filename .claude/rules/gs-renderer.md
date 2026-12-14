@@ -208,7 +208,11 @@ coordinates; CLUTs; VRAM and mipmaps.
   other's). The scene picks the projected light def this view may see whose shader is the level's
   (the player's flashlight: its view light) and passes its `lightProject` rows; batches outside its lit
   volume are left out of the plan and the draw alike. Skinned models draw in the same phase through
-  `model_skin`'s projector mode, the rows times each entity's transform. Lightmapped alone, the phase
+  `model_skin`'s projector mode, the rows times each entity's transform. Since DL1 (2026-12-14) up to
+  `world::kMaxProjectors` (3) lights a view, a phase each (`SetProjector(slot, ...)`): any light def the portal
+  flow reached that `idLight` did not mark baked (`world::MarkLightDef`: unbound map lights are the bake's),
+  with a cooked projector material (the job's `dynamic_lights`: weapon flashes, bound map lights), point
+  lights included (their falloff coordinate scaled 0..2 into a centred tent), its colour id's registers. Lightmapped alone, the phase
   adds the untextured colour, which the retail world gate holds to `world_reference.py`'s projector.
   Debug `ps2_world projector on|off|status`.
 - **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records

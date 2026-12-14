@@ -1075,6 +1075,12 @@ kept 63 % of their detail for half the texels (142,090, 12 pages), and left area
 
 ### 8.4 Dynamic lights on VU1
 
+Decided 2026-12-14 (the survey in PORT_STATUS, "Dynamic lights through the projector"): the game's dynamic
+lights draw through the flashlight's projector path below, a phase a light, not per vertex on VU1. The
+cooked world has no vertex normals, VU1's swap region had 66 instructions free beside `world_lm` and
+`model_skin`, and a Doom 3 point light is already a projected image over its box times a falloff along z,
+which the projector draws. The per-vertex plan that follows is kept for reference.
+
 The runtime light set per batch is small: categories E and F plus weapon, projectile and
 `fx` lights, a p99 of 2 to 5 per surface. The budget is **4 lights per batch**, chosen by
 the EE from the lights whose box touches the batch bounds, ranked by intensity x falloff
@@ -1150,6 +1156,24 @@ As built (2026-12-13, R5's first steps):
   instructions (460) and the clipper 616: the swap region holds 1,342 of its 1,408, and the clipper
   ends at 2,024 of micro memory's 2,048. The skinned strip path keeps its pipelining (`vu_cost.py
   --skins` 131,269 cycles against 131,300 over the marine). Models are not culled to the light.
+- **Dynamic lights** (DL1, 2026-12-14). A world job's `"dynamic_lights": true` cooks as projector textures
+  every weapon's flash shader (`mtr_flashShader`) and the shader of each map light bound to a mover or joint
+  (the bake's class E), leaving out and naming one the projector cannot draw (more than one image stage, its
+  own falloff image, a texture matrix, a fog or blend light): mars_city1 cooks 7 (`muzzleflash`,
+  `flashlight5`, `biground1`, `squareishlight`, `blamplight_still_cv`, `headlights`, `round_sin`, 171,008
+  bytes of VRAM over the map) and refuses 5. Bound lights spawn now (`UnspawnedLights` kept them out as
+  baked). `idLight` marks each light def it creates as baked unless it is bound (`world::MarkLightDef`,
+  tagged), so the scene leaves the lightmaps' and layers' lights out; a light def no `idLight` owns (muzzle
+  flashes, projectiles, fx) is never baked. Each view the scene takes the lights the portal flow reached
+  (`viewCount`), not baked, with a projector material, allowed in the view, whose colour (every stage's
+  registers through id's `EvaluateRegisters`, so the flash's flicker tables play) is above zero, and keeps
+  the `world::kMaxProjectors` (3) with the most brightness over one plus the eye's distance squared in units
+  of the light's reach. The pass draws a projector phase per light. A point light's rows are id's box
+  projection with the falloff coordinate scaled to 0..2, so the programs' tent peaks at the light's height
+  and fades to its top and bottom. In mars_city1's section 1 the swinging light by Central Access
+  (`light_4738`) drew 90 area batches and 8 model batches, and the machine gun's muzzle flash 58 and about
+  145 (`docs/images/renderer-dynamic-lights-dl1-ntsc.png`). Debug `ps2_world dynamic on|off` switches them
+  for A/B captures.
 - **The whole path** is explained in [flashlight.md](../reference/flashlight.md).
 - **The reference** (F5). The projector phase draws lightmapped alone too: the light's image streams
   with the pages, and the second draw adds the untextured colour (128) weighted by the light, which

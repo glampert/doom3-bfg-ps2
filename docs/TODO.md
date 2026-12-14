@@ -39,12 +39,13 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       `kPatternDetailShare` (lightmap.cpp, 0.1; 0.2 halves the masks' texels and keeps 63 % of their detail) or
       coarsen `"pattern_luxel"`.
 
-- [ ] Per-vertex dynamic lights: the four strongest lights per batch or entity (light binding by
-      intensity times falloff), in `world_lm` and `model_skin` (8.4, 8.5), over the probes' ambient for
-      entities; per-vertex Blinn specular through `HIGHLIGHT2` (10.2). The VU1 swap region has 66
-      instructions free beside the two programs: plan the room first.
-- [ ] Muzzle-flash lights and other dynamic projected or point lights; smooth light images folded into
-      falloff polynomials, patterned images as projector textures (8.4).
+- [ ] Dynamic lights' rest (8.4; DL1 draws weapon flashes and bound map lights through the projector, three a
+      view): DL2, projectile and explosion lights (`mtr_light_shader`, `mtr_explode_light_shader`) and fx lights
+      cooked the same way, the cost of a light measured on the frame log and `kMaxProjectors` settled; DL3, the
+      dynamic lights added into each entity's ambient colour; the light materials refused now (their own
+      falloff image, as `lights/defaultpointlight`; a texture matrix, as `bfg_flare` and `fanblade3`; two
+      image stages, as `squarelight_breakable_off`); a point light's falloff from its image rather than a tent.
+      If VU1 room is ever needed, upload the programs on demand (the system was built for it).
 - [ ] The flashlight's rest ([flashlight.md](reference/flashlight.md)): decals (runtime and cooked
       translucent ones) lit by the projector; models culled to its lit volume; destination-alpha ownership written down per pass
       sequence (10.3).
@@ -83,9 +84,6 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       they cost, the VU program from 16-byte records, or fixed buffers for id's build, which allocates
       each system's surface every frame. The particle and particle2 deforms; flare, expand, move and
       turbulent deforms. Sprite, tube and eyeball deforms draw on models already.
-- [ ] Dynamic point lights (explosion flashes, fire flicker, muzzle lights, fx lights): survey the options
-      (point lights through the flashlight's alpha path, or their light added to entities' ambient and
-      vertex colours) before building any.
 - [ ] A hit's wound costs the EE a frame or so ([decals.md](reference/decals.md), O1): id's projection skins
       every vertex of the hit mesh (4.8 ms a body wound in PCSX2's debug build, 18 ms four at once); the PS2's
       batch build takes up to 1.3 ms more. Skin only the vertices the bounds test keeps, and sort the triangles

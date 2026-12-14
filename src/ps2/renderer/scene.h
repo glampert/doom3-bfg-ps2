@@ -96,9 +96,13 @@ PS2_COLD_FUNC void LogGuiPlaces(const idRenderWorld & world);
 // and right) with its default falloff; off (null) leaves the projector to the game.
 PS2_COLD_FUNC void SetEyeProjector(const char * material);
 
-// Logs every projected light def of 'world' (PROJLIGHT: shader, origin, the views it is allowed in
-// and suppressed from) and whether its shader is the level's projected lights'.
+// Logs every light def of 'world' the projector could draw (PROJLIGHT: not baked, its shader one of the
+// level's projector materials): shader, whether a point light, origin, the views it is allowed in and
+// suppressed from, and whether this view's portal flow reached it.
 PS2_COLD_FUNC void LogProjectedLights(const idRenderWorld & world);
+
+// The game's projector lights (ApplyProjectors) on (the default) or off, for A/B captures.
+PS2_COLD_FUNC void SetDynamicLights(bool on);
 #endif // PS2_D3BFG_DEBUG
 
 } // namespace ps2::renderer::scene

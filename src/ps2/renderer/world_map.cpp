@@ -562,6 +562,38 @@ float LightColorSum(const idRenderLightLocal & light, const renderView_t & view)
 
 } // namespace
 
+PS2_COLD_FUNC void ps2::renderer::world::MarkLightDef(idRenderWorld * renderWorld, int lightDefHandle, bool baked)
+{
+    Level * const level = renderWorld != nullptr ? static_cast<idRenderWorldLocal *>(renderWorld)->cookedLevel : nullptr;
+
+    if (level == nullptr || lightDefHandle < 0 || static_cast<u32>(lightDefHandle) >= kMaxMarkedLightDefs)
+    {
+        return;
+    }
+
+    if (level->bakedLightDefs == nullptr)
+    {
+        if (!baked)
+        {
+            return;
+        }
+
+        level->bakedLightDefs = static_cast<u32 *>(system::heap::Alloc(kMaxMarkedLightDefs / 8U, TAG_RENDER));
+        std::memset(level->bakedLightDefs, 0, kMaxMarkedLightDefs / 8U);
+    }
+
+    const u32 handle = static_cast<u32>(lightDefHandle);
+    const u32 bit = 1U << (handle & 31U);
+    u32 & bits = level->bakedLightDefs[handle >> 5];
+    bits = baked ? (bits | bit) : (bits & ~bit);
+}
+
+bool ps2::renderer::world::IsBakedLightDef(const Level & level, int lightDefHandle)
+{
+    return level.bakedLightDefs != nullptr && lightDefHandle >= 0 && static_cast<u32>(lightDefHandle) < kMaxMarkedLightDefs &&
+           (level.bakedLightDefs[static_cast<u32>(lightDefHandle) >> 5] & (1U << (static_cast<u32>(lightDefHandle) & 31U))) != 0;
+}
+
 PS2_COLD_FUNC void ps2::renderer::world::BindLight(idRenderWorld * renderWorld, const char * name, int lightDefHandle)
 {
     Level * const level = renderWorld != nullptr ? static_cast<idRenderWorldLocal *>(renderWorld)->cookedLevel : nullptr;

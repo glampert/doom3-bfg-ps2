@@ -655,15 +655,18 @@ static bool SectionPlanning()
     passed = Check(plan.functions.size() == 2 && plan.functions[1].name == "map_test::both" && Same(plan.functions[1].named, { 5, 6 }) &&
                        Same(plan.functions[1].sections, { 1, 2 }), "a function naming two sections, a string included") && passed;
 
-    // Lights nothing names stay unspawned; one with a model or a sound, or named by an entity or the
-    // script, spawns.
+    // Lights nothing names stay unspawned; one with a model or a sound, named by an entity or the
+    // script, or bound to a mover or joint (it moves, so the bake leaves it out), spawns.
     const std::vector<MapEntity> lit = SectionFixture("{ \"classname\" \"light\" \"name\" \"lit_model\" \"model\" \"models/lamp.lwo\" }\n"
                                                       "{ \"classname\" \"Light\" \"name\" \"lit_sound\" \"s_shader\" \"hum\" }\n"
                                                       "{ \"classname\" \"light\" \"name\" \"lit_script\" }\n"
-                                                      "{ \"classname\" \"light\" \"name\" \"lit_string\" }\n");
+                                                      "{ \"classname\" \"light\" \"name\" \"lit_string\" }\n"
+                                                      "{ \"classname\" \"light\" \"name\" \"lit_bound\" \"bind\" \"swing_1\" }\n"
+                                                      "{ \"classname\" \"light\" \"name\" \"lit_joint\" \"bindToJoint\" \"head\" }\n");
     const std::vector<bool> unspawned = UnspawnedLights(lit, "void f() { $LIT_SCRIPT.On(); sys.getEntity(\"lit_string\"); }");
-    passed = Check(unspawned.size() == 25 && !unspawned[6] && unspawned[9] && unspawned[12] && unspawned[15] && !unspawned[0] && !unspawned[1] &&
-                       !unspawned[21] && !unspawned[22] && !unspawned[23] && !unspawned[24] && Same(plan.entities[9].sections, { 1 }) &&
+    passed = Check(unspawned.size() == 27 && !unspawned[6] && unspawned[9] && unspawned[12] && unspawned[15] && !unspawned[0] && !unspawned[1] &&
+                       !unspawned[21] && !unspawned[22] && !unspawned[23] && !unspawned[24] && !unspawned[25] && !unspawned[26] &&
+                       Same(plan.entities[9].sections, { 1 }) &&
                        plan.unspawned.size() == entities.size() && plan.unspawned[9],
                    "lights nothing names stay unspawned") && passed;
 

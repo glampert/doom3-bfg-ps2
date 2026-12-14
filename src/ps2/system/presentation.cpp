@@ -1091,9 +1091,11 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
             u32 drawn = 0;
             u32 culled = 0;
             u32 models = 0;
+            u32 lights = 0;
             const char * material = nullptr;
-            const bool drew = ps2::renderer::world::LastProjector(drawn, culled, models, material);
-            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PROJECTOR light=%s batches=%u culled=%u models=%u\n", drew ? material : "none", drawn, culled, models);
+            const bool drew = ps2::renderer::world::LastProjector(drawn, culled, models, lights, material);
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PROJECTOR light=%s batches=%u culled=%u models=%u lights=%u\n", drew ? material : "none", drawn,
+                     culled, models, lights);
 
             if (const idRenderWorld * const gameWorld = common->RW(); gameWorld != nullptr)
             {
@@ -1111,6 +1113,21 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
 
         ps2::renderer::scene::SetEyeProjector(on ? "lights/flashlight5" : nullptr);
         ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD projector %s\n", on ? "on" : "off");
+        return;
+    }
+
+    if (strcmp(verb, "dynamic") == 0 && args.Argc() == 3)
+    {
+        const bool on = strcmp(args.Argv(2), "on") == 0;
+
+        if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
+        {
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world dynamic needs on or off\n");
+            return;
+        }
+
+        ps2::renderer::scene::SetDynamicLights(on);
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD dynamic %s\n", on ? "on" : "off");
         return;
     }
 #endif // PS2_D3BFG_DEBUG

@@ -1073,7 +1073,8 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
     {
         if (key != "version" && key != "map" && key != "containers" && key != "shading" && key != "default_color" &&
             key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
-            key != "extra_materials" && key != "models" && key != "entity_meshes" && key != "projected_lights")
+            key != "extra_materials" && key != "models" && key != "entity_meshes" && key != "projected_lights" &&
+            key != "dynamic_lights")
         {
             return Fail("unknown world job field: " + key);
         }
@@ -1104,6 +1105,11 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
         {
             return Fail("projected_lights must be an array of entityDef names");
         }
+    }
+
+    if (const JsonValue * dynamic = root.Find("dynamic_lights"); dynamic != nullptr && dynamic->type != JsonValue::Type::Boolean)
+    {
+        return Fail("dynamic_lights must be true or false");
     }
 
     if (const JsonValue * models = root.Find("models"))
@@ -3618,6 +3624,98 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
     return WriteFile(output / (stem + ".lights.json"), report.data(), report.size());
 }
 
+// The light materials the PS2 draws as projector lights besides the flashlight (RENDERING_ARCHITECTURE.md
+// 8.4, DL1): every weapon's flash shader (mtr_flashShader, its muzzle light) and the shader of each map
+// light bound to a mover or joint (the bake's class E, which it leaves out). Each joins the world's
+// materials as a projected light's does; one the projector cannot draw (more than one image stage, its
+// own falloff image, a texture matrix) is left out and named in 'refused'.
+struct DynamicLightMaterials
+{
+    std::set<std::string> materials;
+    std::vector<std::string> refused;
+    std::size_t flashShaders = 0;
+    std::size_t boundLights = 0;
+};
+
+static bool AddDynamicLightMaterials(ResourceCatalog & catalog, const EntityDefs & defs, const std::vector<MapEntity> & entities,
+                                     std::map<std::string, MaterialInfo> & declared, std::set<std::string> & projectedLights,
+                                     std::vector<std::string> & extraMaterials, DynamicLightMaterials & found)
+{
+    std::set<std::string> wanted;
+
+    for (const auto & [className, def] : defs)
+    {
+        const std::string * shader = FindEntityDefKey(defs, className, "mtr_flashshader");
+
+        if (shader != nullptr && !shader->empty() && wanted.insert(Lowercase(*shader)).second)
+        {
+            ++found.flashShaders;
+        }
+    }
+
+    for (const MapEntity & entity : entities)
+    {
+        if (Lowercase(entity.String("classname")) != "light" || (entity.Find("bind") == nullptr && entity.Find("bindtojoint") == nullptr))
+        {
+            continue;
+        }
+
+        const bool projected = entity.Find("light_target") != nullptr;
+        const std::string shader = Lowercase(entity.String("texture", projected ? "lights/defaultprojectedlight" : "lights/defaultpointlight"));
+        found.boundLights += 1;
+        wanted.insert(shader);
+    }
+
+    for (const std::string & material : wanted)
+    {
+        if (declared.count(material) == 0)
+        {
+            // id makes an implicit material of an undeclared name with an image of that name.
+            std::string scanError;
+            const std::string implicit = material + " { { blend blend\ncolored\nmap \"" + material + "\"\nclamp\n} }\n";
+
+            if (catalog.Find(GeneratedImageName(material, kTextureUsageLight)) == nullptr || !ScanMaterials(implicit, declared, scanError))
+            {
+                found.refused.push_back(material + ": no material or image");
+                continue;
+            }
+        }
+
+        const MaterialInfo & info = declared.at(material);
+        const std::string falloff = Lowercase(info.lightFalloffImage);
+        std::size_t mapped = 0;
+        bool matrix = false;
+
+        for (const MaterialStage & stage : info.stages)
+        {
+            mapped += stage.map.empty() ? 0U : 1U;
+            matrix = matrix || std::any_of(stage.matrixRoots.begin(), stage.matrixRoots.end(), [](int root) { return root >= 0; });
+        }
+
+        const char * reason = info.fogLight || info.blendLight ? "a fog or blend light"
+                              : mapped != 1                   ? "not one image stage"
+                              : !falloff.empty() && falloff != "_nofalloff" ? "its own falloff image"
+                              : matrix                        ? "a texture matrix"
+                                                              : nullptr;
+
+        if (reason != nullptr)
+        {
+            found.refused.push_back(material + ": " + reason);
+            continue;
+        }
+
+        found.materials.insert(material);
+        projectedLights.insert(material);
+
+        if (std::find(extraMaterials.begin(), extraMaterials.end(), material) == extraMaterials.end())
+        {
+            extraMaterials.push_back(material);
+        }
+    }
+
+    return true;
+}
+
 static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const fs::path & output, const fs::path & previews)
 {
     std::string jobText;
@@ -3783,6 +3881,34 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
     if (lightingJob.enabled && !ReadMapEntities(materialCatalog, map, lightingJob, entities, context))
     {
         return false;
+    }
+
+    DynamicLightMaterials dynamicLights;
+
+    if (const JsonValue * dynamic = root.Find("dynamic_lights"); dynamic != nullptr && dynamic->boolean)
+    {
+        if (!textures.enabled || !lightingJob.enabled)
+        {
+            return Fail("dynamic_lights needs textures and lighting sections (the map's lights)");
+        }
+
+        if (defs.empty() && !ScanCatalogEntityDefs(materialCatalog, defs))
+        {
+            return false;
+        }
+
+        if (!AddDynamicLightMaterials(materialCatalog, defs, entities, declared, projectedLights, policy.extraMaterials, dynamicLights))
+        {
+            return false;
+        }
+
+        std::cout << "dynamic lights: " << dynamicLights.materials.size() << " materials (" << dynamicLights.flashShaders << " flash shaders, "
+                  << dynamicLights.boundLights << " bound map lights), " << dynamicLights.refused.size() << " refused\n";
+
+        for (const std::string & refusal : dynamicLights.refused)
+        {
+            std::cout << "  refused " << refusal << "\n";
+        }
     }
 
     // The mesh models' census first (it reads the proc's areas before the merge changes them, which
