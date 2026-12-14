@@ -909,6 +909,9 @@ struct WorldLightingJob
     bool staticModels = false;
     // With staticModels, merge the static func_statics' mesh models (.lwo, .ase) too, lit per vertex.
     bool meshModels = false;
+    // Alpha-tested surfaces (grates, fences, perforated panels) cast their pattern: shadow rays read
+    // their coverage (noShadows aside). Off, they cast whole or, with noShadows, nothing, as id's do.
+    bool alphaShadows = false;
     LightmapPolicy policy;
 };
 
@@ -924,7 +927,8 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
         if (key != "script" && key != "light_scale" && key != "luxel_size" && key != "shadow_samples" && key != "chart_angle" &&
             key != "ray_offset" && key != "min_exposure" && key != "flat_steps" && key != "shadows" && key != "static_models" &&
             key != "mesh_models" && key != "chroma_edge" && key != "chroma_error" && key != "probe_spacing" && key != "probe_height" &&
-            key != "probe_facing" && key != "probe_spread" && key != "probe_ceiling")
+            key != "probe_facing" && key != "probe_spread" && key != "probe_ceiling" &&
+            key != "alpha_shadows" && key != "mask_luxel")
         {
             return Fail("unknown lighting field: " + key);
         }
@@ -1019,6 +1023,26 @@ static bool ParseLightingJob(const JsonValue & value, WorldLightingJob & output)
         }
 
         output.meshModels = meshModels->boolean;
+    }
+
+    if (const JsonValue * alphaShadows = value.Find("alpha_shadows"))
+    {
+        if (alphaShadows->type != JsonValue::Type::Boolean)
+        {
+            return Fail("lighting.alpha_shadows must be true or false");
+        }
+
+        output.alphaShadows = alphaShadows->boolean;
+    }
+
+    if (const JsonValue * maskLuxel = value.Find("mask_luxel"))
+    {
+        if (maskLuxel->type != JsonValue::Type::Number || maskLuxel->number < 0.0)
+        {
+            return Fail("lighting.mask_luxel must be a number of units, 0 or more");
+        }
+
+        output.policy.maskLuxel = static_cast<float>(maskLuxel->number);
     }
 
     if (const JsonValue * steps = value.Find("flat_steps"))
@@ -3368,6 +3392,83 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
         scene.lights.push_back(std::move(source));
     }
 
+    // Alpha-tested materials' coverage, by material (the index in scene.masks, or -1 without one).
+    std::map<std::string, int> maskOf;
+    std::size_t maskRefusals = 0;
+    std::string maskList;
+
+    const auto shadowMask = [&](const std::string & name, const MaterialInfo & info)
+    {
+        const auto known = maskOf.find(name);
+
+        if (known != maskOf.end())
+        {
+            return known->second;
+        }
+
+        int index = -1;
+        const char * reason = nullptr;
+
+        if (!job.alphaShadows || !job.shadows || !info.alphaTest || info.diffuseStage < 0)
+        {
+            maskOf.emplace(name, -1);
+            return -1;
+        }
+
+        const MaterialStage & stage = info.stages[static_cast<std::size_t>(info.diffuseStage)];
+        std::vector<std::uint8_t> bytes;
+        RgbaImage coverage;
+        std::string readError;
+
+        if (std::any_of(stage.matrixRoots.begin(), stage.matrixRoots.end(), [](int root) { return root >= 0; }))
+        {
+            // A moving or scaled texture: the static UVs would place the pattern wrong.
+            reason = "texture matrix";
+        }
+        else if (!catalog.Read(GeneratedImageName(info.diffuse, kTextureUsageCoverage), bytes, readError) ||
+                 !DecodeBimage(bytes, 0, coverage, readError))
+        {
+            reason = "no coverage image";
+        }
+        else
+        {
+            ExpressionInputs inputs;
+            const ShaderParms parms = WorldShaderParms();
+            std::copy(parms.begin(), parms.end(), inputs.parms.begin());
+            inputs.tables = &tables;
+            const float reference = std::clamp(EvaluateExpression(stage.alphaTestValue, inputs, 0.5f), 0.0f, 1.0f);
+            std::vector<std::uint8_t> alpha(static_cast<std::size_t>(coverage.width) * static_cast<std::size_t>(coverage.height));
+
+            for (int y = 0; y < coverage.height; ++y)
+            {
+                for (int x = 0; x < coverage.width; ++x)
+                {
+                    alpha[static_cast<std::size_t>(y) * static_cast<std::size_t>(coverage.width) + static_cast<std::size_t>(x)] = coverage.At(x, y)[3];
+                }
+            }
+
+            ShadowMask mask;
+
+            if (BuildShadowMask(coverage.width, coverage.height, alpha, reference, mask))
+            {
+                index = static_cast<int>(scene.masks.size());
+                scene.masks.push_back(std::move(mask));
+            }
+            else
+            {
+                reason = "empty coverage image";
+            }
+        }
+
+        maskRefusals += reason != nullptr ? 1U : 0U;
+        maskList += std::string(maskList.empty() ? "" : ",") + "\n    { \"material\": " + JsonString(name) + ", \"mask\": " +
+                    (reason == nullptr ? std::string("true") : "false, \"reason\": " + JsonString(reason)) +
+                    (reason == nullptr ? ", \"size\": \"" + std::to_string(coverage.width) + "x" + std::to_string(coverage.height) + "\"" : std::string()) +
+                    " }";
+        maskOf.emplace(name, index);
+        return index;
+    };
+
     for (const ProcModel & model : proc.models)
     {
         for (const ProcSurface & surface : model.surfaces)
@@ -3380,6 +3481,7 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
                 shading.lit = found->second.lit;
                 shading.castsShadow = found->second.castsShadow;
                 shading.vertexLit = found->second.alphaTest || found->second.translucent;
+                shading.mask = shadowMask(Lowercase(surface.material), found->second);
             }
 
             scene.materials.emplace(surface.material, shading);
@@ -3416,27 +3518,30 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
         {
             const auto shading = scene.materials.find(surface.material);
 
-            if (shading == scene.materials.end() || !shading->second.castsShadow)
+            if (shading == scene.materials.end() || !(shading->second.castsShadow || shading->second.mask >= 0))
             {
                 continue;
             }
 
             for (std::size_t index = 0; index + 2 < surface.indices.size(); index += 3)
             {
-                std::array<Vec3, 3> triangle = {};
+                Occluder occluder;
+                occluder.mask = shading->second.mask;
 
                 for (std::size_t corner = 0; corner < 3; ++corner)
                 {
-                    const auto & local = surface.vertices[surface.indices[index + corner]].position;
+                    const ProcVertex & vertex = surface.vertices[surface.indices[index + corner]];
+                    const auto & local = vertex.position;
+                    occluder.uv[corner] = vertex.uv;
 
                     for (std::size_t component = 0; component < 3; ++component)
                     {
-                        triangle[corner][component] = origin[component] + local[0] * axis[0][component] + local[1] * axis[1][component] +
-                                                      local[2] * axis[2][component];
+                        occluder.corners[corner][component] = origin[component] + local[0] * axis[0][component] + local[1] * axis[1][component] +
+                                                              local[2] * axis[2][component];
                     }
                 }
 
-                scene.occluders.push_back(triangle);
+                scene.occluders.push_back(occluder);
             }
         }
     }
@@ -3490,7 +3595,11 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
                                std::to_string(stats.layerTexels) + ",\n  \"layer_pages\": " + std::to_string(stats.layerPages) +
                                ",\n  \"baked_shadowed\": " +
                                std::to_string(shadowed) + ",\n  \"baked_dark\": " + std::to_string(dark) + ",\n  \"entity_occluder_models\": " +
-                               std::to_string(staticModels) + ",\n  \"occluders\": " + std::to_string(stats.occluders) + ",\n  \"lit_surfaces\": " +
+                               std::to_string(staticModels) + ",\n  \"occluders\": " + std::to_string(stats.occluders) + ",\n  \"masked_occluders\": " +
+                               std::to_string(stats.maskedOccluders) + ",\n  \"masked_hits\": " + std::to_string(stats.maskedHits) +
+                               ",\n  \"mask_charts\": " + std::to_string(stats.maskCharts) + ",\n  \"mask_texels\": " +
+                               std::to_string(stats.maskTexels) + ",\n  \"shadow_masks\": " + std::to_string(scene.masks.size()) + ",\n  \"shadow_mask_refusals\": " +
+                               std::to_string(maskRefusals) + ",\n  \"shadow_mask_materials\": [" + maskList + "\n  ],\n  \"lit_surfaces\": " +
                                std::to_string(stats.litSurfaces) + ",\n  \"vertex_lit_surfaces\": " + std::to_string(stats.vertexLitSurfaces) +
                                ",\n  \"lights_per_lit_surface\": " + Ratio(stats.surfaceLights, stats.litSurfaces) +
                                ",\n  \"max_lights_per_surface\": " + std::to_string(stats.maxSurfaceLights) + ",\n  \"charts\": " +

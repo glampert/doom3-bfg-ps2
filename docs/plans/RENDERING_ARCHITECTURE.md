@@ -1051,6 +1051,22 @@ placed at their entity's origin and rotation, four rays a texel. Mesh models occ
 since they merge into the areas (the props and the entities placed at rest, 2026-11-25); the `.bcm`
 stays out, since id's shadows come from render surfaces and its clip brushes cast none. The bake is single threaded: mars_city1's 1.77 M rays take 0.65 s.
 
+As built (2026-12-14, the job's `"alpha_shadows": true`): alpha-tested casters (grates, fences, perforated
+panels, hanging wires) cast their pattern, `noShadows` aside (id marks them so because a shadow volume could
+only cast them whole). The cook builds each one's mask from its coverage image and `alphaTest` reference
+(`assets::BuildShadowMask`: 255 where the test discards, then box-averaged levels); a ray crossing such a
+triangle multiplies its light by the mask at the hit's UV (repeating, bilinear), read at the level whose
+texels span the ray's footprint there (the texel's sample spacing, narrowed toward the light), so a ray from
+a far surface takes the share of light the pattern lets through and a near one its bars. Solid casters still
+stop a ray. A stage with a texture matrix keeps id's whole shadow (`fanspin`, the one refused). Probes read
+the same visibility. mars_city1: 44 masks, 2,569 masked triangles. A pattern's bars are a few units wide, so
+16-unit texels average them into an even dimming: a chart some of whose rays a mask filtered bakes again at
+`"mask_luxel"` (4 units) and keeps the finer texels when at least a fifth of them differ from the coarse bake
+by more than 0.08 of intensity (`kMaskDetailShare`). 458 of mars_city1's 1,055 candidates pass: 142,090 more
+texels, 12 lightmap pages instead of 10 (798,720 bytes of VRAM over the map against 665,600), and 5.0 M rays;
+large charts a pattern touches in a corner keep their 16-unit texels (a share of 0.1 kept 86 % of the detail
+against 63 %, for twice the texels).
+
 ### 8.4 Dynamic lights on VU1
 
 The runtime light set per batch is small: categories E and F plus weapon, projectile and

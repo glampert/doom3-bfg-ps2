@@ -37,6 +37,9 @@ struct LightmapPolicy
     int shadowSamples = 4;
     // Ray origins leave the surface by this much, along its normal.
     float rayOffset = 0.5f;
+    // A chart some of whose rays an alpha-tested caster's mask filtered (a grate's pattern falls on it)
+    // bakes again at this many units a texel, when finer than its own; 0 keeps every chart's.
+    float maskLuxel = 0.0f;
     // A chart whose texels stay within this many steps of each other becomes one texel.
     int flatSteps = 1;
     // The chart exposure E, the vertex colour's share of the light (texels hold I / E; each side
@@ -73,6 +76,9 @@ struct SurfaceShading
     // its diffuse adds over the frame (with the light in its vertex colours), where the lightmap pass
     // would darken the surface below.
     bool vertexLit = false;
+    // An alpha-tested surface's coverage in LightmapScene::masks, or -1: it casts its pattern, whatever
+    // its castsShadow (id marks grates noShadows, since a shadow volume could only cast them whole).
+    int mask = -1;
 };
 
 // A layer: the lights of classes B to D one switch group drives (RENDERING_ARCHITECTURE.md 8.2),
@@ -85,6 +91,33 @@ struct LightmapLayer
     std::vector<Vec3> colors;
 };
 
+// An alpha-tested surface's coverage as shadow rays read it: level 0 holds 255 where the alpha test
+// discards (light passes) and 0 where it draws, each further level the box average of the one above, so
+// a ray whose footprint spans many texels takes the share of light the pattern lets through.
+struct ShadowMask
+{
+    struct Level
+    {
+        int width = 0;
+        int height = 0;
+        std::vector<std::uint8_t> transmit;
+    };
+
+    std::vector<Level> levels;
+};
+
+// Builds a mask from an image's alpha (row by row, 'alpha' bytes) and the alpha test's reference
+// (a fragment draws when its alpha is at least it, 0..1). False for an empty image.
+bool BuildShadowMask(int width, int height, const std::vector<std::uint8_t> & alpha, float reference, ShadowMask & mask);
+
+// A shadow caster: a triangle, and for an alpha-tested one its UVs (repeating) and its mask.
+struct Occluder
+{
+    std::array<Vec3, 3> corners = {};
+    std::array<std::array<float, 2>, 3> uv = {};
+    int mask = -1;
+};
+
 struct LightmapScene
 {
     const ProcFile * proc = nullptr;
@@ -95,7 +128,9 @@ struct LightmapScene
     std::vector<LightSource> lights;
     std::vector<LightmapLayer> layers;
     // Shadow casters besides the area models (entity brush models placed in the world).
-    std::vector<std::array<Vec3, 3> > occluders;
+    std::vector<Occluder> occluders;
+    // The alpha-tested materials' coverage (SurfaceShading::mask, Occluder::mask).
+    std::vector<ShadowMask> masks;
 };
 
 // One page's texels, row by row: the intensity over the chart's exposure, 128 = 1.0.
@@ -116,6 +151,12 @@ struct LightmapStats
     std::size_t texels = 0;
     std::size_t pages = 0;
     std::size_t occluders = 0;
+    // Occluders an alpha test's mask filters, and the ray hits on them that let some light through.
+    std::size_t maskedOccluders = 0;
+    std::size_t maskedHits = 0;
+    // Charts baked again at the mask luxel, and the texels they added.
+    std::size_t maskCharts = 0;
+    std::size_t maskTexels = 0;
     std::size_t rays = 0;
     // Texels or vertex colours the exposure range clipped.
     std::size_t clippedTexels = 0;

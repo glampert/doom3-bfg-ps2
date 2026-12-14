@@ -29,11 +29,10 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 ### Lights (R5, R3's rest)
 
-- [ ] Baked light through alpha-tested surfaces (grates, fences, perforated panels): the bake's shadow rays
-      treat such a surface as solid, or as nothing when its material says `noShadows`, so a light behind a
-      grate casts none of its pattern. Testing the ray's hit against the stage's texture alpha and
-      `alphaTest` would bake the pattern into the lightmaps and vertex light at no run-time cost; the
-      16-unit lightmap texels may need finer charts on the surfaces such shadows fall on.
+- [ ] Grate patterns on large charts: a chart a grate's pattern covers only in part keeps its 16-unit texels
+      (the mask luxel's share rule), so a big floor or ceiling under a perforated panel shows an even dimming
+      (area 49's ceiling, area 35's floor). Splitting such a chart around the pattern, or refining the texels
+      under it alone, would bring the bars there too.
 
 - [ ] Per-vertex dynamic lights: the four strongest lights per batch or entity (light binding by
       intensity times falloff), in `world_lm` and `model_skin` (8.4, 8.5), over the probes' ambient for

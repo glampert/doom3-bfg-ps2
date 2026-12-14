@@ -473,6 +473,119 @@ static bool Bake()
     return Check(passed, "lightmaps bake intensity, chroma, shadows and pages");
 }
 
+// A grate's pattern: a 16x16 mask of 4-texel stripes (alpha test 0.5) on a quad halfway between a light
+// and a floor casts stripes twice as wide on the floor, dark under its bars and lit under its gaps; its
+// mask's levels average what it lets through; a mask the scene lacks is refused.
+static bool GrateShadow()
+{
+    std::vector<std::uint8_t> alpha(16 * 16);
+
+    for (int y = 0; y < 16; ++y)
+    {
+        for (int x = 0; x < 16; ++x)
+        {
+            alpha[static_cast<std::size_t>(y * 16 + x)] = (x / 4) % 2 == 0 ? 255 : 0;
+        }
+    }
+
+    ShadowMask mask;
+    bool passed = BuildShadowMask(16, 16, alpha, 0.5f, mask) && mask.levels.size() == 5 && mask.levels[0].transmit[0] == 0 &&
+                  mask.levels[0].transmit[4] == 255 && mask.levels[1].transmit[0] == 0 && mask.levels[1].transmit[2] == 255 &&
+                  mask.levels[3].transmit[0] == 128 && mask.levels[4].transmit[0] == 128 && !BuildShadowMask(0, 0, {}, 0.5f, mask);
+    passed = Check(passed, "a grate's mask takes the alpha test and averages it down its levels") && passed;
+    BuildShadowMask(16, 16, alpha, 0.5f, mask);
+
+    // The floor at z 0, the grate at z 128 over (-64..64, -64..64), UVs a repeat every 64 units (AddQuad):
+    // its stripe k covers x -64 + 16k to -48 + 16k, a bar for even k; the light at (0, 0, 256) doubles
+    // them on the floor (stripe 2's bar over x -64..-32, stripe 3's gap over -32..0).
+    ProcFile proc;
+    proc.areaCount = 1;
+    ProcModel model;
+    model.name = "_area0";
+    ProcSurface floor;
+    floor.material = "floor";
+    AddQuad(floor, { -256.0f, -256.0f, 0.0f }, { 256.0f, -256.0f, 0.0f }, { 256.0f, 256.0f, 0.0f }, { -256.0f, 256.0f, 0.0f }, { 0.0f, 0.0f, 1.0f });
+    ProcSurface grate;
+    grate.material = "grate";
+    AddQuad(grate, { -64.0f, -64.0f, 128.0f }, { 64.0f, -64.0f, 128.0f }, { 64.0f, 64.0f, 128.0f }, { -64.0f, 64.0f, 128.0f }, { 0.0f, 0.0f, -1.0f });
+    model.surfaces = { floor, grate };
+    proc.models.push_back(model);
+
+    const LightImage white = Flat(4, 1.0f);
+    LightmapScene scene;
+    scene.proc = &proc;
+    scene.materials["floor"] = { true, true, false };
+    // As id's grates: noShadows, so only its mask casts.
+    scene.materials["grate"] = { true, false, true, 0 };
+    scene.masks.push_back(mask);
+    scene.lights.push_back(PointSource({ 0.0f, 0.0f, 256.0f }, 1024.0f, { 1.0f, 1.0f, 1.0f }, &white, &white));
+
+    LightmapPolicy policy;
+    policy.chromaEdge = 0.0f;
+    policy.probeSpacing = 0.0f;
+    WorldLighting lighting;
+    std::vector<LightmapPage> pages;
+    LightmapStats stats;
+    std::string error;
+    passed = BakeLightmaps(scene, policy, lighting, pages, stats, error) && stats.maskedOccluders == 2 && stats.maskedHits > 0 && pages.size() == 1;
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "grate bake: %s\n", error.c_str());
+        return Check(false, "a grate casts its pattern");
+    }
+
+    // The floor's light at a point, read from whichever bake 'lighting' and 'pages' hold.
+    const auto Texel = [&](float x, float y)
+    {
+        const WorldLitSurface & lit = lighting.areas[0][0];
+        const LightmapPage & page = pages[lit.pages[0]];
+        const float u = (x + 256.0f) / 512.0f;
+        const float v = (y + 256.0f) / 512.0f;
+        const auto & a = lit.vertices[0].lightmapUv;
+        const auto & c = lit.vertices[2].lightmapUv;
+        const int tx = static_cast<int>((a[0] + (c[0] - a[0]) * u) * static_cast<float>(page.size));
+        const int ty = static_cast<int>((a[1] + (c[1] - a[1]) * v) * static_cast<float>(page.size));
+        return static_cast<float>(page.texels[static_cast<std::size_t>(ty * page.size + tx)]) / 128.0f * lit.vertices[0].color[2];
+    };
+
+    // Under bars 2 and 4 dark, under gaps 3 and 5 lit as the floor beside the grate's shadow.
+    const float open = Texel(-16.0f, 200.0f);
+    passed = open > 0.5f && Texel(-48.0f, 0.0f) < 0.05f * open && Texel(16.0f, 0.0f) < 0.05f * open && Texel(-16.0f, 0.0f) > 0.9f * open &&
+             Texel(48.0f, 0.0f) > 0.9f * open;
+    passed = Check(passed, "a grate between a light and the floor casts its stripes") && passed;
+
+    // Stripes of 2 texels (16 units on the floor) blur in 16-unit texels; at a mask luxel of 4 the floor's
+    // chart bakes again and resolves them (stripe 8's bar over x 0..16, stripe 9's gap over 16..32).
+    for (int y = 0; y < 16; ++y)
+    {
+        for (int x = 0; x < 16; ++x)
+        {
+            alpha[static_cast<std::size_t>(y * 16 + x)] = (x / 2) % 2 == 0 ? 255 : 0;
+        }
+    }
+
+    BuildShadowMask(16, 16, alpha, 0.5f, scene.masks[0]);
+    policy.maskLuxel = 4.0f;
+    passed = BakeLightmaps(scene, policy, lighting, pages, stats, error) && stats.maskCharts == 1 && stats.maskTexels > 0;
+
+    if (!passed)
+    {
+        std::fprintf(stderr, "grate refine bake: %s\n", error.c_str());
+        return Check(false, "a grate's finer pattern refines the chart it falls on");
+    }
+
+    const float refinedOpen = Texel(-16.0f, 200.0f);
+    passed = refinedOpen > 0.5f && Texel(8.0f, 0.0f) < 0.05f * refinedOpen && Texel(24.0f, 0.0f) > 0.9f * refinedOpen &&
+             Texel(-24.0f, 0.0f) < 0.05f * refinedOpen && Texel(-8.0f, 0.0f) > 0.9f * refinedOpen;
+    passed = Check(passed, "a grate's finer pattern refines the chart it falls on") && passed;
+
+    // A material naming a mask the scene lacks.
+    scene.masks.clear();
+    passed = Check(!BakeLightmaps(scene, policy, lighting, pages, stats, error), "a shadow mask the scene lacks is refused") && passed;
+    return passed;
+}
+
 // Ambient probes over Bake()'s floor: one level of probes 64 units above it, each taking the light as
 // a surface facing it would, times the facing share; a wall between the light and the floor's far
 // strip leaves its probes dark; a layer's light over one corner adds a share to the probes it reaches
@@ -508,12 +621,12 @@ static bool Probes()
     scene.layers.push_back(layer);
 
     // A wall at x 160, between the light and the probes beyond it.
-    scene.occluders.push_back({ Vec3{ 160.0f, -400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, 400.0f } });
-    scene.occluders.push_back({ Vec3{ 160.0f, -400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, 400.0f }, Vec3{ 160.0f, -400.0f, 400.0f } });
+    scene.occluders.push_back({ { Vec3{ 160.0f, -400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, 400.0f } } });
+    scene.occluders.push_back({ { Vec3{ 160.0f, -400.0f, -10.0f }, Vec3{ 160.0f, 400.0f, 400.0f }, Vec3{ 160.0f, -400.0f, 400.0f } } });
 
     // A ceiling at z 300 over y below 160 (rows 0 to 6); rows 7 and 8 lie under the open sky.
-    scene.occluders.push_back({ Vec3{ -400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, 160.0f, 300.0f } });
-    scene.occluders.push_back({ Vec3{ -400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, 160.0f, 300.0f }, Vec3{ -400.0f, 160.0f, 300.0f } });
+    scene.occluders.push_back({ { Vec3{ -400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, 160.0f, 300.0f } } });
+    scene.occluders.push_back({ { Vec3{ -400.0f, -400.0f, 300.0f }, Vec3{ 400.0f, 160.0f, 300.0f }, Vec3{ -400.0f, 160.0f, 300.0f } } });
 
     LightmapPolicy policy;
     WorldLighting lighting;
@@ -1214,6 +1327,7 @@ int main()
     passed = Evaluation() && passed;
     passed = Bake() && passed;
     passed = LayerBake() && passed;
+    passed = GrateShadow() && passed;
     passed = Probes() && passed;
     passed = ChromaSubdivision() && passed;
     passed = StaticModels() && passed;

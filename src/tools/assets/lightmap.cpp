@@ -32,6 +32,14 @@ static constexpr float kChromaDark = 0.02f;
 static constexpr float kOffColor = 0.1f;
 // A vertex or triangle no chart took (degenerate triangles).
 static constexpr std::size_t kNoChart = std::numeric_limits<std::size_t>::max();
+// A chart baked again at the mask luxel keeps its finer texels only when at least kMaskDetailTexels of them,
+// and kMaskDetailShare of them all, differ from its coarse bake by more than kMaskDetail of intensity (1.0 the
+// light's full colour): a grate's pattern resolved, not an even dimming the coarse texels already hold, nor a
+// large chart a pattern touches in a corner (mars_city1 at 4 units: 458 of 1,055 candidates, 142,090 more
+// texels, 63% of the detail; a share of 0.1 kept 86% for twice the texels).
+static constexpr float kMaskDetail = 0.08f;
+static constexpr std::size_t kMaskDetailTexels = 8;
+static constexpr float kMaskDetailShare = 0.2f;
 
 static Vec3 Add(const Vec3 & a, const Vec3 & b)
 {
@@ -78,47 +86,67 @@ static float MaxChannel(const Vec3 & a)
 // Shadow rays: a BVH over the occluders, any hit along a segment.
 // ------------------------------------------------------------------------------------------------
 
+// The shadow casters, in a bounding volume hierarchy. An alpha-tested caster filters a ray by its
+// mask; any other stops it.
 class Bvh final
 {
 public:
-    explicit Bvh(std::vector<std::array<Vec3, 3> > triangles)
-        : m_triangles(std::move(triangles))
+    Bvh(std::vector<Occluder> occluders, const std::vector<ShadowMask> & masks)
+        : m_occluders(std::move(occluders))
+        , m_masks(masks)
     {
-        if (m_triangles.empty())
+        if (m_occluders.empty())
         {
             return;
         }
 
-        m_order.resize(m_triangles.size());
+        m_order.resize(m_occluders.size());
         std::iota(m_order.begin(), m_order.end(), std::size_t(0));
-        m_centroids.resize(m_triangles.size());
+        m_centroids.resize(m_occluders.size());
 
-        for (std::size_t index = 0; index < m_triangles.size(); ++index)
+        for (std::size_t index = 0; index < m_occluders.size(); ++index)
         {
-            const auto & triangle = m_triangles[index];
-            m_centroids[index] = Scale(Add(Add(triangle[0], triangle[1]), triangle[2]), 1.0f / 3.0f);
+            const auto & corners = m_occluders[index].corners;
+            m_centroids[index] = Scale(Add(Add(corners[0], corners[1]), corners[2]), 1.0f / 3.0f);
         }
 
         Build(0, m_order.size());
 
-        // Leaves read triangles in node order.
-        std::vector<std::array<Vec3, 3> > ordered;
-        ordered.reserve(m_triangles.size());
+        // Leaves read occluders in node order.
+        std::vector<Occluder> ordered;
+        ordered.reserve(m_occluders.size());
 
         for (const std::size_t index : m_order)
         {
-            ordered.push_back(m_triangles[index]);
+            ordered.push_back(m_occluders[index]);
         }
 
-        m_triangles = std::move(ordered);
+        m_occluders = std::move(ordered);
+        m_texelsPerUnit.assign(m_occluders.size(), 0.0f);
+
+        for (std::size_t index = 0; index < m_occluders.size(); ++index)
+        {
+            const Occluder & occluder = m_occluders[index];
+
+            if (occluder.mask < 0)
+            {
+                continue;
+            }
+
+            ++m_masked;
+            m_texelsPerUnit[index] = TexelsPerUnit(occluder, m_masks[static_cast<std::size_t>(occluder.mask)]);
+        }
     }
 
-    // Whether anything lies strictly between 'from' and 'to'.
-    bool Occluded(const Vec3 & from, const Vec3 & to) const
+    // The share of light that reaches 'to' from 'from': 0 past a solid caster, through alpha-tested ones
+    // the product of what each lets through. 'footprint' is the spacing of the rays sampled around
+    // 'from' (world units), which narrows toward 'to' as they converge on the light: a mask is read at
+    // the level whose texels span it there.
+    float Visibility(const Vec3 & from, const Vec3 & to, float footprint) const
     {
         if (m_nodes.empty())
         {
-            return false;
+            return 1.0f;
         }
 
         const Vec3 direction = Subtract(to, from);
@@ -132,6 +160,7 @@ public:
         std::size_t stack[64];
         std::size_t depth = 0;
         stack[depth++] = 0;
+        float transmit = 1.0f;
 
         while (depth > 0)
         {
@@ -146,9 +175,33 @@ public:
             {
                 for (std::size_t index = node.first; index < node.first + node.count; ++index)
                 {
-                    if (HitsTriangle(m_triangles[index], from, direction))
+                    float t = 0.0f;
+                    float u = 0.0f;
+                    float v = 0.0f;
+
+                    if (!HitsTriangle(m_occluders[index].corners, from, direction, t, u, v))
                     {
-                        return true;
+                        continue;
+                    }
+
+                    if (m_occluders[index].mask < 0)
+                    {
+                        return 0.0f;
+                    }
+
+                    const float passed = Transmit(index, t, u, v, footprint);
+
+                    if (passed <= 0.0f)
+                    {
+                        return 0.0f;
+                    }
+
+                    ++m_maskedHits;
+                    transmit *= passed;
+
+                    if (transmit < 1.0f / 512.0f)
+                    {
+                        return 0.0f;
                     }
                 }
 
@@ -165,12 +218,22 @@ public:
             stack[depth++] = node.right;
         }
 
-        return false;
+        return transmit;
     }
 
     std::size_t Size() const
     {
-        return m_triangles.size();
+        return m_occluders.size();
+    }
+
+    std::size_t Masked() const
+    {
+        return m_masked;
+    }
+
+    std::size_t MaskedHits() const
+    {
+        return m_maskedHits;
     }
 
 private:
@@ -178,12 +241,78 @@ private:
     {
         Vec3 min = {};
         Vec3 max = {};
-        // Leaves: the first triangle and the count; inner nodes: the children.
+        // Leaves: the first occluder and the count; inner nodes: the children.
         std::size_t first = 0;
         std::size_t count = 0;
         std::size_t left = 0;
         std::size_t right = 0;
     };
+
+    // How many of the mask's level 0 texels a world unit of the triangle spans (0 when degenerate).
+    static float TexelsPerUnit(const Occluder & occluder, const ShadowMask & mask)
+    {
+        const ShadowMask::Level & level = mask.levels.front();
+        // Both areas doubled: the ratio is the same.
+        const float worldArea = Length(Cross(Subtract(occluder.corners[1], occluder.corners[0]), Subtract(occluder.corners[2], occluder.corners[0])));
+        const float du1 = occluder.uv[1][0] - occluder.uv[0][0];
+        const float dv1 = occluder.uv[1][1] - occluder.uv[0][1];
+        const float du2 = occluder.uv[2][0] - occluder.uv[0][0];
+        const float dv2 = occluder.uv[2][1] - occluder.uv[0][1];
+        const float uvArea = std::fabs(du1 * dv2 - du2 * dv1) * static_cast<float>(level.width) * static_cast<float>(level.height);
+
+        if (!(worldArea > 1e-6f) || !(uvArea > 0.0f))
+        {
+            return 0.0f;
+        }
+
+        return std::sqrt(uvArea / worldArea);
+    }
+
+    // What a masked occluder lets through where the ray crosses it (barycentrics u, v at t): its mask
+    // sampled bilinearly, repeating, at the level whose texels span the ray's footprint there.
+    float Transmit(std::size_t index, float t, float u, float v, float footprint) const
+    {
+        const Occluder & occluder = m_occluders[index];
+        const ShadowMask & mask = m_masks[static_cast<std::size_t>(occluder.mask)];
+        const float w = 1.0f - u - v;
+        float s = w * occluder.uv[0][0] + u * occluder.uv[1][0] + v * occluder.uv[2][0];
+        float r = w * occluder.uv[0][1] + u * occluder.uv[1][1] + v * occluder.uv[2][1];
+        s -= std::floor(s);
+        r -= std::floor(r);
+
+        float span = footprint * (1.0f - t) * m_texelsPerUnit[index];
+        std::size_t levelIndex = 0;
+
+        while (span >= 2.0f && levelIndex + 1 < mask.levels.size())
+        {
+            span *= 0.5f;
+            ++levelIndex;
+        }
+
+        const ShadowMask::Level & level = mask.levels[levelIndex];
+        const float x = s * static_cast<float>(level.width) - 0.5f;
+        const float y = r * static_cast<float>(level.height) - 0.5f;
+        const float fx = std::floor(x);
+        const float fy = std::floor(y);
+        const float ax = x - fx;
+        const float ay = y - fy;
+        const auto wrap = [](int at, int size)
+        {
+            const int remainder = at % size;
+            return remainder < 0 ? remainder + size : remainder;
+        };
+        const int x0 = wrap(static_cast<int>(fx), level.width);
+        const int y0 = wrap(static_cast<int>(fy), level.height);
+        const int x1 = wrap(x0 + 1, level.width);
+        const int y1 = wrap(y0 + 1, level.height);
+        const auto at = [&level](int column, int row)
+        {
+            return static_cast<float>(level.transmit[static_cast<std::size_t>(row) * static_cast<std::size_t>(level.width) + static_cast<std::size_t>(column)]);
+        };
+        const float top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * ax;
+        const float bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * ax;
+        return (top + (bottom - top) * ay) / 255.0f;
+    }
 
     std::size_t Build(std::size_t begin, std::size_t end)
     {
@@ -192,14 +321,14 @@ private:
         Node node;
         Vec3 centroidMin = m_centroids[m_order[begin]];
         Vec3 centroidMax = centroidMin;
-        node.min = m_triangles[m_order[begin]][0];
+        node.min = m_occluders[m_order[begin]].corners[0];
         node.max = node.min;
 
         for (std::size_t at = begin; at < end; ++at)
         {
-            const std::size_t triangle = m_order[at];
+            const std::size_t occluder = m_order[at];
 
-            for (const Vec3 & corner : m_triangles[triangle])
+            for (const Vec3 & corner : m_occluders[occluder].corners)
             {
                 for (std::size_t axis = 0; axis < 3; ++axis)
                 {
@@ -210,8 +339,8 @@ private:
 
             for (std::size_t axis = 0; axis < 3; ++axis)
             {
-                centroidMin[axis] = std::min(centroidMin[axis], m_centroids[triangle][axis]);
-                centroidMax[axis] = std::max(centroidMax[axis], m_centroids[triangle][axis]);
+                centroidMin[axis] = std::min(centroidMin[axis], m_centroids[occluder][axis]);
+                centroidMax[axis] = std::max(centroidMax[axis], m_centroids[occluder][axis]);
             }
         }
 
@@ -274,8 +403,9 @@ private:
         return true;
     }
 
-    // Moller-Trumbore, both faces, hits strictly inside the segment.
-    static bool HitsTriangle(const std::array<Vec3, 3> & triangle, const Vec3 & from, const Vec3 & direction)
+    // Moller-Trumbore, both faces, hits strictly inside the segment: the hit's t along it and its
+    // barycentrics (u for corner 1, v for corner 2).
+    static bool HitsTriangle(const std::array<Vec3, 3> & triangle, const Vec3 & from, const Vec3 & direction, float & t, float & u, float & v)
     {
         static constexpr float kEpsilon = 1e-4f;
         const Vec3 edge1 = Subtract(triangle[1], triangle[0]);
@@ -290,7 +420,7 @@ private:
 
         const float inverse = 1.0f / determinant;
         const Vec3 s = Subtract(from, triangle[0]);
-        const float u = Dot(s, p) * inverse;
+        u = Dot(s, p) * inverse;
 
         if (u < 0.0f || u > 1.0f)
         {
@@ -298,21 +428,25 @@ private:
         }
 
         const Vec3 q = Cross(s, edge1);
-        const float v = Dot(direction, q) * inverse;
+        v = Dot(direction, q) * inverse;
 
         if (v < 0.0f || u + v > 1.0f)
         {
             return false;
         }
 
-        const float t = Dot(edge2, q) * inverse;
+        t = Dot(edge2, q) * inverse;
         return t > kEpsilon && t < 1.0f - kEpsilon;
     }
 
-    std::vector<std::array<Vec3, 3> > m_triangles;
+    std::vector<Occluder> m_occluders;
+    const std::vector<ShadowMask> & m_masks;
+    std::vector<float> m_texelsPerUnit;
     std::vector<Vec3> m_centroids;
     std::vector<std::size_t> m_order;
     std::vector<Node> m_nodes;
+    std::size_t m_masked = 0;
+    mutable std::size_t m_maskedHits = 0;
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -732,10 +866,11 @@ public:
         return Light(point, normal, chart, lights, m_policy.shadowSamples);
     }
 
-    // Whether anything that casts shadows lies over 'point' within 'reach' units (a ceiling).
+    // Whether anything that casts shadows lies over 'point' within 'reach' units (a ceiling; a grate
+    // counts by what its pattern lets through).
     bool Covered(const Vec3 & point, float reach) const
     {
-        return m_bvh.Occluded(point, { point[0], point[1], point[2] + reach });
+        return m_bvh.Visibility(point, { point[0], point[1], point[2] + reach }, m_policy.luxelSize) < 0.5f;
     }
 
     // The light a body at 'point' receives (LightmapPolicy's probes): each light as a surface facing it
@@ -775,16 +910,16 @@ public:
             if (source.castsShadows)
             {
                 static constexpr float kOffsets[4][2] = { { 1.0f, 0.0f }, { -1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, -1.0f } };
-                int lit = 0;
+                float lit = 0.0f;
 
                 for (const auto & offset : kOffsets)
                 {
                     const Vec3 from = { point[0] + offset[0] * m_policy.probeSpread, point[1] + offset[1] * m_policy.probeSpread, point[2] };
                     ++m_stats.probeRays;
-                    lit += m_bvh.Occluded(from, volume.origin) ? 0 : 1;
+                    lit += m_bvh.Visibility(from, volume.origin, m_policy.probeSpread);
                 }
 
-                visible = static_cast<float>(lit) / 4.0f;
+                visible = lit / 4.0f;
             }
 
             Vec3 & target = source.layer < 0 ? base : layers[source.layer];
@@ -1040,7 +1175,9 @@ private:
             if (source.castsShadows)
             {
                 const int samples = shadowSamples >= 4 ? 4 : 1;
-                int lit = 0;
+                // The rays' spacing, which picks the level of a grate's mask they read.
+                const float footprint = chart.luxel * (samples == 1 ? 1.0f : 0.5f);
+                float lit = 0.0f;
 
                 for (int sample = 0; sample < samples; ++sample)
                 {
@@ -1050,10 +1187,10 @@ private:
                     const Vec3 offset = Add(Scale(chart.u, du * chart.luxel), Scale(chart.v, dv * chart.luxel));
                     const Vec3 from = Add(Add(point, offset), Scale(normal, m_policy.rayOffset));
                     ++m_stats.rays;
-                    lit += m_bvh.Occluded(from, volume.origin) ? 0 : 1;
+                    lit += m_bvh.Visibility(from, volume.origin, footprint);
                 }
 
-                visible = static_cast<float>(lit) / static_cast<float>(samples);
+                visible = lit / static_cast<float>(samples);
             }
 
             sum = Add(sum, Scale(color, visible));
@@ -1685,6 +1822,45 @@ static bool LayerTouches(const Chart & chart)
 }
 
 // A chart whose texels vary by at most 'steps' becomes one texel (3x3 with its border).
+// How many of a finer bake's texels its coarse bake misses by more than kMaskDetail of intensity, the
+// coarse texels read bilinearly where the fine texel's centre falls: the detail the finer texels show.
+static std::size_t MaskDetail(const Chart & coarse, const Chart & fine)
+{
+    const auto coarseAt = [&coarse](int x, int y)
+    {
+        x = std::clamp(x, 0, coarse.width - 1);
+        y = std::clamp(y, 0, coarse.height - 1);
+        return static_cast<float>(coarse.texels[static_cast<std::size_t>(y) * static_cast<std::size_t>(coarse.width) + static_cast<std::size_t>(x)]) /
+               128.0f * coarse.exposure;
+    };
+    const float scale = fine.luxel / coarse.luxel;
+    std::size_t detail = 0;
+
+    for (int y = 0; y < fine.height; ++y)
+    {
+        for (int x = 0; x < fine.width; ++x)
+        {
+            const float cx = (static_cast<float>(fine.x0 + x) + 0.5f) * scale - static_cast<float>(coarse.x0) - 0.5f;
+            const float cy = (static_cast<float>(fine.y0 + y) + 0.5f) * scale - static_cast<float>(coarse.y0) - 0.5f;
+            const float fx = std::floor(cx);
+            const float fy = std::floor(cy);
+            const int ix = static_cast<int>(fx);
+            const int iy = static_cast<int>(fy);
+            const float ax = cx - fx;
+            const float ay = cy - fy;
+            const float top = coarseAt(ix, iy) + (coarseAt(ix + 1, iy) - coarseAt(ix, iy)) * ax;
+            const float bottom = coarseAt(ix, iy + 1) + (coarseAt(ix + 1, iy + 1) - coarseAt(ix, iy + 1)) * ax;
+            const float expected = top + (bottom - top) * ay;
+            const float actual =
+                static_cast<float>(fine.texels[static_cast<std::size_t>(y) * static_cast<std::size_t>(fine.width) + static_cast<std::size_t>(x)]) / 128.0f *
+                fine.exposure;
+            detail += std::fabs(actual - expected) > kMaskDetail ? 1U : 0U;
+        }
+    }
+
+    return detail;
+}
+
 static void CollapseFlat(Chart & chart, const LightmapPolicy & policy)
 {
     if (chart.texels.empty())
@@ -2034,6 +2210,64 @@ static void BakeProbes(const ProcFile & proc, const LightmapScene & scene, const
     }
 }
 
+bool BuildShadowMask(int width, int height, const std::vector<std::uint8_t> & alpha, float reference, ShadowMask & mask)
+{
+    mask = {};
+
+    if (width <= 0 || height <= 0 || alpha.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height))
+    {
+        return false;
+    }
+
+    // id draws a fragment whose alpha is at least the reference; the rest let the light through.
+    ShadowMask::Level level;
+    level.width = width;
+    level.height = height;
+    level.transmit.resize(alpha.size());
+
+    for (std::size_t index = 0; index < alpha.size(); ++index)
+    {
+        level.transmit[index] = static_cast<float>(alpha[index]) / 255.0f >= reference ? 0 : 255;
+    }
+
+    mask.levels.push_back(std::move(level));
+
+    while (mask.levels.back().width > 1 || mask.levels.back().height > 1)
+    {
+        const ShadowMask::Level & above = mask.levels.back();
+        ShadowMask::Level below;
+        below.width = std::max(1, above.width / 2);
+        below.height = std::max(1, above.height / 2);
+        below.transmit.resize(static_cast<std::size_t>(below.width) * static_cast<std::size_t>(below.height));
+
+        for (int y = 0; y < below.height; ++y)
+        {
+            for (int x = 0; x < below.width; ++x)
+            {
+                // A 2x2 box (an odd edge's last texel taken twice).
+                unsigned sum = 0;
+
+                for (int dy = 0; dy < 2; ++dy)
+                {
+                    for (int dx = 0; dx < 2; ++dx)
+                    {
+                        const int column = std::min(x * 2 + dx, above.width - 1);
+                        const int row = std::min(y * 2 + dy, above.height - 1);
+                        sum += above.transmit[static_cast<std::size_t>(row) * static_cast<std::size_t>(above.width) + static_cast<std::size_t>(column)];
+                    }
+                }
+
+                below.transmit[static_cast<std::size_t>(y) * static_cast<std::size_t>(below.width) + static_cast<std::size_t>(x)] =
+                    static_cast<std::uint8_t>((sum + 2U) / 4U);
+            }
+        }
+
+        mask.levels.push_back(std::move(below));
+    }
+
+    return true;
+}
+
 bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, WorldLighting & lighting, std::vector<LightmapPage> & pages,
                    LightmapStats & stats, std::string & error)
 {
@@ -2042,6 +2276,7 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
     stats = {};
 
     if (scene.proc == nullptr || policy.pageSize < 16 || policy.pageSize > 512 || policy.border < 0 || !(policy.luxelSize > 0.0f) ||
+        !(policy.maskLuxel >= 0.0f) ||
         !(policy.minExposure > 0.0f) || policy.minExposure > kMaxScale || !(policy.chromaEdge >= 0.0f) || !(policy.chromaError > 0.0f))
     {
         error = "bad lightmap policy";
@@ -2060,7 +2295,16 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
     const ProcFile & proc = *scene.proc;
     std::vector<const ProcModel *> models(static_cast<std::size_t>(proc.areaCount), nullptr);
     std::vector<AreaBounds> areaBounds(static_cast<std::size_t>(proc.areaCount));
-    std::vector<std::array<Vec3, 3> > occluders = scene.occluders;
+    std::vector<Occluder> occluders = scene.occluders;
+
+    for (const Occluder & occluder : scene.occluders)
+    {
+        if (occluder.mask >= static_cast<int>(scene.masks.size()) || (occluder.mask >= 0 && scene.masks[static_cast<std::size_t>(occluder.mask)].levels.empty()))
+        {
+            error = "an occluder names a shadow mask the scene lacks";
+            return false;
+        }
+    }
 
     for (int area = 0; area < proc.areaCount; ++area)
     {
@@ -2078,7 +2322,14 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
         for (const ProcSurface & surface : model->surfaces)
         {
             const auto found = scene.materials.find(surface.material);
-            const bool casts = found != scene.materials.end() && found->second.castsShadow;
+            const int mask = found != scene.materials.end() ? found->second.mask : -1;
+            const bool casts = found != scene.materials.end() && (found->second.castsShadow || mask >= 0);
+
+            if (mask >= static_cast<int>(scene.masks.size()) || (mask >= 0 && scene.masks[static_cast<std::size_t>(mask)].levels.empty()))
+            {
+                error = "material " + surface.material + " names a shadow mask the scene lacks";
+                return false;
+            }
 
             for (const ProcVertex & vertex : surface.vertices)
             {
@@ -2093,14 +2344,24 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
 
             for (std::size_t index = 0; casts && index + 2 < surface.indices.size(); index += 3)
             {
-                occluders.push_back({ surface.vertices[surface.indices[index]].position, surface.vertices[surface.indices[index + 1]].position,
-                                      surface.vertices[surface.indices[index + 2]].position });
+                Occluder occluder;
+                occluder.mask = mask;
+
+                for (std::size_t corner = 0; corner < 3; ++corner)
+                {
+                    const ProcVertex & vertex = surface.vertices[surface.indices[index + corner]];
+                    occluder.corners[corner] = vertex.position;
+                    occluder.uv[corner] = vertex.uv;
+                }
+
+                occluders.push_back(occluder);
             }
         }
     }
 
-    const Bvh bvh(std::move(occluders));
+    const Bvh bvh(std::move(occluders), scene.masks);
     stats.occluders = bvh.Size();
+    stats.maskedOccluders = bvh.Masked();
     const std::vector<std::vector<std::size_t> > areaLights = AreaLights(proc, scene.lights, areaBounds);
     Baker baker(scene, policy, bvh, stats);
 
@@ -2236,26 +2497,75 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
 
             for (Chart & chart : BuildCharts(surface, area, surfaceIndex, policy))
             {
-                ChartRect(surface, chart, policy);
-
-                // Too large for a page: coarser texels until it fits.
-                while (chart.width > policy.pageSize || chart.height > policy.pageSize)
+                const auto fit = [&surface, &policy, &stats](Chart & placed)
                 {
-                    const float factor = static_cast<float>(std::max(chart.width, chart.height)) / static_cast<float>(policy.pageSize - 2 - 2 * policy.border);
-                    chart.luxel *= std::max(factor, 1.01f);
-                    ChartRect(surface, chart, policy);
-                    ++stats.scaledCharts;
-                }
+                    ChartRect(surface, placed, policy);
 
-                if (chart.point)
-                {
-                    chart.width = 1 + 2 * policy.border;
-                    chart.height = chart.width;
-                }
+                    // Too large for a page: coarser texels until it fits.
+                    while (placed.width > policy.pageSize || placed.height > policy.pageSize)
+                    {
+                        const float factor =
+                            static_cast<float>(std::max(placed.width, placed.height)) / static_cast<float>(policy.pageSize - 2 - 2 * policy.border);
+                        placed.luxel *= std::max(factor, 1.01f);
+                        ChartRect(surface, placed, policy);
+                        ++stats.scaledCharts;
+                    }
+
+                    if (placed.point)
+                    {
+                        placed.width = 1 + 2 * policy.border;
+                        placed.height = placed.width;
+                    }
+                };
+
+                fit(chart);
 
                 // Each layer bakes the chart's texels as they stand, before the static light flattens them.
-                const Chart geometry = chart;
+                Chart geometry = chart;
+                const std::size_t maskedBefore = bvh.MaskedHits();
+                const std::size_t litTexelsBefore = stats.litTexels;
+                const std::size_t offColorBefore = stats.offColorTexels;
                 baker.Bake(surface, lights, chart);
+
+                // A grate's pattern falls on it: again at the mask luxel, so the texels resolve its bars.
+                if (policy.maskLuxel > 0.0f && policy.maskLuxel < chart.luxel && !chart.point && bvh.MaskedHits() > maskedBefore)
+                {
+                    Chart fine = geometry;
+                    fine.luxel = policy.maskLuxel;
+                    fit(fine);
+
+                    if (!fine.point && fine.luxel < chart.luxel)
+                    {
+                        const Chart fineGeometry = fine;
+                        const std::size_t litTexelsCoarse = stats.litTexels;
+                        const std::size_t offColorCoarse = stats.offColorTexels;
+                        const float peak = stats.maxIntensity;
+                        baker.Bake(surface, lights, fine);
+
+                        const std::size_t detail = MaskDetail(chart, fine);
+                        const std::size_t candidate = static_cast<std::size_t>(fine.width) * static_cast<std::size_t>(fine.height);
+
+                        if (detail >= kMaskDetailTexels && static_cast<float>(detail) >= kMaskDetailShare * static_cast<float>(candidate))
+                        {
+                            // The finer bake's texels replace the coarse one's in the counts.
+                            const std::size_t coarse = static_cast<std::size_t>(chart.width) * static_cast<std::size_t>(chart.height);
+                            const std::size_t fineTexels = static_cast<std::size_t>(fine.width) * static_cast<std::size_t>(fine.height);
+                            stats.litTexels = litTexelsBefore + (stats.litTexels - litTexelsCoarse);
+                            stats.offColorTexels = offColorBefore + (stats.offColorTexels - offColorCoarse);
+                            geometry = fineGeometry;
+                            chart = std::move(fine);
+                            ++stats.maskCharts;
+                            stats.maskTexels += fineTexels - std::min(coarse, fineTexels);
+                        }
+                        else
+                        {
+                            stats.litTexels = litTexelsCoarse;
+                            stats.offColorTexels = offColorCoarse;
+                            stats.maxIntensity = peak;
+                        }
+                    }
+                }
+
                 CollapseFlat(chart, policy);
                 charts.push_back(std::move(chart));
 
@@ -2681,6 +2991,7 @@ bool BakeLightmaps(const LightmapScene & scene, const LightmapPolicy & policy, W
         BakeProbes(proc, scene, policy, models, areaBounds, areaLights, baker, lighting.probes, stats);
     }
 
+    stats.maskedHits = bvh.MaskedHits();
     return true;
 }
 

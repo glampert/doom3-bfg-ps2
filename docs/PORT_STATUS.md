@@ -7957,6 +7957,29 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Grates cast their pattern in the baked light (2026-12-14)
+
+The light bake's shadow rays pass through alpha-tested casters by their texture's coverage (RENDERING_ARCHITECTURE
+8.3, "As built (2026-12-14)").
+
+- **Before:** an alpha-tested surface cast a whole shadow, or none when its material says `noShadows`, as id's shadow
+  volumes do; almost all of mars_city1's grates, perforated panels and hanging wires say it, so light passed them
+  untouched.
+- **Cook** (`"alpha_shadows": true`): each alpha-tested material's coverage image and `alphaTest` reference become a
+  mask with box-averaged levels (`assets::BuildShadowMask`); a ray crossing a masked triangle takes the mask at its
+  hit's UV, at the level its footprint spans there, and solid casters still stop it. 44 masks, 2,569 masked triangles
+  (`fanspin` refused: its texture spins). With the masks off the bake is bit-identical to before.
+- **Finer charts** (`"mask_luxel": 4`): 16-unit texels average a grate's bars into an even dimming, so a chart a mask
+  filtered rays for bakes again at 4 units and keeps it when a fifth of its texels show detail the coarse bake lacks:
+  458 charts, 142,090 more texels, 12 lightmap pages instead of 10 (798,720 bytes of VRAM over the map, 665,600
+  before), 5.0 M rays (`make sections-retail` 49 s, 26 s with the masks alone). Large charts a pattern covers in part keep their texels (TODO,
+  "Grate patterns on large charts").
+- **Seen** (PCSX2, debug 128 MB build, `ps2_world view`): a grid of light on the panel under area 11's ceiling grate
+  with the hanging wires' shadow across it, and the bars of area 15's grate on its orange-lit wall
+  (`docs/images/renderer-grate-shadows-ntsc.png`: textured, then the lightmap alone).
+- **Acceptance:** debug `test-world-retail` and `test-map-retail` (both sessions) pass on NTSC and PAL; `test-host`'s
+  lighting tests cover a striped grate's shadow, its mask levels, a refused mask and the finer chart.
+
 ## Flares, sprite flares and lock lights coloured by their entity (2026-12-14)
 
 The translucent surfaces id colours by their entity's shader parms draw (RENDERING_ARCHITECTURE 13.1, "As built
