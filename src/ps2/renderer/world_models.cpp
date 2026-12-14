@@ -1702,6 +1702,49 @@ Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
     return result;
 }
 
+// How much of a dead entity's surface is left: id burns a body and its gib pieces away once the game
+// sets their time of death (parm7), through a stage that writes nothing and alpha-tests a dissolve
+// image against a rising reference (gl_zero, gl_one; "alphaTest 0.05 + 1.7 * (time - parm7)"). The GS
+// cannot cut one texture's pixels by another's alpha, so the PS2 fades the surface by one minus the
+// largest such reference, from id's own registers. 1 for a living entity or a material without one.
+static constexpr int kMaxFadeRegisters = 256;
+
+float DeathFade(const idMaterial & material, const renderEntity_t & parms, const viewDef_t & view)
+{
+    if (parms.shaderParms[SHADERPARM_TIME_OF_DEATH] == 0.0f || material.GetNumStages() == 0)
+    {
+        return 1.0f;
+    }
+
+    const int count = material.GetNumRegisters();
+
+    if (count <= 0 || count > kMaxFadeRegisters)
+    {
+        return 1.0f;
+    }
+
+    float registers[kMaxFadeRegisters];
+    const int group = parms.timeGroup >= 0 && parms.timeGroup < 2 ? parms.timeGroup : 0;
+    material.EvaluateRegisters(registers, parms.shaderParms, view.renderView.shaderParms, static_cast<float>(view.renderView.time[group]) * 0.001f,
+                               nullptr);
+    float fade = 1.0f;
+
+    for (int index = 0; index < material.GetNumStages(); ++index)
+    {
+        const shaderStage_t * const stage = material.GetStage(index);
+        const u64 blend = stage->drawStateBits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
+
+        if (!stage->hasAlphaTest || registers[stage->conditionRegister] == 0.0f || blend != (GLS_SRCBLEND_ZERO | GLS_DSTBLEND_ONE))
+        {
+            continue;
+        }
+
+        fade = math::Minf(fade, 1.0f - idMath::ClampFloat(0.0f, 1.0f, registers[stage->alphaTestRegister]));
+    }
+
+    return fade;
+}
+
 // The rigid models the game spawns in play (gib pieces, dropped items, debris, brass, projectiles: mesh
 // models no cooked record draws) are cooked as one-joint skins (the world cook's rigid meshes); the
 // joint's matrix is the identity, the entity's pose doing the rest.
@@ -2050,9 +2093,31 @@ void CollectModels(const Level & level, const viewDef_t & view)
             area = def->entityRefs->area->areaNum;
         }
 
+        // A dead entity fades by its surfaces' least remaining (they burn away together in id's).
+        float fade = 1.0f;
+
+        for (int index = 0; parms.shaderParms[SHADERPARM_TIME_OF_DEATH] != 0.0f && index < model->NumSurfaces(); ++index)
+        {
+            const idMaterial * const material = R_RemapShaderBySkin(model->Surface(index)->shader, parms.customSkin, parms.customShader);
+
+            if (material != nullptr && material->IsDrawn())
+            {
+                fade = math::Minf(fade, DeathFade(*material, parms, view));
+            }
+        }
+
+        if (fade <= 0.0f)
+        {
+            ++s_stats.fadedOut;
+            --models->transformCount;
+            continue;
+        }
+
+        const bool fading = fade < 1.0f;
+        s_stats.fading += fading ? 1U : 0U;
         const float point[3] = { centre.x, centre.y, centre.z };
         const Ambient ambient = AmbientLight(level, area, point);
-        const u32 color[4] = { ambient.rgb[0], ambient.rgb[1], ambient.rgb[2], kAlpha };
+        const u32 color[4] = { ambient.rgb[0], ambient.rgb[1], ambient.rgb[2], fading ? static_cast<u32>(fade * static_cast<float>(kAlpha) + 0.5f) : kAlpha };
         WriteColorBlock(models->colors + (context * kMaxModelTransforms + transform) * kModelColorQwords, color);
         s_stats.ambientProbed += ambient.corners != 0 ? 1U : 0U;
         s_stats.ambientFallbacks += ambient.nearest || (ambient.fallback && level.sections.probeGrids != nullptr) ? 1U : 0U;
@@ -2112,6 +2177,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
             const bool quads = deform == DFRM_SPRITE || deform == DFRM_TUBE;
             const bool translucent = material->Coverage() == MC_TRANSLUCENT;
 
+            // A fading body's translucent surfaces (eyes, hair) go at once: their passes cannot fade with it.
+            if (fading && translucent)
+            {
+                continue;
+            }
+
             if ((deform != DFRM_NONE && !eyeball && !quads) || ((eyeball || quads) && !translucent))
             {
                 SkipSurface(*material);
@@ -2167,6 +2238,8 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 PS2_AssertMsg((reinterpret_cast<uiptr>(joints) & 15U) == 0, "jointsInverted is not qword aligned");
 
                 // A rigid model's cooked meshes are its surfaces in order.
+                const u32 firstDraw = models->drawCount;
+
                 if (!AddSkinnedSurface(*models, *skin, rigid ? index : surface->id, joints, static_cast<u16>(transform), drawMaterial, textured,
                                        translucent, eyeball))
                 {
@@ -2175,6 +2248,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 else
                 {
                     s_stats.translucent += translucent ? 1U : 0U;
+                }
+
+                // A fading body's opaque batches draw blended in the alpha phase, textured only.
+                for (u32 draw = firstDraw; fading && draw < models->drawCount; ++draw)
+                {
+                    models->draws[draw].fading = textured && drawMaterial != kNoModelMaterial;
                 }
 
                 continue;

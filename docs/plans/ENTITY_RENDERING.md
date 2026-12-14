@@ -429,8 +429,16 @@ skins. The 32 MB debug `test-map-retail` walk still runs out (at the pistol's mo
       `CollectModels` draws a static model whose `.d3sk` exists and that no cooked record draws through
       `model_skin` with an identity joint and the entity's probe light (`RigidModelCooked`, which
       remembers the models it found uncooked). id removes a gibbed body and its pieces 4 seconds after
-      the hit; its materials burn them away meanwhile through `parm7` (time of death), which the PS2 does
-      not draw yet (TODO, "Shader-parm colours").
+      the hit; its materials burn them away meanwhile through `parm7` (time of death).
+- [x] Dead bodies and gib pieces fade (2026-12-14). id's burn-away stage writes nothing and alpha-tests a
+      dissolve image against a rising reference (`if parm7`, `blend gl_zero, gl_one`, `alphaTest 0.05 +
+      1.7 * (time - parm7)` on the NPC bodies, `0.2` on the pieces). The GS cannot cut a texture by
+      another's alpha, so `DeathFade` evaluates the material's registers with id's `EvaluateRegisters`
+      (the entity's parms, its time group's time) and fades the entity by one minus the largest such
+      reference: its colour block's alpha, its opaque batches drawn after the alpha phase's passes with
+      their material's state and blended tags (`(Cs - Cd) x As + Cd`, depth tested and unwritten), its
+      translucent surfaces left out; at zero it draws nothing. A body goes in about half a second,
+      showing the skeleton `model_gib` draws with it; the pieces fade until id removes them at 4 seconds.
 
 ### E7: memory, cost and the R4 gate
 

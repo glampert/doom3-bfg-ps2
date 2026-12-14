@@ -17,10 +17,10 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 - [ ] Shader-parm colours: stage colours an entity's `shaderParms` drive. The `func_static` flares, glass
       and glow decals the cook leaves out (189 in mars_city1) are coloured this way, and the 93 merged
       opaque surfaces whose glow stages read their surface's parms need them per surface. The muzzle
-      flashes' parm nodes (D3TX v7) are most of the mechanism. Stage conditions and alpha tests that read
-      them too: a dead character's materials swap their stages on `parm7` (time of death) and burn the
-      body and its gib pieces away through `alphaTest 0.3 * (time - parm7)` over id's 4 seconds; the PS2
-      draws the living stage until id removes them.
+      flashes' parm nodes (D3TX v7) are most of the mechanism. A dead body's burn-away (`parm7`) fades it
+      instead (2026-12-14, `DeathFade`); its dissolve pattern and burning edge would take a pass that
+      cuts the body by the dissolve image's alpha (the frame's alpha as a mask, the GS's destination
+      alpha test), if the fade looks wrong.
 - [ ] PAL's texture budget: area 2 alone needs 898 KB of textures and pages before the sky, the north
       view 1.13 MB, against PAL's 917,504-byte arena; the retail gate's PAL views upload 1.3 to 3.1 MB
       over a few frames. Measure on hardware; the levers are a tighter policy for prop textures, PAL

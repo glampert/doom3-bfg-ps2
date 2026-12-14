@@ -7957,6 +7957,23 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Dead bodies and gibs fade (2026-12-14)
+
+A dead character's body and its gib pieces fade out where id burns them away (ENTITY_RENDERING.md E6).
+
+- **How:** id's burn-away stage (`if parm7`, `blend gl_zero, gl_one`, an alpha test of a dissolve image against
+  `0.05 + 1.7 * (time - parm7)` for the NPC bodies and `0.05 + 0.2 * (time - parm7)` for the pieces) cuts a
+  texture by another's alpha, which the GS cannot. `DeathFade` evaluates the material's registers with id's
+  `EvaluateRegisters` and fades the entity by one minus the reference: its colour block's alpha, its opaque
+  batches drawn blended after the alpha phase's passes (planned there), its translucent surfaces left out,
+  nothing drawn at zero. The `MODELS` line gains `fading` and `faded_out`.
+- **Checked** (PCSX2, debug, `ps2_fixedTic 1`, `damage NAME 1000`): the marine's body faded out by frame 40
+  (id's reference reaches 1 at 0.56 s), showing the skeleton, which then fades with the pieces until id removes
+  them at frame 240. `docs/images/game-death-fade-ntsc.png` (frames 0, 6, 12, 18, 24, 30, 40, 90, 150, 200).
+- **Not drawn:** the dissolve pattern and its burning edge (TODO, "Shader-parm colours").
+- **Acceptance:** debug `test-models-retail` and `test-map-characters-retail` pass on NTSC and PAL; debug and
+  release build.
+
 ## Gibs and rigid models spawned in play (2026-12-14)
 
 A gibbed character draws its skeleton and its eight gib pieces; so can any mesh model a class spawns in play

@@ -280,6 +280,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   cook makes each mesh model the classes spawn (and the map places none of) a one-joint `.d3sk`;
   `CollectModels` draws a static model with one and no cooked record through `model_skin` with an
   identity joint (`RigidModelCooked`).
+  **Death fades** (2026-12-14): an entity with a time of death (parm7) whose materials burn away
+  (`DeathFade`, id's registers) draws its opaque batches after the alpha phase's passes, blended by its
+  colour block's alpha, planned there too (`ModelDraw::fading`); keep a new model draw path's plan in
+  step with where it draws.
   **Particles** (P1, 2026-12-14, RENDERING_ARCHITECTURE 13.1 "As built"): an entity whose model is an
   `idRenderModelPrt` or the smoke's snapshot (`_SmokeParticle_Snapshot_`) draws id's EE-built quads as list
   packets of 12 quads a pass (`AddParticleSurface`), their colours id's through the materials' `vertexColor`.

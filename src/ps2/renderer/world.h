@@ -214,6 +214,9 @@ struct ModelDraw
     // The batch takes its vertices' colours (the unlit page block), not its pass's colour: a decal's,
     // whose fade the EE wrote there.
     bool vertexColors;
+    // An opaque batch of a dying entity (its time of death in parm7), drawn blended in the alpha phase
+    // with its entity's colour block, whose alpha is how much of the body is left (DeathFade).
+    bool fading = false;
 };
 
 // The paths a scene model draws through.
@@ -294,6 +297,9 @@ struct ModelStats
     u32 particleQuads;
     u32 particlesLeftOut;
     u32 particleCycles;
+    // Entities fading after their death (their opaque batches drawn blended), and those faded out whole.
+    u32 fading;
+    u32 fadedOut;
     char skippedNames[kMaxModelSkippedNames];
 };
 

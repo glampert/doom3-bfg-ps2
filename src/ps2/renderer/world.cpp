@@ -177,7 +177,7 @@ static u32 s_projectorMaterialCount = 0;
 // material.
 static bool ProjectorModel(const ModelDraw & draw)
 {
-    return !draw.passes && draw.joints != nullptr && draw.material != kNoModelMaterial;
+    return !draw.passes && !draw.fading && draw.joints != nullptr && draw.material != kNoModelMaterial;
 }
 
 // Whether a batch's bounds reach the projector's lit volume: none of the six planes has the box
@@ -351,7 +351,7 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
     // A pass lists one path's opaque batches (the passes' draw later, DrawModelPasses).
     u32 first = 0;
 
-    while (first < count && draws[first].passes)
+    while (first < count && (draws[first].passes || draws[first].fading))
     {
         ++first;
     }
@@ -373,8 +373,8 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
         const ModelDraw & draw = draws[index];
         const bool material = draw.material != kNoModelMaterial;
 
-        // A translucent surface draws with the passes (DrawModelPasses).
-        if (draw.passes)
+        // A translucent surface draws with the passes, a fading body's after them (DrawModelPasses).
+        if (draw.passes || draw.fading)
         {
             continue;
         }
@@ -549,6 +549,56 @@ static void DrawModelPasses(dma::DisplayList & list, const Level & level, gs::Dr
             s_drawStats.packetQwords += draw.qwords;
 #endif // PS2_D3BFG_FRAME_LOG
         }
+    }
+
+    // A dying body's opaque batches, after the alpha phase's passes: its material's state with blended
+    // tags, its entity's colour block carrying the fade in its alpha, (Cs - Cd) x As + Cd.
+    for (u32 index = 0; phase == PassPhase::Alpha && index < count; ++index)
+    {
+        const ModelDraw & draw = draws[index];
+
+        if (!draw.fading)
+        {
+            continue;
+        }
+
+        AdvanceBatch(s_passTextures);
+        const void * const state = BatchState(s_passTextures, list, draw.material);
+
+        if (state == nullptr)
+        {
+            continue;
+        }
+
+        if (!blending)
+        {
+            gs::SetPassBlend(list, context, PhaseBlend(phase), false);
+            blending = true;
+        }
+
+        if (!program)
+        {
+            list.SetProgram(vu::Program::ModelSkin);
+            program = true;
+        }
+
+        UseMatrix(list, level, kModelMatrix + draw.transform);
+        const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+        qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, ModelColorBlock(draw.transform),
+                                                  kPageStateBlockQwords, nullptr, draw.colorAddress, draw.vertexCount, draw.paletteAddress,
+                                                  paletteQwords, nullptr, BlendedTags(state), kTagBlockQwords);
+
+        for (u32 slot = 0; slot < draw.paletteCount; ++slot)
+        {
+            CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[slot]);
+            palette += vu::kSkinPaletteJointQwords;
+        }
+
+#if PS2_D3BFG_FRAME_LOG
+        ++s_drawStats.batches;
+        ++s_drawStats.passBatches;
+        s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
     }
 
     if (program)
@@ -997,7 +1047,7 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
 
     for (u32 index = 0; index < modelCount; ++index)
     {
-        if (models[index].material != kNoModelMaterial && !models[index].passes)
+        if (models[index].material != kNoModelMaterial && !models[index].passes && !models[index].fading)
         {
             PlanModelBatch(level.textures, models[index].material, s_texturesEnabled);
         }
@@ -1083,6 +1133,15 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
                 {
                     PlanGuiPass(level.textures, material, pass);
                 }
+            }
+        }
+
+        // Then the fading bodies' batches, after the alpha phase's passes (DrawModelPasses).
+        for (u32 index = 0; static_cast<PassPhase>(phase) == PassPhase::Alpha && index < modelCount; ++index)
+        {
+            if (models[index].fading)
+            {
+                PlanModelBatch(level.textures, models[index].material, true);
             }
         }
     }

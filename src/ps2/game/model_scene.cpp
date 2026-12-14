@@ -427,7 +427,7 @@ PS2_COLD_FUNC void Status()
         "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u ambient_probed=%u ambient_fallbacks=%u game_entities=%u game_skins=%u translucent=%u sprites=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s "
         "decals=%u decal_batches=%u decal_vertices=%u decals_left_out=%u overlays=%u overlay_batches=%u overlays_left_out=%u "
         "overlay_builds=%u overlay_create_us=%u overlay_build_us=%u particles=%u particle_batches=%u particle_quads=%u particles_left_out=%u "
-        "particle_us=%u\n",
+        "particle_us=%u fading=%u faded_out=%u\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
         stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, stats.ambientProbed, stats.ambientFallbacks, stats.gameEntities, stats.gameSkins, stats.translucent, stats.sprites, s_clock, anim.entities, anim.joints,
         Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
@@ -435,7 +435,7 @@ PS2_COLD_FUNC void Status()
         stats.skinning == ps2::renderer::world::ModelSkinning::Vu ? "vu" : "cpu", stats.skippedNames[0] != '\0' ? stats.skippedNames : "-", stats.decals,
         stats.decalBatches, stats.decalVertices, stats.decalsLeftOut, stats.overlays, stats.overlayBatches, stats.overlaysLeftOut, stats.overlayBuilds,
         Microseconds(stats.overlayCreateCycles), Microseconds(stats.overlayBuildCycles), stats.particleSystems, stats.particleBatches, stats.particleQuads,
-        stats.particlesLeftOut, Microseconds(stats.particleCycles));
+        stats.particlesLeftOut, Microseconds(stats.particleCycles), stats.fading, stats.fadedOut);
 }
 
 PS2_COLD_FUNC void Dump(const SceneEntity & entity)
