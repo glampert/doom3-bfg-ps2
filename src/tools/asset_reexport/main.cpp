@@ -2482,9 +2482,11 @@ static bool GatherGuiMaterials(ResourceCatalog & catalog, const std::vector<MapE
     }
 
     // The cursor an interactive GUI draws while the player looks at it (idDeviceContext::Init's
-    // cursorImages: the arrow, and over an action the hand, or the hand with the pad's use button).
-    static constexpr const char * kCursors[] = { "ui/assets/guicursor_arrow",  "ui/assets/guicursor_hand",   "ui/assets/guicursor_hand_a",
-                                                 "ui/assets/guicursor_hand_b", "ui/assets/guicursor_hand_x", "ui/assets/guicursor_hand_y" };
+    // cursorImages: the arrow, and over an action the hand, or the hand with the pad's use button, the
+    // PlayStation set on the PS2).
+    static constexpr const char * kCursors[] = { "ui/assets/guicursor_arrow",       "ui/assets/guicursor_hand",
+                                                 "ui/assets/guicursor_hand_cross",  "ui/assets/guicursor_hand_circle",
+                                                 "ui/assets/guicursor_hand_square", "ui/assets/guicursor_hand_triangle" };
 
     for (const char * cursor : kCursors)
     {
