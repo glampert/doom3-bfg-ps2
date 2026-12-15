@@ -7957,6 +7957,36 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Monsters to spawn in mars_city1 (2026-12-15)
+
+A debug list of entity classes the map never places, cooked into mars_city1 so they can be spawned there: the imp
+(`monster_demon_imp`) and the pistol security zombie (`monster_zsec_pistol`). In PCSX2 (debug 128 MB, section 1),
+`spawn` put both in the mess hall: they saw the player, attacked, took wounds and blood, and the zombie gibbed.
+
+- **Cook:**
+  - **Job keys:** `extra_classes` in the world job lists the classes; mars_city1's
+    `textures.material_containers` gains `maps/mars_city2.resources`, below the map's own container, for their
+    meshes, images and animations.
+  - **Walks:** each class walks with the map's entities, as a stand-in entity that only the class walks see:
+    its meshes and skins, rigid models (gib pieces), decal and particle materials join the map's cook.
+  - **Binaries:** `CookExtraClassFiles` extracts what the game itself loads from a container the map does not
+    mount: each md5 mesh's and rigid model's binary, a rigid model's collision model, and every animation of the
+    classes' model declarations (inherited ones and their heads' too), into `<output>/extra/`, listed in
+    `<stem>.extra.json`. The modelDef parser now records each `anim`'s files.
+  - **Size:** 5 meshes, 12 rigid models, 103 animations, 1.63 MB of loose files.
+- **Staging:** `stage_maps` copies the list under the package's `base/`, where the game finds a loose file first.
+- **Spawning:** `spawn monster_demon_imp origin "X Y Z" angle A` (both use `aas48`, which mars_city1 has).
+- **Found on the way:**
+  - **The zombie's head:** `def_head` names a model declaration directly (`head_zombie6`), so its animations
+    were missed the first time and the head did not draw.
+  - **Gib collision:** a gib piece's collision model was not in any mounted container, so the game generated it
+    and wrote it to the package; the cook now extracts them.
+  - **Lost gib:** one gib (the zombie's skull) fell out of the world in the mess hall, not investigated.
+- **Not done:** the monsters are silent (no sound yet); other classes need adding to the list; nothing measures
+  their memory on the 32 MB heap.
+- **Acceptance:** `test-host` (with the modelDef anims parse) and the 497 script tests pass; debug `test-world-retail`
+  and `test-map-retail` (both sessions) pass on NTSC and PAL with the extended cook.
+
 ## Glass reflections (VX3, 2026-12-15)
 
 Glass draws: mars_city1's windows, the fridge and medical cabinets, the outside panels and the blue glass show

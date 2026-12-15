@@ -1048,7 +1048,8 @@ static bool EntityDefReading()
 static bool ModelDefWalk()
 {
     static const char kModels[] =
-        "model base_npc { mesh models/md5/chars/body.md5mesh skin skins/npc_base.skin anim idle models/a.md5anim { frame 1 sound x } }\n"
+        "model base_npc { mesh models/md5/chars/body.md5mesh skin skins/npc_base.skin anim idle models/a.md5anim { frame 1 sound x } "
+        "anim walk models/w1.md5anim | models/W2.md5anim anim pose models/a.md5anim }\n"
         "model npc_black { inherit base_npc channel torso ( *Waist ) }\n"
         "model head_black { mesh models/md5/heads/h6.md5mesh skin skins\\npcs\\head_black.skin }\n"
         "model gun_view { mesh models/md5/weapons/view.md5mesh }\n"
@@ -1067,6 +1068,9 @@ static bool ModelDefWalk()
     passed = Check(models.size() == 4 && ModelMesh(models, "npc_black") == "models/md5/chars/body.md5mesh" &&
                        ModelSkin(models, "NPC_Black") == "skins/npc_base.skin" && ModelMesh(models, "models/x.lwo").empty(),
                    "a model declaration's mesh and skin come through its parent") && passed;
+    const std::vector<std::string> expectAnims = { "models/a.md5anim", "models/w1.md5anim", "models/W2.md5anim", "models/a.md5anim" };
+    passed = Check(models.count("base_npc") == 1 && models.at("base_npc").anims == expectAnims && models.at("npc_black").anims.empty(),
+                   "a model declaration lists each anim's files, '|' joining several, its frame block skipped") && passed;
 
     std::vector<std::string> meshes;
     std::vector<std::string> skins;

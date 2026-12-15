@@ -235,7 +235,10 @@ file keeps only what most engine edits need.
   debug heap after a spawn; the table costs 60. New data that names a skin must be seen by the cook's walk
   (`AddClassMeshes`: models' `skin`, every `skin*` key). The same walk finds the meshes a class may draw in
   play: `model_gib`, `model_tracer`, and the classes its `def_projectile*`, `def_drop*`, `def_debris*` and `def_ejectBrass`
-  keys spawn; a new key that spawns a model must be added there, or it draws nothing.
+  keys spawn; a new key that spawns a model must be added there, or it draws nothing. A class the map never places
+  (a monster to spawn while testing) needs the world job's `extra_classes` (2026-12-15): it walks with the map's
+  entities, and its meshes', rigid models' and animations' binaries from containers the map does not mount are
+  staged loose (`<stem>.extra.json`).
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code
   that reads a material's stages itself must do the same. Names the cooked catalog draws take the

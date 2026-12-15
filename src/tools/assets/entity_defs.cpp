@@ -307,6 +307,29 @@ bool ParseModelDefs(std::string_view text, ModelDefs & defs, std::string & error
                     (key == "mesh" ? def.mesh : key == "inherit" ? def.inherit : def.skin) = tokens[token + 1].text;
                     ++token;
                 }
+                else if (key == "anim" && token + 2 < end)
+                {
+                    // anim NAME FILE [| FILE ...] [{ frame commands }]
+                    std::size_t file = token + 2;
+
+                    while (file < end && !IsBrace(tokens[file], '{') && !IsBrace(tokens[file], '}'))
+                    {
+                        const std::string value = Lower(tokens[file].text);
+
+                        if (value.size() > 8 && value.compare(value.size() - 8, 8, ".md5anim") == 0)
+                        {
+                            def.anims.push_back(tokens[file].text);
+                        }
+                        else if (value != "|")
+                        {
+                            break;
+                        }
+
+                        ++file;
+                    }
+
+                    token = file - 1;
+                }
             }
 
             defs.emplace(name, std::move(def));

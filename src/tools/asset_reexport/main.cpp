@@ -1074,7 +1074,7 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
         if (key != "version" && key != "map" && key != "containers" && key != "shading" && key != "default_color" &&
             key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
             key != "extra_materials" && key != "models" && key != "entity_meshes" && key != "projected_lights" &&
-            key != "dynamic_lights")
+            key != "dynamic_lights" && key != "extra_classes")
         {
             return Fail("unknown world job field: " + key);
         }
@@ -1733,6 +1733,136 @@ static bool AddParticleMaterials(ResourceCatalog & catalog, const std::vector<Ma
 // mesh's D3SK goes to 'output'/skins/<mesh>.d3sk, beside the name the game loads it by, and its
 // declared materials join 'extraMaterials' so the map's D3TX cooks them. Meshes the containers lack
 // and materials no file declares are reported and left out. Writes <stem>.skins.json.
+// The game's own binaries a debug job's extra classes (extra_classes: monsters the map never places) load
+// at run time from containers the map does not mount: each md5 mesh and rigid model (with its collision
+// model) the classes may draw and every animation of their model declarations (inherited ones too), read from the job's containers into
+// <output>/extra/<generated name>, listed in <stem>.extra.json for staging as loose files.
+static bool CookExtraClassFiles(ResourceCatalog & catalog, const EntityDefs & defs, const std::vector<std::string> & classes, const fs::path & output,
+                                const std::string & stem)
+{
+    ModelDefs models;
+
+    if (!ScanCatalogModelDefs(catalog, models))
+    {
+        return false;
+    }
+
+    std::vector<std::string> meshes;
+    std::vector<std::string> skins;
+    std::vector<std::string> rigid;
+    std::vector<std::string> anims;
+
+    for (const std::string & className : classes)
+    {
+        const std::map<std::string, std::string> keys = EntityDefKeys(defs, className);
+        AddClassMeshes(defs, models, keys, meshes, skins, &rigid);
+
+        // The class's model declarations (its model and its head's: def_head names a model declaration, or an
+        // entity whose model is one), each with the ones it inherits.
+        for (const char * key : { "model", "def_head" })
+        {
+            const auto found = keys.find(key);
+            std::string model = found == keys.end() ? std::string() : Lowercase(found->second);
+
+            if (!model.empty() && std::string_view(key) == "def_head" && models.find(model) == models.end())
+            {
+                model = Lowercase(EntityDefKeys(defs, model)["model"]);
+            }
+
+            for (int depth = 0; !model.empty() && depth < 8; ++depth)
+            {
+                const auto declared = models.find(model);
+
+                if (declared == models.end())
+                {
+                    break;
+                }
+
+                for (const std::string & anim : declared->second.anims)
+                {
+                    if (std::find(anims.begin(), anims.end(), Lowercase(anim)) == anims.end())
+                    {
+                        anims.push_back(Lowercase(anim));
+                    }
+                }
+
+                model = Lowercase(declared->second.inherit);
+            }
+        }
+    }
+
+    // BFG's generated names: the path without its extension under generated/rendermodels or generated/anim,
+    // and the binary extension (b + the source's).
+    std::vector<std::string> names;
+    const auto Generated = [&names](const std::string & folder, const std::string & source)
+    {
+        const fs::path path(Lowercase(source));
+        const std::string name = folder + path.parent_path().generic_string() + "/" + path.stem().string() + ".b" + path.extension().string().substr(1);
+
+        if (std::find(names.begin(), names.end(), name) == names.end())
+        {
+            names.push_back(name);
+        }
+    };
+
+    for (const std::string & mesh : meshes)
+    {
+        Generated("generated/rendermodels/", mesh);
+    }
+
+    // A rigid model (a gib, a dropped item) is a physics body too: its collision model, generated beside it.
+    for (const std::string & model : rigid)
+    {
+        Generated("generated/rendermodels/", model);
+        const fs::path path(Lowercase(model));
+        const std::string collision = "generated/collision/" + path.parent_path().generic_string() + "/" + path.stem().string() + ".bcmodel";
+
+        if (std::find(names.begin(), names.end(), collision) == names.end())
+        {
+            names.push_back(collision);
+        }
+    }
+
+    for (const std::string & anim : anims)
+    {
+        Generated("generated/anim/", anim);
+    }
+
+    std::string files;
+    std::string missing;
+    std::size_t bytes = 0;
+    std::string error;
+
+    for (const std::string & name : names)
+    {
+        std::vector<std::uint8_t> data;
+
+        if (!catalog.Read(name, data, error))
+        {
+            missing += std::string(missing.empty() ? "" : ", ") + JsonString(name);
+            continue;
+        }
+
+        const fs::path target = output / "extra" / name;
+        std::error_code status;
+        fs::create_directories(target.parent_path(), status);
+
+        if (status || !WriteFile(target, data.data(), data.size()))
+        {
+            return Fail("cannot write " + target.string());
+        }
+
+        files += std::string(files.empty() ? "" : ", ") + JsonString(name);
+        bytes += data.size();
+    }
+
+    const std::string report = "{ \"version\": 1, \"classes\": " + std::to_string(classes.size()) + ", \"bytes\": " + std::to_string(bytes) +
+                               ", \"files\": [" + files + "], \"missing\": [" + missing + "] }\n";
+    std::cout << stem << ".extra.json: " << classes.size() << " extra classes, " << meshes.size() << " meshes, " << rigid.size() << " rigid models, "
+              << anims.size() << " animations, " << bytes << " bytes\n";
+    return WriteFile(output / (stem + ".extra.json"), report.data(), report.size());
+}
+
 static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const EntityDefs & defs,
                              const std::map<std::string, MaterialInfo> & declared, const std::map<std::string, Skin> & skinDecls,
                              std::vector<std::string> & extraMaterials, std::map<std::string, std::array<double, 2> > & totals,
@@ -4141,14 +4271,49 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
             return false;
         }
 
-        if (!CookEntityMeshes(materialCatalog, entities, defs, declared, skins, policy.extraMaterials, modelTotals, output, stem))
+        // A debug job's extra classes (extra_classes: monsters to spawn in a map that places none) walk with
+        // the map's entities, and their binaries are staged loose (CookExtraClassFiles).
+        std::vector<MapEntity> walked = entities;
+        std::vector<std::string> extraClasses;
+
+        if (const JsonValue * extra = root.Find("extra_classes"))
+        {
+            if (extra->type != JsonValue::Type::Array)
+            {
+                return Fail("extra_classes must be an array of entity classes");
+            }
+
+            for (const JsonValue & item : extra->items)
+            {
+                if (item.type != JsonValue::Type::String || defs.find(Lowercase(item.text)) == defs.end())
+                {
+                    return Fail("extra_classes names an undeclared class: " + item.text);
+                }
+
+                MapEntity entity;
+                entity.keys = { { "classname", Lowercase(item.text) }, { "name", "extra_" + Lowercase(item.text) } };
+                walked.push_back(std::move(entity));
+                extraClasses.push_back(Lowercase(item.text));
+            }
+        }
+
+        if (!CookEntityMeshes(materialCatalog, walked, defs, declared, skins, policy.extraMaterials, modelTotals, output, stem))
         {
             return false;
         }
 
         decalMaterials = AddDecalMaterials(defs, declared, policy.extraMaterials);
 
-        if (!AddParticleMaterials(materialCatalog, entities, defs, declared, policy.extraMaterials, particleMaterials))
+        if (!AddParticleMaterials(materialCatalog, walked, defs, declared, policy.extraMaterials, particleMaterials))
+        {
+            return false;
+        }
+
+        // The previous cook's list goes; staging copies only what the list names.
+        std::error_code removed;
+        fs::remove(output / (stem + ".extra.json"), removed);
+
+        if (!extraClasses.empty() && !CookExtraClassFiles(materialCatalog, defs, extraClasses, output, stem))
         {
             return false;
         }

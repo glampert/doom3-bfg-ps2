@@ -44,6 +44,8 @@ struct ModelDef
     std::string mesh;
     std::string inherit;
     std::string skin;
+    // Every 'anim' line's md5anim files (one, or several joined by '|'), as written.
+    std::vector<std::string> anims;
 };
 
 // Names lowercase.

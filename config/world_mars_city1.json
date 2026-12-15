@@ -23,10 +23,12 @@
   ],
   "material_tint": 0.0,
   "entity_meshes": true,
+  "extra_classes": ["monster_demon_imp", "monster_zsec_pistol"],
   "textures": {
     "material_containers": [
       "_common.resources",
-      "_ordered.resources"
+      "_ordered.resources",
+      "maps/mars_city2.resources"
     ],
     "scale": 0.5,
     "max_extent": 256,

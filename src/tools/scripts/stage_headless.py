@@ -106,7 +106,8 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
     map has one, its cooked render world (make world-cook-retail) when
     there is one with its entities' cooked md5 skins (<stem>.skins.json lists them; each beside its
     mesh's name under base/, where the PS2 reads it at the model's first draw), its skin table
-    (<stem>.d3ks, read as the map loads) and its entity quads (<stem>.d3eq, read with the world), and its
+    (<stem>.d3ks, read as the map loads), its entity quads (<stem>.d3eq, read with the world), the loose
+    binaries of its job's extra classes (<stem>.extra.json), and its
     sections'
     entities, collision, AAS and render worlds when it has a section plan (make sections-retail)."""
     for name in maps:
@@ -135,6 +136,14 @@ def stage_maps(retail_data: Path, base: Path, maps: tuple[str, ...]) -> None:
                 staged = base / Path(mesh["mesh"]).with_suffix(".d3sk")
                 staged.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(cooked_skin, staged)
+        # A debug job's extra classes (monsters the map never places): their meshes' and animations'
+        # binaries, from containers the map does not mount, as loose files the game finds first.
+        extra = WORLD_COOK_ROOT / f"{stem}.extra.json"
+        if extra.is_file():
+            for name in json.loads(extra.read_text())["files"]:
+                staged = base / name
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(WORLD_COOK_ROOT / "extra" / name, staged)
 
 
 def stage(build: str, output: Path, presentation: str = "headless", retail_data: Path | None = None,
