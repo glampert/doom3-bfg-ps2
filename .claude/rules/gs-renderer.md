@@ -280,7 +280,9 @@ coordinates; CLUTs; VRAM and mipmaps.
   alpha goes to zero (a multiply by one minus it goes black); over a coloured image (blood) it draws a
   pass a channel in its own phase, `SetPassBlend` masking the frame's other channels (FBMSK) and
   `EndDepthPass` restoring them; the lit diffuse takes the batch's vertex
-  colours (the unlit page block). Untextured passes draw them as any surface. **Runtime decals**
+  colours (the unlit page block). Untextured passes draw them as any surface. A translucent material's surface is
+  other triangles than the one it lies on, so its area batches draw with the window depth nudged toward the eye
+  (`kDecalDepthBias`, `kViewMatrixBiased`, 2026-12-15): without it a vending machine's lit front lost triangles. **Runtime decals**
   (2026-12-13, RENDERING_ARCHITECTURE 13.2 "As built") are EE list packets a pass (`AddDecals`), their
   fade in the vertex colours through the unlit block; the GS has no polygon offset, so their transform's
   `ModelDepth.bias` adds `kDecalDepthBias` to the window depth ([decals.md](../../docs/reference/decals.md)).

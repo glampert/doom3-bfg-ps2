@@ -7957,6 +7957,23 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Translucent surfaces nudged toward the eye (2026-12-15)
+
+The mess hall's vending machines lost whole triangles of their lit fronts, which shifted as the camera moved.
+
+- **Cause:** a lit front (`sodamachine_add`, `sodamachinesq_add`) is a translucent surface of its own over the
+  machine's diffuse one, not a pass over the same triangles. Its passes draw depth tested GEQUAL against the
+  opaque depth without writing it, and with 16 bits of depth (and each batch's own position quantisation) the two
+  near-coplanar surfaces traded places by rounding.
+- **Fix:** in the pass phases, a batch whose material has no base pass draws under the view-projection with its
+  window depth nudged toward the eye by `kDecalDepthBias`, as runtime decals do (`kViewMatrixBiased`, and
+  `kBiasedDraw` for a moved entity's). Opaque materials' glow passes, drawn over their own triangles, are left as
+  they were.
+- **Seen** (PCSX2, debug 128 MB, section 1): three kitchen views before and after
+  (`docs/images/renderer-translucent-depth-bias-ntsc.png`): the fronts draw whole, and a hand session around them.
+- **Acceptance:** debug `test-world` passes on NTSC and PAL and release builds. Debug `test-world-retail` and
+  `test-map-retail` were stopped for the hand session and have not run on this change yet.
+
 ## Monsters to spawn in mars_city1 (2026-12-15)
 
 A debug list of entity classes the map never places, cooked into mars_city1 so they can be spawned there: the imp

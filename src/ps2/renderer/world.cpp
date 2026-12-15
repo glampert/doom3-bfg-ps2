@@ -67,6 +67,11 @@ alignas(16) static math::Mat4 s_viewProjection = {};
 // change unpacks again: a view weapon's narrows its depth range (ModelDepth).
 alignas(16) static math::Vec4 s_window[vu::kWindowQwordCount] = {};
 static constexpr u32 kViewMatrix = ~0U;
+// The view-projection, or a moved entity's draw (kBiasedDraw | n), with the window depth nudged toward the
+// eye: a translucent surface (no base pass) is other triangles than the surface it lies on, and in 16 bits of
+// depth the two trade places by rounding (the mess hall's vending machine fronts).
+static constexpr u32 kViewMatrixBiased = ~1U;
+static constexpr u32 kBiasedDraw = 0x40000000U;
 static constexpr u32 kGuiMatrix = 0x10000U;
 static constexpr u32 kModelMatrix = 0x20000U;
 static u32 s_matrixDraw = kViewMatrix;
@@ -265,11 +270,27 @@ static void UseMatrix(dma::DisplayList & list, const Level & level, u32 draw)
         return;
     }
 
+    if (draw == kViewMatrixBiased)
+    {
+        alignas(16) math::Vec4 biased[vu::kWindowQwordCount] = { s_window[0], s_window[1] };
+        biased[1].z += kDecalDepthBias;
+        list.SetViewProjection(s_viewProjection, biased);
+        return;
+    }
+
+    const bool biased = (draw & kBiasedDraw) != 0 && (draw & ~kBiasedDraw) < kGuiMatrix;
+    draw &= ~(biased ? kBiasedDraw : 0U);
     const math::Mat4 & transform = draw >= kModelMatrix ? ModelTransform(draw - kModelMatrix)
                                    : draw >= kGuiMatrix ? level.guis->transforms[draw - kGuiMatrix]
                                                         : level.entities->draws[draw].transform;
     alignas(16) math::Mat4 mvp = transform * s_viewProjection;
     alignas(16) math::Vec4 window[vu::kWindowQwordCount] = { s_window[0], s_window[1] };
+
+    // A translucent surface of a moved entity: the same nudge as the area's (kViewMatrixBiased).
+    if (biased)
+    {
+        window[1].z += kDecalDepthBias;
+    }
 
     // A GUI on a view weapon takes its depth squeeze (CollectGuis).
     if (draw >= kGuiMatrix && draw < kModelMatrix && level.guis->depthScales[draw - kGuiMatrix] != 1.0f)
@@ -1654,7 +1675,9 @@ void EndPass()
                         blending = true;
                     }
 
-                    UseMatrix(list, level, draw);
+                    // A translucent material's surface is its own triangles over another surface: nudged toward the eye.
+                    const bool translucent = !HasBasePass(s_passTextures, batch.material);
+                    UseMatrix(list, level, !translucent ? draw : area ? kViewMatrixBiased : (draw | kBiasedDraw));
                     list.DrawBatch(BatchPacket(level.packets, batch), batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords);
                     CountBatch(batch, false, true);
                 }
