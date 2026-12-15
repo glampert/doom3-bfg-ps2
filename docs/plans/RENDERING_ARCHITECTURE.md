@@ -1986,6 +1986,9 @@ same view without them. Details: [decals.md](../reference/decals.md).
 
 ### 13.3 In-game GUIs and subviews
 
+The subviews and `CaptureRenderToImage` below are planned in detail, with what retail data really uses, in
+[OFFSCREEN_RENDERING.md](OFFSCREEN_RENDERING.md) (VX4).
+
 - In-world GUIs (101 entities in mars_city1 carry a `gui` key) run `idUserInterface::Redraw`
   on the EE as id does and draw through the 2D collector with the surface's model matrix,
   depth tested against the world. Recursion stays capped at 4.

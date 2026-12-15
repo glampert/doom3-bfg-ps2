@@ -89,7 +89,8 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       every vertex of the hit mesh (4.8 ms a body wound in PCSX2's debug build, 18 ms four at once); the PS2's
       batch build takes up to 1.3 ms more. Skin only the vertices the bounds test keeps, and sort the triangles
       by batch once. id's cull by the bind pose's bounds misses an actor a cinematic carried away.
-- [ ] One bounded subview; `_currentRender` heat haze; the portal sky as the cooked sky box; video
+- [ ] One bounded subview (the washroom mirror) and `_currentRender` heat haze ([OFFSCREEN_RENDERING.md](plans/OFFSCREEN_RENDERING.md));
+      the portal sky as the cooked sky box; video
       materials as still frames (the UI cook's ffmpeg decode can serve the world cook). Five GUIs play a
       video and two mask through destination alpha (`gui/static`, `gui/mainmenu/star3`), which the GS
       cannot do as id does (13.3, 10.1).
