@@ -540,6 +540,201 @@ bool AddDeformedSurface(SceneModels & models, u32 context, const Level & level, 
 
 // A decal's batch: its vertices (MAX_DECAL_VERTS, 18) and entries, whose list packet fits the decals'.
 static constexpr float kDecalPositionUnits = 256.0f;
+
+// ------------------------------------------------------------------------------------------------
+// Blob shadows (CHARACTER_SHADOWS.md, SH1): a soft dark disc on the floor under each character a view
+// draws, the nearest kMaxBlobShadows within kBlobRange of the eye, as a decal-like quad with the cook's
+// _ps2/blobshadow material (a darken by its image's alpha, faded by the vertex alpha) under the decals'
+// depth nudge. The floor comes from a trace of the cooked world's CPU copy, cached while the entity
+// stands still; the blob fades as its owner rises off the floor.
+// ------------------------------------------------------------------------------------------------
+
+static idCVar s_shadows("ps2_shadows", "1", CVAR_SYSTEM | CVAR_INTEGER, "character shadows: 0 none, 1 blob (2 planar, 3 stencil: not built yet)",
+                        0.0f, 3.0f);
+static constexpr const char * kBlobShadowMaterial = "_ps2/blobshadow";
+static constexpr u32 kMaxBlobShadows = 16;
+static constexpr u32 kMaxBlobCandidates = 64;
+static constexpr float kBlobRange = 1536.0f;
+static constexpr float kBlobSizeScale = 1.2f;
+static constexpr float kBlobLift = 0.5f;
+static constexpr float kBlobTraceUp = 16.0f;
+static constexpr float kBlobTraceDown = 64.0f;
+static constexpr float kBlobFadeHeight = 48.0f;
+
+struct BlobCandidate
+{
+    float distanceSquared;
+    idVec3 origin;
+    float radius;
+    float fade;
+    int entity;
+    const idRenderWorldLocal * world;
+};
+
+// A floor trace kept per entity (direct mapped by its index) while its origin does not move.
+struct BlobFloor
+{
+    int entity = -1;
+    const idRenderWorldLocal * world = nullptr;
+    idVec3 origin;
+    idVec3 point;
+    idVec3 normal;
+    bool hit = false;
+};
+
+static BlobCandidate s_blobCandidates[kMaxBlobCandidates];
+static u32 s_blobCandidateCount = 0;
+static BlobFloor s_blobFloors[kMaxBlobCandidates];
+static const Level * s_blobLevel = nullptr;
+static u16 s_blobMaterial = kNoModelMaterial;
+static bool s_blobRungLogged = false;
+
+// The level's blob material (kNoModelMaterial when its cook has none), found once a level.
+static u16 BlobMaterial(const Level & level)
+{
+    if (s_blobLevel != &level)
+    {
+        s_blobLevel = &level;
+        s_blobMaterial = kNoModelMaterial;
+
+        for (u32 index = 0; index < level.sections.materialCount && level.textures != nullptr; ++index)
+        {
+            if (strcmp(level.sections.strings + level.sections.materials[index].nameOffset, kBlobShadowMaterial) == 0 &&
+                PassCount(level.textures, index) != 0)
+            {
+                s_blobMaterial = static_cast<u16>(index);
+                break;
+            }
+        }
+    }
+
+    return s_blobMaterial;
+}
+
+// Whether the view draws blob shadows: ps2_shadows 1 or a rung not built yet (logged once), in a textured
+// player view of a level cooked with the material.
+static bool BlobsEnabled(const Level & level)
+{
+    const int rung = s_shadows.GetInteger();
+
+    if (rung > 1 && !s_blobRungLogged)
+    {
+        s_blobRungLogged = true;
+        Log(LogLevel::Warning, "[D3BFG] MODELS ps2_shadows %d is not built yet: drawing blob shadows\n", rung);
+    }
+
+    return rung >= 1 && TexturesEnabled() && level.textures != nullptr && BlobMaterial(level) != kNoModelMaterial;
+}
+
+// The floor under 'candidate': the cached trace while it stands still, else a new one.
+static const BlobFloor & BlobFloorUnder(const BlobCandidate & candidate)
+{
+    BlobFloor & floor = s_blobFloors[static_cast<u32>(candidate.entity) % kMaxBlobCandidates];
+
+    if (floor.entity == candidate.entity && floor.world == candidate.world && floor.origin == candidate.origin)
+    {
+        return floor;
+    }
+
+    const u32 traceStart = gs::ReadCycles();
+    modelTrace_t trace = {};
+    const idVec3 up(0.0f, 0.0f, kBlobTraceUp);
+    const idVec3 down(0.0f, 0.0f, -kBlobTraceDown);
+    floor.hit = candidate.world->FastWorldTrace(trace, candidate.origin + up, candidate.origin + down);
+    floor.entity = candidate.entity;
+    floor.world = candidate.world;
+    floor.origin = candidate.origin;
+    floor.point = trace.point;
+    floor.normal = trace.normal;
+    s_stats.blobTraceCycles += gs::ReadCycles() - traceStart;
+    ++s_stats.blobTraces;
+    return floor;
+}
+
+// Writes one blob: a quad on the floor at 'floor' (along its normal, lifted kBlobLift), 'radius' to each
+// side, its darkness scaled by 'fade', under 'transform' (the world's: identity).
+static bool AddBlobShadow(SceneModels & models, u32 context, const Level & level, u16 transform, const BlobFloor & floor, float radius, float fade)
+{
+    const u16 material = BlobMaterial(level);
+    const u32 passes = PassCount(level.textures, material);
+    idVec3 normal = floor.normal;
+
+    if (normal.Normalize() < 0.5f || normal.z < 0.5f)
+    {
+        return false;
+    }
+
+    // A basis on the floor: any axis across the normal, then the third.
+    idVec3 across = idVec3(0.0f, 1.0f, 0.0f).Cross(normal);
+    across.Normalize();
+    const idVec3 along = normal.Cross(across);
+    const idVec3 centre = floor.point + normal * kBlobLift;
+    float positions[4][3];
+    float uvs[4][2];
+    u8 colors[4][4];
+    static constexpr u16 kEntries[6] = { 0, 1, 2, 0, 2, 3 };
+    u16 entries[6];
+
+    for (u32 corner = 0; corner < 4; ++corner)
+    {
+        const float s = (corner == 1 || corner == 2) ? 1.0f : 0.0f;
+        const float t = corner >= 2 ? 1.0f : 0.0f;
+        const idVec3 at = centre + across * ((s * 2.0f - 1.0f) * radius) + along * ((t * 2.0f - 1.0f) * radius);
+        positions[corner][0] = at.x;
+        positions[corner][1] = at.y;
+        positions[corner][2] = at.z;
+        uvs[corner][0] = s;
+        uvs[corner][1] = t;
+    }
+
+    for (u32 entry = 0; entry < 6; ++entry)
+    {
+        entries[entry] = static_cast<u16>(kEntries[entry] | (entry % 3U < 2U ? kEntryAdc : 0U));
+    }
+
+    const float units = radius * kDecalPositionUnits > 32000.0f ? 32000.0f / radius : kDecalPositionUnits;
+    const u32 room = (4U * ListPacketWords(4, 6) + 15U) & ~15U;
+    bool drawn = false;
+
+    for (u32 pass = 0; pass < passes; ++pass)
+    {
+        u32 color[4];
+
+        if (!PassColorAt(level.textures, material, pass, 0.0f, color))
+        {
+            continue;
+        }
+
+        if (models.drawCount == kMaxModelDraws || models.decalBytes + room > kDecalPacketBytes)
+        {
+            return drawn;
+        }
+
+        // The darken pass's colour is its alpha alone (the blend reads As), the blob's fade in it.
+        for (u32 corner = 0; corner < 4; ++corner)
+        {
+            for (u32 channel = 0; channel < 4; ++channel)
+            {
+                const float value = channel == 3 ? static_cast<float>(color[3]) * fade : static_cast<float>(kAlpha);
+                colors[corner][channel] = static_cast<u8>(math::Minf(value + 0.5f, 255.0f));
+            }
+        }
+
+        const ListBatch batch = { 4, 6, positions, uvs, colors, entries, { centre.x, centre.y, centre.z }, units };
+        u32 * const start = static_cast<u32 *>(static_cast<void *>(models.decalPackets + context * kDecalPacketBytes + models.decalBytes));
+        const u32 qwords = WriteListPacket(start, batch);
+        models.decalBytes += qwords * 16U;
+        models.draws[models.drawCount++] = { start, static_cast<u16>(qwords), transform, material, 0, nullptr, nullptr, nullptr, 0, 0, 0, true, nullptr, true,
+                                             static_cast<u8>(pass), true };
+        drawn = true;
+        ++s_stats.batches;
+        ++s_stats.textured;
+        s_stats.triangles += 2U;
+        s_stats.vertices += 4U;
+    }
+
+    return drawn;
+}
 static_assert(4U * ListPacketWords(MAX_DECAL_VERTS, MAX_DECAL_INDEXES) <= kDecalPacketBytes, "a decal batch outgrows the decal packets");
 
 // An entity's decals (idRenderModelDecal, built when a view last saw it; RENDERING_ARCHITECTURE.md 13.2),
@@ -2041,6 +2236,10 @@ void CollectModels(const Level & level, const viewDef_t & view)
     // Material time, as id's views take it (a muzzle flash's parm4 is the game time it fired).
     const float time = static_cast<float>(view.renderView.time[0]) * 0.001f;
 
+    // The blob shadows' candidates, placed after the entities (the nearest first).
+    s_blobCandidateCount = 0;
+    const bool blobs = level.textures != nullptr && BlobsEnabled(level);
+
     // A mirror's view (OFFSCREEN_RENDERING.md, OS1) lists only opaque models reaching in front of its eye:
     // no decals, entity quads, particles or translucent surfaces, whose quads have no box to test.
     const bool subview = PassIsSubview();
@@ -2424,6 +2623,24 @@ void CollectModels(const Level & level, const viewDef_t & view)
         const u32 color[4] = { ambient.rgb[0], ambient.rgb[1], ambient.rgb[2], fading ? static_cast<u32>(fade * static_cast<float>(kAlpha) + 0.5f) : kAlpha };
         WriteColorBlock(models->colors + (context * kMaxModelTransforms + transform) * kModelColorQwords, color);
         s_stats.ambientProbed += ambient.corners != 0 ? 1U : 0U;
+
+        // A character's blob shadow: a game entity's skinned model, not the view weapon, not in a subview.
+        if (blobs && !subview && scene < 0 && !rigid && snapshot != nullptr && !parms.weaponDepthHack && fade > 0.0f && def->world != nullptr)
+        {
+            const float distanceSquared = (parms.origin - view.renderView.vieworg).LengthSqr();
+
+            if (distanceSquared > kBlobRange * kBlobRange || s_blobCandidateCount == kMaxBlobCandidates)
+            {
+                ++s_stats.blobsLeftOut;
+            }
+            else
+            {
+                const idBounds & bounds = parms.bounds;
+                const float radius = math::Maxf(math::Maxf(-bounds[0].x, bounds[1].x), math::Maxf(-bounds[0].y, bounds[1].y)) * kBlobSizeScale;
+                s_blobCandidates[s_blobCandidateCount++] = { distanceSquared, parms.origin, radius, fade, def->index, def->world };
+            }
+        }
+
         s_stats.ambientFallbacks += ambient.nearest || (ambient.fallback && level.sections.probeGrids != nullptr) ? 1U : 0U;
         // The entity's wounds (id's overlays), built from the instantiated model as id's model pass did,
         // then drawn over the surfaces they cover: the game's entities on the VU path.
@@ -2582,6 +2799,58 @@ void CollectModels(const Level & level, const viewDef_t & view)
     }
 
     s_stats.gameSkins = s_gameSkinsLoaded;
+
+    // The nearest candidates' blob shadows, under one world transform (identity, the decals' nudge).
+    if (s_blobCandidateCount != 0)
+    {
+        std::sort(s_blobCandidates, s_blobCandidates + s_blobCandidateCount,
+                  [](const BlobCandidate & a, const BlobCandidate & b) { return a.distanceSquared < b.distanceSquared; });
+        u32 transform = kMaxModelTransforms;
+
+        for (u32 index = 0; index < s_blobCandidateCount; ++index)
+        {
+            const BlobCandidate & candidate = s_blobCandidates[index];
+
+            if (index >= kMaxBlobShadows || !Begin())
+            {
+                ++s_stats.blobsLeftOut;
+                continue;
+            }
+
+            const BlobFloor & floor = BlobFloorUnder(candidate);
+            const float height = candidate.origin.z - floor.point.z;
+            const float fade = candidate.fade * idMath::ClampFloat(0.0f, 1.0f, 1.0f - height / kBlobFadeHeight);
+
+            if (!floor.hit || fade <= 0.0f)
+            {
+                ++s_stats.blobsLeftOut;
+                continue;
+            }
+
+            if (transform == kMaxModelTransforms)
+            {
+                if (models->transformCount == kMaxModelTransforms)
+                {
+                    s_stats.blobsLeftOut += s_blobCandidateCount - index;
+                    break;
+                }
+
+                transform = models->transformCount++;
+                models->transforms[transform] = {{ { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } }};
+                models->depths[transform] = { 1.0f, 0.0f, kDecalDepthBias };
+                models->bounds[transform] = kUnbounded;
+            }
+
+            if (AddBlobShadow(*models, context, level, static_cast<u16>(transform), floor, candidate.radius, fade))
+            {
+                ++s_stats.blobs;
+            }
+            else
+            {
+                ++s_stats.blobsLeftOut;
+            }
+        }
+    }
 
     if (models == nullptr)
     {

@@ -347,8 +347,9 @@ static const char * PassRefusal(const MaterialStage & stage, bool translucent, P
         return "a cube map, texgen, video, render map or program";
     }
 
-    // id's _quadratic (its flares') is the one intrinsic image the cook makes (QuadraticImage).
-    if (stage.map.empty() || (stage.map[0] == '_' && stage.map != "_quadratic"))
+    // id's _quadratic (its flares') and the PS2's blob shadow are the intrinsic images the cook makes
+    // (QuadraticImage).
+    if (stage.map.empty() || (stage.map[0] == '_' && stage.map != "_quadratic" && stage.map != "_ps2blobshadow"))
     {
         return "no image, or an intrinsic one";
     }

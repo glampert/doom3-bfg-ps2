@@ -28,12 +28,12 @@ def place(name: str, x: float, y: float, cls: str = "idAI", hidden: int = 0, pos
             f"hands={hands} time=4000\n")
 
 
-def models(game: int = 1, textured: int = 10, dropped: int = 0, sprites: int = 0, overlays: int = 0, left_out: int = 0) -> str:
+def models(game: int = 1, textured: int = 10, dropped: int = 0, sprites: int = 0, overlays: int = 0, left_out: int = 0, blobs: int = 1) -> str:
     values = {field: 0 for field in runner.MODELS_FIELDS}
     values.update({"game_entities": game, "textured": textured, "batches": textured, "dropped": dropped, "sprites": sprites})
     return ("[D3BFG] MODELS " + " ".join(f"{field}={values[field]}" for field in runner.MODELS_FIELDS) + " path=vu skipped_materials=- "
             f"decals=0 decal_batches=0 decal_vertices=0 decals_left_out=0 overlays={overlays} overlay_batches={3 * overlays} "
-            f"overlays_left_out={left_out} overlay_builds=0 overlay_create_us=0 overlay_build_us=0\n")
+            f"overlays_left_out={left_out} overlay_builds=0 overlay_create_us=0 overlay_build_us=0 blobs={blobs} blobs_left_out=0\n")
 
 
 def traces(count: int, blocked: int = 0) -> str:
@@ -42,7 +42,7 @@ def traces(count: int, blocked: int = 0) -> str:
 
 
 def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str | None = None, blocked: int = 0, flash: int | None = None,
-         wound: int | None = 1) -> str:
+         wound: int | None = 1, blobs: int = 1) -> str:
     log = f"{IDENTITY}_ready\n" + "".join(place(name, 100.0 * index, 0.0) for index, name in enumerate(names))
     log += place("chair", 50.0, 0.0, cls="idAnimated") + place("hidden_one", 900.0, 0.0, hidden=1)
     if flash is not None:
@@ -63,7 +63,7 @@ def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str |
     wounded = runner.wound_stop(log, IDENTITY)
     if wound is not None and wounded is not None:
         name = wounded["entity"]
-        log += f"[   4.0] wound {name} \n[D3BFG] MODELS wound {name} at=0,0,136 size=20 time=6000\n" + models(overlays=wound)
+        log += f"[   4.0] wound {name} \n[D3BFG] MODELS wound {name} at=0,0,136 size=20 time=6000\n" + models(overlays=wound, blobs=blobs)
     return log + MEMORY
 
 
@@ -122,6 +122,34 @@ class CharacterWalkTests(unittest.TestCase):
                 passed, reason, _ = runner.classify(walk(["a", "b"], wound=wound), IDENTITY, "ntsc")
                 self.assertFalse(passed)
                 self.assertIn("wound did not draw", reason)
+
+    def test_blob_shadow_must_draw(self):
+        passed, reason, details = runner.classify(walk(["a", "b"]), IDENTITY, "ntsc")
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["wound"]["blobs"], 1)
+        passed, reason, _ = runner.classify(walk(["a", "b"], blobs=0), IDENTITY, "ntsc")
+        self.assertFalse(passed)
+        self.assertIn("no blob shadow", reason)
+
+    def test_blob_captures_must_only_darken(self):
+        width, height = 64, 48
+        floor = (100, 100, 100)
+        for change, message in ((-30, None), (30, "brightened"), (0, "darkened 0 pixels")):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                off = bytes(floor) * (width * height)
+                on = bytearray(off)
+                for y in range(10, 22):
+                    for x in range(10, 22):
+                        at = 3 * (y * width + x)
+                        for channel in range(3):
+                            on[at + channel] = floor[channel] + change
+                Path(directory, runner.blob_name("ntsc")).write_bytes(tga(width, height, off))
+                Path(directory, runner.wound_name("ntsc", "off")).write_bytes(tga(width, height, bytes(on)))
+                if message is None:
+                    self.assertEqual(runner.verify_blob(Path(directory), "ntsc")["darker"], 144)
+                else:
+                    with self.assertRaisesRegex(ValueError, message):
+                        runner.verify_blob(Path(directory), "ntsc")
 
     def test_wound_captures_must_be_red(self):
         width, height = 64, 48

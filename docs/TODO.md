@@ -71,8 +71,9 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 ### Shadows (R6)
 
-- [ ] Blob, then planar shadows under characters, behind `ps2_shadows` ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md));
-      the A-bit mask pass for planar ones (9.3, 9.4).
+- [ ] Planar shadows under characters, `ps2_shadows 2` (SH2, [CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md); blobs draw
+      since SH1): a dominant light direction per probe from the bake, the A-bit mask pass (9.3, 9.4). Blob shadows
+      float over ledges and darken twice where they overlap.
 - [ ] The flashlight's projected shadow texture (a 128x128 target, STQ projection) behind the Flashlight
       Shadows option, with its `CVARS.md` row (9.3).
 - [ ] Gate: overlapping shadow triangles darken once; a projected silhouette within one texel of the

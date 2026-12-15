@@ -7957,6 +7957,28 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Blob shadows under characters (SH1, 2026-12-15)
+
+Characters get a soft shadow on the floor ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md), "As built (SH0 and
+SH1)").
+
+- **Cook:** an intrinsic image of its own, `_ps2blobshadow` (32 x 32, a falloff to 55 % darkness), beside id's
+  `_quadratic`, and a material the cook declares, `_ps2/blobshadow`: a darken by the image's alpha, faded by the
+  vertex alpha, in every job that cooks entity meshes.
+- **PS2:** each view takes the nearest 16 drawn game characters within 1,536 units (not the view weapon, not in a
+  mirror's view, not faded out), finds the floor under each with `FastWorldTrace` (kept while it stands still) and
+  writes a quad on it into the decals' buffer, drawn in the darken phase under the decals' depth nudge; it fades as
+  its owner rises off the floor. `ps2_shadows`: `0` none, `1` blobs (the default); `2` and `3` are not built yet and
+  draw blobs. The `MODELS` line counts them.
+- **Seen** (PCSX2, debug 128 MB, the mess hall): 2 to 6 blobs a view, the traces kept almost every frame (two new
+  ones took 20 µs); a soft shadow under each seated marine, hidden by their feet and chairs
+  (`docs/images/renderer-blob-shadows-sh1-ntsc.png`).
+- **Gate:** the characters' walk captures its wound stop with `ps2_shadows 0` too and requires a blob counted and
+  at least 100 pixels darker, none brighter: 2 blobs and 846 pixels at `sentry_leader` (NTSC), 962 (PAL).
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail` and
+  `test-map-characters-retail` (with its blob check) pass on NTSC and PAL; release builds; `test-host` and the 499
+  script tests pass.
+
 ## The washroom mirror (VX4 OS0 and OS1, 2026-12-15)
 
 Mirrors draw their reflection ([OFFSCREEN_RENDERING.md](plans/OFFSCREEN_RENDERING.md), "As built (OS0 and OS1)").

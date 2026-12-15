@@ -61,6 +61,26 @@ double darkening reads as contact shadow, so SH1 leaves it, and SH2's mask can t
 0 and 1; the characters' walk gate checks that each standing character's floor darkens under it and nowhere
 far from it; the frame log prices the trace and the packets.
 
+### As built (SH0 and SH1, 2026-12-15)
+
+- **The cook** (SH0's question): `QuadraticImage` already made id's intrinsic `_quadratic`, so the blob's image is
+  another intrinsic one, `_ps2blobshadow` (32 x 32, white, alpha 0.55 x (1 - r^2)^2), and the cook declares
+  `_ps2/blobshadow` itself (`blend gl_zero, gl_one_minus_src_alpha`, `vertexColor`: a darken by the image's alpha,
+  faded by the vertex alpha) whenever a job cooks entity meshes. mars_city1's D3TX gains one tiny texture.
+- **The runtime** (`world_models.cpp`): `CollectModels` takes each drawn game character (a skinned game entity on
+  the VU path, not the view weapon, not a subview's, not faded out) within 1,536 units as a candidate; after the
+  entities the nearest 16 each get a floor trace (`FastWorldTrace`, 16 up to 64 down, kept per entity while its
+  origin holds) and a quad on the floor's plane, its half-size 1.2 times the bounds' larger horizontal half-extent,
+  lifted 0.5 units, written into the decals' packet buffer under one identity transform with the decals' depth
+  nudge, drawn in the darken phase. It fades as its owner rises (gone at 48 units) and with a death fade.
+- **The trace's cost** (SH0): in the mess hall (debug, PCSX2) the traces are kept almost every frame; two new ones
+  took 20 µs. The plain origin was not needed.
+- **Seen** (`docs/images/renderer-blob-shadows-sh1-ntsc.png`, the mess hall's seated marines, off above on): a soft
+  shadow under each, hidden by their feet and chairs where those stand, 55 % darker at its middle (about 80 %
+  where two overlap).
+- **The gate:** the characters' walk adds a blob check at its wound stop (docs/testing/production.md): 2 blobs at
+  `sentry_leader`'s stop, 846 pixels darker, none brighter (NTSC).
+
 ## 4. Planar shadows (SH2, later)
 
 A character's silhouette flattened onto the floor along a light's direction.
@@ -86,8 +106,8 @@ volumes built on VU1 from silhouette data the cook would have to keep. It needs 
 
 | Step | Work | Acceptance |
 |---|---|---|
-| **SH0** | Checks: the trace's cost in PCSX2 for 16 characters; where the cook can add a generated texture; the characters `CollectModels` sees in each section | A plan note with the numbers |
-| **SH1** | The blob shadow and `ps2_shadows` | Captures with and without; the characters' walk checks the darkening; frame-log cost; debug map and characters gates |
+| **SH0** (done) | Checks: the trace's cost in PCSX2 for 16 characters; where the cook can add a generated texture; the characters `CollectModels` sees in each section | A plan note with the numbers |
+| **SH1** (done) | The blob shadow and `ps2_shadows` | Captures with and without; the characters' walk checks the darkening; frame-log cost; debug map and characters gates |
 | **SH2** | Planar shadows | Later, with its own plan update |
 | **SH3** | The stencil-like rung | After a console frame budget |
 

@@ -286,6 +286,10 @@ cinematics skipped, the HUD hidden and the game's models on. About two minutes p
   two frames, `flash_NN_on`, then `ps2_models status`, whose `MODELS` line must count sprite batches
   (`sprites=`). A prop whose holder the listing shows walking is left out (`walking_holders`): the stop
   would find him gone. 2026-12-12: one prop per standard (the p90 marine's), the other's holder walks.
+- **Blob shadows** (2026-12-15, [CHARACTER_SHADOWS.md](../plans/CHARACTER_SHADOWS.md) SH1): at the wound's stop,
+  game time stopped, `blob_off` with `ps2_shadows 0`, then the wound's `wound_off` with blobs on. The stop's
+  `MODELS` line must count a blob (`blobs=`), and between the two captures at least 100 pixels must darken by
+  more than 2 levels and none brighten (`verify_blob`).
 - **`--lod auto|base|coarse`:** `ps2_world lod` (debug) for the run: `base` pins every area and model
   texture to its base level, `coarse` to its smallest (the check that the GS honours `TEX1`).
 - **Pass:** every listed character's stop ran, with two pose lines and a `MODELS` line counting a game
