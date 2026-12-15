@@ -1,0 +1,99 @@
+# Character shadows: blob first, then planar and stencil-like
+
+The plan for shadows under characters: what id draws, what the PS2 has to build on, the blob shadow that
+comes first, and the rungs after it. It details rung L0 of
+[RENDERING_ARCHITECTURE.md](RENDERING_ARCHITECTURE.md) 9.3 (planar and blob shadows); L1 (the flashlight's
+projected shadow) and L2 (the counting stencil, 9.2 and 9.4) stay as planned there.
+
+## 1. What id draws, and what the PS2 draws today
+
+- **id:** every shadow is a stencil volume, per light. Animated models get a volume each frame from their
+  silhouette edges; static ones have precomputed volumes. There is no blob or contact shadow anywhere in BFG.
+- **The PS2 today:** the static world's shadows are baked into the lightmaps, grates included. Characters cast
+  nothing, so they look pasted onto the floor, most of all in lit rooms (the mess hall, the start room).
+  Binary models load without silhouette edges, and VU1's program memory has 66 instructions free, so volumes
+  are a large job (L2).
+
+## 2. What the PS2 has to build on
+
+- **Every character in a view** passes through `world::CollectModels`: its render entity's origin (the feet,
+  for id's actors), axis and bounds, and whether it is the view weapon (`weaponDepthHack`) or fading out
+  (`parm7`). The characters' walk passes 18 of them in section 0.
+- **The floor under a character:** the origin's height for a standing actor. `idRenderWorld::FastWorldTrace`
+  traces the cooked world's CPU copy for the floor's height and slope (the areas' triangles, not the moved
+  entities').
+- **A darken blend** (`Cd - Cd x As`, D3TX v9, the decals') that fades back to the floor as the alpha goes to
+  zero, and **EE-built list packets** drawn in the pass phases under a depth nudge (`kDecalDepthBias`): a decal
+  is exactly a quad on a surface with a darken pass.
+- **No blob image in id's data.** The soft round light image (`lights/round`, 128 x 128, already in mars_city1's
+  cook as a light's) has the right shape.
+
+## 3. The blob shadow (SH1)
+
+A dark, soft disc on the floor under each character, drawn as a decal-like quad.
+
+1. **Cook.** The world cook adds a material of its own, `_ps2/blobShadow`, with one darken pass. Its texture
+   is a 32 x 32 radial falloff the cook generates (an alpha falling from about 0.55 in the middle to 0 at the
+   rim, on a smooth curve), about 1 KB of VRAM, cooked in every map whose job has characters. Generating it
+   keeps the curve ours to tune; `lights/round`'s image is the fallback if a generated texture costs the cook
+   format a change.
+2. **Which characters.** In `CollectModels`, each skinned entity that draws (VU path, joints), but not the view
+   weapon, not one fully faded out, not in a subview (a mirror's view draws no decals), within 1,536 units of
+   the eye. At most 16 a view, the nearest first.
+3. **Where.** A horizontal quad centred under the entity's origin, its half-size the larger of the bounds'
+   x and y half-extents times 1.2, lifted 0.5 units. With the floor trace (step 4) it lies on the traced floor
+   instead, along its normal.
+4. **The floor trace** (`FastWorldTrace` from 16 units above the origin to 64 below): finds the floor's height
+   and slope, and fades the blob as the character rises off the floor (a jump, a stagger, a ragdoll), gone at
+   48 units. The trace is cached per entity while its origin stays put; its cost is measured first, and the
+   plain origin is the fallback if it proves expensive.
+5. **Drawing.** Each blob is a list packet in the decals' buffer (two triangles, the darken pass's colour in
+   the vertex alpha for the fade), drawn in the darken phase under the decal depth nudge. A character's feet,
+   drawn before it into depth, hide the blob where they stand. Where a blob reaches into a wall, the wall hides
+   it; where it hangs over a ledge, it floats, which is the blob's known flaw.
+6. **The cvar.** `ps2_shadows`: `0` none, `1` blob (the default in both builds), and later `2` planar and `3`
+   the stencil-like rung. A value not built yet falls back to the highest built below it, logged once.
+
+**Overlaps:** two blobs that overlap darken twice. The A-bit mask of 9.3 would darken once; for soft blobs the
+double darkening reads as contact shadow, so SH1 leaves it, and SH2's mask can take blobs too if it shows.
+
+**Test:** captures of standing characters (the start room's Sarge, the mess hall's marines) with `ps2_shadows`
+0 and 1; the characters' walk gate checks that each standing character's floor darkens under it and nowhere
+far from it; the frame log prices the trace and the packets.
+
+## 4. Planar shadows (SH2, later)
+
+A character's silhouette flattened onto the floor along a light's direction.
+
+- **The direction.** The baked lights are gone at run time, so the cook keeps a dominant direction per probe
+  (the strongest light's direction from the bake, weighted by what it gives the probe), beside the probes'
+  ambient colours (a D3WD change). Straight down is the fallback.
+- **Drawing.** The character's skinned batches again through `model_skin`, under a matrix that flattens them
+  onto the floor plane along the direction, writing only the frame's alpha (a constant, so overlapping
+  triangles and characters mark once: the A-bit mask); then one darken sprite over the marked rectangle weighted
+  by the alpha, and the alpha cleared after. The frame's alpha is shared with the layers and the projector
+  phases, so this runs after them, in a phase of its own.
+- **Cost:** each character's batches drawn once more, and a sprite. Limited to the few nearest characters, with
+  the blob for the rest.
+
+## 5. The stencil-like rung (SH3, later)
+
+RENDERING_ARCHITECTURE.md 9.2's counting stencil in a scratch colour buffer, for at most two lights, with
+volumes built on VU1 from silhouette data the cook would have to keep. It needs VRAM (458,752 bytes at 512 x
+448), VU1 room (the programs uploaded on demand) and a measured frame budget first.
+
+## 6. Steps
+
+| Step | Work | Acceptance |
+|---|---|---|
+| **SH0** | Checks: the trace's cost in PCSX2 for 16 characters; where the cook can add a generated texture; the characters `CollectModels` sees in each section | A plan note with the numbers |
+| **SH1** | The blob shadow and `ps2_shadows` | Captures with and without; the characters' walk checks the darkening; frame-log cost; debug map and characters gates |
+| **SH2** | Planar shadows | Later, with its own plan update |
+| **SH3** | The stencil-like rung | After a console frame budget |
+
+## 7. Decisions to confirm
+
+1. The blob's texture generated by the cook (`lights/round` as the fallback).
+2. The floor from a trace, cached per entity (the origin's height as the fallback).
+3. `ps2_shadows` defaults to `1` (blob) in both builds.
+4. At most 16 blobs a view, within 1,536 units; overlapping blobs darken twice.

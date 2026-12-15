@@ -48,7 +48,8 @@ statement or block; keep the code visually spaced rather than densely packed.
   (milestones), [RENDERING_ARCHITECTURE.md](docs/plans/RENDERING_ARCHITECTURE.md) (3D
   rendering) and R4's [ENTITY_RENDERING.md](docs/plans/ENTITY_RENDERING.md) (models, skinning,
   animation); [HEAP_ALLOCATOR.md](docs/plans/HEAP_ALLOCATOR.md) (the EE heap, which replaced dlmalloc);
-  [OFFSCREEN_RENDERING.md](docs/plans/OFFSCREEN_RENDERING.md) (VX4: mirrors, screen copies, full-screen effects).
+  [OFFSCREEN_RENDERING.md](docs/plans/OFFSCREEN_RENDERING.md) (VX4: mirrors, screen copies, full-screen effects);
+  [CHARACTER_SHADOWS.md](docs/plans/CHARACTER_SHADOWS.md) (blob, planar and stencil-like shadows under characters).
 - [docs/reference/](docs/reference/): how built subsystems work and why (the rules' long forms, and
   [flashlight.md](docs/reference/flashlight.md), [decals.md](docs/reference/decals.md)).
 - [docs/CVARS.md](docs/CVARS.md): implemented backend cvars; add each one with its

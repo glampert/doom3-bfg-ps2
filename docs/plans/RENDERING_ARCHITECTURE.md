@@ -1296,7 +1296,8 @@ viewer is outside the volume. Interactions then draw with stencil EQUAL 128.
 | L3 reference | Every light's volume, prelight volumes retained | 1.6 to 3.9 ms for six lights, plus 1.2 to 4.9 MB of volume data | | parity; the validation reference for the baker |
 
 Costs assume 50% of the manual's peak fill and are not measurements. L0 ships first; L2 is
-scheduled after the frame budget is measured on hardware (section 19).
+scheduled after the frame budget is measured on hardware (section 19). L0's characters are planned in
+detail in [CHARACTER_SHADOWS.md](CHARACTER_SHADOWS.md): a blob shadow first, then planar.
 
 ### 9.4 Counter stencil in code
 
