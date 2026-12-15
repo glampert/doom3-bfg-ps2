@@ -33,6 +33,7 @@ static Stats s_stats = {};
 
 #if PS2_D3BFG_DEBUG
 static const char * s_eyeProjector = nullptr;
+static u32 s_eyeProjectorCount = 1;
 static bool s_dynamicLights = true;
 #endif
 
@@ -77,7 +78,9 @@ static vu::Projector EyeProjector(const renderView_t & camera)
 // the 64 texels of id's falloff image, less half a texel: the world programs' tent of one texel at
 // each end is all but flat. A point light's runs across its box along z; scaled to 0..2 the tent
 // peaks at the light's height and fades to its top and bottom, as id's default falloff image does.
-static vu::Projector LightProjector(const idRenderLightLocal & light)
+// A light stage's texture matrix (a rotating impact flash) goes into S and T as id's backend bakes it
+// into the light's texgen (RB_BakeTextureMatrixIntoTexgen): its third column multiplies Q.
+static vu::Projector LightProjector(const idRenderLightLocal & light, const float (*textureMatrix)[3])
 {
     const bool point = light.parms.pointLight;
     const float falloffScale = point ? 2.0f : 64.0f;
@@ -94,6 +97,18 @@ static vu::Projector LightProjector(const idRenderLightLocal & light)
         }
     }
 
+    if (textureMatrix != nullptr)
+    {
+        for (u32 axis = 0; axis < 4; ++axis)
+        {
+            const float s = m.m[axis][0];
+            const float t = m.m[axis][1];
+            const float q = m.m[axis][2];
+            m.m[axis][0]  = textureMatrix[0][0] * s + textureMatrix[0][1] * t + textureMatrix[0][2] * q;
+            m.m[axis][1]  = textureMatrix[1][0] * s + textureMatrix[1][1] * t + textureMatrix[1][2] * q;
+        }
+    }
+
     if (!point)
     {
         m.m[3][3] -= 0.5f;
@@ -105,16 +120,26 @@ static vu::Projector LightProjector(const idRenderLightLocal & light)
     return projector;
 }
 
-// A light's colour as id's front end evaluates its shader for the view (R_AddSingleLight): every stage
-// whose condition holds, its colour registers summed per channel (each under 0.001 dropped).
-static idVec3 LightColor(const idRenderLightLocal & light, const viewDef_t & view)
+// A light's look this view, from its shader's registers as id's front end evaluates them
+// (R_AddSingleLight): its colour, every stage whose condition holds summed per channel (each under 0.001
+// dropped), and the texture matrix of the first such stage that has one.
+struct LightLook
+{
+    idVec3 color;
+    float matrix[2][3];
+    bool hasMatrix;
+};
+
+static LightLook EvaluateLight(const idRenderLightLocal & light, const viewDef_t & view)
 {
     const idMaterial * const shader = light.lightShader;
-    idVec3 color(0.0f, 0.0f, 0.0f);
+    LightLook look = {};
+    idVec3 & color = look.color;
+    color.Zero();
 
     if (shader == nullptr || shader->GetNumRegisters() <= 0)
     {
-        return color;
+        return look;
     }
 
     float * const registers = static_cast<float *>(R_FrameAlloc(shader->GetNumRegisters() * static_cast<int>(sizeof(float)), FRAME_ALLOC_SHADER_REGISTER));
@@ -135,9 +160,30 @@ static idVec3 LightColor(const idRenderLightLocal & light, const viewDef_t & vie
             const float value = registers[lightStage->color.registers[channel]];
             color[channel] += value >= 0.001f ? value : 0.0f;
         }
+
+        if (lightStage->texture.hasMatrix && !look.hasMatrix)
+        {
+            for (int row = 0; row < 2; ++row)
+            {
+                for (int column = 0; column < 3; ++column)
+                {
+                    look.matrix[row][column] = registers[lightStage->texture.matrix[row][column]];
+                }
+
+                // id keeps scrolls from growing the offset without bound (RB_GetShaderTextureMatrix).
+                float & offset = look.matrix[row][2];
+
+                if (offset < -40.0f || offset > 40.0f)
+                {
+                    offset -= static_cast<float>(static_cast<int>(offset));
+                }
+            }
+
+            look.hasMatrix = true;
+        }
     }
 
-    return color;
+    return look;
 }
 
 // Gives the world pass the lights it projects this view (RENDERING_ARCHITECTURE.md 8.4): of the lights
@@ -155,8 +201,17 @@ static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level
     if (s_eyeProjector != nullptr)
     {
         const vu::Projector projector = EyeProjector(camera);
-        world::SetProjector(0, &projector, kWhite, s_eyeProjector);
-        world::SetProjector(1, nullptr, kWhite, nullptr);
+
+        for (u32 slot = 0; slot < s_eyeProjectorCount; ++slot)
+        {
+            world::SetProjector(slot, &projector, kWhite, s_eyeProjector);
+        }
+
+        if (s_eyeProjectorCount < world::kMaxProjectors)
+        {
+            world::SetProjector(s_eyeProjectorCount, nullptr, kWhite, nullptr);
+        }
+
         return;
     }
 
@@ -170,7 +225,7 @@ static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level
     struct Chosen
     {
         const idRenderLightLocal * light;
-        idVec3 color;
+        LightLook look;
         float score;
     };
 
@@ -190,7 +245,8 @@ static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level
             continue;
         }
 
-        const idVec3 color = LightColor(*light, view);
+        const LightLook look = EvaluateLight(*light, view);
+        const idVec3 & color = look.color;
         const float brightest = Max(color.x, Max(color.y, color.z));
 
         if (brightest <= 0.0f)
@@ -218,7 +274,7 @@ static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level
 
         if (at < world::kMaxProjectors)
         {
-            chosen[at] = { light, color, score };
+            chosen[at] = { light, look, score };
         }
     }
 
@@ -228,11 +284,12 @@ static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level
 
         for (int channel = 0; channel < 3; ++channel)
         {
-            const float value = chosen[slot].color[channel] * 128.0f;
+            const float value = chosen[slot].look.color[channel] * 128.0f;
             color[channel] = static_cast<u8>(value <= 0.0f ? 0.0f : value >= 255.0f ? 255.0f : value + 0.5f);
         }
 
-        const vu::Projector projector = LightProjector(*chosen[slot].light);
+        const LightLook & look = chosen[slot].look;
+        const vu::Projector projector = LightProjector(*chosen[slot].light, look.hasMatrix ? look.matrix : nullptr);
         world::SetProjector(slot, &projector, color, chosen[slot].light->lightShader->GetName());
     }
 
@@ -799,9 +856,11 @@ PS2_COLD_FUNC void SetDynamicLights(bool on)
     s_dynamicLights = on;
 }
 
-PS2_COLD_FUNC void SetEyeProjector(const char * material)
+PS2_COLD_FUNC void SetEyeProjector(const char * material, unsigned count)
 {
+    PS2_AssertMsg(count >= 1 && count <= world::kMaxProjectors, "eye projector count out of range");
     s_eyeProjector = material;
+    s_eyeProjectorCount = count;
 
     if (material == nullptr)
     {

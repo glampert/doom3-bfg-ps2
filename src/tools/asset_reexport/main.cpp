@@ -2827,6 +2827,8 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
     // projected light (_noFalloff), and takes the light's colour from its def at run time.
     std::string projectorReport;
     std::size_t projectorBytes = 0;
+    // Lights sharing an image (the imp's fireball and its impact flash) share its texture.
+    std::map<std::string, std::uint32_t> projectorTextures;
 
     const auto CookProjector = [&](const MaterialInfo & info, const std::string & material, std::uint32_t & index) -> bool
     {
@@ -2853,6 +2855,14 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         GstxV2Texture check;
         const std::string name = GeneratedImageName(mapped.front()->map, kTextureUsageLight);
 
+        if (const auto shared = projectorTextures.find(name); shared != projectorTextures.end())
+        {
+            index = shared->second;
+            projectorReport += std::string(projectorReport.empty() ? "" : ",") + "\n    { \"material\": " + JsonString(material) + ", \"image\": " +
+                               JsonString(name) + ", \"texture\": " + std::to_string(index) + ", \"shared\": true }";
+            return true;
+        }
+
         if (!catalog.Read(name, bytes, error) || !DecodeBimage(bytes, 0, pixels, error) ||
             !CookProjectorImage(pixels, job.projectorExtent, image, error) || !WriteGstxV2(image, file, error) || !ReadGstxV2(file, check, error))
         {
@@ -2860,6 +2870,7 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         }
 
         index = static_cast<std::uint32_t>(pack.textures.size());
+        projectorTextures.emplace(name, index);
         pack.textures.push_back(std::move(file));
         pack.textureFlags.push_back(kD3txFlagProjector);
         projectorBytes += static_cast<std::size_t>(check.blocks) * kGsBlockBytes;
@@ -3871,15 +3882,20 @@ static bool BakeWorldLighting(ResourceCatalog & catalog, const std::map<std::str
 }
 
 // The light materials the PS2 draws as projector lights besides the flashlight (RENDERING_ARCHITECTURE.md
-// 8.4, DL1): every weapon's flash shader (mtr_flashShader, its muzzle light) and the shader of each map
-// light bound to a mover or joint (the bake's class E, which it leaves out). Each joins the world's
-// materials as a projected light's does; one the projector cannot draw (more than one image stage, its
-// own falloff image, a texture matrix) is left out and named in 'refused'.
+// 8.4, DL1 and DL2): every class's flash shader (mtr_flashShader, its muzzle light), projectile lights
+// (mtr_light_shader in flight, mtr_explode_light_shader at the impact) and exploding moveables'
+// (mtr_lightexplode), the light actions of the fx declarations the map's entities and the classes name,
+// and the shader of each map light bound to a mover or joint (the bake's class E, which it leaves out).
+// Each joins the world's materials as a projected light's does; one the projector cannot draw (more than
+// one image stage, its own falloff image) is left out and named in 'refused'. A texture matrix is the
+// scene's to apply to the light's projection (scene.cpp, LightProjector).
 struct DynamicLightMaterials
 {
     std::set<std::string> materials;
     std::vector<std::string> refused;
     std::size_t flashShaders = 0;
+    std::size_t projectileShaders = 0;
+    std::size_t fxShaders = 0;
     std::size_t boundLights = 0;
 };
 
@@ -3896,6 +3912,70 @@ static bool AddDynamicLightMaterials(ResourceCatalog & catalog, const EntityDefs
         if (shader != nullptr && !shader->empty() && wanted.insert(Lowercase(*shader)).second)
         {
             ++found.flashShaders;
+        }
+
+        for (const char * key : { "mtr_light_shader", "mtr_explode_light_shader", "mtr_lightexplode" })
+        {
+            shader = FindEntityDefKey(defs, className, key);
+
+            if (shader != nullptr && !shader->empty() && wanted.insert(Lowercase(*shader)).second)
+            {
+                ++found.projectileShaders;
+            }
+        }
+    }
+
+    // An fx's light actions (light "shader", r, g, b, radius), for the fx declarations a value names
+    // (func_fx's fx key, a class's fx_* keys), as AddParticleMaterials finds their particles.
+    std::map<std::string, std::vector<std::string> > effects;
+    std::vector<std::uint8_t> bytes;
+    std::string error;
+
+    for (const auto & [name, entry] : catalog.Entries())
+    {
+        if (name.rfind("fx/", 0) != 0 || name.size() <= 3 || name.compare(name.size() - 3, 3, ".fx") != 0)
+        {
+            continue;
+        }
+
+        if (!catalog.Read(name, bytes, error) ||
+            !ParseDeclValues(std::string_view(reinterpret_cast<const char *>(bytes.data()), bytes.size()), "fx", { "light" }, effects, error))
+        {
+            return Fail(entry.name + ": " + error);
+        }
+    }
+
+    const auto AddEffectLights = [&](const std::string & value)
+    {
+        const auto effect = effects.find(Lowercase(value));
+
+        if (effect == effects.end())
+        {
+            return;
+        }
+
+        for (const std::string & shader : effect->second)
+        {
+            if (!shader.empty() && wanted.insert(shader).second)
+            {
+                ++found.fxShaders;
+            }
+        }
+    };
+
+    for (const MapEntity & entity : entities)
+    {
+        for (const auto & [key, value] : entity.keys)
+        {
+            AddEffectLights(value);
+        }
+    }
+
+    for (const auto & [className, def] : defs)
+    {
+        for (const auto & [key, value] : def.keys)
+        {
+            AddEffectLights(value);
         }
     }
 
@@ -3930,18 +4010,19 @@ static bool AddDynamicLightMaterials(ResourceCatalog & catalog, const EntityDefs
         const MaterialInfo & info = declared.at(material);
         const std::string falloff = Lowercase(info.lightFalloffImage);
         std::size_t mapped = 0;
-        bool matrix = false;
+        std::string image;
 
         for (const MaterialStage & stage : info.stages)
         {
             mapped += stage.map.empty() ? 0U : 1U;
-            matrix = matrix || std::any_of(stage.matrixRoots.begin(), stage.matrixRoots.end(), [](int root) { return root >= 0; });
+            image = stage.map.empty() ? image : stage.map;
         }
 
+        // A class may name a light whose image only another level's containers hold (an expansion's).
         const char * reason = info.fogLight || info.blendLight ? "a fog or blend light"
                               : mapped != 1                   ? "not one image stage"
                               : !falloff.empty() && falloff != "_nofalloff" ? "its own falloff image"
-                              : matrix                        ? "a texture matrix"
+                              : catalog.Find(GeneratedImageName(image, kTextureUsageLight)) == nullptr ? "its image is not in the containers"
                                                               : nullptr;
 
         if (reason != nullptr)
@@ -4149,6 +4230,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         }
 
         std::cout << "dynamic lights: " << dynamicLights.materials.size() << " materials (" << dynamicLights.flashShaders << " flash shaders, "
+                  << dynamicLights.projectileShaders << " projectile and explosion shaders, " << dynamicLights.fxShaders << " fx shaders, "
                   << dynamicLights.boundLights << " bound map lights), " << dynamicLights.refused.size() << " refused\n";
 
         for (const std::string & refusal : dynamicLights.refused)

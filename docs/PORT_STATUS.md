@@ -7957,6 +7957,43 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Projectile, explosion and fx lights; the cost of a light (DL2, 2026-12-15)
+
+The lights of fireballs, plasma, the BFG, impacts, exploding barrels and fx files draw through the projector
+like DL1's muzzle flashes (RENDERING_ARCHITECTURE 8.4, "Dynamic lights").
+
+- **Cook:** besides the flash shaders and bound map lights, the dynamic lights now take every class's
+  `mtr_light_shader`, `mtr_explode_light_shader` and `mtr_lightexplode`, and the `light` actions of the fx
+  declarations the map's entities and the classes name. A light whose image the job's containers lack (an
+  expansion's `lanternglow`, `spawnflash`) is refused by name instead of stopping the cook, and lights sharing an
+  image share its texture. mars_city1 cooks 12 (7 before: `impflash`, `impflyflash`, `baronflash`, `bfg_flare` and
+  `squareblast` join), 233,472 bytes of VRAM over the map (171,008), and refuses 7.
+- **Texture matrices:** a light stage's matrix (`impflash`'s `rotate time * 3.7`, `bfg_flare`'s) no longer refuses
+  the light. The scene evaluates it with the colour and bakes it into the projector's S and T rows as id's backend
+  does (`RB_BakeTextureMatrixIntoTexgen`: its third column multiplies Q).
+- **Models culled to the light:** each model transform keeps its entity's world box (`ModelBounds`, the render
+  entity's bounds through its axis and origin), and a light's phase draws only the model batches whose box reaches
+  its volume, in the plan and the draw alike. Before, every opaque model batch drew in every light's phase. In the
+  mess hall fight below the cull leaves out 41 to 185 model batches a light.
+- **The cost of a light:** the frame log has two new columns, `proj_lights` and `proj_batches`, and debug
+  `ps2_world projector on N` projects the eye light in N phases. The world gate's 240-frame tour (debug, NTSC,
+  serial frames), from 0 to 3 eye lights: each adds 186 batches to the view's 544, 7,190 vertices drawn twice,
+  about 20 KB of chain and 2.1 to 2.5 ms of EE view time; by the console's VU1 fit (52.2 cycles a vertex) about
+  2.5 ms of VU1, against 4.2 ms for the whole view. A fireball's 96-unit point light in the mess hall, with two
+  imps and two seated marines in view, drew 63 to 76 area batches and 78 to 118 model batches: a small light near
+  characters costs nearly as much as one over the whole view, since a character's box is all or nothing.
+- **Settled:** `kMaxProjectors` stays 3, and `kProjectorBatchBudget` (384 area and model batches a view) caps what
+  they cost together: the first light always draws, and a later one that would pass the budget is left out by the
+  plan (`over_budget=` on the `PROJECTOR` line). The flashlight and a fireball fit (about 350); a third light
+  over a crowded room does not. The fight's two lights came to at most 335. The console still has to time it.
+- **Seen** (PCSX2, debug 128 MB, section 1, two imps attacking a god-mode player): the fireballs in flight
+  (`impflyflash`) and their impacts (`impflash`, rotating) are the lights the scene picks; a fireball lights the
+  floor and the HUD's corner warm yellow (`docs/images/renderer-dynamic-lights-dl2-imp-fireball-ntsc.png`: dynamic
+  lights off, on, and their difference times 4, game time stopped).
+- **Acceptance:** debug `test-world-retail` (the eye light's captures still held to the reference),
+  `test-map-retail` (both sessions), `test-models-retail` and `test-map-characters-retail` pass on NTSC and PAL;
+  debug, release and the 128 MB debug build build; `test-host` and the 497 script tests pass.
+
 ## Translucent surfaces nudged toward the eye (2026-12-15)
 
 The mess hall's vending machines lost whole triangles of their lit fronts, which shifted as the camera moved.
@@ -7972,7 +8009,7 @@ The mess hall's vending machines lost whole triangles of their lit fronts, which
 - **Seen** (PCSX2, debug 128 MB, section 1): three kitchen views before and after
   (`docs/images/renderer-translucent-depth-bias-ntsc.png`): the fronts draw whole, and a hand session around them.
 - **Acceptance:** debug `test-world` passes on NTSC and PAL and release builds. Debug `test-world-retail` and
-  `test-map-retail` were stopped for the hand session and have not run on this change yet.
+  `test-map-retail` were stopped for the hand session; both passed on NTSC and PAL with DL2 on top of it.
 
 ## Monsters to spawn in mars_city1 (2026-12-15)
 

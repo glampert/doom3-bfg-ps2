@@ -93,8 +93,10 @@ PS2_COLD_FUNC void LogGuiPlaces(const idRenderWorld & world);
 #if PS2_D3BFG_DEBUG
 // The projector's debug light: on, every view projects 'material' (a projected light's material) from
 // the eye along the view, in id's flashlight frustum (weapon_flashlight_new: 1,280 units ahead, 640 up
-// and right) with its default falloff; off (null) leaves the projector to the game.
-PS2_COLD_FUNC void SetEyeProjector(const char * material);
+// and right) with its default falloff, in 'count' projector slots (1 to world::kMaxProjectors: the same
+// light drawn in that many phases, to measure what a light costs); off (null) leaves the projector to
+// the game.
+PS2_COLD_FUNC void SetEyeProjector(const char * material, unsigned count = 1);
 
 // Logs every light def of 'world' the projector could draw (PROJLIGHT: not baked, its shader one of the
 // level's projector materials): shader, whether a point light, origin, the views it is allowed in and

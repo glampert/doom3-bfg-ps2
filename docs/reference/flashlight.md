@@ -144,13 +144,17 @@ alpha. `model_skin` grew from 460 to 560 instructions.
 
 After the area batches the projector phase draws each opaque skinned batch twice, with the light's rows
 times the entity's transform (`SetProjector` per entity), so the light lands in the model's own space.
+Only the batches of entities whose world box (`ModelBounds`, the render entity's bounds through its
+transform) reaches the light's volume draw (DL2); a character is in or out whole.
 The view weapon is one of them; its depth hack changes only its window depth.
 
 ## Testing and debugging
 
 - **Debug commands.** `ps2_world projector on|off|status`: the flashlight's image projected from the
-  eye along the view in its frustum, in place of the game's light; `status` logs a `PROJECTOR` line
-  (the light, area batches drawn and culled, model batches drawn) and every projected light def
+  eye along the view in its frustum, in place of the game's lights (`on N` draws it in N phases, to
+  measure what a light costs on the frame log's `proj_lights` and `proj_batches`); `status` logs a `PROJECTOR` line
+  (the light, area and model batches drawn and culled, the lights drawn and those the batch budget left
+  out) and every projected light def
   (`PROJLIGHT`). `ps2_models flashlight` presses the flashlight's button for scripted runs, after
   `ps2_models weapons` lifts mars_city1's `no_Weapons`. Set `flashlight_batteryDrainTimeMS -1` only
   after the spawn: set before it, the battery starts at -1, below what `FlashlightOn` needs.
@@ -167,9 +171,9 @@ The view weapon is one of them; its depth hack changes only its window depth.
 - **No surface angle.** The cooked world has no normals, so N.L is left out: a surface seen edge-on near
   the light gets its full brightness. Cooking normals would cost 16 bytes a vertex across the map.
 - **Decals** are not lit: the cooked translucent ones and the runtime ones (bullet holes, scorches) darken
-  or add over the frame in the material passes, after the projector phase. **Models** are not culled to
-  the light's volume.
+  or add over the frame in the material passes, after the projector phase.
 - **No shadows.** The light passes through walls inside its frustum. id's flashlight casts none in the
   retail defaults either (`g_weaponShadows 0`, `idWeapon` sets `muzzleFlash.noShadows`); a projected
   shadow texture behind a Flashlight Shadows option is R6's.
-- **One projected light** a view, and only in 32-bit draw buffers.
+- **Three projected lights** a view at most (the flashlight with muzzle flashes, projectile and fx lights since
+  DL1 and DL2), within 384 projector batches a view past the first light, and only in 32-bit draw buffers.

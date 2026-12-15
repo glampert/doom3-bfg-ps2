@@ -39,15 +39,16 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       `kPatternDetailShare` (lightmap.cpp, 0.1; 0.2 halves the masks' texels and keeps 63 % of their detail) or
       coarsen `"pattern_luxel"`.
 
-- [ ] Dynamic lights' rest (8.4; DL1 draws weapon flashes and bound map lights through the projector, three a
-      view): DL2, projectile and explosion lights (`mtr_light_shader`, `mtr_explode_light_shader`) and fx lights
-      cooked the same way, the cost of a light measured on the frame log and `kMaxProjectors` settled; DL3, the
-      dynamic lights added into each entity's ambient colour; the light materials refused now (their own
-      falloff image, as `lights/defaultpointlight`; a texture matrix, as `bfg_flare` and `fanblade3`; two
-      image stages, as `squarelight_breakable_off`); a point light's falloff from its image rather than a tent.
+- [ ] Dynamic lights' rest (8.4; DL1 and DL2 draw weapon flashes, bound map lights, projectile, explosion and fx
+      lights through the projector, three a view under `kProjectorBatchBudget`): DL3, the dynamic lights added
+      into each entity's ambient colour; the light materials refused now (their own falloff image, as
+      `lights/defaultpointlight` and `spectrumlight`; two image stages, as `squarelight_breakable_off`); a point
+      light's falloff from its image rather than a tent; model batches culled to a light one by one (a
+      character's box is all or nothing: a fireball's 96-unit light among characters drew 78 to 118 of their
+      batches); the budget (384 batches a view) timed on a console.
       If VU1 room is ever needed, upload the programs on demand (the system was built for it).
 - [ ] The flashlight's rest ([flashlight.md](reference/flashlight.md)): decals (runtime and cooked
-      translucent ones) lit by the projector; models culled to its lit volume; destination-alpha ownership written down per pass
+      translucent ones) lit by the projector; destination-alpha ownership written down per pass
       sequence (10.3).
 - [ ] Fog and blend lights through the projective path (8.6).
 - [ ] Spike: CLUT-relight normal mapping on one brick quad (10.2); adopt or drop.

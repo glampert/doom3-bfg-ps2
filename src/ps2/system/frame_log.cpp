@@ -117,6 +117,8 @@ struct Row
     u32 batches;
     u32 litBatches;
     u32 passBatches;
+    u32 projectorLights;
+    u32 projectorBatches;
     u32 vertices;
     u32 packetQwords;
     u32 chainBytes;
@@ -265,6 +267,8 @@ void Capture(const Counters & before, const Counters & now)
     row.batches = now.draw.batches - before.draw.batches;
     row.litBatches = now.draw.litBatches - before.draw.litBatches;
     row.passBatches = now.draw.passBatches - before.draw.passBatches;
+    row.projectorLights = now.draw.projectorLights - before.draw.projectorLights;
+    row.projectorBatches = now.draw.projectorBatches - before.draw.projectorBatches;
     row.vertices = now.draw.vertices - before.draw.vertices;
     row.packetQwords = now.draw.packetQwords - before.draw.packetQwords;
     row.chainBytes = renderer::dma::GetStats().frameBytes;
@@ -429,7 +433,7 @@ PS2_COLD_FUNC void WriteRows(Writer & writer, const Counters & last)
 #endif // PS2_D3BFG_GPU_SAMPLER
 
     writer.Line("FLOG#hdr,frame,frame_us,game_us,view_us,ui_us,submit_us,gpu_us,%svsync_us,io_us,stream_wait_ms,area,areas,entities,"
-                "batches,lit_batches,pass_batches,vertices,packet_bytes,chain_bytes,kicks,drains,presents,vsyncs,uploads,upload_bytes,"
+                "batches,lit_batches,pass_batches,proj_lights,proj_batches,vertices,packet_bytes,chain_bytes,kicks,drains,presents,vsyncs,uploads,upload_bytes,"
                 "evictions,pass_evictions,stream_loads,stream_bytes,stream_misses,fallbacks,pass_fallbacks,loader_bytes,chunks,seeks,"
                 "queue,copy_bytes,resident_bytes,area_loads,area_load_bytes,area_wait_ms,area_bytes,x,y,z,yaw\n",
                 kGpuColumns);
@@ -445,12 +449,12 @@ PS2_COLD_FUNC void WriteRows(Writer & writer, const Counters & last)
                         row.listEntries, row.clips, row.emptyClips, row.rejects);
 #endif // PS2_D3BFG_GPU_SAMPLER
 
-        writer.Line("FLOG,%u,%u,%u,%u,%u,%u,%u,%s%u,%u,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,"
+        writer.Line("FLOG,%u,%u,%u,%u,%u,%u,%u,%s%u,%u,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,"
                     "%u,%u,%u,%u,%u,%d,%d,%d,%d\n",
                     index, Microseconds(row.frameCycles), Microseconds(row.gameCycles), Microseconds(row.viewCycles),
                     Microseconds(row.uiCycles), Microseconds(row.submitCycles), Microseconds(row.gpuCycles), gpu, Microseconds(row.vsyncCycles),
                     Microseconds(row.ioCycles), row.streamWaitMs, static_cast<int>(row.area), row.areas, row.entities, row.batches,
-                    row.litBatches, row.passBatches, row.vertices, row.packetQwords * 16U, row.chainBytes, row.kicks, row.drains,
+                    row.litBatches, row.passBatches, row.projectorLights, row.projectorBatches, row.vertices, row.packetQwords * 16U, row.chainBytes, row.kicks, row.drains,
                     row.presents, row.vsyncs, row.uploads, row.uploadBytes, row.evictions, row.passEvictions, row.streamLoads,
                     row.streamBytes, row.streamMisses, row.fallbacks, row.passFallbacks, row.loaderBytes, row.chunks, row.seeks,
                     row.queue, row.copyBytes, row.residentBytes, row.areaLoads, row.areaLoadBytes, row.areaWaitMs, row.areaBytes,

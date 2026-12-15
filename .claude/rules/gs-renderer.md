@@ -212,7 +212,11 @@ coordinates; CLUTs; VRAM and mipmaps.
   `world::kMaxProjectors` (3) lights a view, a phase each (`SetProjector(slot, ...)`): any light def the portal
   flow reached that `idLight` did not mark baked (`world::MarkLightDef`: unbound map lights are the bake's),
   with a cooked projector material (the job's `dynamic_lights`: weapon flashes, bound map lights), point
-  lights included (their falloff coordinate scaled 0..2 into a centred tent), its colour id's registers. Lightmapped alone, the phase
+  lights included (their falloff coordinate scaled 0..2 into a centred tent), its colour id's registers. DL2 (2026-12-15)
+  adds projectile, explosion and fx lights, bakes a light stage's texture matrix into the rows' S and T (the scene,
+  `LightProjector`), draws a light's models only where their entity's box (`ModelBounds`) reaches it, and leaves out a
+  later light whose batches would take the view past `kProjectorBatchBudget` (384), decided in the plan and followed
+  by the draw. Lightmapped alone, the phase
   adds the untextured colour, which the retail world gate holds to `world_reference.py`'s projector.
   Debug `ps2_world projector on|off|status`.
 - **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records

@@ -40,6 +40,9 @@ namespace
 // The world materials of recently drawn idMaterials, direct mapped by pointer.
 static constexpr u32 kMaterialCache = 32;
 
+// The box of a transform no light culls (decals, particles: never drawn in a projector phase).
+static constexpr ModelBounds kUnbounded = { { -1.0e30f, -1.0e30f, -1.0e30f }, { 1.0e30f, 1.0e30f, 1.0e30f } };
+
 // The vertex and colour block alpha: 0x80 is 1.0.
 static constexpr u8 kAlpha = 0x80;
 
@@ -2119,6 +2122,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                                    { axis[2].x, axis[2].y, axis[2].z, 0.0f },
                                                    { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
                 models->depths[transform] = { 1.0f, 0.0f, kDecalDepthBias };
+                models->bounds[transform] = kUnbounded;
                 AddDecals(*models, context, level, *def->decals, static_cast<u16>(transform), view.renderView.time[0]);
             }
         }
@@ -2150,6 +2154,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                                    { axis[2].x, axis[2].y, axis[2].z, 0.0f },
                                                    { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
                 models->depths[transform] = { 1.0f, parms.modelDepthHack, 0.0f };
+                models->bounds[transform] = kUnbounded;
                 const idVec3 & left = view.renderView.viewaxis[1];
                 const idVec3 & up = view.renderView.viewaxis[2];
                 const idVec3 eye = view.renderView.vieworg - parms.origin;
@@ -2214,6 +2219,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                                { axis[2].x, axis[2].y, axis[2].z, 0.0f },
                                                { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
             models->depths[transform] = { 1.0f, parms.modelDepthHack, 0.0f };
+            models->bounds[transform] = kUnbounded;
             bool drawn = false;
 
             for (int index = 0; index < model->NumSurfaces(); ++index)
@@ -2358,6 +2364,9 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                            { axis[2].x, axis[2].y, axis[2].z, 0.0f },
                                            { parms.origin.x, parms.origin.y, parms.origin.z, 1.0f } }};
         models->depths[transform] = { parms.weaponDepthHack ? kWeaponDepthScale : 1.0f, parms.modelDepthHack, 0.0f };
+        idBounds box;
+        box.FromTransformedBounds(parms.bounds, parms.origin, parms.axis);
+        models->bounds[transform] = { { box[0].x, box[0].y, box[0].z }, { box[1].x, box[1].y, box[1].z } };
         s_stats.depthHacks += parms.weaponDepthHack || parms.modelDepthHack != 0.0f ? 1U : 0U;
         ++s_stats.entities;
 

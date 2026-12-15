@@ -1080,22 +1080,32 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         return;
     }
 
-    // The projector's debug light (the flashlight's image projected from the eye along the view), and
-    // the last pass's projector phase.
-    if (strcmp(verb, "projector") == 0 && args.Argc() == 3)
+    // The projector's debug light (the flashlight's image projected from the eye along the view, in up to
+    // world::kMaxProjectors phases: on N), and the last pass's projector phase.
+    if (strcmp(verb, "projector") == 0 && (args.Argc() == 3 || (args.Argc() == 4 && strcmp(args.Argv(2), "on") == 0)))
     {
         const bool on = strcmp(args.Argv(2), "on") == 0;
+        const int count = args.Argc() == 4 ? atoi(args.Argv(3)) : 1;
+
+        if (count < 1 || count > static_cast<int>(ps2::renderer::world::kMaxProjectors)) [[unlikely]]
+        {
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world projector on takes 1 to %u lights\n",
+                     ps2::renderer::world::kMaxProjectors);
+            return;
+        }
 
         if (strcmp(args.Argv(2), "status") == 0)
         {
             u32 drawn = 0;
             u32 culled = 0;
             u32 models = 0;
+            u32 modelsCulled = 0;
             u32 lights = 0;
+            u32 overBudget = 0;
             const char * material = nullptr;
-            const bool drew = ps2::renderer::world::LastProjector(drawn, culled, models, lights, material);
-            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PROJECTOR light=%s batches=%u culled=%u models=%u lights=%u\n", drew ? material : "none", drawn,
-                     culled, models, lights);
+            const bool drew = ps2::renderer::world::LastProjector(drawn, culled, models, modelsCulled, lights, overBudget, material);
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] PROJECTOR light=%s batches=%u culled=%u models=%u models_culled=%u lights=%u over_budget=%u\n",
+                     drew ? material : "none", drawn, culled, models, modelsCulled, lights, overBudget);
 
             if (const idRenderWorld * const gameWorld = common->RW(); gameWorld != nullptr)
             {
@@ -1111,8 +1121,8 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
             return;
         }
 
-        ps2::renderer::scene::SetEyeProjector(on ? "lights/flashlight5" : nullptr);
-        ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD projector %s\n", on ? "on" : "off");
+        ps2::renderer::scene::SetEyeProjector(on ? "lights/flashlight5" : nullptr, static_cast<u32>(count));
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD projector %s %d\n", on ? "on" : "off", on ? count : 0);
         return;
     }
 

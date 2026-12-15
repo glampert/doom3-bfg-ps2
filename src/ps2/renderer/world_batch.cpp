@@ -45,11 +45,12 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     const u32 colorsBytes = 2U * kMaxModelTransforms * kModelColorQwords * 16U;
     const u32 transformsBytes = static_cast<u32>(sizeof(math::Mat4)) * kMaxModelTransforms;
     const u32 depthsBytes = (static_cast<u32>(sizeof(ModelDepth)) * kMaxModelTransforms + 15U) & ~15U;
+    const u32 boundsBytes = (static_cast<u32>(sizeof(ModelBounds)) * kMaxModelTransforms + 15U) & ~15U;
     const u32 drawsBytes = (static_cast<u32>(sizeof(ModelDraw)) * kMaxModelDraws + 63U) & ~63U;
     const u32 spriteBytes = 2U * kSpritePacketBytes;
     const u32 decalBytes = 2U * kDecalPacketBytes;
     const u32 particleBytes = 2U * kParticlePacketBytes;
-    const u32 bytes = headBytes + colorsBytes + transformsBytes + depthsBytes + drawsBytes + spriteBytes + decalBytes + particleBytes;
+    const u32 bytes = headBytes + colorsBytes + transformsBytes + depthsBytes + boundsBytes + drawsBytes + spriteBytes + decalBytes + particleBytes;
     u8 * const block = static_cast<u8 *>(system::heap::TryAlloc(bytes, TAG_RENDER, 64));
 
     if (block == nullptr) [[unlikely]]
@@ -66,6 +67,8 @@ PS2_COLD_FUNC SceneModels * CreateSceneModels()
     cursor += transformsBytes;
     models->depths = static_cast<ModelDepth *>(static_cast<void *>(cursor));
     cursor += depthsBytes;
+    models->bounds = static_cast<ModelBounds *>(static_cast<void *>(cursor));
+    cursor += boundsBytes;
     models->draws = static_cast<ModelDraw *>(static_cast<void *>(cursor));
     cursor += drawsBytes;
     models->spritePackets = cursor;
@@ -340,6 +343,12 @@ const ModelDepth & ModelTransformDepth(u32 index)
 {
     PS2_AssertMsg(s_models != nullptr && index < s_models->transformCount, "a model transform outside the pass's");
     return s_models->depths[index];
+}
+
+const ModelBounds & ModelTransformBounds(u32 index)
+{
+    PS2_AssertMsg(s_models != nullptr && index < s_models->transformCount, "a model transform outside the pass's");
+    return s_models->bounds[index];
 }
 
 const void * ModelColorBlock(u32 index)

@@ -166,6 +166,7 @@ struct ProjectorLight
     const char * name;
     const Level * level;
     u32 material;
+    bool overBudget; // left out of this pass by the plan (kProjectorBatchBudget)
 };
 
 alignas(16) static ProjectorLight s_projectors[kMaxProjectors] = {};
@@ -176,11 +177,13 @@ static u32 s_projectorCount = 0;
 static u32 s_projectorDrawn = 0;
 static u32 s_projectorCulled = 0;
 static u32 s_projectorModels = 0;
+static u32 s_projectorModelsCulled = 0;
+static u32 s_projectorOverBudget = 0;
 static u32 s_projectorLights = 0;
 static const char * s_projectorFirst = nullptr;
 
-// The level's projected lights' materials (IsProjectorMaterial), found once a level.
-static constexpr u32 kMaxProjectorMaterials = 16;
+// The level's projected lights' materials (IsProjectorMaterial), found once a level: mars_city1 has 12.
+static constexpr u32 kMaxProjectorMaterials = 32;
 static const Level * s_projectorsLevel = nullptr;
 static u32 s_projectorMaterials[kMaxProjectorMaterials] = {};
 static u32 s_projectorMaterialCount = 0;
@@ -192,9 +195,9 @@ static bool ProjectorModel(const ModelDraw & draw)
     return !draw.passes && !draw.fading && draw.joints != nullptr && draw.material != kNoModelMaterial;
 }
 
-// Whether a batch's bounds reach a projector's lit volume: none of the six planes has the box wholly
-// behind it (its corner furthest along the plane's normal below 0).
-static bool InProjector(const BatchRecord & batch, const ProjectorLight & light)
+// Whether a box reaches a projector's lit volume: none of the six planes has it wholly behind it (its
+// corner furthest along the plane's normal below 0).
+static bool InProjector(const float (&boundsMin)[3], const float (&boundsMax)[3], const ProjectorLight & light)
 {
     for (const float (&plane)[4] : light.planes)
     {
@@ -202,7 +205,7 @@ static bool InProjector(const BatchRecord & batch, const ProjectorLight & light)
 
         for (u32 axis = 0; axis < 3; ++axis)
         {
-            distance += plane[axis] * (plane[axis] > 0.0f ? batch.boundsMax[axis] : batch.boundsMin[axis]);
+            distance += plane[axis] * (plane[axis] > 0.0f ? boundsMax[axis] : boundsMin[axis]);
         }
 
         if (distance < 0.0f)
@@ -212,6 +215,24 @@ static bool InProjector(const BatchRecord & batch, const ProjectorLight & light)
     }
 
     return true;
+}
+
+static bool InProjector(const BatchRecord & batch, const ProjectorLight & light)
+{
+    return InProjector(batch.boundsMin, batch.boundsMax, light);
+}
+
+// Whether a projector phase draws a model batch: an opaque skinned one whose entity's box reaches the
+// light (DL2: before, every model drew in every light's phase).
+static bool InProjector(const ModelDraw & draw, const ProjectorLight & light)
+{
+    if (!ProjectorModel(draw))
+    {
+        return false;
+    }
+
+    const ModelBounds & bounds = ModelTransformBounds(draw.transform);
+    return InProjector(bounds.min, bounds.max, light);
 }
 
 // The projector phase draws when a light is set, its material is a projected light's in this level,
@@ -1116,13 +1137,45 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
     }
 
     // Then the projector phases', a light at a time: every area batch in its volume again with the
-    // light's image, then its skinned models' (ProjectorModel).
+    // light's image, then its skinned models' (ProjectorModel). The first light always draws; a later
+    // one whose batches would take the view's past kProjectorBatchBudget is left out of the plan and
+    // the draw alike (the scene gives them best first).
+    u32 projectorBatches = 0;
+    s_projectorOverBudget = 0;
+
     for (u32 slot = 0; slot < s_projectorCount; ++slot)
     {
         ProjectorLight & light = s_projectors[slot];
         const u32 projector = ProjectorMaterial(level, light);
+        light.overBudget = false;
 
-        for (u32 index = 0; projector != ~0U && index < s_passCount; ++index)
+        if (projector == ~0U)
+        {
+            continue;
+        }
+
+        u32 batches = 0;
+
+        for (u32 index = 0; index < s_passCount; ++index)
+        {
+            batches += InProjector(sections.batches[level.passOrder[index]], light) ? 1U : 0U;
+        }
+
+        for (u32 index = 0; index < modelCount; ++index)
+        {
+            batches += InProjector(models[index], light) ? 1U : 0U;
+        }
+
+        if (projectorBatches != 0 && projectorBatches + batches > kProjectorBatchBudget)
+        {
+            light.overBudget = true;
+            ++s_projectorOverBudget;
+            continue;
+        }
+
+        projectorBatches += batches;
+
+        for (u32 index = 0; index < s_passCount; ++index)
         {
             const BatchRecord & batch = sections.batches[level.passOrder[index]];
 
@@ -1132,9 +1185,9 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
             }
         }
 
-        for (u32 index = 0; projector != ~0U && index < modelCount; ++index)
+        for (u32 index = 0; index < modelCount; ++index)
         {
-            if (ProjectorModel(models[index]))
+            if (InProjector(models[index], light))
             {
                 PlanProjectorBatch(level.textures, models[index].material, projector, s_texturesEnabled);
             }
@@ -1499,6 +1552,7 @@ void EndPass()
     s_projectorDrawn = 0;
     s_projectorCulled = 0;
     s_projectorModels = 0;
+    s_projectorModelsCulled = 0;
     s_projectorLights = 0;
     s_projectorFirst = nullptr;
 
@@ -1507,12 +1561,15 @@ void EndPass()
         ProjectorLight & projected = s_projectors[slot];
         const u32 projector = ProjectorMaterial(level, projected);
 
-        if (projector == ~0U)
+        if (projector == ~0U || projected.overBudget)
         {
             continue;
         }
 
         ++s_projectorLights;
+#if PS2_D3BFG_FRAME_LOG
+        ++s_drawStats.projectorLights;
+#endif
         s_projectorFirst = s_projectorFirst != nullptr ? s_projectorFirst : projected.name;
         UseMatrix(list, level, kViewMatrix);
         list.SetProjector(projected.projector);
@@ -1555,6 +1612,9 @@ void EndPass()
                            kTagBlockQwords);
             CountBatch(batch, false, true);
             ++s_projectorDrawn;
+#if PS2_D3BFG_FRAME_LOG
+            ++s_drawStats.projectorBatches;
+#endif
         }
 
         // Then the skinned models, as model_skin's projector mode draws them: under each entity's
@@ -1568,8 +1628,9 @@ void EndPass()
         {
             const ModelDraw & draw = models[index];
 
-            if (!ProjectorModel(draw))
+            if (!InProjector(draw, projected))
             {
+                s_projectorModelsCulled += ProjectorModel(draw) ? 1U : 0U;
                 continue;
             }
 
@@ -1621,6 +1682,9 @@ void EndPass()
             }
 
             ++s_projectorModels;
+#if PS2_D3BFG_FRAME_LOG
+            ++s_drawStats.projectorBatches;
+#endif
         }
 
         if (program)
@@ -1714,11 +1778,13 @@ const DrawStats & GetDrawStats()
     return s_drawStats;
 }
 
-bool LastProjector(u32 & drawn, u32 & culled, u32 & models, u32 & lights, const char *& material)
+bool LastProjector(u32 & drawn, u32 & culled, u32 & models, u32 & modelsCulled, u32 & lights, u32 & overBudget, const char *& material)
 {
+    overBudget = s_projectorOverBudget;
     drawn = s_projectorDrawn;
     culled = s_projectorCulled;
     models = s_projectorModels;
+    modelsCulled = s_projectorModelsCulled;
     lights = s_projectorLights;
     material = s_projectorFirst;
     return s_projectorLights != 0;

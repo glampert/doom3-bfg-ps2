@@ -49,7 +49,7 @@ VU_FIT_UNITS = {"vertices": "vertex", "batches": "batch", "lit_batches": "lit ba
                 "empty_clips": "empty clip", "rejects": "reject"}
 # The terms the timed log supplies; the rest come from the counts log.
 VU_FIT_TIMED = ("vertices", "batches", "lit_batches")
-COUNT_COLUMNS = ("batches", "lit_batches", "pass_batches", "vertices", "packet_bytes", "chain_bytes", "uploads", "upload_bytes",
+COUNT_COLUMNS = ("batches", "lit_batches", "pass_batches", "proj_lights", "proj_batches", "vertices", "packet_bytes", "chain_bytes", "uploads", "upload_bytes",
                  "stream_loads", "stream_bytes", "stream_misses", "fallbacks", "pass_fallbacks", "loader_bytes")
 # Frame-time lines: two fields of NTSC (33.3 ms) and of PAL (40 ms), and RENDERING_ARCHITECTURE.md
 # 19's R9 ceilings (no frame above 50 / 60 ms).
@@ -103,7 +103,7 @@ def summarize(log: dict, worst: int = 8) -> dict:
         stages[column] = {"mean": round(sum(values) / len(values)), "p50": percentile(values, 0.5), "p95": percentile(values, 0.95),
                           "p99": percentile(values, 0.99), "max": max(values)}
     counts = {column: {"mean": round(sum(row[column] for row in rows) / len(rows)), "max": max(row[column] for row in rows),
-                       "total": sum(row[column] for row in rows)} for column in COUNT_COLUMNS}
+                       "total": sum(row[column] for row in rows)} for column in COUNT_COLUMNS if column in rows[0]}
     frames = [row["frame_us"] for row in rows]
     over = {str(budget): sum(1 for value in frames if value > budget + JITTER_US) for budget in BUDGETS_US}
     standard = "PAL" if "standard=PAL" in log["notes"].get("label", "") else "NTSC"

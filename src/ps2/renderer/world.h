@@ -187,6 +187,14 @@ struct ModelDepth
     float bias;   // window depth grows by bias (kDecalDepthBias for decals)
 };
 
+// An entity's world-space box this pass (its render entity's bounds through its transform), which the
+// projector phase culls a light's models by; unbounded for the transforms of decals and particles.
+struct ModelBounds
+{
+    float min[3];
+    float max[3];
+};
+
 // A model batch: its packet, its entity's transform (ModelTransform), and its world material
 // (kNoModelMaterial: none the world names, drawn untextured). A skinned batch (the VU path) also names
 // its palette: 'paletteCount' joints, model joint 'palette[i]' of 'joints' (id's jointsInverted, 12
@@ -344,6 +352,7 @@ struct SceneModels
     ModelDraw * draws;
     math::Mat4 * transforms;
     ModelDepth * depths;
+    ModelBounds * bounds;
     u32 * stamps;
     u8 * slots;
     u32 drawCount;
@@ -413,6 +422,7 @@ const ModelStats & LastModelStats();
 const ModelDraw * ModelDraws(u32 & count);
 const math::Mat4 & ModelTransform(u32 index);
 const ModelDepth & ModelTransformDepth(u32 index);
+const ModelBounds & ModelTransformBounds(u32 index);
 
 // The colour block of transform 'index''s entity for the coming pass (its ambient light).
 const void * ModelColorBlock(u32 index);
@@ -582,8 +592,12 @@ void SetModelsEnabled(bool enabled);
 bool ModelsEnabled();
 
 // The projected lights the coming passes draw over their area batches in each one's lit volume, a
-// phase a light (RENDERING_ARCHITECTURE.md 8.4): at most kMaxProjectors.
+// phase a light (RENDERING_ARCHITECTURE.md 8.4): at most kMaxProjectors, and past the first only while
+// their batches (area and model, each drawn twice) stay within kProjectorBatchBudget a view. A light
+// over the whole view (the flashlight) takes about 190 of mars_city1's; a fireball's in a room of
+// characters about 160 (DL2, 2026-12-15).
 static constexpr u32 kMaxProjectors = 3;
+static constexpr u32 kProjectorBatchBudget = 384;
 
 // Sets light 'slot': world_lm's projector rows (vu_memory.vush's Projector), the colour its diffuse
 // pass takes (0x80 = 1.0) and its light material's name, a string that outlives the light. A null
@@ -596,9 +610,9 @@ void SetProjector(u32 slot, const vu::Projector * projector, const u8 (&color)[4
 bool IsProjectorMaterial(const Level & level, const char * material);
 
 // The last pass's projector phases, their lights' together: whether any drew, the area batches drawn
-// twice and those their lit volumes left out, the skinned model batches drawn twice, the lights drawn,
-// and the first light's material.
-bool LastProjector(u32 & drawn, u32 & culled, u32 & models, u32 & lights, const char *& material);
+// twice and those their lit volumes left out, the skinned model batches drawn twice and those left out,
+// the lights drawn, those the batch budget left out, and the first light's material.
+bool LastProjector(u32 & drawn, u32 & culled, u32 & models, u32 & modelsCulled, u32 & lights, u32 & overBudget, const char *& material);
 
 #if PS2_D3BFG_DEBUG
 // The LOD A/B: 0 (the default) takes each material's LOD from its UV density, 1 pins every area and
@@ -631,6 +645,8 @@ struct DrawStats
     u32 passBatches;
     u32 vertices;
     u32 packetQwords;
+    u32 projectorLights;  // the projector phases drawn (a light each)
+    u32 projectorBatches; // their area and model batches (each drawn twice: alpha, then diffuse)
 };
 
 const DrawStats & GetDrawStats();

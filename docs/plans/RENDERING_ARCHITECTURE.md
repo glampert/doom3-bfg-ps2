@@ -1174,6 +1174,15 @@ As built (2026-12-13, R5's first steps):
   (`light_4738`) drew 90 area batches and 8 model batches, and the machine gun's muzzle flash 58 and about
   145 (`docs/images/renderer-dynamic-lights-dl1-ntsc.png`). Debug `ps2_world dynamic on|off` switches them
   for A/B captures.
+- **Projectile, explosion and fx lights** (DL2, 2026-12-15). The cook adds every class's `mtr_light_shader`,
+  `mtr_explode_light_shader` and `mtr_lightexplode` and the fx declarations' `light` actions (12 materials in
+  mars_city1, 233,472 bytes of VRAM over the map); a light stage's texture matrix is baked into the projector's
+  S and T rows by the scene, as id's backend does. A light's phase draws only the model batches whose entity's
+  box reaches its volume. Measured on the world gate's tour, a light over the whole view adds 186 batches (34 %),
+  about 2.5 ms of VU1 by the console's fit and 2.1 to 2.5 ms of debug EE; a fireball's 96-unit light among
+  characters costs nearly as much through their batches. `kMaxProjectors` stays 3 under a budget of 384 projector
+  batches a view (`kProjectorBatchBudget`): the first light always draws, a later one past the budget is left
+  out of the plan and the draw. PORT_STATUS "Projectile, explosion and fx lights; the cost of a light".
 - **The whole path** is explained in [flashlight.md](../reference/flashlight.md).
 - **The reference** (F5). The projector phase draws lightmapped alone too: the light's image streams
   with the pages, and the second draw adds the untextured colour (128) weighted by the light, which
