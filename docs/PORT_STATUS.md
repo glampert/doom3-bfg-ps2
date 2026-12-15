@@ -7957,6 +7957,34 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Glass reflections (VX3, 2026-12-15)
+
+Glass draws: mars_city1's windows, the fridge and medical cabinets, the outside panels and the blue glass show
+the smudged sheen of their reflection, tinted by their entity's colour, where they drew nothing before.
+
+- **What id draws:** `textures/glass/glass1` and `glass2` (80 entity quads) refract the frame behind them
+  (`heatHaze.vfp` over `_currentRender`), write their image into the frame's alpha (`maskcolor`), then add a
+  cube map reflected off the surface weighted by that alpha (`gl_dst_alpha, gl_one`, `texgen reflect`), its
+  colour the entity's `Parm0`-`Parm2`. Other glass, panels and posters add a reflection with or without a mask.
+- **Cook:** a reflection stage becomes one additive pass (`PassImage::Reflection`): its texture is the cube's
+  average colour over its six faces, times the mask image's alpha, or an 8x8 flat one without a mask; its colour
+  the stage's (the entity's Parm nodes on entity quads). The mask stage draws nothing of its own. mars_city1:
+  10 reflection textures, 37,888 bytes of VRAM over the map; the D3TX format is unchanged.
+- **PS2:**
+  - **Batches:** an entity's plain quads of one material share a list packet, 12 at a time (the Command HQ
+    window is 264 quads: 22 packets).
+  - **Buffer:** the particles' and quads' packets grow from 32 to 64 KB per drawing context; with the steam in
+    view, 32 KB left 156 of the window's quads out.
+  - **A bug the change brought:** the first run of batched quads sized its colour array for a flare's 16
+    vertices, so a run's later vertices took garbage colours (red and green checkers) past the stack array.
+- **Not drawn:** the heat haze's refraction (a screen copy, VX4); the reflection is the cube's average, not
+  view-dependent (RENDERING_ARCHITECTURE 10.3's environment pass would make it so).
+- **Seen** (PCSX2, debug 128 MB): Command HQ Control's window before, after and their difference ×4
+  (`docs/images/game-glass-vx3-command-hq-ntsc.png`): 264 quads drawn, none left out.
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail` and
+  `test-map-characters-retail` pass on NTSC and PAL; release builds; `test-host` passes, with the masked and
+  unmasked reflection plans.
+
 ## The armor pulse (VX2, 2026-12-15)
 
 When armor absorbs a hit, two red chevrons flash at the screen's edges and fade over 250 ms, as on PC. The

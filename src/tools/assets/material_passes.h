@@ -40,7 +40,10 @@ enum class PassImage : std::uint8_t
     // channel (kD3txPassChannelMask), the cook's split of a Luminance one.
     Red,
     Green,
-    Blue
+    Blue,
+    // A reflection (a cube map's texgen reflect stage), added: the cube's average colour, times the
+    // alpha of the mask stage's image that gates it (maskcolor, then gl_dst_alpha), or flat without one.
+    Reflection
 };
 
 // A pass before its texture is cooked: 'image' is the stage's map, cooked as 'source' says. Table
@@ -56,6 +59,9 @@ struct PlannedPass
     // A Luminance pass's constant colour (its luminance is in pass.color[3]): a darken pass split
     // into channels takes each channel's share.
     std::array<float, 3> tint = { 1.0f, 1.0f, 1.0f };
+    // A Reflection pass's cube map (its 'image' the mask's, or empty for a flat one).
+    std::string cube;
+    bool cameraCube = false;
     D3txPass pass;
     std::vector<D3txNode> nodes;
     std::vector<std::string> nodeTables;

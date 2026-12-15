@@ -147,6 +147,10 @@ struct MaterialStage
     bool cameraCube = false;
     // 'texgen X', lowercase: "skybox", "wobblesky", "reflect" or "screen"; empty for none.
     std::string texgen;
+    // A video, sound or render map, or a program: what no cube map stands in for.
+    bool rendered = false;
+    // 'maskcolor': the stage writes only the frame's alpha (a mask a later gl_dst_alpha stage reads).
+    bool maskColor = false;
     // 'if': the stage draws while it is non-zero.
     MaterialExpression condition;
     // RGBA registers ('colored' is parm0..3); empty ones are 1.

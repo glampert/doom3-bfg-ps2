@@ -1189,6 +1189,12 @@ bool ScanMaterials(std::string_view text, std::map<std::string, MaterialInfo> & 
                                     word == "fragmentprogram"))
             {
                 scan.stage.special = true;
+                scan.stage.rendered = true;
+                ++at;
+            }
+            else if (depth == 2 && word == "maskcolor")
+            {
+                scan.stage.maskColor = true;
                 ++at;
             }
             else if (depth == 2 && (word == "clamp" || word == "zeroclamp" || word == "alphazeroclamp"))

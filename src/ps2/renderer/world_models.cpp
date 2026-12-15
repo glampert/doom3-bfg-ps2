@@ -892,26 +892,33 @@ static constexpr u32 kFlareEntries = 54;
 static constexpr u16 kFlareTriangles[kFlareEntries] = { 0,  4, 5,  0, 5,  6,  0, 6, 7,  0, 7,  1,  1, 7, 8,  1, 8,  9,  15, 4, 0, 15, 0,  3, 3, 0, 1,
                                                         3,  1, 2,  2, 1,  9,  2, 9, 10, 14, 15, 3, 14, 3, 13, 13, 3, 2, 13, 2, 12, 12, 2, 11, 11, 2, 10 };
 static constexpr float kQuadPositionUnits = 256.0f;
-static_assert(4U * ListPacketWords(kFlareVertices, kFlareEntries) <= kParticlePacketBytes, "a flare outgrows the particle packets");
 
-// Draws entity quad 'index' under 'transform' for the entity whose render parms are 'parms': each pass of
-// its material that its entity's parms let draw, its colour from them (and a flare's fade by the angle
-// to the eye, its vertex colours) in the vertices, as list packets in the particles' buffer.
-bool AddEntityQuad(SceneModels & models, u32 context, const Level & level, u32 index, const renderEntity_t & parms, u16 transform, const idVec3 & eye,
-                   const LocalView & local, float seconds)
+// Plain quads of one entity and material share a list packet, up to this many (a pane of glass is hundreds).
+static constexpr u32 kPlainQuadsPerBatch = 12;
+static constexpr u32 kQuadBatchVertices = 4U * kPlainQuadsPerBatch > kFlareVertices ? 4U * kPlainQuadsPerBatch : kFlareVertices;
+static constexpr u32 kQuadBatchEntries = 6U * kPlainQuadsPerBatch > kFlareEntries ? 6U * kPlainQuadsPerBatch : kFlareEntries;
+static_assert(4U * ListPacketWords(kQuadBatchVertices, kQuadBatchEntries) <= kParticlePacketBytes, "an entity quad batch outgrows the particle packets");
+
+// Draws entity quads 'index' to 'index + run' (one quad, or a run of plain quads of one material) under
+// 'transform' for the entity whose render parms are 'parms': each pass of their material that its entity's
+// parms let draw, its colour from them (and a flare's fade by the angle to the eye, its vertex colours) in
+// the vertices, as list packets in the particles' buffer.
+bool AddEntityQuad(SceneModels & models, u32 context, const Level & level, u32 index, u32 run, const renderEntity_t & parms, u16 transform,
+                   const idVec3 & eye, const LocalView & local, float seconds)
 {
     const quads::QuadRecord & quad = level.quads->view.quads[index];
     const u16 material = level.quads->materials[index];
+    PS2_AssertMsg(run >= 1 && run <= kPlainQuadsPerBatch && (run == 1 || quad.kind == quads::kPlain), "entity quad run");
 
     if (material == kNoQuadMaterial || PassCount(level.textures, material) == 0)
     {
         return false;
     }
 
-    float positions[kFlareVertices][3];
-    float uvs[kFlareVertices][2];
-    u8 shade[kFlareVertices];
-    u16 entries[kFlareEntries];
+    float positions[kQuadBatchVertices][3];
+    float uvs[kQuadBatchVertices][2];
+    u8 shade[kQuadBatchVertices];
+    u16 entries[kQuadBatchEntries];
     u32 count = 4;
     u32 entryCount = 6;
     const idVec3 corner[4] = { idVec3(quad.corners[0][0], quad.corners[0][1], quad.corners[0][2]),
@@ -1008,17 +1015,26 @@ bool AddEntityQuad(SceneModels & models, u32 context, const Level & level, u32 i
         }
         else
         {
-            for (u32 vertex = 0; vertex < 4; ++vertex)
+            for (u32 member = 0; member < run; ++member)
             {
-                Set(vertex, corner[vertex], quad.uvs[vertex][0], quad.uvs[vertex][1], 255);
+                const quads::QuadRecord & plain = level.quads->view.quads[index + member];
+
+                for (u32 vertex = 0; vertex < 4; ++vertex)
+                {
+                    Set(4U * member + vertex, idVec3(plain.corners[vertex][0], plain.corners[vertex][1], plain.corners[vertex][2]),
+                        plain.uvs[vertex][0], plain.uvs[vertex][1], 255);
+                }
             }
+
+            count = 4U * run;
+            entryCount = 6U * run;
         }
 
         static constexpr u16 kQuad[6] = { 0, 1, 2, 0, 2, 3 };
 
         for (u32 entry = 0; entry < entryCount; ++entry)
         {
-            entries[entry] = static_cast<u16>(kQuad[entry] | (entry % 3U < 2U ? kEntryAdc : 0U));
+            entries[entry] = static_cast<u16>((kQuad[entry % 6U] + 4U * (entry / 6U)) | (entry % 3U < 2U ? kEntryAdc : 0U));
         }
     }
 
@@ -1053,7 +1069,7 @@ bool AddEntityQuad(SceneModels & models, u32 context, const Level & level, u32 i
             return drawn;
         }
 
-        u8 colors[kFlareVertices][4];
+        u8 colors[kQuadBatchVertices][4];
 
         for (u32 vertex = 0; vertex < count; ++vertex)
         {
@@ -2140,12 +2156,23 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 const LocalView local = { idVec3(left * axis[0], left * axis[1], left * axis[2]), idVec3(up * axis[0], up * axis[1], up * axis[2]),
                                           idVec3(eye * axis[0], eye * axis[1], eye * axis[2]) };
                 const u32 first = level.quads->first[entityNumber];
+                const quads::QuadRecord * const records = level.quads->view.quads;
 
-                for (u32 quad = first; quad < first + quadCount; ++quad)
+                // Plain quads of one material go in runs (a pane of glass is hundreds); flares and sprites alone.
+                for (u32 quad = first; quad < first + quadCount;)
                 {
-                    const bool drawn = AddEntityQuad(*models, context, level, quad, parms, static_cast<u16>(transform), local.origin, local, time);
-                    s_stats.entityQuads += drawn ? 1U : 0U;
-                    s_stats.entityQuadsLeftOut += drawn ? 0U : 1U;
+                    u32 run = 1;
+
+                    while (records[quad].kind == quads::kPlain && run < kPlainQuadsPerBatch && quad + run < first + quadCount &&
+                           records[quad + run].kind == quads::kPlain && level.quads->materials[quad + run] == level.quads->materials[quad])
+                    {
+                        ++run;
+                    }
+
+                    const bool drawn = AddEntityQuad(*models, context, level, quad, run, parms, static_cast<u16>(transform), local.origin, local, time);
+                    s_stats.entityQuads += drawn ? run : 0U;
+                    s_stats.entityQuadsLeftOut += drawn ? 0U : run;
+                    quad += run;
                 }
             }
         }

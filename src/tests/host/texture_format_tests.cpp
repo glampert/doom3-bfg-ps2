@@ -851,6 +851,9 @@ textures/p/burn { translucent { blend gl_zero, gl_one_minus_src_alpha map textur
 textures/skies/s { forceOpaque { blend add cameraCubeMap env/cloudy // desert
     texgen skybox red .75 green .75 blue .75 } }
 textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x texgen reflect } }
+textures/p/pane { translucent { program heatHaze.vfp fragmentMap 0 _currentRender } { maskcolor map makealpha(textures/p/pane) }
+    { blend gl_dst_alpha, gl_one maskalpha cubeMap env/y red Parm0 green Parm1 blue Parm2 texgen reflect } }
+textures/p/unmasked { translucent { blend gl_dst_alpha, gl_one cubeMap env/y texgen reflect } }
 )";
 
     std::map<std::string, MaterialInfo> materials;
@@ -886,12 +889,23 @@ textures/p/chrome { diffusemap textures/p/chrome_d { blend add cubeMap env/x tex
     passed = passed && glass.passes.size() == 1 && glass.passes[0].pass.blend == kD3txBlendAdd && glass.passes[0].pass.flags == 0 &&
              glass.passes[0].source == PassImage::Opaque;
     const MaterialPassPlan decal = PlanMaterialPasses(materials["textures/p/decal"], WorldShaderParms(), tables);
-    passed = passed && decal.diffuseColor[0] == 0.5f && decal.passes.size() == 4 && decal.skipped.size() == 3;
-    passed = passed && decal.passes.size() == 4 && decal.passes[0].source == PassImage::Diffuse && decal.passes[0].pass.flags == kD3txPassVertexColor &&
+    passed = passed && decal.diffuseColor[0] == 0.5f && decal.passes.size() == 5 && decal.skipped.size() == 2;
+    passed = passed && decal.passes.size() == 5 && decal.passes[4].source == PassImage::Reflection && decal.passes[4].image.empty() &&
+             decal.passes[4].cube == "env/x" && decal.passes[4].pass.blend == kD3txBlendAdd;
+    passed = passed && decal.passes.size() == 5 && decal.passes[0].source == PassImage::Diffuse && decal.passes[0].pass.flags == kD3txPassVertexColor &&
              decal.passes[0].pass.blend == kD3txBlendAdd && decal.passes[0].pass.color == std::array<std::uint8_t, 4>{ 0x80, 0x80, 0x80, 0x80 } &&
              decal.passes[1].source == PassImage::Luminance && decal.passes[1].pass.blend == kD3txBlendMultiply && decal.passes[1].pass.color[3] == 0x40 &&
              decal.passes[2].source == PassImage::Luminance && decal.passes[2].pass.blend == kD3txBlendDarken && decal.passes[2].pass.flags == 0 &&
              decal.passes[3].source == PassImage::Alpha && decal.passes[3].pass.blend == kD3txBlendAlpha && decal.passes[3].pass.color[3] == 0x40;
+    // A reflection gated by the frame's alpha draws as one pass: the mask stage's image times the cube's
+    // average, its colour the entity's parms; the mask stage draws nothing of its own. Without a mask it is
+    // left out.
+    const MaterialPassPlan pane = PlanMaterialPasses(materials["textures/p/pane"], WorldShaderParms(), tables, true);
+    const MaterialPassPlan unmasked = PlanMaterialPasses(materials["textures/p/unmasked"], WorldShaderParms(), tables);
+    passed = passed && pane.passes.size() == 1 && pane.skipped.size() == 1 && pane.passes[0].source == PassImage::Reflection &&
+             pane.passes[0].image == "makealpha(textures/p/pane)" && pane.passes[0].cube == "env/y" && pane.passes[0].stage == 2 &&
+             (pane.passes[0].pass.flags & kD3txPassEntity) != 0 && pane.passes[0].pass.colorNodes[0] != kD3txNoNode && unmasked.passes.empty() &&
+             unmasked.skipped.size() == 1;
     const MaterialPassPlan flare = PlanMaterialPasses(materials["textures/p/flare"], WorldShaderParms(), tables);
     const MaterialPassPlan muzzle = PlanMaterialPasses(materials["textures/p/muzzle"], WorldShaderParms(), tables);
     const MaterialPassPlan smoke = PlanMaterialPasses(materials["textures/p/smoke"], WorldShaderParms(), tables);

@@ -161,9 +161,10 @@ static constexpr u32 kSpritePacketBytes = 8U * 1024U;
 // The decals' packets a frame, per drawing context (one a decal and pass, about 550 bytes at its 18
 // vertices): a full entity's 16 decals take about 9 KB. Wounds keep their own (world_models.cpp).
 static constexpr u32 kDecalPacketBytes = 24U * 1024U;
-// The particles' packets a frame, per drawing context (id's particle models and the game's smoke, quads
-// the EE built, a list packet per 12 quads and pass, about 1.2 KB each): about 300 quads of one pass.
-static constexpr u32 kParticlePacketBytes = 32U * 1024U;
+// The particles' and entity quads' packets a frame, per drawing context (id's particle models and the
+// game's smoke, quads the EE built, and the map's flares and glass: a list packet per 12 quads and pass,
+// about 1.2 KB each): about 640 quads of one pass. mars_city1's Command HQ window alone is 264.
+static constexpr u32 kParticlePacketBytes = 64U * 1024U;
 // A decal's window depth step toward the eye (GS window units, 16 depth steps each): the GS has no
 // polygon offset, and a decal's triangles are not its surface's, so their depths differ by rounding.
 static constexpr float kDecalDepthBias = 0.25f;

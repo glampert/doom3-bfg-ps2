@@ -2555,6 +2555,62 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         }
     };
 
+    // A cube map's average colour over its six faces (0-255), once per cube: what a reflection adds.
+    std::map<std::string, std::array<float, 3>> cubeAverages;
+    const auto CubeAverage = [&](const std::string & cube, std::array<float, 3> & average) -> bool
+    {
+        const auto previous = cubeAverages.find(cube);
+
+        if (previous != cubeAverages.end())
+        {
+            average = previous->second;
+            return true;
+        }
+
+        std::vector<std::uint8_t> bytes;
+
+        if (!catalog.Read(cube, bytes, error))
+        {
+            return false;
+        }
+
+        std::array<double, 3> sum = { 0.0, 0.0, 0.0 };
+        double count = 0.0;
+
+        for (int face = 0; face < static_cast<int>(kD3txSkyFaces); ++face)
+        {
+            RgbaImage pixels;
+
+            if (!DecodeBimage(bytes, 0, pixels, error, face))
+            {
+                return false;
+            }
+
+            for (int y = 0; y < pixels.height; ++y)
+            {
+                for (int x = 0; x < pixels.width; ++x)
+                {
+                    const std::uint8_t * texel = pixels.At(x, y);
+
+                    for (std::size_t channel = 0; channel < 3; ++channel)
+                    {
+                        sum[channel] += texel[channel];
+                    }
+                }
+            }
+
+            count += static_cast<double>(pixels.width) * static_cast<double>(pixels.height);
+        }
+
+        for (std::size_t channel = 0; channel < 3; ++channel)
+        {
+            average[channel] = count > 0.0 ? static_cast<float>(sum[channel] / count) : 0.0f;
+        }
+
+        cubeAverages.emplace(cube, average);
+        return true;
+    };
+
     // The map's sky: the first sky material's cube map, its six faces cooked at the job's sky size,
     // and the colour its stage draws them with (parms folded in, time at 0). Every later sky
     // material draws the same sky; one with another cube map or colour is noted in the report.
@@ -2826,15 +2882,53 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
             const std::string label = material + " stage " + std::to_string(planned.stage);
             std::uint32_t texture = kD3txNoTexture;
             bool opaqueCoverage = false;
+            const bool reflection = planned.source == PassImage::Reflection;
+            const std::string cube = reflection ? GeneratedImageName(planned.cube, kTextureUsageDefault,
+                                                                     planned.cameraCube ? kCubeFilesCamera : kCubeFilesNative)
+                                                : std::string();
+            std::array<float, 3> average = { 0.0f, 0.0f, 0.0f };
+
+            if (reflection && !CubeAverage(cube, average))
+            {
+                plan.skipped.push_back("stage " + std::to_string(planned.stage) + " (" + planned.cube + "): cube map unavailable");
+                continue;
+            }
 
             // What the texture holds of the image: opaque for an add, the luminance in the alpha over white
             // for a multiply or a darken (or one channel, for a darken a pass a channel), the image's own
             // alpha for a blend.
-            const auto prepare = [&Opaque, &planned](RgbaImage & pixels, bool &, RgbaImage &)
+            const auto prepare = [&Opaque, &planned, &average](RgbaImage & pixels, bool &, RgbaImage &)
             {
                 if (planned.source == PassImage::Opaque || planned.source == PassImage::Diffuse)
                 {
                     Opaque(pixels);
+                    return;
+                }
+
+                // A reflection adds the cube's average where its mask's alpha lets it (everywhere without one).
+                if (planned.source == PassImage::Reflection)
+                {
+                    if (planned.image.empty())
+                    {
+                        pixels.Allocate(8, 8);
+                    }
+
+                    for (int y = 0; y < pixels.height; ++y)
+                    {
+                        for (int x = 0; x < pixels.width; ++x)
+                        {
+                            std::uint8_t * texel = pixels.At(x, y);
+                            const float weight = planned.image.empty() ? 1.0f : static_cast<float>(texel[3]) / 255.0f;
+
+                            for (std::size_t channel = 0; channel < 3; ++channel)
+                            {
+                                texel[channel] = static_cast<std::uint8_t>(std::lround(std::clamp(average[channel] * weight, 0.0f, 255.0f)));
+                            }
+
+                            texel[3] = 255;
+                        }
+                    }
+
                     return;
                 }
 
@@ -2860,16 +2954,25 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                                   : planned.source == PassImage::Red     ? "#red"
                                   : planned.source == PassImage::Green   ? "#green"
                                   : planned.source == PassImage::Blue    ? "#blue"
+                                  : reflection                           ? "#reflect"
                                                                          : "";
+
+            // A flat reflection's texture is made from the cube's average (decoded from its first face).
+            if (reflection && planned.image.empty() &&
+                !CookImage(cube + "#reflectflat", cube, label, opaqueCoverage, prepare, texture))
+            {
+                return false;
+            }
 
             // id loads a blend stage's image as TD_DEFAULT (some ship only as diffuse), a diffuse
             // stage's as TD_DIFFUSE.
             for (const int usage : { kTextureUsageDefault, kTextureUsageDiffuse, kTextureUsageFont })
             {
-                const std::string image = GeneratedImageName(planned.image, usage);
-                const bool skip = planned.source == PassImage::Diffuse && usage != kTextureUsageDiffuse;
+                const std::string image = planned.image.empty() ? std::string() : GeneratedImageName(planned.image, usage);
+                const bool skip = (planned.source == PassImage::Diffuse && usage != kTextureUsageDiffuse) || image.empty();
+                const std::string key = image + suffix + (reflection ? ":" + cube : std::string());
 
-                if (texture == kD3txNoTexture && !skip && !CookImage(image + suffix, image, planned.image, opaqueCoverage, prepare, texture))
+                if (texture == kD3txNoTexture && !skip && !CookImage(key, image, planned.image, opaqueCoverage, prepare, texture))
                 {
                     return false;
                 }

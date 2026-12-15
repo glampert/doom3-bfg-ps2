@@ -12,11 +12,11 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 
 - [ ] Material stages the world does not draw yet: texture matrices on area surfaces (the in-world
       GUIs apply theirs; constant ones could fold into the UVs; mars_city1 has two diffuse stages with
-      `scale`, `chiglass1blue` among them), cube-map and texgen stages (the gloss and environment pass,
-      10.3: glass reflections), stage `clamp`, heat-haze programs and mirrors.
+      `scale`, `chiglass1blue` among them), cube-map and texgen stages other than reflections (a reflection
+      adds its cube's average since VX3; a view-dependent one is the gloss and environment pass, 10.3), stage
+      `clamp`, heat-haze programs (the glass's refraction) and mirrors.
 - [ ] Shader-parm colours, the rest (the flares, sprite flares and lock lights draw since 2026-12-14, the
-      map's D3EQ): glass (80 quads of `textures/glass/*` in mars_city1: a heat-haze program and a mask of
-      the frame's alpha, no pass the GS draws); the parm-coloured surfaces of entities the merge refuses
+      map's D3EQ; glass draws its masked reflection since VX3, without the heat haze); the parm-coloured surfaces of entities the merge refuses
       (bound, hidden, targeted, scripted), which keep their inline models whole; and the 93 merged opaque
       surfaces whose glow stages read their surface's parms, folded at the spawn's parms. A dead body's burn-away (`parm7`) fades it
       instead (2026-12-14, `DeathFade`); its dissolve pattern and burning edge would take a pass that

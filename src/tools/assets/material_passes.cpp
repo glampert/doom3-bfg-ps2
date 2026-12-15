@@ -361,6 +361,56 @@ static const char * PassRefusal(const MaterialStage & stage, bool translucent, P
     return nullptr;
 }
 
+// A cube map reflected off the surface (texgen reflect) and added, over the frame or weighted by the
+// frame's alpha (gl_dst_alpha, gl_one): the GS has no reflection vector, so it adds the cube's average.
+static bool ReflectionStage(const MaterialStage & stage)
+{
+    return !stage.cubeMap.empty() && stage.texgen == "reflect" && !stage.rendered && !stage.alphaTest &&
+           (stage.blend == "add" || stage.blend == "gl_one,gl_one" || stage.blend == "gl_dst_alpha,gl_one");
+}
+
+// The maskcolor stage whose alpha a gl_dst_alpha reflection at 'index' reads (the last before it, its
+// image a plain one), or -1: none, or the stage is no such reflection.
+static int ReflectionMask(const MaterialInfo & material, std::size_t index)
+{
+    const MaterialStage & stage = material.stages[index];
+
+    if (!ReflectionStage(stage) || stage.blend != "gl_dst_alpha,gl_one")
+    {
+        return -1;
+    }
+
+    for (std::size_t previous = index; previous-- > 0;)
+    {
+        const MaterialStage & mask = material.stages[previous];
+
+        if (mask.maskColor)
+        {
+            return !mask.special && !mask.map.empty() && mask.map[0] != '_' && !mask.transformed && !mask.alphaTest ? static_cast<int>(previous) : -1;
+        }
+    }
+
+    return -1;
+}
+
+// A reflection stage's pass (ReflectionStage), or why it draws none: a gl_dst_alpha one needs its mask.
+static const char * ReflectionRefusal(const MaterialInfo & material, std::size_t index, PlannedPass & planned)
+{
+    const MaterialStage & stage = material.stages[index];
+    const int mask = ReflectionMask(material, index);
+
+    if (stage.blend == "gl_dst_alpha,gl_one" && mask < 0)
+    {
+        return "a reflection gated by a mask the cook cannot read";
+    }
+
+    planned.source = PassImage::Reflection;
+    planned.image = mask >= 0 ? material.stages[static_cast<std::size_t>(mask)].map : std::string();
+    planned.cube = stage.cubeMap;
+    planned.cameraCube = stage.cameraCube;
+    return nullptr;
+}
+
 // Folds a stage's texture matrix into its pass's nodes (kD3txPassMatrix); false when they would be
 // too many. One that folds to the identity draws as none.
 static bool FoldMatrix(const MaterialStage & stage, const ShaderParms & parms, const MaterialTables & tables, PlannedPass & planned)
@@ -457,11 +507,25 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
         return plan;
     }
 
+    // A reflection the GS stands in for (ReflectionStage) reads the mask an earlier maskcolor stage wrote:
+    // that stage draws as part of it.
+    std::vector<bool> masks(material.stages.size(), false);
+
+    for (std::size_t index = 0; index < material.stages.size(); ++index)
+    {
+        const int mask = ReflectionMask(material, index);
+
+        if (mask >= 0)
+        {
+            masks[static_cast<std::size_t>(mask)] = true;
+        }
+    }
+
     for (std::size_t index = 0; index < material.stages.size(); ++index)
     {
         const MaterialStage & stage = material.stages[index];
 
-        if ((stage.blend == "diffusemap" && !translucent) || stage.blend == "bumpmap" || stage.blend == "specularmap")
+        if ((stage.blend == "diffusemap" && !translucent) || stage.blend == "bumpmap" || stage.blend == "specularmap" || masks[index])
         {
             continue;
         }
@@ -471,7 +535,7 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
         planned.image = stage.map;
         planned.keepParms = translucent && (deform != 0 || entityParms);
         planned.pass.flags = static_cast<std::uint8_t>((translucent ? deform : 0) | (translucent && entityParms ? kD3txPassEntity : 0));
-        const char * refusal = PassRefusal(stage, translucent, planned);
+        const char * refusal = ReflectionStage(stage) ? ReflectionRefusal(material, index, planned) : PassRefusal(stage, translucent, planned);
 
         if (refusal != nullptr)
         {

@@ -288,9 +288,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   cook makes each mesh model the classes spawn (and the map places none of) a one-joint `.d3sk`;
   `CollectModels` draws a static model with one and no cooked record through `model_skin` with an
   identity joint (`RigidModelCooked`).
-  **Entity quads** (SP1, 2026-12-14, the map's `.d3eq`): flares, sprite flares and lock lights the merge
-  keeps with their entity, built per view in `AddEntityQuad` (id's flare deform), their passes' Parm nodes
-  the entity's live parms (`kPackPassEntity`, `PassColorAt`'s `parms`).
+  **Entity quads** (SP1, 2026-12-14, the map's `.d3eq`): flares, sprite flares, lock lights and glass the merge
+  keeps with their entity, built per view in `AddEntityQuad` (id's flare deform; plain quads of one material
+  in runs of 12 a packet, VX3), their passes' Parm nodes the entity's live parms (`kPackPassEntity`,
+  `PassColorAt`'s `parms`). They share the particles' 64 KB per context.
   **Death fades** (2026-12-14): an entity with a time of death (parm7) whose materials burn away
   (`DeathFade`, id's registers) draws its opaque batches after the alpha phase's passes, blended by its
   colour block's alpha, planned there too (`ModelDraw::fading`); keep a new model draw path's plan in

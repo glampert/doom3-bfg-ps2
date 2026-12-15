@@ -1436,6 +1436,13 @@ bodies) were never baked.
   sphere maps (under 1 MB in total). In the `PSMCT16` profile the mask is binary.
 - World surfaces get no specular by default; glossy world materials (specular luminance
   above a threshold) may opt into the environment pass.
+- **As built (VX3, 2026-12-15): reflections as their cube's average.** A stage that adds a cube map
+  reflected off the surface (`texgen reflect`, `add` or `gl_dst_alpha, gl_one`) cooks into one additive pass:
+  its texture is the cube's average colour over its six faces, times the alpha of the `maskcolor` stage's
+  image a `gl_dst_alpha` stage reads (that stage drawing nothing of its own), or flat without one; its colour
+  is the stage's, Parm nodes kept on entity quads. Glass (`textures/glass/*`, the fridge and medical
+  cabinets), the outside panels, `chiglass1blue`, the shattered glass and the posters draw it. The heat haze
+  over glass stays out (`_currentRender`). The view-space environment pass above would replace it.
 
 ### 10.4 Texture format: GSTX version 2
 
