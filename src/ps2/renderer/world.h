@@ -456,6 +456,23 @@ struct EntityQuads
     u16 count[kMaxGameEntities];
 };
 
+// A mirror surface of the level (a material id sorts SS_SUBVIEW: its 'mirror' keyword), found as its
+// area's model is built from the cooked world's CPU copy (OFFSCREEN_RENDERING.md, OS1): its area, its
+// material (the batches drawing it), its plane from its first triangle, its points (up to
+// kMaxMirrorPoints, else its bounds' corners) and the middle of its bounds.
+static constexpr u32 kMaxMirrors = 4;
+static constexpr u32 kMaxMirrorPoints = 8;
+
+struct Mirror
+{
+    u32 area;
+    u32 material;
+    float plane[4];
+    float center[3];
+    float points[kMaxMirrorPoints][3];
+    u32 pointCount;
+};
+
 struct Level
 {
     void * storage = nullptr;
@@ -478,6 +495,9 @@ struct Level
     EntityQuads * quads = nullptr;
     // A bit a game light def (MarkLightDef, kMaxMarkedLightDefs bits): set for one the cook baked.
     u32 * bakedLightDefs = nullptr;
+    // The mirrors of the areas a section plays in (more than kMaxMirrors are logged and left out).
+    Mirror mirrors[kMaxMirrors] = {};
+    u32 mirrorCount = 0;
 };
 
 // Reads and validates 'path' whole (every build); false, with nothing held, if it cannot be used.
@@ -566,7 +586,30 @@ void PlanEntity(const Level & level, u32 record, const math::Mat4 * transform);
 
 // The entity draws of the last pass of 'level' (its moved ones and those at rest): 'count' of them.
 const EntityDraw * LastPassEntities(const Level & level, u32 & count);
+// The next pass's scissor (a mirror's view, OFFSCREEN_RENDERING.md): it draws only inside 'rect', and
+// EndPass gives the frame back. Null (the default every pass returns to) draws the whole frame.
+void SetPassScissor(const gs::PixelRect * rect);
+
+// The next pass's eye plane (a mirror's view, whose projection's near plane is the mirror's): area
+// batches, entities and models wholly behind it are left out. Under the oblique near plane a vertex
+// behind the eye can pass VU1's |w| judgement as inside; a subview's guard band is the screen (BeginPass),
+// which flags the rest. Null (the default every pass returns to) draws everything. Set with the scissor,
+// before the view's models list.
+void SetPassEyePlane(const float * plane);
+
+// Whether the coming pass is a subview's (SetPassScissor), and whether a box reaches in front of its eye
+// plane (always, without one).
+bool PassIsSubview();
+bool PassAheadOfEye(const float (&boundsMin)[3], const float (&boundsMax)[3]);
+
+// Whether the next pass draws over a mirror's reflection, drawn into the frame before it: DrawAreaSky
+// then writes its mirrors' depth too. EndPass clears it. Without a reflection the mirror's multiply
+// draws over whatever lies behind it, as before mirrors drew.
+void SetPassMirror(bool reflected);
 void BeginPass(const Level & level, const math::Mat4 & viewProjection, float time, bool sky = false, int viewArea = -1);
+// The depth of 'area''s sky surfaces (the sky box shows through them) and, after SetPassMirror, of its
+// mirrors' (their reflection, drawn before the pass, stays under them), written before the pass's
+// other batches. Textured passes only.
 void DrawAreaSky(const Level & level, u32 area);
 void EndPass();
 

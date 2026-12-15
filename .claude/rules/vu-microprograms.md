@@ -177,6 +177,12 @@ VCL at `adc427d`. PCSX2 shows none of it (see [performance.md](performance.md)).
   One program for both, the passes written once, freed 158 instructions and cost world batches 12.8 %
   more VU1 cycles (2026-12-14); a pass chosen at run time ran out of VU registers. Swapping the two
   programs between phases instead (each upload about 4.5 KB) is the untried way to more room.
+- **An oblique near plane needs a narrowed guard band** (2026-12-15, a mirror's view, OFFSCREEN_RENDERING.md OS1):
+  with the projection's z column W - s C (near plane C), a vertex behind the eye and behind C passes CLIP's |w|
+  judgement as inside when s |C.p| <= 2 |w|, and a triangle of three such corners skips the clipper and draws
+  through a negative w. The mirror's pass narrows `clipScale` to the screen and a tenth so those vertices are
+  flagged and their triangles reach the clipper, whose distances keep w's sign; boxes wholly behind the eye are
+  left out on the EE. Any other change of a matrix's z row must answer the same question.
 - **A pass drawn over another must reproduce its depth bit for bit** (2026-12-13): the projector and
   the layers' second draws test GEQUAL against the base pass's depth. The clipper first picked the
   vertex's Q for the projector as `z + (x - z)`, a rounding step off `x`: clipped floor triangles near

@@ -11,6 +11,8 @@
 #include "ps2/math/math.h"
 #include "ps2/math/vec_mat.h"
 #include "ps2/qwords.h"
+#include "ps2/renderer/dma.h"
+#include "ps2/renderer/dma_list.h"
 #include "ps2/renderer/gs.h"
 #include "ps2/renderer/render_system.h"
 #include "ps2/renderer/world.h"
@@ -31,10 +33,23 @@ namespace
 static bool s_initialized = false;
 static Stats s_stats = {};
 
+// Mirrors (OFFSCREEN_RENDERING.md, OS1): one a player view draws its reflection first, the one covering
+// the most of the screen, if it covers at least kMinMirrorPixels.
+static idCVar s_subviews("ps2_subviews", "1", CVAR_SYSTEM | CVAR_BOOL, "draw a mirror's reflection, one a view");
+static constexpr int kMinMirrorPixels = 2000;
+
 #if PS2_D3BFG_DEBUG
 static const char * s_eyeProjector = nullptr;
 static u32 s_eyeProjectorCount = 1;
 static bool s_dynamicLights = true;
+
+// SetDebugSubview's camera and rectangle.
+static bool s_debugSubview = false;
+static idVec3 s_debugSubviewEye;
+static idAngles s_debugSubviewAngles;
+static gs::PixelRect s_debugSubviewRect = {};
+// The mirror's reflection drawn over the view instead of under it, to see it alone.
+static bool s_debugMirrorOver = false;
 #endif
 
 #if PS2_D3BFG_DEBUG
@@ -192,7 +207,7 @@ static LightLook EvaluateLight(const idRenderLightLocal & light, const viewDef_t
 // projector materials, that this view may see (allowLightInViewID, suppressLightInViewID), and that
 // shine (a colour above zero), the world::kMaxProjectors that give the eye the most: the brightest
 // channel over one plus the eye's distance squared in units of the light's reach.
-static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level & level, const viewDef_t & view)
+static void ApplyProjectors(const world::Level & level, const viewDef_t & view)
 {
     static constexpr u8 kWhite[4] = {0x80, 0x80, 0x80, 0x80};
     const renderView_t & camera = view.renderView;
@@ -232,11 +247,14 @@ static void ApplyProjectors(const idRenderWorldLocal & world, const world::Level
     Chosen chosen[world::kMaxProjectors] = {};
     u32 count = 0;
 
-    for (int index = 0; index < world.lightDefs.Num(); ++index)
+    // The view's own light list (the portal flow's): a view drawn inside another (a mirror's) moves
+    // tr.viewCount on, so the lights' viewCount no longer tells the outer view's.
+    for (const viewLight_t * viewLight = view.viewLights; viewLight != nullptr; viewLight = viewLight->next)
     {
-        const idRenderLightLocal * const light = world.lightDefs[index];
+        const idRenderLightLocal * const light = viewLight->lightDef;
+        const int index = light != nullptr ? light->index : -1;
 
-        if (light == nullptr || light->viewCount != tr.viewCount || light->parms.parallel || light->lightShader == nullptr ||
+        if (light == nullptr || light->parms.parallel || light->lightShader == nullptr ||
             light->lightShader->IsFogLight() || light->lightShader->IsBlendLight() || light->lightShader->IsAmbientLight() ||
             (light->parms.allowLightInViewID != 0 && light->parms.allowLightInViewID != camera.viewID) ||
             (light->parms.suppressLightInViewID != 0 && light->parms.suppressLightInViewID == camera.viewID) ||
@@ -340,7 +358,37 @@ math::Mat4 ViewProjection(const viewDef_t & view)
     const float width  = static_cast<float>(gs::Width());
     const float height = static_cast<float>(gs::Height());
 
-    return viewMatrix * math::PerspectiveProjection(math::DegToRad(camera.fov_y), tanX / tanY, width, height, zNear, kFarPlane);
+    math::Mat4 projection = math::PerspectiveProjection(math::DegToRad(camera.fov_y), tanX / tanY, width, height, zNear, kFarPlane);
+
+    // A mirror's view clips at the mirror (id's clip plane, OFFSCREEN_RENDERING.md, OS1): its near plane
+    // becomes the plane (an oblique projection), so VU1's near clipping cuts what lies behind the
+    // mirror. The near plane is z/w = +1 here, w - z >= 0 inside: the z column becomes W - s C, C the
+    // plane in eye space, with s putting the far plane through the far frustum corner furthest along
+    // C. Behind the eye, clip z under this row no longer exceeds |w|, which VU1's CLIP judges against: the
+    // pass leaves out what lies wholly behind the eye, and its guard band, the screen's, flags the rest
+    // (SetPassEyePlane, BeginPass).
+    if (view.isSubview && view.numClipPlanes > 0)
+    {
+        const idPlane & plane = view.clipPlanes[0];
+        const idVec3 normal = plane.Normal();
+        const idVec3 eyeRight(right.x, right.y, right.z);
+        const idVec3 eyeUp(up.x, up.y, up.z);
+        const idVec3 eyeBack(back.x, back.y, back.z);
+        const float clip[4] = { normal * eyeRight, normal * eyeUp, normal * eyeBack, normal * camera.vieworg + plane[3] };
+        const float corner = (idMath::Fabs(clip[0]) * tanX + idMath::Fabs(clip[1]) * tanY - clip[2]) * kFarPlane + clip[3];
+
+        if (corner > 0.0f)
+        {
+            const float scale = 2.0f * kFarPlane / corner;
+
+            for (u32 row = 0; row < 4; ++row)
+            {
+                projection.m[row][2] = projection.m[row][3] - scale * clip[row];
+            }
+        }
+    }
+
+    return viewMatrix * projection;
 }
 
 // The area a cooked world's area model draws, or -1 for any other entity. An area model's
@@ -458,6 +506,205 @@ void BeginFrame()
     R_ToggleSmpFrame();
 }
 
+// Draws a second view of 'view''s world into 'rect' of the frame (OFFSCREEN_RENDERING.md): 'view' moved to
+// 'origin' and 'axis' (a mirror's reflection or a debug camera), its portal flow from 'areaOrigin' within
+// the rectangle, viewID 0 as id's subviews (the player's body shows, the view weapon does not). The pass
+// draws inside the rectangle alone, from far depth there: drawn before 'view' (a mirror), the rectangle's
+// depth goes back to far after it, so the view over it starts from a clear buffer; drawn over it (the
+// debug camera, 'over'), before it. A subview draws no projected lights.
+static void DrawSubview(const viewDef_t & view, const idVec3 & origin, const idMat3 & axis, const idVec3 & areaOrigin, const gs::PixelRect & rect,
+                        bool mirror, bool over, const idPlane * clip = nullptr)
+{
+    viewDef_t * const parms = static_cast<viewDef_t *>(R_FrameAlloc(static_cast<int>(sizeof(viewDef_t)), FRAME_ALLOC_VIEW_DEF));
+    *parms = view;
+    parms->renderView.viewID = 0;
+    parms->renderView.vieworg = origin;
+    parms->renderView.viewaxis = axis;
+    parms->initialViewAreaOrigin = areaOrigin;
+    parms->isSubview = true;
+    parms->isMirror = mirror != view.isMirror;
+    parms->superView = const_cast<viewDef_t *>(&view);
+    parms->viewEntitys = nullptr;
+    parms->viewLights = nullptr;
+    parms->numClipPlanes = clip != nullptr ? 1 : 0;
+
+    if (clip != nullptr)
+    {
+        parms->clipPlanes[0] = *clip;
+    }
+
+    // id's scissor counts y up from the viewport's bottom; the GS's down from the top.
+    const int height = gs::Height();
+    parms->scissor.x1 = static_cast<short>(rect.x0);
+    parms->scissor.x2 = static_cast<short>(rect.x1);
+    parms->scissor.y1 = static_cast<short>(height - 1 - rect.y1);
+    parms->scissor.y2 = static_cast<short>(height - 1 - rect.y0);
+
+    if (over)
+    {
+        gs::ClearDepthRect(dma::List(), renderer::DrawingContext(), rect);
+    }
+
+    // Under a clip plane what lies wholly behind a unit in front of the eye is left out (ViewProjection).
+    const float eyePlane[4] = { axis[0].x, axis[0].y, axis[0].z, -(axis[0] * origin) - 1.0f };
+    world::SetPassScissor(&rect);
+    world::SetPassEyePlane(clip != nullptr ? eyePlane : nullptr);
+    R_RenderView(parms);
+    world::SetPassScissor(nullptr);
+    world::SetPassEyePlane(nullptr);
+
+    if (!over)
+    {
+        gs::ClearDepthRect(dma::List(), renderer::DrawingContext(), rect);
+    }
+}
+
+// The screen rectangle (GS pixels) of 'mirror' in 'view', within 'scissor' (id's, y up from the bottom),
+// with its pixel count; false when it covers none. The rectangle of its corners, or the whole scissor
+// when a corner lies behind the eye (the reflection then fills more than the mirror, which only costs:
+// the view's own surfaces draw over it everywhere but the mirror).
+static bool MirrorRect(const world::Mirror & mirror, const viewDef_t & view, idScreenRect scissor, gs::PixelRect & rect, int & pixels)
+{
+    const renderView_t & camera = view.renderView;
+    const int width = gs::Width();
+    const int height = gs::Height();
+    idScreenRect bounds;
+    bounds.Clear();
+    bool behind = false;
+
+    for (u32 point = 0; point < mirror.pointCount && !behind; ++point)
+    {
+        const idVec3 position(mirror.points[point][0], mirror.points[point][1], mirror.points[point][2]);
+        behind = (position - camera.vieworg) * camera.viewaxis[0] < 1.0f;
+
+        if (!behind)
+        {
+            // As R_GenerateSurfaceSubview turns its precise bounds into a scissor.
+            idVec3 ndc;
+            R_GlobalToNormalizedDeviceCoordinates(position, ndc);
+            bounds.AddPoint(static_cast<float>(width) * 0.5f * (ndc.x + 1.0f), static_cast<float>(height) * 0.5f * (ndc.y + 1.0f));
+        }
+    }
+
+    if (!behind)
+    {
+        bounds.Expand();
+        scissor.Intersect(bounds);
+    }
+
+    scissor.Intersect(view.scissor);
+
+    if (scissor.IsEmpty())
+    {
+        return false;
+    }
+
+    rect.x0 = Max(0, static_cast<int>(scissor.x1));
+    rect.x1 = Min(width - 1, static_cast<int>(scissor.x2));
+    rect.y0 = Max(0, height - 1 - static_cast<int>(scissor.y2));
+    rect.y1 = Min(height - 1, height - 1 - static_cast<int>(scissor.y1));
+    pixels = rect.x0 <= rect.x1 && rect.y0 <= rect.y1 ? (rect.x1 - rect.x0 + 1) * (rect.y1 - rect.y0 + 1) : 0;
+    return pixels > 0;
+}
+
+// Draws the reflection of the mirror the player's view shows most of (OFFSCREEN_RENDERING.md, OS1),
+// as id's R_MirrorViewBySurface builds it: the eye and its axes reflected through the mirror's plane,
+// the portal flow from 16 units in front of the mirror, inside the mirror's rectangle. Textured passes
+// only: the mirror's depth, which keeps the view from drawing over the reflection, is a textured pass's.
+static void DrawMirror(const viewDef_t & view, const world::Level & level, Stats & stats, bool over)
+{
+    const idRenderWorldLocal & renderWorld = *view.renderWorld;
+    const renderView_t & camera = view.renderView;
+    const world::Mirror * best = nullptr;
+    gs::PixelRect bestRect = {};
+    int bestPixels = 0;
+    idVec3 bestNormal(0.0f, 0.0f, 0.0f);
+    float bestDistance = 0.0f;
+
+    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && level.mirrorCount != 0; entity = entity->next)
+    {
+        const int area = DrawnArea(renderWorld, &level, *entity);
+
+        for (u32 index = 0; area >= 0 && index < level.mirrorCount; ++index)
+        {
+            const world::Mirror & mirror = level.mirrors[index];
+            const idVec3 normal(mirror.plane[0], mirror.plane[1], mirror.plane[2]);
+            const float distance = normal * camera.vieworg + mirror.plane[3];
+
+            // The side of the plane the eye is on is its front.
+            if (mirror.area != static_cast<u32>(area) || idMath::Fabs(distance) < 1.0f)
+            {
+                continue;
+            }
+
+            ++stats.mirrorsSeen;
+            gs::PixelRect rect = {};
+            int pixels = 0;
+
+            if (MirrorRect(mirror, view, entity->scissorRect, rect, pixels) && pixels > bestPixels)
+            {
+                best = &mirror;
+                bestRect = rect;
+                bestPixels = pixels;
+                bestNormal = distance > 0.0f ? normal : -normal;
+                bestDistance = idMath::Fabs(distance);
+            }
+        }
+    }
+
+    if (best == nullptr || bestPixels < kMinMirrorPixels)
+    {
+        return;
+    }
+
+    const idVec3 origin = camera.vieworg - bestNormal * (2.0f * bestDistance);
+    idMat3 axis;
+
+    for (int row = 0; row < 3; ++row)
+    {
+        axis[row] = camera.viewaxis[row] - bestNormal * (2.0f * (bestNormal * camera.viewaxis[row]));
+    }
+
+    // id's clip plane keeps the room's side: the side the eye is on.
+    const idVec3 center(best->center[0], best->center[1], best->center[2]);
+    // idPlane's (normal, dist) is n.p - dist.
+    const idPlane clip(bestNormal, bestNormal * center);
+    const idVec3 areaOrigin = center + bestNormal * 16.0f;
+    DrawSubview(view, origin, axis, areaOrigin, bestRect, true, over, &clip);
+
+    stats.mirror = 1;
+    stats.mirrorRect[0] = bestRect.x0;
+    stats.mirrorRect[1] = bestRect.y0;
+    stats.mirrorRect[2] = bestRect.x1;
+    stats.mirrorRect[3] = bestRect.y1;
+    stats.mirrorAreas = s_stats.areas;
+    stats.mirrorBatches = s_stats.batches;
+    stats.mirrorName = level.sections.strings + level.sections.materials[best->material].nameOffset;
+}
+
+// The subviews a player's view draws first (its mirror), or with 'over' after it (OS0's debug camera).
+// 'stats' takes the mirror's.
+static void DrawSubviews(const viewDef_t & view, const world::Level & level, bool over, Stats & stats)
+{
+#if PS2_D3BFG_DEBUG
+    const bool mirrorOver = s_debugMirrorOver;
+#else
+    const bool mirrorOver = false;
+#endif
+
+    if (over == mirrorOver && s_subviews.GetBool() && world::TexturesEnabled())
+    {
+        DrawMirror(view, level, stats, over);
+    }
+
+#if PS2_D3BFG_DEBUG
+    if (s_debugSubview && over)
+    {
+        DrawSubview(view, s_debugSubviewEye, s_debugSubviewAngles.ToMat3(), s_debugSubviewEye, s_debugSubviewRect, false, true);
+    }
+#endif // PS2_D3BFG_DEBUG
+}
+
 void RenderView(const viewDef_t & view)
 {
     PS2_AssertMsg(s_initialized && renderer::FrameStarted(), "a view drawn outside a renderer frame");
@@ -468,7 +715,26 @@ void RenderView(const viewDef_t & view)
     const idRenderWorldLocal & renderWorld = *view.renderWorld;
     const world::Level * level = renderWorld.cookedLevel;
 
+    // A player's view draws its subviews first, each a whole pass of its own inside its rectangle.
+    Stats mirror = {};
+
+    if (!view.isSubview && level != nullptr)
+    {
+        DrawSubviews(view, *level, false, mirror);
+    }
+
     Stats stats = s_stats;
+    stats.mirror = mirror.mirror;
+    stats.mirrorsSeen = mirror.mirrorsSeen;
+    stats.mirrorAreas = mirror.mirrorAreas;
+    stats.mirrorBatches = mirror.mirrorBatches;
+    stats.mirrorName = mirror.mirrorName;
+
+    for (int corner = 0; corner < 4; ++corner)
+    {
+        stats.mirrorRect[corner] = mirror.mirrorRect[corner];
+    }
+
     stats.views = s_stats.views + 1U;
     stats.frame = renderer::FrameCount() + 1U;
     stats.area = view.areaNum;
@@ -533,11 +799,20 @@ void RenderView(const viewDef_t & view)
         }
     }
 
+    // A subview draws no sky box or sky depth (its projection's oblique near plane is the pass's only).
+    sky = sky && !view.isSubview;
+
     if (drawing)
     {
-        // The GUIs in view redraw into their batches, which plan their textures with the pass's.
+        // The GUIs in view redraw into their batches, which plan their textures with the pass's; a
+        // subview draws none.
         alignas(16) const math::Mat4 viewProjection = ViewProjection(view);
-        world::CollectGuis(*level, view, viewProjection);
+
+        if (!view.isSubview)
+        {
+            world::CollectGuis(*level, view, viewProjection);
+        }
+
         stats.guis = level->guis != nullptr ? level->guis->drawn : 0U;
 
         // The decals projected onto the entities in view since a view last saw them, built before the
@@ -554,14 +829,26 @@ void RenderView(const viewDef_t & view)
         // and every visible entity its decals.
         world::CollectModels(*level, view);
 
-        // The projected light this view sees (the player's flashlight), or the debug light.
-        ApplyProjectors(renderWorld, *level, view);
+        // The projected light this view sees (the player's flashlight), or the debug light; none in a
+        // subview.
+        if (view.isSubview)
+        {
+            static constexpr u8 kWhite[4] = {0x80, 0x80, 0x80, 0x80};
+            world::SetProjector(0, nullptr, kWhite, nullptr);
+        }
+        else
+        {
+            ApplyProjectors(*level, view);
+        }
+
+        world::SetPassMirror(mirror.mirror != 0);
 
         // World surfaces are time group 0 (renderEntity_t::timeGroup), in milliseconds.
         world::BeginPass(*level, viewProjection, static_cast<float>(view.renderView.time[0]) * 0.001f, sky, view.areaNum);
     }
 
-    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && sky; entity = entity->next)
+    // The sky's depth, and the mirror's over its reflection.
+    for (const viewEntity_t * entity = view.viewEntitys; entity != nullptr && (sky || mirror.mirror != 0); entity = entity->next)
     {
         const int area = DrawnArea(renderWorld, level, *entity);
 
@@ -598,10 +885,23 @@ void RenderView(const viewDef_t & view)
     {
         world::EndPass();
     }
+    else
+    {
+        // A subview whose flow reached nothing leaves no scissor for the next pass.
+        world::SetPassScissor(nullptr);
+    }
 
     const int used = Max(frameData->frameMemoryAllocated.GetValue(), frameData->highWaterAllocated);
     stats.arenaBytes = Max(stats.arenaBytes, static_cast<std::uint32_t>(used));
     s_stats = stats;
+
+    // The subviews drawn over the view (the debug camera's), with the view's stats kept.
+    if (!view.isSubview && level != nullptr && drawing)
+    {
+        Stats ignored = {};
+        DrawSubviews(view, *level, true, ignored);
+        s_stats = stats;
+    }
 }
 
 const Stats & GetStats()
@@ -854,6 +1154,19 @@ PS2_COLD_FUNC void LogProjectedLights(const idRenderWorld & base)
 PS2_COLD_FUNC void SetDynamicLights(bool on)
 {
     s_dynamicLights = on;
+}
+
+PS2_COLD_FUNC void SetDebugMirrorOver(bool on)
+{
+    s_debugMirrorOver = on;
+}
+
+PS2_COLD_FUNC void SetDebugSubview(bool on, const float (&eye)[3], float yaw, float pitch, const int (&rect)[4])
+{
+    s_debugSubview = on;
+    s_debugSubviewEye.Set(eye[0], eye[1], eye[2]);
+    s_debugSubviewAngles.Set(pitch, yaw, 0.0f);
+    s_debugSubviewRect = { rect[0], rect[1], rect[2], rect[3] };
 }
 
 PS2_COLD_FUNC void SetEyeProjector(const char * material, unsigned count)

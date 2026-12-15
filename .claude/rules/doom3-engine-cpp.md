@@ -65,6 +65,8 @@ file keeps only what most engine edits need.
   `AppendHashed`, and after `idHashIndex::Clear` give `Add` unmasked keys (`idStr::IHash`): `Clear`
   keeps the old `hashMask` until the first `Add`, so `GenerateKey` there masks with the old size.
 - Failed plane/ray intersections leave the scale output untouched: check the return value.
+  `idPlane( normal, dist )` stores `d = -dist` (the plane is n.p - dist): pass the distance along the normal,
+  not the equation's offset.
   `FS_WriteFloatString` takes no `l` modifier (parser integers are `long`: `%ld`, `labs`).
 - Abstract bases with virtual destructors only; disabling RTTI does not make deleting
   through a nonvirtual base safe.

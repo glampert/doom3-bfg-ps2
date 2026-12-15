@@ -219,6 +219,13 @@ coordinates; CLUTs; VRAM and mipmaps.
   by the draw. Lightmapped alone, the phase
   adds the untextured colour, which the retail world gate holds to `world_reference.py`'s projector.
   Debug `ps2_world projector on|off|status`.
+- **Subviews and mirrors** (2026-12-15, [OFFSCREEN_RENDERING.md](../../docs/plans/OFFSCREEN_RENDERING.md)): a frame may
+  draw several world passes into one chain (`scene::DrawSubview` runs id's `R_RenderView` on a moved copy of the
+  view, scissored to a rectangle). Anything a pass REFs must stay as written until the chain ran: model transforms
+  count on across a frame's passes, texture state blocks are stamped with a chain serial (never a per-pass counter),
+  and a view picks its lights from its own `viewLights`, since a view inside another moves `tr.viewCount` on. A
+  mirror (`SS_SUBVIEW`, found at load, `ps2_subviews`) draws its reflection first under an oblique near plane on its
+  plane, with the guard band narrowed to the screen; then its depth with the sky's and its multiply over it.
 - **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of

@@ -7957,6 +7957,38 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## The washroom mirror (VX4 OS0 and OS1, 2026-12-15)
+
+Mirrors draw their reflection ([OFFSCREEN_RENDERING.md](plans/OFFSCREEN_RENDERING.md), "As built (OS0 and OS1)").
+
+- **OS0, a second view in one frame:** `scene::DrawSubview` runs id's `R_RenderView` on a copy of the player's
+  view moved to another camera, its pass scissored to a rectangle (`world::SetPassScissor`, `gs::SetScissor`) and
+  the rectangle's depth reset after (`gs::ClearDepthRect`). Fixed for two passes a frame: model transforms (and
+  their colour blocks) count on across the frame's passes; texture state blocks, moved blocks and the GUI pass
+  pool are stamped with a chain serial, not a per-pass counter; projector lights come from the view's own
+  `viewLights`. Debug `ps2_world subview X Y Z YAW PITCH X0 Y0 X1 Y1|off`: the map viewer's corridor drawn into
+  the `east` view's corner matched that camera drawn whole pixel for pixel
+  (`docs/images/renderer-subview-os0-ntsc.png`).
+- **OS1, mirrors:** found at load from the cooked world's CPU copy (a `SS_SUBVIEW` material's surface; mars_city1
+  has one, the washroom's, in section 1's area 23); the cook plans a mirror's stage as a multiply. Each player view
+  draws, before itself, the reflection of the mirror it shows most of (2,000 pixels or more, `ps2_subviews`),
+  through an oblique near plane on the mirror (`scene::ViewProjection`), a guard band narrowed to the screen and
+  boxes wholly behind the reflected eye left out; then the mirror's depth with the sky's and its multiply over the
+  reflection.
+- **Found on the way:** batch culling cannot stand in for id's clip plane (15 of area 23's batches straddle the
+  mirror's plane, the wall behind the mirror covered the reflection); under the oblique row a vertex behind the eye
+  passes VU1's |w| judgement, which the narrowed band catches; idlib's `idPlane(normal, dist)` stores `d = -dist`
+  (my first clip plane sat at x = +2647.5 and clipped the whole room).
+- **Seen** (PCSX2, debug 128 MB): the washroom reflected with the player's body, the doorway and a character, from
+  six viewpoints with no stray triangles (`docs/images/renderer-mirror-os1-washroom-ntsc.png`). Facing it, the
+  reflection matches the reflected camera drawn plainly (near plane at the mirror, flipped) on 99.88 % of its
+  pixels within 8 levels. It costs the view's 244 batches again, +6,300 vertices, +47 KB of chain and +3.5 ms of
+  debug EE view time a frame.
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail` and
+  `test-map-characters-retail` pass on NTSC and PAL; release and the 128 MB debug build build; `test-host` (the
+  planner's mirror case now cooks a multiply) and the 497 script tests pass. No gate draws the mirror yet
+  ([TODO.md](TODO.md)).
+
 ## Projectile, explosion and fx lights; the cost of a light (DL2, 2026-12-15)
 
 The lights of fireballs, plasma, the BFG, impacts, exploding barrels and fx files draw through the projector

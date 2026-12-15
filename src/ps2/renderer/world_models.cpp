@@ -2041,10 +2041,18 @@ void CollectModels(const Level & level, const viewDef_t & view)
     // Material time, as id's views take it (a muzzle flash's parm4 is the game time it fired).
     const float time = static_cast<float>(view.renderView.time[0]) * 0.001f;
 
+    // A mirror's view (OFFSCREEN_RENDERING.md, OS1) lists only opaque models reaching in front of its eye:
+    // no decals, entity quads, particles or translucent surfaces, whose quads have no box to test.
+    const bool subview = PassIsSubview();
+
+    // A pass lists its own draws; its transforms (and their colour blocks, which the chain REFs) follow
+    // those of the frame's earlier passes (a mirror's view, OFFSCREEN_RENDERING.md), so none is rewritten
+    // before the chain draws it.
+    bool begun = false;
+
     if (models != nullptr)
     {
         models->drawCount = 0;
-        models->transformCount = 0;
     }
 
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
@@ -2065,11 +2073,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
             }
         }
 
-        if (models->transformCount != 0 || models->drawCount != 0)
+        if (begun)
         {
             return true;
         }
 
+        begun = true;
         const u32 frame = renderer::FrameCount();
         context = renderer::DrawingContext() == gs::DrawContext::Ctx1 ? 1U : 0U;
 
@@ -2081,6 +2090,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
             models->spriteBytes = 0;
             models->decalBytes = 0;
             models->particleBytes = 0;
+            models->transformCount = 0;
         }
 
         start = models->packetBytes;
@@ -2101,7 +2111,8 @@ void CollectModels(const Level & level, const viewDef_t & view)
 
         // The entity's decals (an area's too, the world's being area entities), under its matrix with
         // their depth nudged toward the eye. Only a textured pass draws them (their materials' passes).
-        if (def->decals != nullptr && def->decals->FirstDecal() != def->decals->NextDecal() && level.textures != nullptr && TexturesEnabled())
+        if (!subview && def->decals != nullptr && def->decals->FirstDecal() != def->decals->NextDecal() && level.textures != nullptr &&
+            TexturesEnabled())
         {
             if (!Begin())
             {
@@ -2133,7 +2144,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
                                   ? level.quads->count[entityNumber]
                                   : 0U;
 
-        if (quadCount != 0 && level.textures != nullptr && TexturesEnabled())
+        if (!subview && quadCount != 0 && level.textures != nullptr && TexturesEnabled())
         {
             if (!Begin())
             {
@@ -2186,7 +2197,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
         // view, under the entity's matrix, drawn by their materials' passes (a textured pass only).
         if (def->parms.hModel != nullptr && SceneModel(def->index) < 0 && IsParticleModel(*def->parms.hModel))
         {
-            if (level.textures == nullptr || !TexturesEnabled())
+            if (subview || level.textures == nullptr || !TexturesEnabled())
             {
                 continue;
             }
@@ -2367,6 +2378,13 @@ void CollectModels(const Level & level, const viewDef_t & view)
         idBounds box;
         box.FromTransformedBounds(parms.bounds, parms.origin, parms.axis);
         models->bounds[transform] = { { box[0].x, box[0].y, box[0].z }, { box[1].x, box[1].y, box[1].z } };
+
+        if (!PassAheadOfEye(models->bounds[transform].min, models->bounds[transform].max))
+        {
+            --models->transformCount;
+            continue;
+        }
+
         s_stats.depthHacks += parms.weaponDepthHack || parms.modelDepthHack != 0.0f ? 1U : 0U;
         ++s_stats.entities;
 
@@ -2462,6 +2480,11 @@ void CollectModels(const Level & level, const viewDef_t & view)
             const bool eyeball = deform == DFRM_EYEBALL;
             const bool quads = deform == DFRM_SPRITE || deform == DFRM_TUBE;
             const bool translucent = material->Coverage() == MC_TRANSLUCENT;
+
+            if (translucent && subview)
+            {
+                continue;
+            }
 
             // A fading body's translucent surfaces (eyes, hair) go at once: their passes cannot fade with it.
             if (fading && translucent)

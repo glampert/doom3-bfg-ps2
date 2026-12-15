@@ -496,9 +496,11 @@ MaterialPassPlan PlanMaterialPasses(const MaterialInfo & material, const ShaderP
 
     const bool flare = entityParms && material.deform == "flare";
 
-    if (translucent && (material.mirror || (!material.deform.empty() && !eyeball && deform == 0 && !flare)))
+    // A mirror's stages draw as any translucent material's, over the reflection the PS2 draws in its
+    // place first (OFFSCREEN_RENDERING.md).
+    if (translucent && !material.deform.empty() && !eyeball && deform == 0 && !flare)
     {
-        plan.skipped.push_back(material.mirror ? "a mirror" : "a deform (" + material.deform + ")");
+        plan.skipped.push_back("a deform (" + material.deform + ")");
         return plan;
     }
 

@@ -555,9 +555,15 @@ struct Textures
     // pass drew or still needs. 'inPass' from BeginTextures to EndTextures: the arena keeps its pages.
     bool drawing;
     bool inPass;
-    // The moved state blocks, kMovedBlocks per context, and those this pass took.
+    // The moved state blocks, kMovedBlocks per context, and those this chain's passes took.
     qword_t * movedBlocks;
     u32 movedCount;
+    // A serial of the chains the passes build (from 1; it steps when renderer::FrameCount, chainFrame
+    // here, changes, which a display mode change sets back to 0): a frame may draw several passes (a
+    // mirror's view first, OFFSCREEN_RENDERING.md), and a block one of them REF'd stays as it is until
+    // the chain ran.
+    u32 chain;
+    u32 chainFrame;
     char name[64];
     gs::VramAllocation arena;
     u32 arenaBase;
@@ -2239,7 +2245,14 @@ void BeginTextures(Textures * textures, dma::DisplayList & list, gs::DrawContext
 
     ++textures->frame;
     textures->drawing = false;
-    textures->movedCount = 0;
+
+    if (textures->chain == 0 || textures->chainFrame != renderer::FrameCount())
+    {
+        ++textures->chain;
+        textures->chainFrame = renderer::FrameCount();
+        textures->movedCount = 0;
+    }
+
     textures->cursor = 0xFFFFFFFFU; // the first AdvanceBatch makes it 0
     textures->pinned[0] = kNoUse;
     textures->pinned[1] = kNoUse;
@@ -2296,20 +2309,20 @@ static const qword_t * CurrentBlock(Textures & textures, MaterialState & state, 
 {
     if (state.generation[context] == generation && state.focal[context] == focal)
     {
-        state.referencedFrame[context] = textures.frame;
+        state.referencedFrame[context] = textures.chain;
         return block;
     }
 
-    if (state.referencedFrame[context] != textures.frame)
+    if (state.referencedFrame[context] != textures.chain)
     {
         write(block);
         state.generation[context] = generation;
         state.focal[context] = focal;
-        state.referencedFrame[context] = textures.frame;
+        state.referencedFrame[context] = textures.chain;
         return block;
     }
 
-    if (state.movedFrame[context] == textures.frame && state.movedGeneration[context] == generation)
+    if (state.movedFrame[context] == textures.chain && state.movedGeneration[context] == generation)
     {
         return state.moved[context];
     }
@@ -2323,7 +2336,7 @@ static const qword_t * CurrentBlock(Textures & textures, MaterialState & state, 
     qword_t * const moved = textures.movedBlocks + (static_cast<u32>(context) * kMovedBlocks + textures.movedCount++) * kStateStrideQwords;
     write(moved);
     state.moved[context] = moved;
-    state.movedFrame[context] = textures.frame;
+    state.movedFrame[context] = textures.chain;
     state.movedGeneration[context] = generation;
     ++textures.stats.movedStates;
     return moved;
@@ -2804,7 +2817,7 @@ static u32 TakeGuiSlot(Textures & textures, u32 index)
             break;
         }
 
-        if (textures.guiSlotFrame[slot] != textures.frame && (best == kGuiPassSlots || textures.guiSlotFrame[slot] < textures.guiSlotFrame[best]))
+        if (textures.guiSlotFrame[slot] != textures.chain && (best == kGuiPassSlots || textures.guiSlotFrame[slot] < textures.guiSlotFrame[best]))
         {
             best = slot;
         }
@@ -2867,7 +2880,7 @@ const void * GuiState(Textures * textures, dma::DisplayList & list, u32 material
 
     if (pooled)
     {
-        textures->guiSlotFrame[blockSlot - textures->fixedPassSlots] = textures->frame;
+        textures->guiSlotFrame[blockSlot - textures->fixedPassSlots] = textures->chain;
     }
 
     slot.lastFrame = textures->frame;

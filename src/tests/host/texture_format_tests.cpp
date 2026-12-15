@@ -882,8 +882,8 @@ textures/p/unmasked { translucent { blend gl_dst_alpha, gl_one cubeMap env/y tex
     // A translucent material's stages draw over the frame: an add; its diffuse lit by the vertex
     // colours (its colour folded there); a multiply by the image's luminance (its colour's in the
     // vertex alpha), or a darken by it; an alpha blend with the colour's alpha. Cube maps, blends the
-    // GS cannot draw and replacing stages draw nothing, nor does a mirror or a deform other than a
-    // sprite's or a tube's. A sprite's and a tube's passes are flagged for the EE's quads, and keep
+    // GS cannot draw and replacing stages draw nothing, nor does a deform other than a sprite's or a
+    // tube's. A mirror's stage draws as any other's, over the reflection drawn first. A sprite's and a tube's passes are flagged for the EE's quads, and keep
     // their parms as nodes (the entity's).
     const MaterialPassPlan glass = PlanMaterialPasses(materials["textures/p/glass"], WorldShaderParms(), tables);
     passed = passed && glass.passes.size() == 1 && glass.passes[0].pass.blend == kD3txBlendAdd && glass.passes[0].pass.flags == 0 &&
@@ -913,7 +913,8 @@ textures/p/unmasked { translucent { blend gl_dst_alpha, gl_one cubeMap env/y tex
     const MaterialPassPlan tinted = PlanMaterialPasses(materials["textures/p/tinted"], WorldShaderParms(), tables);
     const MaterialPassPlan burn = PlanMaterialPasses(materials["textures/p/burn"], WorldShaderParms(), tables);
     passed = passed && flare.passes.size() == 1 && flare.passes[0].pass.flags == kD3txPassSprite && flare.skipped.empty() &&
-             smoke.passes.empty() && smoke.skipped.size() == 1 && mirror.passes.empty() && mirror.skipped.size() == 1 &&
+             smoke.passes.empty() && smoke.skipped.size() == 1 && mirror.passes.size() == 1 && mirror.skipped.empty() &&
+             mirror.passes[0].pass.blend == kD3txBlendMultiply &&
              tinted.passes.size() == 1 && tinted.skipped.empty() && burn.passes.size() == 1 && burn.skipped.empty();
     // A darken stage's colour scales its alpha by the colour's luminance, as a multiply's (0.85 here);
     // one by the image's alpha is flagged for the vertices' alpha (a decal's fade).

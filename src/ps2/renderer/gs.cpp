@@ -1086,6 +1086,43 @@ void BeginDepthPass(dma::DisplayList & list, DrawContext context)
     list.EndDirect(writer);
 }
 
+void SetScissor(dma::DisplayList & list, const PixelRect * rect)
+{
+    PS2_AssertMsg(s_initialized, "scissor before GS initialization");
+    PS2_AssertMsg(rect == nullptr || (rect->x0 >= 0 && rect->y0 >= 0 && rect->x0 <= rect->x1 && rect->y0 <= rect->y1 && rect->x1 < s_width &&
+                                      rect->y1 < s_height),
+                  "a scissor outside the frame");
+
+    list.FlushPaths();
+
+    // GS_SET_SCISSOR does not parenthesize its expansion: hoisted fields.
+    const u32 x0 = rect != nullptr ? static_cast<u32>(rect->x0) : 0U;
+    const u32 x1 = rect != nullptr ? static_cast<u32>(rect->x1) : static_cast<u32>(s_width) - 1U;
+    const u32 y0 = rect != nullptr ? static_cast<u32>(rect->y0) : 0U;
+    const u32 y1 = rect != nullptr ? static_cast<u32>(rect->y1) : static_cast<u32>(s_height) - 1U;
+    const u64 scissor = GS_SET_SCISSOR(x0, x1, y0, y1);
+    GifWriter writer = list.BeginDirect(4);
+    writer.SetRegister(GS_REG_SCISSOR_1, scissor);
+    writer.SetRegister(GS_REG_SCISSOR_2, scissor);
+    list.EndDirect(writer);
+}
+
+void ClearDepthRect(dma::DisplayList & list, DrawContext context, const PixelRect & rect)
+{
+    PS2_AssertMsg(s_initialized && rect.x0 <= rect.x1 && rect.y0 <= rect.y1, "a depth clear before GS initialization or of no pixels");
+
+    // A sprite covers [x0, x1 + 1) x [y0, y1 + 1) at pixel centres; depth 1 as ClearFrame writes it.
+    // Nine registers, two qwords each.
+    GifWriter writer = list.BeginDirect(18);
+    BeginMaskWrite(writer, context);
+    writer.SetRegister(GS_REG_PRIM, GS_SET_PRIM(PRIM_SPRITE, 0, 0, 0, 0, 0, 1, Index(context), 0));
+    writer.SetRegister(GS_REG_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, 0x3F800000U));
+    writer.SetRegister(GS_REG_XYZ2, GS_SET_XYZ((2048 + rect.x0) * 16, (2048 + rect.y0) * 16, 1));
+    writer.SetRegister(GS_REG_XYZ2, GS_SET_XYZ((2048 + rect.x1 + 1) * 16, (2048 + rect.y1 + 1) * 16, 1));
+    EndMaskWrite(writer, context);
+    list.EndDirect(writer);
+}
+
 #if PS2_D3BFG_GPU_SAMPLER
 void LimitFill(dma::DisplayList & list, bool limited)
 {

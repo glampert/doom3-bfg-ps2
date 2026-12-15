@@ -178,6 +178,15 @@ static u32 s_projectorDrawn = 0;
 static u32 s_projectorCulled = 0;
 static u32 s_projectorModels = 0;
 static u32 s_projectorModelsCulled = 0;
+// The coming pass's scissor (SetPassScissor), applied from BeginPass to EndPass.
+static gs::PixelRect s_passScissor = {};
+static bool s_passScissored = false;
+// Whether the coming pass draws over a mirror's reflection (SetPassMirror): its mirrors' depth then
+// keeps the pass's other batches off it.
+static bool s_passMirror = false;
+// The coming pass's eye plane (SetPassEyePlane): normal and offset, distance n.p + d in front.
+static float s_passEyePlane[4] = {};
+static bool s_passEyeCulled = false;
 static u32 s_projectorOverBudget = 0;
 static u32 s_projectorLights = 0;
 static const char * s_projectorFirst = nullptr;
@@ -187,6 +196,47 @@ static constexpr u32 kMaxProjectorMaterials = 32;
 static const Level * s_projectorsLevel = nullptr;
 static u32 s_projectorMaterials[kMaxProjectorMaterials] = {};
 static u32 s_projectorMaterialCount = 0;
+
+// Whether 'material' is one of the level's mirrors'.
+static bool IsMirrorMaterial(const Level & level, u32 material)
+{
+    for (u32 index = 0; index < level.mirrorCount; ++index)
+    {
+        if (level.mirrors[index].material == material)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// PassAheadOfEye for the pass's own code (the namespace's helpers come before its definition).
+static bool AheadOfEye(const float (&boundsMin)[3], const float (&boundsMax)[3])
+{
+    if (!s_passEyeCulled)
+    {
+        return true;
+    }
+
+    // The box's corner furthest in front of the plane.
+    float distance = s_passEyePlane[3];
+
+    for (u32 axis = 0; axis < 3; ++axis)
+    {
+        distance += s_passEyePlane[axis] * (s_passEyePlane[axis] > 0.0f ? boundsMax[axis] : boundsMin[axis]);
+    }
+
+    return distance > 0.0f;
+}
+
+// Whether a pass leaves out 'material''s batches: a subview's (a scissored pass) its mirrors', which it
+// sees from behind their plane, where their depth would cover the whole reflection (in its depth, its
+// plan and its passes alike).
+static bool SubviewHides(const Level & level, u32 material)
+{
+    return s_passScissored && IsMirrorMaterial(level, material);
+}
 
 // Whether the projector phase draws a scene model's batch: an opaque one of the VU path with a world
 // material.
@@ -1198,7 +1248,12 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
     {
         for (u32 index = 0; index < s_passCount; ++index)
         {
-            PlanMaterialPasses(level.textures, sections.batches[level.passOrder[index]].material, static_cast<PassPhase>(phase));
+            const u32 material = sections.batches[level.passOrder[index]].material;
+
+            if (!SubviewHides(level, material))
+            {
+                PlanMaterialPasses(level.textures, material, static_cast<PassPhase>(phase));
+            }
         }
 
         for (u32 draw = 0; draw < drawCount; ++draw)
@@ -1256,7 +1311,18 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
     BeginTextures(s_passTextures, list, context, gs::WindowScale().x * math::Sqrtf(columnX), s_texturesEnabled, s_lightmapsEnabled, time,
                   viewArea);
 
-    const vu::FrameConstants constants = MakeFrameConstants(viewProjection, context);
+    vu::FrameConstants constants = MakeFrameConstants(viewProjection, context);
+
+    // A subview's guard band is the screen and a tenth (OFFSCREEN_RENDERING.md, OS1): under a mirror's
+    // oblique near plane a vertex behind the eye can pass VU1's |w| judgement, and only one inside the
+    // band does; the room a mirror shows never lies in the eye's backward cone, so the vertices behind
+    // it are flagged and their triangles reach the clipper, which keeps w's sign. Visible x / w ends at
+    // the frame's width over 4096 (math::PerspectiveProjection), y / w at its height over it.
+    if (s_passScissored)
+    {
+        constants.clipScale = { 4096.0f / (1.1f * static_cast<float>(gs::Width())), 4096.0f / (1.1f * static_cast<float>(gs::Height())), 1.0f };
+    }
+
     list.SetFrameConstants(constants);
     CopyQwords<sizeof(math::Mat4) / 16>(&s_viewProjection, &viewProjection);
     CopyQwords<vu::kWindowQwordCount>(s_window, &constants.gsScale);
@@ -1268,6 +1334,11 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         gs::LimitFill(list, true);
     }
 #endif // PS2_D3BFG_GPU_SAMPLER
+
+    if (s_passScissored)
+    {
+        gs::SetScissor(list, &s_passScissor);
+    }
 
     // Under everything the pass draws, in the 2D environment's masked depth.
     if (sky)
@@ -1301,8 +1372,9 @@ bool PlanArea(const Level & level, u32 area)
             continue;
         }
 
-        // The game's entities draw their records' batches (PlanEntity).
-        if (EntityBatch(level, index))
+        // The game's entities draw their records' batches (PlanEntity); a mirror's view leaves out what
+        // lies wholly behind its eye (SetPassEyePlane).
+        if (EntityBatch(level, index) || !AheadOfEye(batch.boundsMin, batch.boundsMax))
         {
             continue;
         }
@@ -1318,7 +1390,9 @@ bool PlanArea(const Level & level, u32 area)
 
         for (u32 index = record.firstBatch + record.batchCount - record.layerBatchCount; index < record.firstBatch + record.batchCount; ++index)
         {
-            if (lights.levels[level.sections.batches[index].flags >> kLayerShift] != 0)
+            const BatchRecord & batch = level.sections.batches[index];
+
+            if (lights.levels[batch.flags >> kLayerShift] != 0 && AheadOfEye(batch.boundsMin, batch.boundsMax))
             {
                 lights.order[lights.orderCount++] = index;
             }
@@ -1336,6 +1410,12 @@ void PlanEntity(const Level & level, u32 record, const math::Mat4 * transform)
 
     BeginPlanning(level);
     GameEntities & entities = *level.entities;
+
+    // A mirror's view leaves a moved entity out: its batches' boxes are at rest (SetPassEyePlane).
+    if (transform != nullptr && s_passEyeCulled)
+    {
+        return;
+    }
 
     for (u32 draw = 0; draw < entities.drawCount; ++draw)
     {
@@ -1357,7 +1437,7 @@ void PlanEntity(const Level & level, u32 record, const math::Mat4 * transform)
 
     for (u32 index = first; index < end; ++index)
     {
-        count += Planned(level, sections.batches[index]) ? 1U : 0U;
+        count += Planned(level, sections.batches[index]) && AheadOfEye(sections.batches[index].boundsMin, sections.batches[index].boundsMax) ? 1U : 0U;
     }
 
     // At rest it draws with the areas' batches, in their texture order and without a matrix of its
@@ -1372,7 +1452,7 @@ void PlanEntity(const Level & level, u32 record, const math::Mat4 * transform)
     {
         for (u32 index = first; index < end; ++index)
         {
-            if (Planned(level, sections.batches[index]))
+            if (Planned(level, sections.batches[index]) && AheadOfEye(sections.batches[index].boundsMin, sections.batches[index].boundsMax))
             {
                 PS2_AssertMsg(s_passCount < s_entityOrder, "an entity's batches planned twice in one pass");
                 level.passOrder[s_passCount++] = index;
@@ -1424,7 +1504,8 @@ void DrawAreaSky(const Level & level, u32 area)
         // Depth alone, and never a lightmap pass over the sky behind; nothing for an area refused.
         const u8 * const packet = BatchPacket(level.packets, batch);
 
-        if (packet != nullptr && IsSky(s_passTextures, batch.material))
+        if (packet != nullptr && (IsSky(s_passTextures, batch.material) || (s_passMirror && IsMirrorMaterial(level, batch.material))) &&
+            AheadOfEye(batch.boundsMin, batch.boundsMax))
         {
             list.DrawBatch(packet, batch.packetQwords, SkyDepthState(), kBatchStateBlockQwords,
                            PageState(nullptr, list, kNoLightmap), kPageStateBlockQwords);
@@ -1715,7 +1796,7 @@ void EndPass()
             for (u32 index = first; index < end; ++index)
             {
                 const BatchRecord & batch = sections.batches[level.passOrder[index]];
-                const u32 passes = PassCount(s_passTextures, batch.material);
+                const u32 passes = area && SubviewHides(level, batch.material) ? 0U : PassCount(s_passTextures, batch.material);
 
                 for (u32 pass = 0; pass < passes; ++pass)
                 {
@@ -1762,6 +1843,15 @@ void EndPass()
     list.EndBatches();
     gs::EndDepthPass(list, context);
 
+    if (s_passScissored)
+    {
+        gs::SetScissor(list, nullptr);
+        s_passScissored = false;
+    }
+
+    s_passMirror = false;
+    s_passEyeCulled = false;
+
 #if PS2_D3BFG_GPU_SAMPLER
     if (!s_fillEnabled)
     {
@@ -1776,6 +1866,37 @@ void EndPass()
 const DrawStats & GetDrawStats()
 {
     return s_drawStats;
+}
+
+bool PassIsSubview()
+{
+    return s_passScissored;
+}
+
+bool PassAheadOfEye(const float (&boundsMin)[3], const float (&boundsMax)[3])
+{
+    return AheadOfEye(boundsMin, boundsMax);
+}
+
+void SetPassEyePlane(const float * plane)
+{
+    s_passEyeCulled = plane != nullptr;
+
+    for (u32 index = 0; index < 4; ++index)
+    {
+        s_passEyePlane[index] = plane != nullptr ? plane[index] : 0.0f;
+    }
+}
+
+void SetPassMirror(bool reflected)
+{
+    s_passMirror = reflected;
+}
+
+void SetPassScissor(const gs::PixelRect * rect)
+{
+    s_passScissored = rect != nullptr;
+    s_passScissor = rect != nullptr ? *rect : gs::PixelRect{};
 }
 
 bool LastProjector(u32 & drawn, u32 & culled, u32 & models, u32 & modelsCulled, u32 & lights, u32 & overBudget, const char *& material)

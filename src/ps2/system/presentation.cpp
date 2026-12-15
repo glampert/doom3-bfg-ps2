@@ -1126,6 +1126,61 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
         return;
     }
 
+    // OS0's second view: a camera drawn into a rectangle of the frame before the player's view.
+    if (strcmp(verb, "subview") == 0 && (args.Argc() == 3 || args.Argc() == 11))
+    {
+        const float eye[3] = { static_cast<float>(atof(args.Argv(2))), static_cast<float>(atof(args.Argc() == 11 ? args.Argv(3) : "0")),
+                               static_cast<float>(atof(args.Argc() == 11 ? args.Argv(4) : "0")) };
+
+        if (args.Argc() == 3 && (strcmp(args.Argv(2), "over") == 0 || strcmp(args.Argv(2), "under") == 0))
+        {
+            ps2::renderer::scene::SetDebugMirrorOver(strcmp(args.Argv(2), "over") == 0);
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD subview mirror %s\n", args.Argv(2));
+            return;
+        }
+
+        if (args.Argc() == 3 && strcmp(args.Argv(2), "status") == 0)
+        {
+            const ps2::renderer::scene::Stats & stats = ps2::renderer::scene::GetStats();
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] SUBVIEW mirror=%u seen=%u name=%s rect=%d,%d,%d,%d areas=%u batches=%u view_batches=%u\n", static_cast<u32>(stats.mirror),
+                     static_cast<u32>(stats.mirrorsSeen), stats.mirrorName != nullptr ? stats.mirrorName : "none", stats.mirrorRect[0], stats.mirrorRect[1],
+                     stats.mirrorRect[2], stats.mirrorRect[3], static_cast<u32>(stats.mirrorAreas), static_cast<u32>(stats.mirrorBatches),
+                     static_cast<u32>(stats.batches));
+            return;
+        }
+
+        if (args.Argc() == 3)
+        {
+            if (strcmp(args.Argv(2), "off") != 0) [[unlikely]]
+            {
+                ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world subview needs status, off or X Y Z YAW PITCH X0 Y0 X1 Y1\n");
+                return;
+            }
+
+            const int none[4] = {};
+            ps2::renderer::scene::SetDebugSubview(false, eye, 0.0f, 0.0f, none);
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD subview off\n");
+            return;
+        }
+
+        const int rect[4] = { atoi(args.Argv(7)), atoi(args.Argv(8)), atoi(args.Argv(9)), atoi(args.Argv(10)) };
+        const int width = ps2::renderer::gs::Width();
+        const int height = ps2::renderer::gs::Height();
+
+        if (rect[0] < 0 || rect[1] < 0 || rect[0] > rect[2] || rect[1] > rect[3] || rect[2] >= width || rect[3] >= height) [[unlikely]]
+        {
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world subview's rectangle is outside the %dx%d frame\n", width, height);
+            return;
+        }
+
+        const float yaw = static_cast<float>(atof(args.Argv(5)));
+        const float pitch = static_cast<float>(atof(args.Argv(6)));
+        ps2::renderer::scene::SetDebugSubview(true, eye, yaw, pitch, rect);
+        ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD subview eye=%d,%d,%d yaw=%d pitch=%d rect=%d,%d,%d,%d\n", static_cast<int>(eye[0]),
+                 static_cast<int>(eye[1]), static_cast<int>(eye[2]), static_cast<int>(yaw), static_cast<int>(pitch), rect[0], rect[1], rect[2], rect[3]);
+        return;
+    }
+
     if (strcmp(verb, "dynamic") == 0 && args.Argc() == 3)
     {
         const bool on = strcmp(args.Argv(2), "on") == 0;

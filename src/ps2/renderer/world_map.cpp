@@ -76,11 +76,61 @@ PS2_COLD_FUNC idBounds Bounds(const float (&min)[3], const float (&max)[3])
     return idBounds(idVec3(min[0], min[1], min[2]), idVec3(max[0], max[1], max[2]));
 }
 
+// Records a mirror surface (OFFSCREEN_RENDERING.md, OS1): its plane from its first triangle, its points
+// (its corners, or its bounds' when it has more than kMaxMirrorPoints), decoded from the CPU copy.
+PS2_COLD_FUNC void AddMirror(ps2::renderer::world::Level & level, u32 area, const srfTriangles_t & tri, u32 material, const char * name)
+{
+    using ps2::renderer::world::kMaxMirrorPoints;
+    using ps2::renderer::world::kMaxMirrors;
+
+    if (level.mirrorCount == kMaxMirrors || tri.numIndexes < 3) [[unlikely]]
+    {
+        ps2::Log(ps2::LogLevel::Warning, "[D3BFG] WORLD mirror %s in area %u left out: %s\n", name, area,
+                 tri.numIndexes < 3 ? "no triangle" : "too many mirrors");
+        return;
+    }
+
+    ps2::renderer::world::Mirror & mirror = level.mirrors[level.mirrorCount++];
+    idPlane plane;
+    plane.FromPoints(R_CompactPosition(&tri, tri.indexes[0]), R_CompactPosition(&tri, tri.indexes[1]), R_CompactPosition(&tri, tri.indexes[2]));
+    const idVec3 center = tri.bounds.GetCenter();
+    mirror.area = area;
+    mirror.material = material;
+
+    for (int axis = 0; axis < 4; ++axis)
+    {
+        mirror.plane[axis] = plane[axis];
+    }
+
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        mirror.center[axis] = center[axis];
+    }
+
+    const bool corners = tri.numVerts <= static_cast<int>(kMaxMirrorPoints);
+    mirror.pointCount = corners ? static_cast<u32>(tri.numVerts) : kMaxMirrorPoints;
+
+    for (u32 point = 0; point < mirror.pointCount; ++point)
+    {
+        const idVec3 position = corners ? R_CompactPosition(&tri, static_cast<int>(point))
+                                        : idVec3(tri.bounds[(point & 1U) != 0 ? 1 : 0].x, tri.bounds[(point & 2U) != 0 ? 1 : 0].y,
+                                                 tri.bounds[(point & 4U) != 0 ? 1 : 0].z);
+
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            mirror.points[point][axis] = position[axis];
+        }
+    }
+
+    ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD mirror %s area=%u points=%u\n", name, area, mirror.pointCount);
+}
+
 // One area's model: a surface per cooked surface with a mirror (a drawn entity's have none), its
 // triangles naming the file's mirror (the indexes are referenced, so freeing the model leaves them),
-// and the area's bounds.
-PS2_COLD_FUNC idRenderModel * AreaModel(const Sections & sections, u32 area)
+// and the area's bounds. A surface whose material is a mirror's is recorded in 'level' too.
+PS2_COLD_FUNC idRenderModel * AreaModel(ps2::renderer::world::Level & level, u32 area)
 {
+    const Sections & sections = level.sections;
     const auto & record = sections.areas[area];
     idRenderModel * model = renderModelManager->AllocModel();
     auto * staticModel = ps2::DynCast<idRenderModelStatic *>(model);
@@ -118,6 +168,11 @@ PS2_COLD_FUNC idRenderModel * AreaModel(const Sections & sections, u32 area)
         entry.shader = declManager->FindMaterial(sections.strings + material.nameOffset);
         entry.geometry = tri;
         model->AddSurface(entry);
+
+        if (entry.shader != nullptr && entry.shader->GetSort() == static_cast<float>(SS_SUBVIEW))
+        {
+            AddMirror(level, area, *tri, surface.material, sections.strings + material.nameOffset);
+        }
     }
 
     // AddSurface grows the bounds InitEmpty zeroed, which would take in the origin.
@@ -264,7 +319,7 @@ PS2_COLD_FUNC bool idRenderWorldLocal::InitFromCookedMap(const char * name, bool
 
     for (u32 area = 0; area < sections.areaCount; ++area)
     {
-        idRenderModel * model = AreaModel(sections, area);
+        idRenderModel * model = AreaModel(*level, area);
         renderModelManager->AddModel(model);
         localModels.Append(model);
     }

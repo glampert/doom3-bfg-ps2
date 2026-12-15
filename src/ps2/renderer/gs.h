@@ -226,6 +226,23 @@ void ClearFrame(dma::DisplayList & list, DrawContext context, Color color);
 void BeginDepthPass(dma::DisplayList & list, DrawContext context);
 void EndDepthPass(dma::DisplayList & list, DrawContext context);
 
+// A rectangle of the frame in pixels, its corners inclusive.
+struct PixelRect
+{
+    int x0;
+    int y0;
+    int x1;
+    int y1;
+};
+
+// The scissor of both contexts (a mirror's view, OFFSCREEN_RENDERING.md): drawing stays inside 'rect',
+// or with null the whole frame again, as the environment set it. After a VIF FLUSH, like the depth pass.
+void SetScissor(dma::DisplayList & list, const PixelRect * rect);
+
+// Writes ClearFrame's far depth over 'rect' in 'context', the colour untouched: a mirror's rectangle
+// before the main view draws over it.
+void ClearDepthRect(dma::DisplayList & list, DrawContext context, const PixelRect & rect);
+
 #if PS2_D3BFG_GPU_SAMPLER
 // The fill A/B (world::SetFillEnabled): 'limited' scissors both contexts to the frame's first pixel,
 // so the GS takes every primitive and fills next to nothing; false gives them the whole frame back,

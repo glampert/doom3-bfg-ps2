@@ -79,6 +79,63 @@ mirrored view's capture held to `world_reference.py` at the reflected camera ins
 any camera; the rectangle and the mirror's multiply are new to it), and the cost on the frame log. The map
 gates must stay as they are (no mirror in section 0).
 
+### As built (OS0 and OS1, 2026-12-15)
+
+**OS0, a second view in a frame.** `scene::DrawSubview` copies the player's `viewDef_t`, moves it to the
+subview's camera (`viewID` 0, `isSubview`), sets id's scissor to the rectangle (y counted up from the bottom),
+and calls id's `R_RenderView`, whose portal flow then reaches `scene::RenderView` as any view's does. Its
+pass draws inside the rectangle (`world::SetPassScissor`: both contexts' SCISSOR from `BeginPass` to
+`EndPass`), and the rectangle's depth goes back to far (`gs::ClearDepthRect`). What one pass per frame had
+assumed:
+- **Model transforms** restarted at 0 each pass, so a second pass rewrote the colour blocks the first had
+  REF'd: they now count on across a frame's passes (reset with the frame's packets).
+- **Texture state blocks** were stamped with a counter that steps per pass, so a second pass rewrote in place
+  a block the first had REF'd when its texture moved, and reused the first pass's moved blocks; so did the GUI
+  pass pool. They are stamped with a chain serial (`Textures::chain`), which steps when
+  `renderer::FrameCount` changes and never repeats (a display mode change sets that count back to 0).
+- **Projector lights** were picked by `light->viewCount == tr.viewCount`, which a view drawn inside another
+  moves on: they come from the view's own `viewLights` list now.
+Packets (models', sprites', decals', particles', GUIs'), streaming and evictions already worked per frame or in
+chain order. Debug `ps2_world subview X Y Z YAW PITCH X0 Y0 X1 Y1` draws a camera into a rectangle over the
+player's view: in the map viewer the corridor drawn into the `east` view's corner matched the same camera
+drawn whole pixel for pixel, and `off` left no trace (`docs/images/renderer-subview-os0-ntsc.png`).
+
+**OS1, the mirror.** It departs from section 3 in three places:
+- **No cook table.** The runtime finds mirrors as it builds the area models from the cooked world's CPU copy
+  (`AddMirror` in `world_map.cpp`: a surface whose material id sorts `SS_SUBVIEW`), up to `kMaxMirrors` (4)
+  a level, each with its plane, corners, area and material. mars_city1 has one, a quad in area 23. The cook's
+  only change is that a mirror's stage plans as any multiply (split by channel: three passes).
+- **The clip plane is an oblique near plane.** Batches cannot be culled at the plane: the washroom's wall,
+  ceiling and trim materials are each one batch round the room, 15 of area 23's batches straddle the mirror's
+  plane and the wall behind the mirror covered the whole reflection. `scene::ViewProjection` replaces a mirror
+  view's z column with W - s C (C the plane in eye space, the near plane being z/w = +1, w - z >= 0 inside;
+  s puts the far plane through the far frustum corner furthest along C), so VU1's own near clipping cuts at the
+  mirror. Its trap: VU1's CLIP judges x, y and z against |w|, and under this row a vertex behind the eye and
+  behind the mirror passes as inside when s |C.p| <= 2 |w|; the wall behind the mirror does. The subview's
+  guard band is narrowed to the screen and a tenth (`clipScale` 4096 / (1.1 x width), and height), which
+  flags such vertices: they lie far to the side, the mirror's room never lies in the reflected eye's backward
+  cone (it points into the space behind the mirror's wall), and their triangles reach the clipper, which keeps
+  w's sign. Batches, entities and models wholly behind the reflected eye are left out (`SetPassEyePlane`), the
+  plan and the draw alike. An earlier version left out everything not wholly in front of the eye: at an angle
+  that dropped the room's walls.
+- **The mirror's depth** is written with the sky's before the view's other batches (`DrawAreaSky`), only when
+  the reflection drew (`SetPassMirror`); otherwise the mirror's multiply darkens the wall behind it, as before.
+  A subview leaves its mirrors out (seen from behind their plane, their depth would cover the reflection).
+
+Each player view takes the mirror facing it in a drawn area with the largest screen rectangle (its corners'
+bounds within the area's portal scissor, or the scissor whole when a corner is behind the eye), if it covers
+2,000 pixels or more; `ps2_subviews 0` turns them off. A mirror's view draws no projected lights, sky box,
+GUIs, decals, particles, entity quads or translucent model surfaces (their quads have no box to test), and
+no moved rigid entity.
+
+Seen in the washroom (PCSX2, debug 128 MB, section 1, `docs/images/renderer-mirror-os1-washroom-ntsc.png`:
+off, on, at an angle, close, steep, near): the room reflected with the player's body, the doorway and a
+character, no stray triangles. Facing the mirror, the reflection drawn over the view (debug `ps2_world subview
+over`) matches the exact reflected camera drawn plainly with its near plane at the mirror, flipped, on 99.88 %
+of its pixels within 8 levels (one pixel's shift for the flip about pixel 319.5). Cost in that view (debug
+build): the view's 244 batches drawn again (+246), +6,300 vertices, +47 KB of chain and +3.5 ms of EE view time
+a frame; the frame stays at two fields.
+
 ## 4. Screen copies and heat haze (OS2)
 
 `_currentRender` is the frame drawn so far. On the PS2 it becomes a bounded copy:
@@ -118,8 +175,8 @@ VX2's lesson: check what PC BFG really shows first.
 
 | Step | Work | Acceptance |
 |---|---|---|
-| **OS0** | Checks before code: a second view through the PS2's portal flow and `scene::RenderView` in one frame (frame arena, streaming, the texture plan, the frame log's per-view counters); the GS SCISSOR per context in the world pass; the player's body mesh in mars_city1's cook (`spplayer`, `player` head are cooked) | A debug `ps2_world subview` that draws any second camera into a rectangle of the frame, captured |
-| **OS1** | Mirrors (section 3) | Washroom mirror captures and reference; frame-log cost; debug world and map gates |
+| **OS0** (done) | Checks before code: a second view through the PS2's portal flow and `scene::RenderView` in one frame (frame arena, streaming, the texture plan, the frame log's per-view counters); the GS SCISSOR per context in the world pass; the player's body mesh in mars_city1's cook (`spplayer`, `player` head are cooked) | A debug `ps2_world subview` that draws any second camera into a rectangle of the frame, captured |
+| **OS1** (done) | Mirrors (section 3) | Washroom mirror captures and reference; frame-log cost; debug world and map gates |
 | **OS2** | Screen copy and particle heat haze (section 4) | Hot grate captures; copy cost; PAL arena; gates |
 | **OS3** | Full-screen effects (section 5) | When a level has one |
 

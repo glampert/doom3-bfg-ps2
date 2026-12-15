@@ -47,6 +47,15 @@ struct Stats
     float         forward[3] = {}; // and the axis it looks down
     float         fovX       = 0.0f;
     float         fovY       = 0.0f;
+    // The last player view's mirror (OFFSCREEN_RENDERING.md, OS1): its reflection drawn first (1) or
+    // not, the mirrors facing it in its drawn areas, the reflection's rectangle (GS pixels, x0 y0 x1 y1),
+    // its areas and batches, and the material.
+    std::uint32_t mirror        = 0;
+    std::uint32_t mirrorsSeen   = 0;
+    int           mirrorRect[4] = {};
+    std::uint32_t mirrorAreas   = 0;
+    std::uint32_t mirrorBatches = 0;
+    const char *  mirrorName    = nullptr;
 };
 
 const Stats & GetStats();
@@ -105,6 +114,14 @@ PS2_COLD_FUNC void LogProjectedLights(const idRenderWorld & world);
 
 // The game's projector lights (ApplyProjectors) on (the default) or off, for A/B captures.
 PS2_COLD_FUNC void SetDynamicLights(bool on);
+
+// OS0's second view (OFFSCREEN_RENDERING.md): with 'on', every player view first draws the camera at
+// 'eye' (yaw and pitch in degrees, as id's angles) into the rectangle x0..x1, y0..y1 of the frame
+// (pixels, inclusive), through its own portal flow; off draws the player's view alone.
+PS2_COLD_FUNC void SetDebugSubview(bool on, const float (&eye)[3], float yaw, float pitch, const int (&rect)[4]);
+
+// Draws a mirror's reflection over the player's view (on) instead of under it, to see it alone.
+PS2_COLD_FUNC void SetDebugMirrorOver(bool on);
 #endif // PS2_D3BFG_DEBUG
 
 } // namespace ps2::renderer::scene
