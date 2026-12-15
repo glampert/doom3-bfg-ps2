@@ -234,7 +234,7 @@ file keeps only what most engine edits need.
   files) or is id's default, every material to `_default`. Registering the 650 declarations cost 178 KB of
   debug heap after a spawn; the table costs 60. New data that names a skin must be seen by the cook's walk
   (`AddClassMeshes`: models' `skin`, every `skin*` key). The same walk finds the meshes a class may draw in
-  play: `model_gib`, and the classes its `def_projectile*`, `def_drop*`, `def_debris*` and `def_ejectBrass`
+  play: `model_gib`, `model_tracer`, and the classes its `def_projectile*`, `def_drop*`, `def_debris*` and `def_ejectBrass`
   keys spawn; a new key that spawns a model must be added there, or it draws nothing.
 - **id's level purge resets the UI's file-declared materials** (`guiSolid` from retail `guis.mtr`):
   a 2D draw parses a purged material again (`EnsureNotPurged` in `MaterialProfile`); new 2D code

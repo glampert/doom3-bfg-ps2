@@ -7957,6 +7957,23 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Bullet tracers (VX1, 2026-12-15)
+
+The chaingun's tracers draw, as do those of the other classes whose bullets carry `"tracers" "1"` (the
+sentry, the soldiers, the machine-gun zombies).
+
+- **What was missing:** `idProjectile::Launch` swaps a tracer bullet's model for its `model_tracer` (every
+  other shot), and the world cook's walk of the models a class may draw in play (`AddClassMeshes`) did not
+  read that key, so `models/particles/tracer/tracer.lwo` was never cooked and the bullet drew nothing.
+- **Cook:** the walk reads `model_tracer` beside `model_gib`. mars_city1 gains the one-joint mesh (432 bytes,
+  one batch) and its material `models/particles/tracer/tracer1`, an additive pass with id's tube deform,
+  which draws through the deform path the muzzle flashes use.
+- **Seen** (PCSX2, debug 128 MB, section 1, `ps2_fixedTic 1`): a chaingun burst frozen with `g_stopTime 1`
+  and viewed from beside the line of fire shows the tracer's streak in two of six samples
+  (`docs/images/game-tracers-vx1-ntsc.png`); seen from the player's eye a tracer is end on, as on PC.
+- **Acceptance:** `test-host` and debug `test-world-retail` pass on NTSC and PAL (PAL on a re-run after the known
+  boot-time HostFs flake in `_request_end`).
+
 ## The weapons' ammo displays (2026-12-15)
 
 The machine gun's, chaingun's, plasma gun's and BFG's displays draw on the view weapon with the player's

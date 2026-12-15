@@ -513,8 +513,9 @@ void AddClassMeshes(const EntityDefs & defs, const ModelDefs & models, const std
 
     const auto Visit = [&](const auto & self, const std::map<std::string, std::string> & own, int depth) -> void
     {
-        // def_head names the head's model (idActor::SetupHead), the rest models outright.
-        for (const char * key : { "model", "model_view", "model_world", "model_gib", "def_head" })
+        // def_head names the head's model (idActor::SetupHead), the rest models outright (model_tracer:
+        // the projectile's model when idProjectile::Launch picks a tracer).
+        for (const char * key : { "model", "model_view", "model_world", "model_gib", "model_tracer", "def_head" })
         {
             const auto found = own.find(key);
             const std::string mesh = found != own.end() ? ModelMesh(models, found->second) : std::string();
