@@ -144,6 +144,12 @@ generates their known constant blend/map/linear/clamp/vertexColor stages; origin
 retail shader text is not loaded. Explicit unsupported definitions are reported as
 omitted bindings, and cannot silently become supported target shaders.
 
+A `material_names` entry may also name an image a declared retail material draws, as that material
+writes it: `makealpha(textures/sfx/armorViewEffect2.tga)`, the armor pulse's image (2026-12-15). The cook
+resolves a one-argument image program to BFG's generated file (`generated/images/makealpha/...`) and
+binds no material to it; the EE parses the material from its retail declaration, and `ImageFromFile`
+finds the catalog image through the same generated name.
+
 ## Instances left out of a movie
 
 `config/ui_retail.json`'s `strip_instances` maps a root movie to instance paths (slash-separated

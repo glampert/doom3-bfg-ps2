@@ -198,8 +198,17 @@ def _resolve_font(name, aliases):
     return {"requested": name, "family": _font_family(current), "alias_chain": chain}
 
 
+# id's image programs with one image argument, which BFG generated as <program>/<image> (makealpha(x.tga)
+# is generated/images/makealpha/x#__0200.bimage).
+IMAGE_PROGRAMS = ("makealpha", "makeintensity", "invertalpha", "invertcolor")
+
+
 def _image_resolution(name, names, font=False):
     source = logical_name(name)
+    for program in IMAGE_PROGRAMS:
+        if source.startswith(program + "(") and source.endswith(")") and "(" not in source[len(program) + 1:-1]:
+            source = program + "/" + source[len(program) + 1:-1]
+            break
     if source.startswith("generated/images/") and source.endswith(".bimage"):
         expected = source
         candidates = [source] if source in names else []
@@ -366,7 +375,9 @@ def build_inventory(data_root, output, config_path, cook=False, *, repo_root=ROO
         font_details[name]["legacy_layout_metrics"] = legacy
         retained[name] = data
         image_requests.add((name[:-4] + ".tga", True))
-    material_requests = {name for name, _ in image_requests} | set(config["material_names"])
+    # An image program (makealpha(...)) names an image only: no material declares it.
+    material_requests = {name for name in ({name for name, _ in image_requests} | set(config["material_names"]))
+                         if not any(logical_name(name).startswith(program + "(") for program in IMAGE_PROGRAMS)}
     definitions = {}
     material_files = sorted(name for name in names if name.startswith("materials/") and name.endswith(".mtr"))
     if len(material_files) > 512:

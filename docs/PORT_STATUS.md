@@ -7957,6 +7957,34 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## The armor pulse (VX2, 2026-12-15)
+
+When armor absorbs a hit, two red chevrons flash at the screen's edges and fade over 250 ms, as on PC. The
+other screen effects `idPlayerView::SingleView` draws stay tagged out, because none of them shows on PC BFG.
+
+- **Why only the armor pulse:**
+  - **Blobs:** `genericDamage`, every bullet's and fist's blob, has no `blob_width` or `blob_height` in any
+    damage definition, so its blob has no size. The blobs that have one (the slashes, smacks and bites of
+    melee monsters) name images BFG does not ship, and a missing image is retail BFG's default: transparent
+    black.
+  - **Tunnel vision:** id's GUI model evaluates a 2D material with every shader parameter 1, so the tunnel's
+    alpha (`tunnelVisionSolidAlpha[ parm3 ] - (time - parm0) * 0.25`) never rises above zero.
+  - **BFG vision:** nothing sets `bfgVision`.
+- **Cook:** the UI catalog takes the pulse's image, `makealpha(textures/sfx/armorViewEffect2.tga)` (1,456
+  bytes, one PSMT4 page). The UI inventory resolves a one-argument image program to BFG's generated file
+  (`generated/images/makealpha/...#__0200.bimage`).
+- **PS2:**
+  - **The image:** `ImageFromFile` finds an image a declared material names as written through BFG's
+    generated name for it (`GeneratedImageName`).
+  - **The colour:** the 2D material profile evaluates registers that read shader parameters with id's
+    all-one parameters (the pulse's alpha is `parm3`).
+  - **Headless:** the pulse draws only when its material's image is a UI image, so headless players draw
+    none.
+- **Seen** (PCSX2, debug 128 MB, section 1): `testDamage damage_bullet_chaingun` with armor
+  (`docs/images/game-armor-pulse-vx2-ntsc.png`: before, 2, 8 and 14 frames after the hit).
+- **Acceptance:** `test-host`, the 497 script tests, debug `test-ui` (NTSC and PAL, on a re-run after the
+  known HostFs flake in `_request_end`) and `test-headless-retail` pass; debug and release build.
+
 ## Bullet tracers (VX1, 2026-12-15)
 
 The chaingun's tracers draw, as do those of the other classes whose bullets carry `"tracers" "1"` (the

@@ -266,6 +266,9 @@ uint64 CombinedState(uint64 stageState)
     return (tr.currentGLState & GLS_OVERRIDE) != 0 ? tr.currentGLState & ~GLS_OVERRIDE : tr.currentGLState | stageState;
 }
 
+// The registers a 2D material whose expressions read shader parameters may have (the armor pulse uses a few).
+static constexpr int kMaxEvaluatedRegisters = 32;
+
 Profile MaterialProfile(const idMaterial * material, ps2::renderer::gs::Color base)
 {
     PS2_Assert(material != nullptr);
@@ -276,7 +279,7 @@ Profile MaterialProfile(const idMaterial * material, ps2::renderer::gs::Color ba
     const shaderStage_t & stage = *material->GetStage(0);
 
 #if PS2_D3BFG_ASSERTS
-    if (material->GetNumStages() != 1 || material->ConstantRegisters() == nullptr ||
+    if (material->GetNumStages() != 1 || (material->ConstantRegisters() == nullptr && material->GetNumRegisters() > kMaxEvaluatedRegisters) ||
         material->TestMaterialFlag(MF_DEFAULTED | MF_POLYGONOFFSET) || material->HasSubview() || material->Deform() != DFRM_NONE ||
         material->GetNumRegisters() < 1 || material->GetNumRegisters() > MAX_EXPRESSION_REGISTERS) [[unlikely]]
     {
@@ -292,11 +295,24 @@ Profile MaterialProfile(const idMaterial * material, ps2::renderer::gs::Color ba
     }
 #endif // PS2_D3BFG_ASSERTS
 
+    // id's GUI model evaluates a 2D material's registers with every shader parameter 1 (GuiModel.cpp): the
+    // player view's armor pulse reads one (armorViewEffect's alpha parm3).
     const int registers = material->GetNumRegisters();
-    const auto Register = [registers, material](int index)
+    float evaluated[kMaxEvaluatedRegisters];
+    const float * values = material->ConstantRegisters();
+
+    if (values == nullptr)
+    {
+        static constexpr float kParms[MAX_ENTITY_SHADER_PARMS] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        static constexpr float kGlobalParms[MAX_GLOBAL_SHADER_PARMS] = {};
+        material->EvaluateRegisters(evaluated, kParms, kGlobalParms, 0.0f, nullptr);
+        values = evaluated;
+    }
+
+    const auto Register = [registers, values](int index)
     {
         PS2_AssertMsg(index >= 0 && index < registers, "native UI material register outside bounds");
-        const float value = material->ConstantRegisters()[index];
+        const float value = values[index];
         PS2_AssertMsg(UnitValue(value), "native UI material register outside unit range");
         return value;
     };

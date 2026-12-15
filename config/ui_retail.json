@@ -51,7 +51,7 @@
     "guis/assets/hud/icons/plasmagunw.tga",
     "guis/assets/hud/icons/rocketlauncherw.tga",
     "guis/assets/hud/icons/bfgw.tga",
-    "guis/assets/hud/icons/pda.tga"
+    "guis/assets/hud/icons/pda.tga", "makealpha(textures/sfx/armorViewEffect2.tga)"
   ],
   "path_contracts": {
     "shell": [

@@ -1282,7 +1282,7 @@ M3.4's first step: the screen draws what the game draws, not the world viewer's 
   and the fullscreen effects' drawing (helltime, warp, enviro suit, double vision, influence,
   bloom), each a capture of the frame; their trigger states still advance. The constructor's
   pre-capture was tagged out with M3.3. With no HUD handler (M3.4's HUD step) `SingleView` returns
-  after the world: screen blobs, the armor pulse, tunnel vision and BFG vision wait for it.
+  after the world: the screen effects after it waited for it (only the armor pulse draws, since VX2).
 - **Cinematics are views too.** `CalculateRenderView` takes a camera's origin, axis and field of view
   while `gameLocal.GetCamera()` is set. mars_city1 starts its arrival cinematic at the spawn
   (`startcamera1`): `marscity_cinematic_cam_2`, an `idCameraAnim` playing `window_camera.md5camera`
@@ -1384,8 +1384,9 @@ view, through the same admission as the shell.
   (`renderer::RestoreRetailImage`): its atlas, the prompt art under `guis/assets/hud/`, and its fonts'
   atlases and glyph sets. A material parsed again reloads its image itself and clears its released
   mark.
-- **Left out by name.** `SingleView`'s screen blobs, armor pulse, tunnel vision and BFG vision draw
-  world materials, which have no pixels on the PS2: tagged out. A sprite's material override that is
+- **Left out by name.** `SingleView`'s screen blobs, tunnel vision and BFG vision are tagged out: none of
+  them draws on PC BFG either (2026-12-15, PORT_STATUS "The armor pulse (VX2)"). The armor pulse draws, its
+  image in the UI catalog. A sprite's material override that is
   not a UI image is left out in `idSWFSpriteInstance::SetMaterial` (logged once per name, `SWF material
   left out`) and the sprite keeps its own art: the objectives' screenshots, which the retail data
   does not have (`maps/game/mars_city1/textures/

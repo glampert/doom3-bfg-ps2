@@ -34,6 +34,48 @@ static constexpr const char * kCharsetImage = "generated/images/textures/bigchar
 static constexpr int kCharsetAtlasSize = 256;
 static constexpr size_t kCharsetAtlasBytes = 256U * 256U * 4U;
 
+// BFG's generated name for an image a material names as written (makealpha(textures/sfx/armorViewEffect2.tga)
+// or textures/decals/genericdamage.tga): lower case, a program's parentheses and commas as folders,
+// no extension, then the usage and cube suffix (#__0200). The UI catalog keeps images by this name.
+PS2_COLD_FUNC bool GeneratedImageName(const char * name, textureUsage_t usage, cubeFiles_t cube, char * output, size_t capacity)
+{
+    char path[200];
+    size_t length = 0;
+
+    for (const char * c = name; *c != '\0'; ++c)
+    {
+        if (*c == ')' || *c == ' ')
+        {
+            continue;
+        }
+
+        if (length + 1 >= sizeof(path))
+        {
+            return false;
+        }
+
+        const char lower = (*c >= 'A' && *c <= 'Z') ? static_cast<char>(*c - 'A' + 'a') : *c;
+        path[length++] = (lower == '(' || lower == ',') ? '/' : (lower == '\\' ? '/' : lower);
+    }
+
+    path[length] = '\0';
+
+    for (const char * extension : { ".tga", ".png", ".jpg", ".dds" })
+    {
+        const size_t extensionLength = strlen(extension);
+
+        if (length > extensionLength && strcmp(path + length - extensionLength, extension) == 0)
+        {
+            path[length - extensionLength] = '\0';
+            break;
+        }
+    }
+
+    const int written = idStr::snPrintf(output, static_cast<int>(capacity), "generated/images/%s#__%02d%02d.bimage", path,
+                                        static_cast<int>(usage), static_cast<int>(cube));
+    return written > 0 && static_cast<size_t>(written) < capacity;
+}
+
 // The white texel's page: the only texture the image manager creates itself.
 static constexpr u32 kWhitePageBytes = 8192;
 
@@ -609,7 +651,15 @@ PS2_COLD_FUNC idImage * idImageManager::ImageFromFile(const char * name, texture
     // pass draws its material from the cook, never this image.
     ps2::ui::ImageRecord retail;
     const bool intrinsic = s_initialized && (IsWhiteName(name) || IsCharsetName(name));
-    const bool catalogued = s_initialized && ps2::ui::IsCatalogInitialized() && ps2::ui::GetCatalog().FindImage(name, retail);
+    bool catalogued = s_initialized && ps2::ui::IsCatalogInitialized() && ps2::ui::GetCatalog().FindImage(name, retail);
+
+    // A declared material's stage (the player view's armor pulse) names its image as written.
+    if (!catalogued && !intrinsic && s_initialized && ps2::ui::IsCatalogInitialized())
+    {
+        char generated[256];
+        catalogued = GeneratedImageName(name, tu, cube, generated, sizeof(generated)) && ps2::ui::GetCatalog().FindImage(generated, retail);
+    }
+
     const bool profiled = intrinsic && GetImageWithParameters(name, tf, tr, tu, cube) != nullptr;
 
     if (!profiled && !catalogued)
@@ -641,7 +691,7 @@ PS2_COLD_FUNC idImage * idImageManager::ImageFromFile(const char * name, texture
             ps2::FatalError("retail native UI sampler profile invalid: %s", retail.name);
         }
 
-        idImage * image = GetImage(name);
+        idImage * image = GetImage(retail.name);
 
         if (image == nullptr)
         {

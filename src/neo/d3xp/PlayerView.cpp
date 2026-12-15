@@ -31,6 +31,10 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "Game_local.h"
 
+#if defined( ID_PS2 )
+#include "ps2/renderer/image_backend.h"	// [PS2_D3BFG]: Screen effects drawn only with a cooked image.
+#endif
+
 // [PS2_D3BFG]: Selected simulation fixtures do not load presentation assets in constructors.
 #if defined( ID_PS2 ) && PS2_D3BFG_TESTS
 #include "tests/smoketests/headless_fixture.h"
@@ -459,8 +463,9 @@ void idPlayerView::SingleView( const renderView_t *view, idMenuHandler_HUD * hud
 #else
 	if ( !pm_thirdPerson.GetBool() ) {
 #endif
-		// [PS2_D3BFG]: The screen blobs, armor pulse, tunnel vision and BFG vision draw world
-		// materials, which the 2D path has no pixels for: only the HUD movie draws over the view.
+		// [PS2_D3BFG]: No screen blob draws on PC BFG either: genericDamage's (every bullet's and fist's) have no
+		// blob_width or blob_height, and the sized ones (slashes, smacks, bites) name images BFG does not ship,
+		// whose default image is transparent black.
 #if !defined( ID_PS2 )
 		if ( !player->spectating ) {
 			for ( int i = 0 ; i < MAX_SCREEN_BLOBS ; i++ ) {
@@ -488,14 +493,23 @@ void idPlayerView::SingleView( const renderView_t *view, idMenuHandler_HUD * hud
 			return;
 		}
 
-#if !defined( ID_PS2 )
 		// armor impulse feedback
 		float armorPulse = ( gameLocal.fast.time - player->lastArmorPulse ) / 250.0f;
 
+		// [PS2_D3BFG]: Drawn when the UI catalog holds its image (makealpha of armorViewEffect2): not headless.
+#if defined( ID_PS2 )
+		if ( armorPulse > 0.0f && armorPulse < 1.0f && ps2::renderer::IsUiMaterial( armorMaterial ) ) {
+#else
 		if ( armorPulse > 0.0f && armorPulse < 1.0f ) {
+#endif
 			renderSystem->SetColor4( 1.0f, 1.0f, 1.0f, 1.0f - armorPulse );
 			renderSystem->DrawStretchPic( 0.0f, 0.0f, SCREEN_WIDTH, SCREEN_HEIGHT, 0.0f, 0.0f, 1.0f, 1.0f, armorMaterial );
 		}
+
+		// [PS2_D3BFG]: Tunnel vision and BFG vision are left out. id's GUI model evaluates 2D materials with every
+		// shader parameter 1, so the tunnel's alpha (tunnelVisionSolidAlpha[ parm3 ] - (time - parm0) * 0.25) is
+		// never above zero and draws nothing on PC either, and nothing sets bfgVision. Both rotate their images.
+#if !defined( ID_PS2 )
 
 
 		// tunnel vision
