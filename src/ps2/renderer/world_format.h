@@ -18,7 +18,7 @@ namespace ps2::renderer::world
 
 // The layout is defined by src/tools/assets/world.h, which writes it.
 static constexpr std::uint32_t kMagic = 0x44573344;
-static constexpr std::uint32_t kVersion = 10;
+static constexpr std::uint32_t kVersion = 11;
 static constexpr std::uint32_t kConverterVersion = 10;
 static constexpr std::uint32_t kHeaderBytes = 32;
 static constexpr std::uint32_t kSectionCount = 15;
@@ -196,6 +196,9 @@ struct ProbeRecord
     std::uint8_t color[3];
     std::uint8_t shareCount;
     std::uint32_t firstShare;
+    // The static lights' dominant direction toward them (unit times 127, D3WD v11) and its strength (0-255).
+    std::int8_t direction[3];
+    std::uint8_t strength;
 };
 
 struct ProbeShareRecord
@@ -220,7 +223,7 @@ static_assert(sizeof(MaterialRecord) == 8  && sizeof(AreaRecord)   == 64 &&
               sizeof(NodeRecord)     == 24 && sizeof(BatchRecord)  == 64 &&
               sizeof(EntityRecord)   == 80 && sizeof(LayerRecord)  == 16 &&
               sizeof(LayerLightRecord) == 16 && sizeof(GuiRecord) == 64 &&
-              sizeof(ProbeGridRecord) == 32 && sizeof(ProbeRecord) == 12 && sizeof(ProbeShareRecord) == 8);
+              sizeof(ProbeGridRecord) == 32 && sizeof(ProbeRecord) == 16 && sizeof(ProbeShareRecord) == 8);
 
 // Views into a validated file. Names are NUL-terminated inside 'strings'.
 struct Sections

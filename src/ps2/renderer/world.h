@@ -290,9 +290,10 @@ struct ModelStats
     // The decals drawn (one batch a decal and pass), their vertices, and those left out: no room in
     // the packets or draws, or a material the map's D3TX has no pass for.
     // The blob shadows drawn under characters (CHARACTER_SHADOWS.md, SH1), and those left out (out of
-    // range, beyond the nearest kMaxBlobShadows, no room).
+    // range, beyond the nearest kMaxBlobShadows, no room); the planar shadows (SH2).
     u32 blobs;
     u32 blobsLeftOut;
+    u32 planarShadows;
     u32 decals;
     u32 decalBatches;
     u32 decalVertices;
@@ -421,6 +422,28 @@ void CollectModels(const Level & level, const viewDef_t & view);
 
 const ModelStats & LastModelStats();
 
+// The coming pass's planar shadows (CHARACTER_SHADOWS.md, SH2, ps2_shadows 2): for each of the nearest
+// characters whose light leans one way, its transform's skinned draws again under 'shadow', the
+// transform flattening them onto the floor at its feet along the light, and the screen rectangle all of
+// them may cover. EndPass marks them into the frame's alpha and darkens the frame there once.
+static constexpr u32 kMaxPlanarShadows = 4;
+static constexpr float kPlanarShadowDarkness = 0.5f;
+
+struct PlanarShadow
+{
+    u16 source; // the character's transform (its draws)
+    u16 shadow; // the flattening one
+};
+
+struct PlanarShadows
+{
+    u32 count;
+    PlanarShadow shadows[kMaxPlanarShadows];
+    gs::PixelRect rect;
+};
+
+const PlanarShadows & ModelPlanarShadows();
+
 // The coming pass's model batches and their transforms (row vectors, model to world) with their
 // entities' depth hacks, for EndPass.
 const ModelDraw * ModelDraws(u32 & count);
@@ -439,6 +462,9 @@ const void * ModelColorBlock(u32 index);
 struct Ambient
 {
     u8 rgb[3];
+    // The static lights' dominant direction toward them times its strength (D3WD v11), interpolated as the
+    // colour: its length says how much they agree (0: lights all round, or no light; 1: one light).
+    float lean[3];
     u8 corners;  // the corners that had a probe (0 to 8)
     bool nearest; // no corner had one: the area's nearest probe
     bool fallback; // the area has none (or the world)

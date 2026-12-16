@@ -1123,6 +1123,51 @@ void ClearDepthRect(dma::DisplayList & list, DrawContext context, const PixelRec
     list.EndDirect(writer);
 }
 
+void BeginShadowMask(dma::DisplayList & list, DrawContext context, const PixelRect & rect)
+{
+    PS2_AssertMsg(s_initialized && rect.x0 <= rect.x1 && rect.y0 <= rect.y1, "a shadow mask before GS initialization or of no pixels");
+
+    list.FlushPaths();
+
+    // Alpha 0 over the rectangle (the layers and projectors leave theirs there), colour kept; then the
+    // shadows' draws write alpha alone, depth unwritten. Eight registers, two qwords each.
+    GifWriter writer = list.BeginDirect(16);
+    writer.SetRegister(ContextReg(GS_REG_FRAME, context), FrameState(context, 0x00FFFFFFU));
+    writer.SetRegister(ContextReg(GS_REG_ZBUF, context), DepthState(false));
+    writer.SetRegister(ContextReg(GS_REG_TEST, context), TestState(false));
+    writer.SetRegister(ContextReg(GS_REG_ALPHA, context), GS_SET_ALPHA(0, 2, 2, 1, 0x80));
+    writer.SetRegister(GS_REG_PRIM, GS_SET_PRIM(PRIM_SPRITE, 0, 0, 0, 0, 0, 1, Index(context), 0));
+    writer.SetRegister(GS_REG_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0, 0x3F800000U));
+    writer.SetRegister(GS_REG_XYZ2, GS_SET_XYZ((2048 + rect.x0) * 16, (2048 + rect.y0) * 16, 0));
+    writer.SetRegister(GS_REG_XYZ2, GS_SET_XYZ((2048 + rect.x1 + 1) * 16, (2048 + rect.y1 + 1) * 16, 0));
+    list.EndDirect(writer);
+}
+
+void EndShadowMask(dma::DisplayList & list, DrawContext context, const PixelRect & rect, float darkness)
+{
+    PS2_AssertMsg(s_initialized && rect.x0 <= rect.x1 && rect.y0 <= rect.y1, "a shadow mask before GS initialization or of no pixels");
+
+    list.FlushPaths();
+
+    // A black sprite where the destination alpha's top bit is set (DATE 1, DATM 1), blended
+    // (Cs - Cd) x FIX + Cd: Cd x (1 - darkness); alpha kept. Then BeginDepthPass's state again. Eleven
+    // registers, two qwords each.
+    const u32 fix = static_cast<u32>(darkness * 128.0f + 0.5f);
+    GifWriter writer = list.BeginDirect(22);
+    writer.SetRegister(ContextReg(GS_REG_FRAME, context), FrameState(context, 0xFF000000U));
+    writer.SetRegister(ContextReg(GS_REG_TEST, context), GS_SET_TEST(0, 0, 0, 0, 1, 1, 1, 1));
+    writer.SetRegister(ContextReg(GS_REG_ALPHA, context), GS_SET_ALPHA(0, 1, 2, 1, fix > 0x80U ? 0x80U : fix));
+    writer.SetRegister(GS_REG_PRIM, GS_SET_PRIM(PRIM_SPRITE, 0, 0, 0, 1, 0, 1, Index(context), 0));
+    writer.SetRegister(GS_REG_RGBAQ, GS_SET_RGBAQ(0, 0, 0, 0x80, 0x3F800000U));
+    writer.SetRegister(GS_REG_XYZ2, GS_SET_XYZ((2048 + rect.x0) * 16, (2048 + rect.y0) * 16, 0));
+    writer.SetRegister(GS_REG_XYZ2, GS_SET_XYZ((2048 + rect.x1 + 1) * 16, (2048 + rect.y1 + 1) * 16, 0));
+    writer.SetRegister(ContextReg(GS_REG_FRAME, context), FrameState(context, 0));
+    writer.SetRegister(ContextReg(GS_REG_ZBUF, context), DepthState(true));
+    writer.SetRegister(ContextReg(GS_REG_TEST, context), GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
+    writer.SetRegister(ContextReg(GS_REG_ALPHA, context), GS_SET_ALPHA(0, 2, 2, 1, 0x80));
+    list.EndDirect(writer);
+}
+
 #if PS2_D3BFG_GPU_SAMPLER
 void LimitFill(dma::DisplayList & list, bool limited)
 {

@@ -569,7 +569,17 @@ struct BlobCandidate
     idVec3 origin;
     float radius;
     float fade;
+    u32 transform;
+    idVec3 lean;
+    idBounds box;
 };
+
+// Planar shadows (CHARACTER_SHADOWS.md, SH2): the nearest kMaxPlanarShadows candidates whose light leans
+// kMinPlanarLean or more one way get one instead of a blob. The direction is tilted up to kMinPlanarRise
+// (a shadow at most about twice its caster's height long).
+static constexpr float kMinPlanarLean = 0.2f;
+static constexpr float kMinPlanarRise = 0.5f;
+static PlanarShadows s_planar = {};
 
 static BlobCandidate s_blobCandidates[kMaxBlobCandidates];
 static u32 s_blobCandidateCount = 0;
@@ -599,19 +609,81 @@ static u16 BlobMaterial(const Level & level)
     return s_blobMaterial;
 }
 
-// Whether the view draws blob shadows: ps2_shadows 1 or a rung not built yet (logged once), in a textured
-// player view of a level cooked with the material.
+// Whether the view draws blob shadows: ps2_shadows 1 or 2 (planar, which falls back to blobs) or a rung not
+// built yet (logged once), in a textured player view of a level cooked with the material.
 static bool BlobsEnabled(const Level & level)
 {
     const int rung = s_shadows.GetInteger();
 
-    if (rung > 1 && !s_blobRungLogged)
+    if (rung > 2 && !s_blobRungLogged)
     {
         s_blobRungLogged = true;
-        Log(LogLevel::Warning, "[D3BFG] MODELS ps2_shadows %d is not built yet: drawing blob shadows\n", rung);
+        Log(LogLevel::Warning, "[D3BFG] MODELS ps2_shadows %d is not built yet: drawing planar and blob shadows\n", rung);
     }
 
     return rung >= 1 && TexturesEnabled() && level.textures != nullptr && BlobMaterial(level) != kNoModelMaterial;
+}
+
+// The row matrix flattening world points onto the plane z = 'height' along 'toward' (the direction toward
+// the light, its z at least kMinPlanarRise): p - toward x (p.z - height) / toward.z.
+static math::Mat4 FlattenMatrix(const idVec3 & toward, float height)
+{
+    const float x = toward.x / toward.z;
+    const float y = toward.y / toward.z;
+    return {{ { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { -x, -y, 0.0f, 0.0f }, { x * height, y * height, height, 1.0f } }};
+}
+
+// The direction toward a candidate's light: its lean, tilted up to kMinPlanarRise.
+static idVec3 PlanarDirection(const idVec3 & lean)
+{
+    idVec3 toward = lean;
+    toward.Normalize();
+
+    if (toward.z < kMinPlanarRise)
+    {
+        const float across = idMath::Sqrt(toward.x * toward.x + toward.y * toward.y);
+        const float keep = idMath::Sqrt(1.0f - kMinPlanarRise * kMinPlanarRise);
+        toward = across > 1.0e-4f ? idVec3(toward.x / across * keep, toward.y / across * keep, kMinPlanarRise) : idVec3(0.0f, 0.0f, 1.0f);
+    }
+
+    return toward;
+}
+
+// Grows 'rect' (GS pixels) by the screen rectangle of the flattened corners of 'box' (all of the frame when one
+// lies behind the eye).
+static void AddShadowRect(const viewDef_t & view, const idBounds & box, const math::Mat4 & flatten, gs::PixelRect & rect, bool & any)
+{
+    const int width = gs::Width();
+    const int height = gs::Height();
+    const renderView_t & camera = view.renderView;
+
+    for (u32 corner = 0; corner < 8; ++corner)
+    {
+        const idVec3 point(box[(corner & 1U) != 0 ? 1 : 0].x, box[(corner & 2U) != 0 ? 1 : 0].y, box[(corner & 4U) != 0 ? 1 : 0].z);
+        const idVec3 flat(point.x + point.z * flatten.m[2][0] + flatten.m[3][0], point.y + point.z * flatten.m[2][1] + flatten.m[3][1], flatten.m[3][2]);
+
+        if ((flat - camera.vieworg) * camera.viewaxis[0] < 1.0f)
+        {
+            rect = { 0, 0, width - 1, height - 1 };
+            any = true;
+            return;
+        }
+
+        idVec3 ndc;
+        R_GlobalToNormalizedDeviceCoordinates(flat, ndc);
+        const int x = static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(width));
+        const int y = static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(height));
+        const gs::PixelRect point2 = { Max(0, x - 2), Max(0, y - 2), Min(width - 1, x + 2), Min(height - 1, y + 2) };
+
+        if (!any)
+        {
+            rect = point2;
+            any = true;
+            continue;
+        }
+
+        rect = { Min(rect.x0, point2.x0), Min(rect.y0, point2.y0), Max(rect.x1, point2.x1), Max(rect.y1, point2.y1) };
+    }
 }
 
 // Writes one blob: a flat quad at 'feet' (lifted kBlobLift), 'radius' to each side, its darkness scaled by
@@ -1769,8 +1841,16 @@ const ProbeRecord * FindProbe(const Sections & sections, const ProbeGridRecord &
 }
 
 // Adds 'weight' of a probe's light, its layers' shares at their levels this view, to 'sum' (128 = 1.0).
-void AddProbe(const Level & level, const ProbeRecord & probe, float weight, float (&sum)[3])
+void AddProbe(const Level & level, const ProbeRecord & probe, float weight, float (&sum)[3], float (&lean)[3])
 {
+    // The direction toward the static lights, times its strength (1/127 and 1/255 of the record's).
+    static constexpr float kLeanScale = 1.0f / (127.0f * 255.0f);
+
+    for (u32 axis = 0; axis < 3; ++axis)
+    {
+        lean[axis] += weight * static_cast<float>(probe.direction[axis]) * static_cast<float>(probe.strength) * kLeanScale;
+    }
+
     float rgb[3] = { static_cast<float>(probe.color[0]), static_cast<float>(probe.color[1]), static_cast<float>(probe.color[2]) };
     const u8 * const levels = level.lights != nullptr ? level.lights->levels : nullptr;
 
@@ -1974,7 +2054,7 @@ void ModelJointColor(u32 joint, u8 (&rgb)[3])
 
 Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
 {
-    Ambient result = { { 128, 128, 128 }, 0, false, true };
+    Ambient result = { { 128, 128, 128 }, { 0.0f, 0.0f, 0.0f }, 0, false, true };
     const Sections & sections = level.sections;
 
     if (sections.probeGrids == nullptr || area < 0 || static_cast<u32>(area) >= sections.areaCount)
@@ -2008,6 +2088,7 @@ Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
     }
 
     float sum[3] = {};
+    float lean[3] = {};
     float weights = 0.0f;
 
     for (u32 corner = 0; corner < 8; ++corner)
@@ -2034,7 +2115,7 @@ Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
                              ((corner & 4U) != 0 ? fraction[2] : 1.0f - fraction[2]);
 
         // A corner the point sits on still counts, however little it weighs.
-        AddProbe(level, *probe, weight, sum);
+        AddProbe(level, *probe, weight, sum, lean);
         weights += weight;
         ++result.corners;
     }
@@ -2061,7 +2142,8 @@ Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
         }
 
         sum[0] = sum[1] = sum[2] = 0.0f;
-        AddProbe(level, *nearest, 1.0f, sum);
+        lean[0] = lean[1] = lean[2] = 0.0f;
+        AddProbe(level, *nearest, 1.0f, sum, lean);
         weights = 1.0f;
         result.nearest = true;
     }
@@ -2072,6 +2154,7 @@ Ambient AmbientLight(const Level & level, int area, const float (&point)[3])
     {
         const float value = sum[channel] * scale + 0.5f;
         result.rgb[channel] = static_cast<u8>(value >= 255.0f ? 255U : static_cast<u32>(value));
+        result.lean[channel] = lean[channel] * scale;
     }
 
     return result;
@@ -2190,8 +2273,9 @@ void CollectModels(const Level & level, const viewDef_t & view)
     // Material time, as id's views take it (a muzzle flash's parm4 is the game time it fired).
     const float time = static_cast<float>(view.renderView.time[0]) * 0.001f;
 
-    // The blob shadows' candidates, placed after the entities (the nearest first).
+    // The blob shadows' candidates, placed after the entities (the nearest first), and the planar shadows.
     s_blobCandidateCount = 0;
+    s_planar.count = 0;
     const bool blobs = level.textures != nullptr && BlobsEnabled(level);
 
     // A mirror's view (OFFSCREEN_RENDERING.md, OS1) lists only opaque models reaching in front of its eye:
@@ -2593,7 +2677,8 @@ void CollectModels(const Level & level, const viewDef_t & view)
             {
                 const idBounds & bounds = parms.bounds;
                 const float radius = math::Maxf(math::Maxf(-bounds[0].x, bounds[1].x), math::Maxf(-bounds[0].y, bounds[1].y)) * kBlobSizeScale;
-                s_blobCandidates[s_blobCandidateCount++] = { distanceSquared, parms.origin, radius, fade };
+                s_blobCandidates[s_blobCandidateCount++] = { distanceSquared, parms.origin, radius, fade, transform,
+                                                             idVec3(ambient.lean[0], ambient.lean[1], ambient.lean[2]), box };
             }
         }
 
@@ -2773,6 +2858,25 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 continue;
             }
 
+            // A planar shadow in its place, for the nearest whose light leans one way (ps2_shadows 2).
+            if (s_shadows.GetInteger() >= 2 && s_planar.count < kMaxPlanarShadows && candidate.lean.LengthSqr() >= kMinPlanarLean * kMinPlanarLean &&
+                models->transformCount < kMaxModelTransforms)
+            {
+                const u32 shadow = models->transformCount++;
+                const math::Mat4 flatten = FlattenMatrix(PlanarDirection(candidate.lean), candidate.origin.z + kBlobLift);
+                models->transforms[shadow] = models->transforms[candidate.transform] * flatten;
+                models->depths[shadow] = { 1.0f, 0.0f, kDecalDepthBias };
+                models->bounds[shadow] = kUnbounded;
+                // Its draws write the colour block's alpha (0x80: the mask's bit) into the frame's.
+                static constexpr u32 kMask[4] = { 0, 0, 0, kAlpha };
+                WriteColorBlock(models->colors + (context * kMaxModelTransforms + shadow) * kModelColorQwords, kMask);
+                bool any = s_planar.count != 0;
+                AddShadowRect(view, candidate.box, flatten, s_planar.rect, any);
+                s_planar.shadows[s_planar.count++] = { static_cast<u16>(candidate.transform), static_cast<u16>(shadow) };
+                ++s_stats.planarShadows;
+                continue;
+            }
+
             if (transform == kMaxModelTransforms)
             {
                 if (models->transformCount == kMaxModelTransforms)
@@ -2841,6 +2945,11 @@ void CollectModels(const Level & level, const viewDef_t & view)
 const ModelStats & LastModelStats()
 {
     return s_stats;
+}
+
+const PlanarShadows & ModelPlanarShadows()
+{
+    return s_planar;
 }
 
 } // namespace ps2::renderer::world

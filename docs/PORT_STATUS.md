@@ -7957,6 +7957,26 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Planar shadows under characters (SH2, 2026-12-16)
+
+`ps2_shadows 2` gives the nearest characters a planar shadow ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md),
+"As built (SH2)"); the default stays `1` (blobs).
+
+- **Cook:** each ambient probe keeps its static lights' dominant direction and how much they agree on it, from the
+  brightness each gives it (D3WD v11, probe records 12 to 16 bytes, 21 KB more for mars_city1's whole world).
+- **PS2:** the nearest 4 characters whose interpolated lean reaches 0.2 get, in place of a blob, their opaque skinned
+  batches drawn again through `model_skin` under a matrix flattening them onto the floor at their feet along that
+  direction, into the frame's alpha alone; one sprite then darkens the frame by half where the alpha's top bit is set
+  (DATE), once per pixel however many triangles overlap. No VU1 change.
+- **Seen** (PCSX2, debug 128 MB): the mess hall's seated marines cast their legs' silhouettes on the floor
+  (`docs/images/renderer-planar-shadows-sh2-ntsc.png`: off, blob, planar); 3 planar shadows at the walk's sentry stop.
+- **Gate:** the characters' walk adds a `ps2_shadows 2` capture at its wound stop: a planar shadow counted, at least
+  100 pixels darker, none brighter.
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail` and
+  `test-map-characters-retail` pass on NTSC and PAL; release builds; `test-host` (the probe round trip now checks the
+  direction and strength) and the script tests pass. At the walk's stop by `sentry_leader`, `ps2_shadows 2` drew 3 planar
+  shadows, darkening 488 pixels on NTSC and 533 on PAL with none brightened; blobs there darkened 2,301 / 2,655.
+
 ## Blob shadows under characters (SH1, 2026-12-15)
 
 Characters get a soft shadow on the floor ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md), "As built (SH0 and

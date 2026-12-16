@@ -230,7 +230,11 @@ coordinates; CLUTs; VRAM and mipmaps.
   drawn characters each get a flat decal-like quad of the cook's `_ps2/blobshadow` (an intrinsic image, as
   `_quadratic`) at their origin, written into the decals' buffer after the entities under one identity transform
   with the decal depth nudge. No floor trace: `FastWorldTrace` walks only the BSP's structure (it misses grate
-  floors) and `Trace` over the cooked triangles cost 4.8 ms of debug EE time.
+  floors) and `Trace` over the cooked triangles cost 4.8 ms of debug EE time. **Planar shadows** (SH2, `ps2_shadows 2`):
+  the nearest 4 characters whose probes' light leans one way (D3WD v11's per-probe direction) draw their skinned
+  batches again under a flattening transform into the frame's alpha alone (`gs::BeginShadowMask`, `ShadowState`), and
+  `gs::EndShadowMask` darkens where the alpha's top bit is set (DATE), once per pixel; after the projector phases,
+  which leave their alpha behind (the mask clears it first).
 - **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of

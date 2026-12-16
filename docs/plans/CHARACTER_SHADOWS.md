@@ -99,6 +99,28 @@ A character's silhouette flattened onto the floor along a light's direction.
 - **Cost:** each character's batches drawn once more, and a sprite. Limited to the few nearest characters, with
   the blob for the rest.
 
+### As built (SH2, 2026-12-16)
+
+- **The cook:** each probe keeps the static, non-ambient lights' dominant direction toward them and its strength
+  (`ProbeLight` sums each light's direction weighted by the brightness it gives the probe; the strength is the length
+  of that mean). The probe record grows from 12 to 16 bytes (D3WD v11), 21 KB more in mars_city1's whole world. Half
+  its 5,361 probes have a strength over 0.875, most of the rest under 0.125.
+- **Direction at run time:** `AmbientLight` interpolates the direction times its strength (`lean`) as it does the
+  colour. With `ps2_shadows 2` the nearest 4 blob candidates whose lean reaches 0.2 get a planar shadow instead of a
+  blob: a model transform, the character's times a matrix flattening points onto the plane at its feet along the
+  direction (tilted up to z 0.5: a shadow at most about twice its caster's height long), with the decals' depth
+  nudge, and the screen rectangle of its flattened box.
+- **Drawing** (`EndPass`, after the projectors, before the material passes): `gs::BeginShadowMask` clears the frame's
+  alpha over the rectangle and leaves it writing alpha alone; each shadow draws its caster's opaque skinned batches
+  through `model_skin` under the flattening transform with `ShadowState` (untextured, depth tested GEQUAL) and a
+  colour block of alpha 0x80; `gs::EndShadowMask` darkens the rectangle by `kPlanarShadowDarkness` (0.5) where the
+  alpha's top bit is set (DATE): once, however many triangles marked a pixel. The mask's bit is read from any frame
+  format, so 16-bit frames draw them too. No VU1 change.
+- **Seen** (`docs/images/renderer-planar-shadows-sh2-ntsc.png`, the mess hall's marines: off, blob, planar): their
+  legs' and chairs' sides flattened on the floor, hidden by their feet. At the walk's sentry stop, 3 planar shadows.
+- **The gate:** the characters' walk captures its wound stop with `ps2_shadows 2` too: a planar shadow counted, at
+  least 100 pixels darker than with none, none brighter.
+
 ## 5. The stencil-like rung (SH3, later)
 
 RENDERING_ARCHITECTURE.md 9.2's counting stencil in a scratch colour buffer, for at most two lights, with
@@ -111,7 +133,7 @@ volumes built on VU1 from silhouette data the cook would have to keep. It needs 
 |---|---|---|
 | **SH0** (done) | Checks: the trace's cost in PCSX2 for 16 characters; where the cook can add a generated texture; the characters `CollectModels` sees in each section | A plan note with the numbers |
 | **SH1** (done) | The blob shadow and `ps2_shadows` | Captures with and without; the characters' walk checks the darkening; frame-log cost; debug map and characters gates |
-| **SH2** | Planar shadows | Later, with its own plan update |
+| **SH2** (done) | Planar shadows | Captures; the characters' walk checks the darkening; debug gates |
 | **SH3** | The stencil-like rung | After a console frame budget |
 
 ## 7. Decisions to confirm

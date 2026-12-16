@@ -880,11 +880,16 @@ public:
 
     // The light a body at 'point' receives (LightmapPolicy's probes): each light as a surface facing it
     // takes it, times 'probeFacing' unless it is an ambient light, seen by four rays from points
-    // 'probeSpread' around the point; the static lights' into 'base', each layer's into 'layers'.
-    void ProbeLight(const Vec3 & point, const std::vector<std::size_t> & lights, Vec3 & base, std::map<int, Vec3> & layers)
+    // 'probeSpread' around the point; the static lights' into 'base', each layer's into 'layers'. 'lean'
+    // takes the static, non-ambient lights' directions toward them, each times the brightness it gives the
+    // point, and 'weight' that brightness (CHARACTER_SHADOWS.md, SH2: their mean is the dominant direction).
+    void ProbeLight(const Vec3 & point, const std::vector<std::size_t> & lights, Vec3 & base, std::map<int, Vec3> & layers, Vec3 & lean,
+                    float & weight)
     {
         base = {};
         layers.clear();
+        lean = {};
+        weight = 0.0f;
 
         for (const std::size_t index : lights)
         {
@@ -929,6 +934,13 @@ public:
 
             Vec3 & target = source.layer < 0 ? base : layers[source.layer];
             target = Add(target, Scale(color, visible));
+
+            if (source.layer < 0 && !source.ambient)
+            {
+                const float brightness = (0.299f * color[0] + 0.587f * color[1] + 0.114f * color[2]) * visible;
+                lean = Add(lean, Scale(toward, brightness));
+                weight += brightness;
+            }
         }
     }
 
@@ -2220,8 +2232,25 @@ static void BakeProbes(const ProcFile & proc, const LightmapScene & scene, const
             }
 
             Vec3 base = {};
-            baker.ProbeLight(point, areaLights[area], base, layers);
+            Vec3 lean = {};
+            float weight = 0.0f;
+            baker.ProbeLight(point, areaLights[area], base, layers, lean, weight);
             probe.color = ProbeColor(base);
+
+            // The dominant direction toward the static lights, and how much they agree on it: the length of
+            // their brightness-weighted mean direction (1 for one light, 0 for lights all round).
+            if (weight > 1e-5f)
+            {
+                const Vec3 mean = Scale(lean, 1.0f / weight);
+                const Vec3 direction = Normalize(mean, { 0.0f, 0.0f, 1.0f });
+
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    probe.direction[axis] = static_cast<std::int8_t>(std::lround(std::clamp(direction[axis], -1.0f, 1.0f) * 127.0f));
+                }
+
+                probe.strength = static_cast<std::uint8_t>(std::lround(std::clamp(Length(mean), 0.0f, 1.0f) * 255.0f));
+            }
 
             for (const auto & [layer, light] : layers)
             {
@@ -2265,7 +2294,9 @@ static void BakeProbes(const ProcFile & proc, const LightmapScene & scene, const
             if (!bounds.empty)
             {
                 const Vec3 centre = { (bounds.min[0] + bounds.max[0]) * 0.5f, (bounds.min[1] + bounds.max[1]) * 0.5f, (bounds.min[2] + bounds.max[2]) * 0.5f };
-                baker.ProbeLight(centre, areaLights[area], base, layers);
+                Vec3 lean = {};
+                float weight = 0.0f;
+                baker.ProbeLight(centre, areaLights[area], base, layers, lean, weight);
             }
 
             grid.fallback = ProbeColor(base);

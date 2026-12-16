@@ -103,14 +103,14 @@ class World:
         section = data[directory[PROBES][0]:directory[PROBES][0] + directory[PROBES][1]]
         grids, probes, _, _ = struct.unpack_from("<4I", section, 0)
         probes_at = 16 + 32 * grids
-        shares_at = probes_at + 12 * probes
+        shares_at = probes_at + 16 * probes
         self.probes = []
         for index in range(grids):
             *origin, spacing, first, count = struct.unpack_from("<4f2I", section, 16 + 32 * index)
             fallback = tuple(section[16 + 32 * index + 24:16 + 32 * index + 27])
             records = []
             for probe in range(first, first + count):
-                key, r, g, b, shares, first_share = struct.unpack_from("<I4BI", section, probes_at + 12 * probe)
+                key, r, g, b, shares, first_share = struct.unpack_from("<I4BI", section, probes_at + 16 * probe)
                 layers = []
                 for share in range(first_share, first_share + shares):
                     layer, *color = struct.unpack_from("<H3B", section, shares_at + 8 * share)

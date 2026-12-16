@@ -236,10 +236,18 @@ WOUND_RE = re.compile(r"overlays=(\d+) overlay_batches=(\d+) overlays_left_out=(
 BLOB_MIN_PIXELS = 100
 BLOB_LEVELS = 2
 BLOB_RE = re.compile(r"blobs=(\d+) blobs_left_out=(\d+)")
+# The planar shadows (CHARACTER_SHADOWS.md, SH2), at the same stop: a capture with ps2_shadows 2 against the
+# one with 0. A planar shadow must draw (the stop's MODELS lines) and the frame only darken.
+PLANAR_MIN_PIXELS = 100
+PLANAR_RE = re.compile(r"planar_shadows=(\d+)")
 
 
 def blob_name(standard: str) -> str:
     return f"blob_off_{standard}.tga"
+
+
+def planar_name(standard: str) -> str:
+    return f"planar_on_{standard}.tga"
 
 
 def wound_name(standard: str, phase: str) -> str:
@@ -260,7 +268,8 @@ def wound_commands(standard: str, place: dict | None) -> list:
         return []
     eye, yaw = stop(place)
     return ["noclip", "wait 2", f'echo "wound {place["entity"]}"', f"setviewpos {eye[0]:.2f} {eye[1]:.2f} {eye[2]:.2f} {yaw:.2f}", f"wait {STOP_FRAMES}",
-            "g_stopTime 1", "wait 2", "set ps2_shadows 0", "wait 2", f"ps2_capture {blob_name(standard)}", "wait 1", "set ps2_shadows 1", "wait 2",
+            "g_stopTime 1", "wait 2", "set ps2_shadows 0", "wait 2", f"ps2_capture {blob_name(standard)}", "wait 1", "set ps2_shadows 2", "wait 2",
+            f"ps2_capture {planar_name(standard)}", "wait 1", "ps2_models status", "set ps2_shadows 1", "wait 2",
             f"ps2_capture {wound_name(standard, 'off')}", "wait 1",
             f"ps2_models wound {place['entity']} {WOUND_MATERIAL} {WOUND_SIZE}", f"wait {WOUND_FRAMES}", f"ps2_capture {wound_name(standard, 'on')}",
             "wait 1", "ps2_models status", "g_stopTime 0", "noclip", "wait 2"]
@@ -357,9 +366,11 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
         chunk = log[marks[-1].end():] if marks else ""
         counts = WOUND_RE.findall(chunk)
         blobs = BLOB_RE.findall(chunk)
+        planar = [int(value) for value in PLANAR_RE.findall(chunk)]
         wound = {"entity": wounded["entity"], "projected": f"MODELS wound {wounded['entity']}" in chunk,
                  "overlays": int(counts[-1][0]) if counts else 0, "batches": int(counts[-1][1]) if counts else 0,
-                 "left_out": int(counts[-1][2]) if counts else -1, "blobs": int(blobs[-1][0]) if blobs else 0}
+                 "left_out": int(counts[-1][2]) if counts else -1, "blobs": int(blobs[-1][0]) if blobs else 0,
+                 "planar": max(planar) if planar else 0}
     details = {"characters": results, "undrawn": undrawn, "still": still, "flashes": flashes, "unflashed": unflashed, "walking_holders": walking,
                "wound": wound}
     memory = run_headless.MEMORY_RE.findall(log)
@@ -373,8 +384,11 @@ def classify(log: str, identity: str, standard: str) -> tuple[bool, str, dict]:
         return False, f"the wound did not draw: {wound}", details
     if wound["blobs"] < 1:
         return False, f"no blob shadow drew at {wound['entity']}'s stop", details
+    if wound["planar"] < 1:
+        return False, f"no planar shadow drew at {wound['entity']}'s stop", details
     return True, (f"walked past {len(results)} characters; {len(results) - len(still)} animated between their captures; "
-                  f"{len(flashes)} muzzle flashes drew; a wound drew on {wound['entity']}; {wound['blobs']} blob shadows drew there"), details
+                  f"{len(flashes)} muzzle flashes drew; a wound drew on {wound['entity']}; {wound['blobs']} blob and {wound['planar']} planar "
+                  f"shadows drew there"), details
 
 
 def verify(output: Path, standard: str) -> dict:
@@ -389,14 +403,21 @@ def verify(output: Path, standard: str) -> dict:
         changed = sum(1 for index in range(0, len(first[2]), 3)
                       if max(abs(first[2][index + channel] - second[2][index + channel]) for channel in range(3)) > 24)
         pairs[path.name] = changed
-    return {"changed_pixels": pairs, "wound": verify_wound(output, standard), "blob": verify_blob(output, standard)}
+    return {"changed_pixels": pairs, "wound": verify_wound(output, standard), "blob": verify_blob(output, standard),
+            "planar": verify_darkening(output / blob_name(standard), output / planar_name(standard), PLANAR_MIN_PIXELS, "planar shadows")}
 
 
 def verify_blob(output: Path, standard: str) -> dict:
     """The blob shadows' captures (ps2_shadows 0, then 1, game time stopped): enough pixels changed, every one
     darker (a blob only darkens the floor)."""
-    _, _, off = renderer_capture.read_tga(output / blob_name(standard))
-    _, _, on = renderer_capture.read_tga(output / wound_name(standard, "off"))
+    return verify_darkening(output / blob_name(standard), output / wound_name(standard, "off"), BLOB_MIN_PIXELS, "blob shadows")
+
+
+def verify_darkening(off_path: Path, on_path: Path, minimum: int, what: str) -> dict:
+    """Two captures of a stopped scene, shadows off then on: at least 'minimum' pixels darker by more than
+    BLOB_LEVELS, none brighter (a shadow only darkens)."""
+    _, _, off = renderer_capture.read_tga(off_path)
+    _, _, on = renderer_capture.read_tga(on_path)
     darker = 0
     brighter = 0
     for index in range(0, len(off), 3):
@@ -406,9 +427,9 @@ def verify_blob(output: Path, standard: str) -> dict:
         elif min(change) < -BLOB_LEVELS:
             darker += 1
     if brighter != 0:
-        raise ValueError(f"the blob shadows brightened {brighter} pixels")
-    if darker < BLOB_MIN_PIXELS:
-        raise ValueError(f"the blob shadows darkened {darker} pixels; expected at least {BLOB_MIN_PIXELS}")
+        raise ValueError(f"the {what} brightened {brighter} pixels")
+    if darker < minimum:
+        raise ValueError(f"the {what} darkened {darker} pixels; expected at least {minimum}")
     return {"darker": darker}
 
 

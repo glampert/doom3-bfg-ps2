@@ -289,7 +289,9 @@ cinematics skipped, the HUD hidden and the game's models on. About two minutes p
 - **Blob shadows** (2026-12-15, [CHARACTER_SHADOWS.md](../plans/CHARACTER_SHADOWS.md) SH1): at the wound's stop,
   game time stopped, `blob_off` with `ps2_shadows 0`, then the wound's `wound_off` with blobs on. The stop's
   `MODELS` line must count a blob (`blobs=`), and between the two captures at least 100 pixels must darken by
-  more than 2 levels and none brighten (`verify_blob`).
+  more than 2 levels and none brighten (`verify_blob`). Between them `planar_on` with `ps2_shadows 2` (SH2): the stop's
+  `MODELS` lines must count a planar shadow (`planar_shadows=`), and against `blob_off` at least 100 pixels darken, none
+  brighten.
 - **`--lod auto|base|coarse`:** `ps2_world lod` (debug) for the run: `base` pins every area and model
   texture to its base level, `coarse` to its smallest (the check that the GS honours `TEX1`).
 - **Pass:** every listed character's stop ran, with two pose lines and a `MODELS` line counting a game

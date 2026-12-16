@@ -1868,6 +1868,8 @@ static bool ProbeGrids()
     world.probes[0].probes.push_back(probe);
     probe.cell = { 2, 2, 1 };
     probe.color = { 255, 0, 7 };
+    probe.direction = { -127, 5, 127 };
+    probe.strength = 200;
     probe.layers.push_back({ 0, { 9, 8, 7 } });
     world.probes[0].probes.push_back(probe);
     probe.layers.clear();
@@ -1879,6 +1881,7 @@ static bool ProbeGrids()
     passed = passed && WriteD3wd(world, file, error) && ReadD3wd(file, read, error) && read.probes.size() == world.areas.size() &&
              read.probes[0].origin == world.probes[0].origin && read.probes[0].fallback == world.probes[0].fallback && read.probes[0].probes.size() == 2 &&
              read.probes[0].probes[1].cell == world.probes[0].probes[1].cell && read.probes[0].probes[1].color == world.probes[0].probes[1].color &&
+             read.probes[0].probes[1].direction == world.probes[0].probes[1].direction && read.probes[0].probes[1].strength == 200 &&
              read.probes[0].probes[1].layers.size() == 1 && read.probes[0].probes[1].layers[0].color == world.probes[0].probes[1].layers[0].color &&
              read.probes[1].probes.size() == 1 && read.probes[1].probes[0].cell == probe.cell;
 
@@ -1886,6 +1889,7 @@ static bool ProbeGrids()
     passed = passed && TargetValidate(file, sections) == nullptr && sections.probeGrids != nullptr && sections.probeCount == 3 &&
              sections.probeShareCount == 1 && sections.probeGrids[0].probeCount == 2 && sections.probeGrids[1].firstProbe == 2 &&
              sections.probes[1].cell == ProbeCellKey({ 2, 2, 1 }) && sections.probes[1].shareCount == 1 && sections.probeShares[0].color[0] == 9 &&
+             sections.probes[1].direction[0] == -127 && sections.probes[1].direction[2] == 127 && sections.probes[1].strength == 200 &&
              sections.probeGrids[0].fallback[2] == 30;
 
     // A world without probes keeps an empty section the target accepts.
@@ -1905,7 +1909,7 @@ static bool ProbeGrids()
     passed = passed && !WriteD3wd(unordered, file, error) && !WriteD3wd(outside, file, error) && !WriteD3wd(unshared, file, error) &&
              !WriteD3wd(fewer, file, error);
 
-    // The first two probes' cells swapped by hand (bytes 16 + 32 x areas on): both readers refuse them.
+    // The first two probes' cells (16 bytes a probe) swapped by hand (bytes 16 + 32 x areas on): both readers refuse them.
     passed = passed && WriteD3wd(world, file, error);
     const std::size_t probesAt = 16U + 32U * world.areas.size();
     const std::vector<std::uint8_t> swapped = PatchSection(file, D3wdSection::Probes,
@@ -1913,7 +1917,7 @@ static bool ProbeGrids()
                                                            {
                                                                std::swap_ranges(bytes.begin() + static_cast<std::ptrdiff_t>(probesAt),
                                                                                 bytes.begin() + static_cast<std::ptrdiff_t>(probesAt + 4U),
-                                                                                bytes.begin() + static_cast<std::ptrdiff_t>(probesAt + 12U));
+                                                                                bytes.begin() + static_cast<std::ptrdiff_t>(probesAt + 16U));
                                                            });
     passed = passed && !ReadD3wd(swapped, read, error) && error.find("probe") != std::string::npos && TargetValidate(swapped, sections) != nullptr;
     return Check(passed, "probe grids round trip through the world file");

@@ -2950,6 +2950,25 @@ const void * SkyDepthState()
     return s_skyDepth[index];
 }
 
+// The planar shadows' state, per drawing context (CHARACTER_SHADOWS.md, SH2): untextured, depth tested
+// GEQUAL with no alpha test; the shadow phase's FRAME and ZBUF (gs::BeginShadowMask) keep the colour and
+// depth unwritten.
+alignas(64) static qword_t s_shadowState[2][kStateStrideQwords];
+static bool s_shadowStateWritten[2] = {};
+
+const void * ShadowState()
+{
+    const int index = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
+
+    if (!s_shadowStateWritten[index])
+    {
+        WriteState(s_shadowState[index], s_context, false, 0, 0, 0, 0, 0, GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, 2));
+        s_shadowStateWritten[index] = true;
+    }
+
+    return s_shadowState[index];
+}
+
 // Per context, untextured and textured: blended strip and list tags over the material state's.
 alignas(64) static qword_t s_blendedTags[2][2][4];
 static bool s_blendedTagsWritten[2][2] = {};

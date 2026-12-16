@@ -243,6 +243,14 @@ void SetScissor(dma::DisplayList & list, const PixelRect * rect);
 // before the main view draws over it.
 void ClearDepthRect(dma::DisplayList & list, DrawContext context, const PixelRect & rect);
 
+// Planar shadows' mask (CHARACTER_SHADOWS.md, SH2), inside a world pass: Begin clears the frame's alpha over
+// 'rect' and leaves 'context' writing alpha alone, depth unwritten (the shadows' draws then set the alpha's
+// top bit where their caster's flattened triangles land, depth tested GEQUAL by their state); End darkens the
+// frame by 'darkness' (0 to 1) where that bit is set (DATE), once however many triangles marked a pixel, and
+// gives back BeginDepthPass's frame, depth, test and blend. Each after a VIF FLUSH, like the depth pass.
+void BeginShadowMask(dma::DisplayList & list, DrawContext context, const PixelRect & rect);
+void EndShadowMask(dma::DisplayList & list, DrawContext context, const PixelRect & rect, float darkness);
+
 #if PS2_D3BFG_GPU_SAMPLER
 // The fill A/B (world::SetFillEnabled): 'limited' scissors both contexts to the frame's first pixel,
 // so the GS takes every primitive and fills next to nothing; false gives them the whole frame back,

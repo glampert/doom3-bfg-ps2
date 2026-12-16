@@ -134,6 +134,10 @@ bool IsSky(const Textures * textures, u32 material);
 // that keeps depth (AFAIL ZB_ONLY), so it writes depth GEQUAL and no colour.
 const void * SkyDepthState();
 
+// The planar shadows' state in the pass's context (CHARACTER_SHADOWS.md, SH2): untextured, depth tested
+// GEQUAL, no alpha test.
+const void * ShadowState();
+
 // The drawing tags with blending for a batch drawn with 'state' (a BatchState block): textured
 // unless 'state' is the untextured one. A layer's diffuse draw sends them after its material state.
 const void * BlendedTags(const void * state);

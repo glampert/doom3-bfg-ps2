@@ -1776,6 +1776,56 @@ void EndPass()
         gs::EndLayerPhase(list, context);
     }
 
+    // Then the planar shadows (CHARACTER_SHADOWS.md, SH2): each shadowed character's opaque skinned
+    // batches again under its flattening transform, writing the frame's alpha alone (the colour block's
+    // 0x80 sets its top bit) where they land on the floor, depth tested and nudged toward the eye; then
+    // the frame darkens once where any did. Textured passes only; no texture is planned for them.
+    const PlanarShadows & planar = ModelPlanarShadows();
+
+    if (planar.count != 0 && s_texturesEnabled)
+    {
+        u32 modelCount = 0;
+        const ModelDraw * const models = ModelDraws(modelCount);
+        gs::BeginShadowMask(list, context, planar.rect);
+        list.SetProgram(vu::Program::ModelSkin);
+
+        for (u32 shadow = 0; shadow < planar.count; ++shadow)
+        {
+            const PlanarShadow & entry = planar.shadows[shadow];
+            UseMatrix(list, level, kModelMatrix + entry.shadow);
+
+            for (u32 index = 0; index < modelCount; ++index)
+            {
+                const ModelDraw & draw = models[index];
+
+                if (draw.transform != entry.source || !ProjectorModel(draw))
+                {
+                    continue;
+                }
+
+                const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+                qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, ShadowState(), kBatchStateBlockQwords, ModelColorBlock(entry.shadow),
+                                                          kPageStateBlockQwords, nullptr, draw.colorAddress, draw.vertexCount, draw.paletteAddress,
+                                                          paletteQwords, nullptr);
+
+                for (u32 slot = 0; slot < draw.paletteCount; ++slot)
+                {
+                    CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[slot]);
+                    palette += vu::kSkinPaletteJointQwords;
+                }
+
+#if PS2_D3BFG_FRAME_LOG
+                ++s_drawStats.batches;
+                s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
+            }
+        }
+
+        list.SetProgram(vu::Program::WorldLightmapped);
+        UseMatrix(list, level, kViewMatrix);
+        gs::EndShadowMask(list, context, planar.rect, kPlanarShadowDarkness);
+    }
+
     // Then the material passes, once every diffuse texture drew: each batch again with the pass's
     // texture, its colour (or its vertex colours) and blending tags, phase by phase. Depth GEQUAL makes
     // the order within a phase safe: a pass lands only where its own surface is the nearest. The

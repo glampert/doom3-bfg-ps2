@@ -1901,6 +1901,10 @@ bool WriteD3wd(const World & world, std::vector<std::uint8_t> & file, std::strin
                 probes.U8(probe.color[2]);
                 probes.U8(static_cast<std::uint8_t>(probe.layers.size()));
                 probes.U32(shareCount);
+                probes.U8(static_cast<std::uint8_t>(probe.direction[0]));
+                probes.U8(static_cast<std::uint8_t>(probe.direction[1]));
+                probes.U8(static_cast<std::uint8_t>(probe.direction[2]));
+                probes.U8(probe.strength);
 
                 for (const WorldProbeShare & share : probe.layers)
                 {
@@ -2464,6 +2468,8 @@ bool ReadD3wd(std::span<const std::uint8_t> file, World & world, std::string & e
                 probe.color = { probes.U8(), probes.U8(), probes.U8() };
                 const std::size_t layers = probes.U8();
                 const std::uint32_t firstShare = probes.U32();
+                probe.direction = { static_cast<std::int8_t>(probes.U8()), static_cast<std::int8_t>(probes.U8()), static_cast<std::int8_t>(probes.U8()) };
+                probe.strength = probes.U8();
 
                 if ((probeIndex != 0 && key <= previous) || firstShare != nextShare || layers > shareCount - nextShare)
                 {

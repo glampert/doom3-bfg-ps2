@@ -84,7 +84,7 @@ namespace assets
 // them, unless it keeps none: a section's world (assets/sections.h) keeps the surfaces and mirror of
 // the areas it plays in only, and every area's batches.
 static constexpr std::uint32_t kD3wdMagic = 0x44573344;
-static constexpr std::uint16_t kD3wdVersion = 10;
+static constexpr std::uint16_t kD3wdVersion = 11;
 static constexpr std::uint32_t kD3wdConverterVersion = 10;
 static constexpr std::uint32_t kD3wdMaxLightmapPages = 256;
 static constexpr std::size_t kD3wdHeaderBytes = 32;
@@ -115,7 +115,7 @@ static constexpr std::size_t kD3wdGuiRecordBytes = 64;
 
 static constexpr std::size_t kD3wdProbeHeadBytes = 16;
 static constexpr std::size_t kD3wdProbeGridBytes = 32;
-static constexpr std::size_t kD3wdProbeBytes = 12;
+static constexpr std::size_t kD3wdProbeBytes = 16;
 static constexpr std::size_t kD3wdProbeShareBytes = 8;
 // A probe's cell: x and y below 2048, z below 1024.
 static constexpr std::uint32_t kD3wdProbeCellXY = 2048;
@@ -264,6 +264,10 @@ struct WorldProbe
 {
     std::array<std::uint16_t, 3> cell = {};
     std::array<std::uint8_t, 3> color = {};
+    // The static lights' dominant direction toward them (a unit vector times 127, D3WD v11, CHARACTER_SHADOWS.md
+    // SH2) and how much they agree on it (0 to 255: the length of their brightness-weighted mean direction).
+    std::array<std::int8_t, 3> direction = {};
+    std::uint8_t strength = 0;
     std::vector<WorldProbeShare> layers;
 };
 
