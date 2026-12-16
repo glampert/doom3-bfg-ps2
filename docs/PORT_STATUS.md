@@ -8519,6 +8519,12 @@ the kitchen to the mess hall's arcade cabinet (`build/showcase/showcase.mp4`, 56
   mars_city1 disables the flashlight with the weapons: `ps2_models weapons` lifts it. The restroom is dark
   behind the player, so the mirror reflects black straight on; an angled pass shows the lit doorway and the
   character in it. The restroom's character stands just inside its doorway: the take passes beside him and cuts after the mirror.
+- **The pass pool (fixed on the way):** a window pane in Marine HQ (`func_static_53002`, entity quads of
+  `textures/glass/glass1`) drew only with the eye at it. Passes no area batch draws (GUIs, models' translucent
+  surfaces, entity quads) take state blocks from a pool, one a pass for the frame's chain; the corridor's views
+  needed up to 83 and the pool held 64, so the passes drawn last (the glass, in the alpha phase) were left out
+  (`pass_fallbacks` rising about 20 a frame). `kGuiPassSlots` is 128 now (about 35 KB more `TAG_RENDER`); the
+  same views leave none out. Debug `test-world-retail` and `test-map-retail-guis` pass on NTSC and PAL; release builds.
 - **Seen:** the control room's screens and window, the Marine HQ corridors under the flashlight, the seated
   marines' planar shadows (`docs/images/showcase-mess-hall-marines-ntsc.png`), the arcade attract screen.
 - **Acceptance:** the 128 MB debug, debug and release builds build.

@@ -194,8 +194,10 @@ bool PassBlocks(Textures * textures, dma::DisplayList & list, u32 material, u32 
 // batch draws its material's base pass or one of its passes over the vertex colours the EE wrote.
 static constexpr u32 kGuiBasePass = 0xFF;
 
-// The GUIs' pool of pass state blocks: a pass no area batch draws takes one while GUIs draw it.
-static constexpr u32 kGuiPassSlots = 64;
+// The pool of pass state blocks for passes no area batch draws (GUIs, models' translucent surfaces,
+// entity quads), one a pass while it draws: a frame's passes past it are left out (a corridor of
+// mars_city1's Marine HQ needed 83, and 64 lost a pane of glass until the eye was at it).
+static constexpr u32 kGuiPassSlots = 128;
 
 // Whether 'material' has a base pass a GUI batch draws (an opaque material's texture, or none).
 bool HasBasePass(const Textures * textures, u32 material);
