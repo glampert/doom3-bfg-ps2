@@ -275,7 +275,8 @@ PS2_COLD_FUNC void PlayerPath(const idCmdArgs & args)
     if (strcmp(verb, "at") == 0 && args.Argc() >= 4)
     {
         const int tick = atoi(args.Argv(2));
-        const char * const text = args.Args(3, -1);
+        // Each argument quoted again, so a quoted one (spawn's "X Y Z" origin) stays one.
+        const char * const text = args.Args(3, -1, true);
 
         if (s_keys == nullptr || s_commandCount == kMaxCommands || tick < s_tick || tick > s_total ||
             (s_commandCount > 0 && tick < s_commands[s_commandCount - 1].tick) || strlen(text) + 2 > static_cast<size_t>(kCommandBytes)) [[unlikely]]

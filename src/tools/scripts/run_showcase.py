@@ -242,15 +242,15 @@ def videos_folder(config: Path) -> Path:
     return folder if folder.is_absolute() else config.parent.parent / folder
 
 
-def trim_live(capture: Path, video: Path) -> tuple:
+def trim_live(capture: Path, video: Path, skip: float = 0.0) -> tuple:
     """The walk out of a live capture, between its blank marks (the first blank run's end, the last's
-    start), re-encoded without its silent audio."""
+    start), less its first 'skip' seconds, re-encoded without its silent audio."""
     detected = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(capture), "-vf", "blackdetect=d=0.3:pix_th=0.12:pic_th=0.85", "-an",
                                "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
     runs = [(float(start), float(end)) for start, end in BLACK_RE.findall(detected)]
     if len(runs) < 2:
         raise ValueError(f"{capture} has {len(runs)} blank runs; expected the walk between two")
-    start, end = runs[0][1], runs[-1][0]
+    start, end = runs[0][1] + skip, runs[-1][0]
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(capture), "-an",
                     "-c:v", "libx264", "-crf", "14", "-preset", "slow", "-pix_fmt", "yuv420p", str(video)], check=True)
     return start, end
@@ -271,6 +271,25 @@ def encode(frames: Path, name: str, fps: float, video: Path) -> None:
                     str(video)], check=True)
 
 
+def finish(joined: Path, final: Path, fade: float, soundtrack: Path | None) -> None:
+    """The joined takes as the final video: square pixels on the 4:3 picture (a live capture keeps the
+    PS2's 640x448 shape), a fade to black over the last 'fade' seconds, and 'soundtrack' under it from its
+    start, faded in briefly and out with the picture."""
+    duration = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(joined)],
+                                    capture_output=True, text=True, check=True).stdout)
+    video = "scale=iw:iw*3/4:flags=lanczos,format=yuv420p" + (f",fade=t=out:st={duration - fade:.3f}:d={fade:.3f}" if fade > 0.0 else "")
+    command = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(joined)]
+    if soundtrack is not None:
+        audio_fade = max(fade, 3.0)
+        command += ["-i", str(soundtrack), "-map", "0:v", "-map", "1:a", "-af",
+                    f"afade=t=in:d=0.5,afade=t=out:st={duration - audio_fade:.3f}:d={audio_fade:.3f}", "-c:a", "aac", "-b:a", "192k"]
+    else:
+        command += ["-an"]
+    command += ["-vf", video, "-c:v", "libx264", "-crf", "16", "-preset", "slow", "-t", f"{duration:.3f}", "-movflags", "+faststart",
+                str(final)]
+    subprocess.run(command, check=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--catalog", type=Path, default=REPO_ROOT / "build/ui-retail")
@@ -285,6 +304,7 @@ def main() -> int:
     parser.add_argument("--no-hud", action="store_true", help="hide the player's HUD")
     parser.add_argument("--paths-only", action="store_true", help="only write the takes' keyframes to build/showcase")
     parser.add_argument("--live", action="store_true", help="play the takes in real time for PCSX2's own video capture")
+    parser.add_argument("--soundtrack", type=Path, help="an audio file laid under the joined video from its start")
     parser.add_argument("--build", default=f"debug-heap{HEAP_MB}", help="the build/<name> the sessions stage (a 128 MB heap)")
     args = parser.parse_args()
     # run_map_retail.build_directory names build/<build> for a 32 MB heap; the build named has its own.
@@ -349,7 +369,7 @@ def main() -> int:
             video = archive["output"] / (f"{take['name']}_live.mp4" if args.live else f"{take['name']}.mp4")
             if args.live:
                 shutil.copy2(watch.file, archive["output"] / watch.file.name)
-                start, end = trim_live(watch.file, video)
+                start, end = trim_live(watch.file, video, take.get("skip_seconds", 0.0))
                 print(f"{take['name']}: the walk is {start:.2f} s to {end:.2f} s of {watch.file.name}", flush=True)
             else:
                 encode(archive["output"], take["name"], TICK_RATE / every, video)
@@ -370,10 +390,12 @@ def main() -> int:
     elif len(videos) > 1:
         listing = OUTPUT / "takes.txt"
         listing.write_text("".join(f"file '{video.name}'\n" for video in videos))
-        joined = OUTPUT / f"showcase{suffix}.mp4"
+        joined = OUTPUT / f"showcase{suffix}_joined.mp4"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(joined)],
                        check=True)
-        print(f"wrote {joined}", flush=True)
+        final = OUTPUT / f"showcase{suffix}.mp4"
+        finish(joined, final, route.get("fade_out_seconds", 0.0), args.soundtrack)
+        print(f"wrote {final}", flush=True)
     return 0
 
 

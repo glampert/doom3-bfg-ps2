@@ -1,5 +1,5 @@
 {
-  "comment": "The showcase walk (src/tools/scripts/run_showcase.py): one take per map section, cut at kitchen_door1. Each stop: 'at' [x, y] (the eye EYE_HEIGHT over the floor there, or 'z' for the eye), facing 'look' [x, y, z] or 'yaw'/'pitch' (else along the way it walks), reached at the route's walking speed (or the stop's 'speed') and held 'hold' seconds. A door opens about half a second after its trigger is touched: stop before it. A stop's 'probe' commands run on the tick it is reached (debug logs). The flashlight toggles with ps2_models flashlight, once ps2_models weapons has lifted mars_city1's no_Weapons. Opening the office door starts Sarge's briefing, which closes it until the scene ends and shows a player stand-in (a head without its body on the PS2): the take's warm-up ('warm_seconds', game time) holds the first pose through the briefing, and its 'warm_probe' runs the map's remove_player at its end to take the stand-in away. 'trigger' toggles a door: trigger one only while it is closed, a stop or two before it, so it is open on arrival.",
+  "comment": "The showcase walk (src/tools/scripts/run_showcase.py): one take per map section, cut at kitchen_door1. Each stop: 'at' [x, y] (the eye EYE_HEIGHT over the floor there, or 'z' for the eye), facing 'look' [x, y, z] or 'yaw'/'pitch' (else along the way it walks), reached at the route's walking speed (or the stop's 'speed') and held 'hold' seconds. A door opens about half a second after its trigger is touched: stop before it. A stop's 'probe' commands run on the tick it is reached (debug logs). The flashlight toggles with ps2_models flashlight, once ps2_models weapons has lifted mars_city1's no_Weapons. Opening the office door starts Sarge's briefing, which closes it until the scene ends and shows a player stand-in (a head without its body on the PS2): the take's warm-up ('warm_seconds', game time) holds the first pose through the briefing, and its 'warm_probe' runs the map's remove_player at its end to take the stand-in away. 'trigger' toggles a door: trigger one only while it is closed, a stop or two before it, so it is open on arrival. The joined video fades to black over the route's 'fade_out_seconds'. A live take's 'skip_seconds' trims its start (the imp's first frames draw before its textures stream).",
   "speed": 150,
   "turn_rate": 70,
   "takes": [
@@ -375,6 +375,33 @@
           "hold": 3.0
         }
       ]
+    },
+    {
+      "name": "imp",
+      "section": 1,
+      "commands": [
+        "ps2_models weapons",
+        "flashlight_batteryDrainTimeMS -1"
+      ],
+      "stops": [
+        {
+          "at": [
+            -2560,
+            -1640
+          ],
+          "look": [
+            -2560,
+            -1340,
+            190
+          ],
+          "hold": 5.5,
+          "probe": [
+            "spawn monster_demon_imp origin \"-2560 -1340 153\" angle 270"
+          ]
+        }
+      ],
+      "skip_seconds": 0.25
     }
-  ]
+  ],
+  "fade_out_seconds": 1.5
 }

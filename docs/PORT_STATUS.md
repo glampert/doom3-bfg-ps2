@@ -8527,6 +8527,11 @@ the kitchen to the mess hall's arcade cabinet (`build/showcase/showcase.mp4`, 56
   uploads a frame from the overflowing arena. The path's probes became `ps2_playerPath at TICK COMMAND`, run in
   game time, and the briefing's wait part of the take's warm-up hold. That build needed `map_data.cpp`'s GUI
   survey to read the heap's totals where no per-tag ledger exists (assertion builds keep them).
+- **The imp (2026-12-16):** a fourth take spawns `monster_demon_imp` (a cooked extra class) at the far end of
+  section 1's Command Access Junction through `ps2_playerPath at` (which quotes each argument again, so
+  `spawn`'s origin stays one); it throws about 2 s in and its fireball, lit by its projectile light, hits at
+  about 3.6 s. Its first frames draw before its textures stream (live takes do not wait), so the live edit skips
+  its first 0.25 s. The final edit cuts to it from the mess hall and fades to black under a soundtrack (67 s).
 - **The pass pool (fixed on the way):** a window pane in Marine HQ (`func_static_53002`, entity quads of
   `textures/glass/glass1`) drew only with the eye at it. Passes no area batch draws (GUIs, models' translucent
   surfaces, entity quads) take state blocks from a pool, one a pass for the frame's chain; the corridor's views

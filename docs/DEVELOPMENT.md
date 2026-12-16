@@ -345,7 +345,9 @@ for PCSX2's own video capture instead: each take blanks the world (`ps2_world fi
 capture file to appear in PCSX2's videos folder (Tools, Start Video Capture, or F7, which the session binds
 along with a 3x upscale and the capture at that resolution, restoring the ini after), walks, blanks the world
 again and waits for the file to stop growing; the blank frames mark where each capture is trimmed before the
-takes join into `build/showcase/showcase_live.mp4`. A live take wants an optimized build of the debug tools,
+takes join into `build/showcase/showcase_live.mp4` (a take's `skip_seconds` trims more off its start).
+The joined video takes square pixels on the 4:3 picture and fades to black over the route's
+`fade_out_seconds`; `--soundtrack FILE` lays an audio file under it from its start. A live take wants an optimized build of the debug tools,
 which `--build NAME` stages from `build/NAME`: release's optimizations and no assertions with
 `PS2_D3BFG_DEBUG` kept, built into its own folder by overrides alone:
 `make HEAP_ARENA_MB=128 OUTPUT_DIR=build/showcase-o2 CONFIG_DEFS="-DPS2_D3BFG_DEBUG=1 -DPS2_D3BFG_ASSERTS=0
