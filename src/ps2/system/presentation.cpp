@@ -60,6 +60,8 @@ static char s_captureName[64] = {};
 // A capture's loading screen threshold (ps2_capture NAME PERMILLE): the first map load redraw whose bar
 // has reached it takes the capture. Negative: the next present.
 static int s_capturePermille = -1;
+// A capture queued by runtime::QueueCapture with 'quiet' logs only its CONSOLE line (a video's frames).
+static bool s_captureQuiet = false;
 
 // The world viewer (ps2_world): one fixed camera over Common's render world, drawn under the
 // console and screens. With a map loaded it stands in for the player's view until ps2_world off.
@@ -203,25 +205,11 @@ PS2_COLD_FUNC void Capture(const idCmdArgs & args)
         ps2::FatalError("ps2_capture's loading permille must be 0 to 1000");
     }
 
-    const size_t length = strlen(name);
-
-    if (s_captureName[0] != '\0' || length <= 4 || length >= sizeof(s_captureName) ||
-        strcmp(name + length - 4, ".tga") != 0) [[unlikely]]
+    if (s_captureName[0] != '\0' || !ps2::system::runtime::QueueCapture(name, false)) [[unlikely]]
     {
-        ps2::FatalError("ps2_capture requires one pending capture and a basename ending in .tga");
+        ps2::FatalError("ps2_capture requires one pending capture and an ASCII alphanumeric, dash or underscore basename ending in .tga");
     }
 
-    for (size_t index = 0; index < length - 4; ++index)
-    {
-        const char ch = name[index];
-        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-              (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) [[unlikely]]
-        {
-            ps2::FatalError("ps2_capture requires an ASCII alphanumeric, dash or underscore basename");
-        }
-    }
-
-    memcpy(s_captureName, name, length + 1);
     s_capturePermille = permille;
 }
 
@@ -1600,7 +1588,7 @@ void Present(const bool frame)
                  ps2::renderer::gs::FrameFormatBits(ps2::renderer::gs::GetFrameFormat()));
 
         // The player's view as drawn, for comparing the capture with a reference from the same pose.
-        if (gameView)
+        if (gameView && !s_captureQuiet)
         {
             const ps2::renderer::scene::Stats & stats = ps2::renderer::scene::GetStats();
             ps2::Log(ps2::LogLevel::Info, "[D3BFG] PLAYERVIEW capture=%s eye=%.4f,%.4f,%.4f forward=%.6f,%.6f,%.6f fov=%.4f,%.4f area=%d "
@@ -1623,6 +1611,7 @@ void Present(const bool frame)
 
         s_captureName[0] = '\0';
         s_capturePermille = -1;
+        s_captureQuiet = false;
     }
 
     s_drawing = false;
@@ -1732,6 +1721,32 @@ PS2_COLD_FUNC void ConfigurePresentation()
 bool HasPresentation()
 {
     return ui::IsInitialized();
+}
+
+bool QueueCapture(const char * name, bool quiet)
+{
+    const size_t length = strlen(name);
+
+    if (!HasPresentation() || s_captureName[0] != '\0' || length <= 4 || length >= sizeof(s_captureName) ||
+        strcmp(name + length - 4, ".tga") != 0)
+    {
+        return false;
+    }
+
+    for (size_t index = 0; index < length - 4; ++index)
+    {
+        const char ch = name[index];
+
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_'))
+        {
+            return false;
+        }
+    }
+
+    memcpy(s_captureName, name, length + 1);
+    s_capturePermille = -1;
+    s_captureQuiet = quiet;
+    return true;
 }
 
 PS2_COLD_FUNC void InitPresentation()

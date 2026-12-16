@@ -78,6 +78,12 @@ static constexpr u32 kRunGapBytes = 16U * 1024U;
 static constexpr u32 kMaxPendingReads = 64;
 static constexpr u8 kNoRun = 0xFF;
 
+#if PS2_D3BFG_DEBUG
+// Frame-by-frame captures (a showcase video): every pass waits for its drawn areas' textures, as after a
+// jump, so no captured frame draws a fallback while its copy streams.
+static idCVar s_streamWait("ps2_streamWait", "0", CVAR_SYSTEM | CVAR_BOOL, "debug: every textured pass waits for its drawn textures");
+#endif // PS2_D3BFG_DEBUG
+
 // COP0 Count runs at the EE clock: cycles per millisecond.
 static constexpr u32 kCyclesPerMs = 294912;
 
@@ -2009,8 +2015,13 @@ static void Stream(Textures & textures, bool textured, bool lightmapped, int vie
     Harvest(textures);
 
     const bool planned = textures.planFrame == textures.frame;
-    const bool jump = !textures.streamed || (textured && !textures.lastTextured) || (lightmapped && !textures.lastLightmapped) ||
-                      (viewArea >= 0 && viewArea != textures.lastViewArea && !Adjacent(textures, textures.lastViewArea, viewArea));
+    bool jump = !textures.streamed || (textured && !textures.lastTextured) || (lightmapped && !textures.lastLightmapped) ||
+                (viewArea >= 0 && viewArea != textures.lastViewArea && !Adjacent(textures, textures.lastViewArea, viewArea));
+
+#if PS2_D3BFG_DEBUG
+    jump = jump || s_streamWait.GetBool();
+#endif // PS2_D3BFG_DEBUG
+
     const int view = viewArea >= 0 && static_cast<u32>(viewArea) < textures.areaCount ? viewArea : -1;
 
     textures.streamed = true;

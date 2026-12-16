@@ -68,6 +68,9 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       prices a skinned vertex and a palette.
 - [ ] Gate: a monster's idle and walk within one unit of id's pose on sampled joints, `ModelTrace`
       unchanged against the fixtures, exact ledgers, the ring peak recorded.
+- [ ] Sarge's briefing (opening `tim_func_door_180` fires `trigger_relay_38`) shows its player stand-in,
+      `marscity_cinematic_player_sarge`, as a head without its body in the corridor north of the office until
+      the map's `remove_player` takes it away (2026-12-16, the showcase walk).
 
 ### Shadows (R6)
 

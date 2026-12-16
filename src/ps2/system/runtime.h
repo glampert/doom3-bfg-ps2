@@ -24,6 +24,9 @@ bool HasPresentation();
 void BeginPresentationFrame();
 void PresentConsoleFrame(int frames);
 void UpdateScreen(bool captureToImage);
+// Captures the next completed presentation to a .tga basename at the package's root, as ps2_capture
+// does; 'quiet' logs only its CONSOLE line. False when one is pending or the name is not a basename.
+bool QueueCapture(const char * name, bool quiet);
 // A map load (ExecuteMapChange) shows the map's loading screen (ui/loading_screen.h), which
 // UpdateScreen redraws with ps2/load_progress.h's bar; the end logs each stage's time. Headless
 // packages only time the load.

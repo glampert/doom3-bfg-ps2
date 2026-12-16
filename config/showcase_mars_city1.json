@@ -1,0 +1,378 @@
+{
+  "comment": "The showcase walk (src/tools/scripts/run_showcase.py): one take per map section, cut at kitchen_door1. Each stop: 'at' [x, y] (the eye EYE_HEIGHT over the floor there, or 'z' for the eye), facing 'look' [x, y, z] or 'yaw'/'pitch' (else along the way it walks), reached at the route's walking speed (or the stop's 'speed') and held 'hold' seconds. A door opens about half a second after its trigger is touched: stop before it. A stop's 'probe' commands run on the tick it is reached (debug logs). The flashlight toggles with ps2_models flashlight, once ps2_models weapons has lifted mars_city1's no_Weapons. Opening the office door starts Sarge's briefing, which closes it until the scene ends and shows a player stand-in (a head without its body on the PS2): the take plays the briefing before the walk and lets the map's remove_player take the stand-in away. 'trigger' toggles a door: trigger one only while it is closed, a stop or two before it, so it is open on arrival.",
+  "speed": 150,
+  "turn_rate": 70,
+  "takes": [
+    {
+      "name": "control_room",
+      "section": 0,
+      "commands": [
+        "trigger trigger_relay_41",
+        "ps2_models weapons",
+        "flashlight_batteryDrainTimeMS -1",
+        "trigger tim_func_door_180",
+        "wait 2400",
+        "trigger remove_player"
+      ],
+      "stops": [
+        {
+          "at": [
+            -3700,
+            -3500
+          ],
+          "look": [
+            -3760,
+            -3720,
+            230
+          ],
+          "hold": 1.5
+        },
+        {
+          "at": [
+            -3700,
+            -3500
+          ],
+          "look": [
+            -3960,
+            -3640,
+            240
+          ],
+          "hold": 1.0
+        },
+        {
+          "at": [
+            -3640,
+            -3540
+          ],
+          "look": [
+            -3583,
+            -3640,
+            236
+          ],
+          "hold": 1.5
+        },
+        {
+          "at": [
+            -3720,
+            -3330
+          ],
+          "probe": [
+            "trigger tim_func_door_180"
+          ]
+        },
+        {
+          "at": [
+            -3776,
+            -3172
+          ],
+          "yaw": 90,
+          "pitch": 0,
+          "hold": 0.6
+        },
+        {
+          "at": [
+            -3780,
+            -3040
+          ],
+          "probe": [
+            "ps2_models flashlight"
+          ]
+        },
+        {
+          "at": [
+            -3790,
+            -2860
+          ]
+        },
+        {
+          "at": [
+            -3720,
+            -2730
+          ],
+          "look": [
+            -3600,
+            -2765,
+            262
+          ]
+        },
+        {
+          "at": [
+            -3570,
+            -2620
+          ]
+        },
+        {
+          "at": [
+            -3570,
+            -2560
+          ],
+          "look": [
+            -3573,
+            -2420,
+            245
+          ],
+          "hold": 2.0
+        },
+        {
+          "at": [
+            -3420,
+            -2480
+          ]
+        },
+        {
+          "at": [
+            -3230,
+            -2480
+          ]
+        },
+        {
+          "at": [
+            -3100,
+            -2440
+          ]
+        },
+        {
+          "at": [
+            -3060,
+            -2280
+          ],
+          "probe": [
+            "trigger tim_func_door_167"
+          ]
+        },
+        {
+          "at": [
+            -2985,
+            -2090
+          ],
+          "yaw": 0,
+          "pitch": 0,
+          "hold": 0.7
+        },
+        {
+          "at": [
+            -2830,
+            -2090
+          ]
+        },
+        {
+          "at": [
+            -2740,
+            -2110
+          ],
+          "look": [
+            -2593,
+            -2150,
+            281
+          ],
+          "hold": 1.0
+        },
+        {
+          "at": [
+            -2600,
+            -1990
+          ]
+        },
+        {
+          "at": [
+            -2560,
+            -1900
+          ],
+          "look": [
+            -2346,
+            -1767,
+            205
+          ],
+          "hold": 1.5,
+          "probe": [
+            "trigger tim_func_door_79"
+          ]
+        },
+        {
+          "at": [
+            -2560,
+            -1750
+          ],
+          "look": [
+            -2560,
+            -1690,
+            215
+          ],
+          "hold": 0.7,
+          "probe": [
+            "ps2_models flashlight"
+          ]
+        },
+        {
+          "at": [
+            -2560,
+            -1640
+          ],
+          "yaw": 90,
+          "pitch": 0
+        }
+      ]
+    },
+    {
+      "name": "restroom",
+      "section": 1,
+      "commands": [
+        "ps2_models weapons",
+        "flashlight_batteryDrainTimeMS -1"
+      ],
+      "stops": [
+        {
+          "at": [
+            -2560,
+            -1640
+          ],
+          "yaw": 90,
+          "pitch": 0,
+          "hold": 0.5,
+          "probe": [
+            "ps2_models flashlight"
+          ]
+        },
+        {
+          "at": [
+            -2560,
+            -1470
+          ],
+          "probe": [
+            "trigger seneca_func_door_2"
+          ]
+        },
+        {
+          "at": [
+            -2540,
+            -1328
+          ],
+          "yaw": 90,
+          "pitch": 0,
+          "hold": 0.6
+        },
+        {
+          "at": [
+            -2532,
+            -1262
+          ]
+        },
+        {
+          "at": [
+            -2515,
+            -1185
+          ]
+        },
+        {
+          "at": [
+            -2470,
+            -1114
+          ],
+          "look": [
+            -2647,
+            -1114,
+            229
+          ],
+          "hold": 1.0,
+          "probe": [
+            "ps2_world subview status"
+          ]
+        },
+        {
+          "at": [
+            -2585,
+            -965
+          ],
+          "look": [
+            -2647,
+            -1114,
+            229
+          ],
+          "speed": 60,
+          "hold": 1.5,
+          "probe": [
+            "ps2_world subview status"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mess_hall",
+      "section": 1,
+      "commands": [
+        "ps2_models weapons",
+        "flashlight_batteryDrainTimeMS -1"
+      ],
+      "stops": [
+        {
+          "at": [
+            -2560,
+            -1430
+          ],
+          "yaw": -90,
+          "pitch": 0,
+          "hold": 0.3
+        },
+        {
+          "at": [
+            -2600,
+            -1560
+          ]
+        },
+        {
+          "at": [
+            -2700,
+            -1580
+          ]
+        },
+        {
+          "at": [
+            -2800,
+            -1500
+          ]
+        },
+        {
+          "at": [
+            -2830,
+            -1440
+          ]
+        },
+        {
+          "at": [
+            -2990,
+            -1430
+          ],
+          "look": [
+            -3104,
+            -1292,
+            160
+          ],
+          "hold": 1.5
+        },
+        {
+          "at": [
+            -3060,
+            -1440
+          ],
+          "look": [
+            -3232,
+            -1650,
+            200
+          ]
+        },
+        {
+          "at": [
+            -3232,
+            -1520
+          ],
+          "look": [
+            -3232,
+            -1660,
+            190
+          ],
+          "hold": 3.0
+        }
+      ]
+    }
+  ]
+}

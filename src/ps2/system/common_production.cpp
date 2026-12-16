@@ -7,6 +7,7 @@
 
 #include "ps2/game/map_data.h"
 #include "ps2/game/model_scene.h"
+#include "ps2/game/player_path.h"
 #include "ps2/map_section.h"
 #include "ps2/input/devices.h"
 #include "ps2/renderer/image_backend.h"
@@ -314,6 +315,7 @@ PS2_COLD_FUNC void idCommonLocal::InitProduction()
     cmdSystem->AddCommand("ps2_usercmd", LogUsercmd, CMD_FL_SYSTEM, CMD_DESC("print the last game frame's user command"));
     ps2::game::InitMapData();
     ps2::game::InitModelScene();
+    ps2::game::InitPlayerPath();
 #if PS2_D3BFG_ASSERTS
     cmdSystem->AddCommand("ps2_crash", Crash, CMD_FL_SYSTEM, CMD_DESC("raise a fatal error, an assertion, a CPU trap or a null store to check the crash report"));
 #endif // PS2_D3BFG_ASSERTS
@@ -442,6 +444,12 @@ void idCommonLocal::RunGameFrame()
             userCmdMgr.PutUserCmdForPlayer(game->GetLocalClientNum(), command);
         }
 
+        // A debug player path stands the player at its next pose before the tick.
+        if (mapSpawned)
+        {
+            ps2::game::StepPlayerPath();
+        }
+
         gameReturn_t result{};
         // The native constructor omits this array, and NOMAP returns without filling the result.
         result.sessionCommand[0] = '\0';
@@ -455,6 +463,11 @@ void idCommonLocal::RunGameFrame()
             syncNextGameFrame = true;
             break;
         }
+    }
+
+    if (mapSpawned)
+    {
+        ps2::game::PlacePlayerPathView();
     }
 }
 

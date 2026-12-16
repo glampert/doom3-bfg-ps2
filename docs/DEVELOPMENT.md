@@ -326,6 +326,21 @@ screen, and `disconnect` appended to the package's `console.txt` (emptied by sta
 menu. With the map loaded the screen draws the player's view (the arrival cinematic's cameras for
 its first 92 s), and `ps2_world view` replaces it until `ps2_world off`.
 
+Debug builds walk the player along a scripted path: `ps2_playerPath play FILE [capture PREFIX EVERY]`
+reads `base/FILE` (lines of `TICKS X Y Z YAW PITCH`: the eye, each key reached TICKS game ticks after
+the one before, eased in and out where a key repeats its neighbour's position or angle) and stands the
+player at the next pose before each game tick: on the floor under the eye, with no velocity and no
+teleport, so doors open at its touch, triggers fire, GUIs take its focus and mirrors show it; the view
+then takes the path's exact eye. With `capture`, every EVERYth tick's frame is captured quietly to
+`PREFIX_NNNNN.tga` at the package's root (`runtime::QueueCapture`). `stop` ends it, `status` logs it; the
+end logs `[D3BFG] PLAYERPATH done`. With `ps2_fixedTic 1` (one tick a frame) the frames are a video at
+game speed whatever each frame took: `src/tools/scripts/run_showcase.py` renders the showcase walk of
+`config/showcase_mars_city1.json` this way (128 MB debug build, one PCSX2 session per take, each
+loading its map section, `ps2_streamWait 1` so no frame draws a streaming fallback) and joins the takes
+with ffmpeg into `build/showcase/showcase.mp4`; `--preview N` captures every Nth tick to check a route's
+views, `--take NAME` renders only that take (the join takes the others' last renders), and a stop's
+`probe` commands run on the tick it is reached.
+
 The pad (and the debug keyboard) drive the player through id's usercmd generator
 (`neo/framework/UsercmdGen.cpp`, M3.4): each game frame it reads the pad's joystick events and the
 keyboard's key changes (`Sys_PollJoystickInputEvents`, `Sys_PollKeyboardInputEvents` in

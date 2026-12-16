@@ -8494,6 +8494,35 @@ record were already cooked; the first interactive screen exercised on the PS2 ne
 - **Acceptance:** debug `test-world-retail` and `test-map-retail` (both sessions) pass on NTSC and PAL;
   release builds; `test-host` and 492 script tests pass.
 
+## The showcase walk (2026-12-16)
+
+A scripted walk through mars_city1 rendered frame by frame in PCSX2, for a video of the port's state: from
+the control room where the intro starts, through Marine HQ to the kitchen door, then the restroom's mirror and
+the kitchen to the mess hall's arcade cabinet (`build/showcase/showcase.mp4`, 56 s at 30 fps, silent).
+
+- **Driving the player:** debug `ps2_playerPath play FILE [capture PREFIX EVERY]` (`ps2/game/player_path.cpp`)
+  stands the player at keyframed eye poses, one step a game tick, Hermite-eased with Catmull-Rom tangents and
+  stops: on the floor under the eye (a trace with the player's clip model), no velocity, its view angles, the
+  view taking the path's exact pose after the ticks. No teleport, so no `KillBox`: `setviewpos` would gib a
+  character on the way. Doors open at its touch, triggers fire, GUIs take its focus.
+- **Frame by frame:** with `ps2_fixedTic 1` a quiet capture every second tick (`runtime::QueueCapture`, only the
+  `CONSOLE` line logged) is a 30 fps video at game speed, however long the 128 MB debug build takes a frame
+  (about 15 fps in PCSX2); debug `ps2_streamWait 1` makes every pass wait for its streamed textures, so no frame
+  draws a fallback. `run_showcase.py` generates each take's keys from `config/showcase_mars_city1.json` (eye
+  heights from the `.bproc`'s floors), renders three takes in their own sessions (section 0; section 1 twice,
+  cut after the mirror) and joins them with ffmpeg; `--preview N` checks a route at a frame every N ticks.
+  The three takes rendered 2,072 frames in about 16 minutes, none missed.
+- **Found on the way:** a door opens about half a second after its trigger is touched, so the walk triggers
+  each one a stop ahead (`trigger` toggles a door: only while it is closed). Opening the office door starts
+  Sarge's briefing, which closes it until the scene ends and leaves its player stand-in as a floating head
+  ([TODO.md](TODO.md), R4): the take plays the briefing before walking and fires the map's `remove_player`.
+  mars_city1 disables the flashlight with the weapons: `ps2_models weapons` lifts it. The restroom is dark
+  behind the player, so the mirror reflects black straight on; an angled pass shows the lit doorway and the
+  character in it. The restroom's character stands just inside its doorway: the take passes beside him and cuts after the mirror.
+- **Seen:** the control room's screens and window, the Marine HQ corridors under the flashlight, the seated
+  marines' planar shadows (`docs/images/showcase-mess-hall-marines-ntsc.png`), the arcade attract screen.
+- **Acceptance:** the 128 MB debug, debug and release builds build.
+
 ## R5: the flashlight (2026-12-13)
 
 The player's flashlight draws as id's projected light, in two passes through the frame's alpha
