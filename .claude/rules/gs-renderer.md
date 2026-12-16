@@ -227,9 +227,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   mirror (`SS_SUBVIEW`, found at load, `ps2_subviews`) draws its reflection first under an oblique near plane on its
   plane, with the guard band narrowed to the screen; then its depth with the sky's and its multiply over it.
 - **Blob shadows** (2026-12-15, [CHARACTER_SHADOWS.md](../../docs/plans/CHARACTER_SHADOWS.md), `ps2_shadows`): the nearest 16
-  drawn characters each get a decal-like quad of the cook's `_ps2/blobshadow` (an intrinsic image, as `_quadratic`)
-  on the floor a cached `FastWorldTrace` finds, written into the decals' buffer after the entities under one identity
-  transform with the decal depth nudge.
+  drawn characters each get a flat decal-like quad of the cook's `_ps2/blobshadow` (an intrinsic image, as
+  `_quadratic`) at their origin, written into the decals' buffer after the entities under one identity transform
+  with the decal depth nudge. No floor trace: `FastWorldTrace` walks only the BSP's structure (it misses grate
+  floors) and `Trace` over the cooked triangles cost 4.8 ms of debug EE time.
 - **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of

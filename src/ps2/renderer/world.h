@@ -289,12 +289,10 @@ struct ModelStats
     u32 sprites;
     // The decals drawn (one batch a decal and pass), their vertices, and those left out: no room in
     // the packets or draws, or a material the map's D3TX has no pass for.
-    // The blob shadows drawn under characters (CHARACTER_SHADOWS.md, SH1), those left out (beyond the
-    // nearest kMaxBlobShadows, no floor under them, no room), and the floor traces' EE time.
+    // The blob shadows drawn under characters (CHARACTER_SHADOWS.md, SH1), and those left out (out of
+    // range, beyond the nearest kMaxBlobShadows, no room).
     u32 blobs;
     u32 blobsLeftOut;
-    u32 blobTraces;
-    u32 blobTraceCycles;
     u32 decals;
     u32 decalBatches;
     u32 decalVertices;

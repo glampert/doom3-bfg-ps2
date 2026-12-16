@@ -7965,19 +7965,24 @@ SH1)").
 - **Cook:** an intrinsic image of its own, `_ps2blobshadow` (32 x 32, a falloff to 55 % darkness), beside id's
   `_quadratic`, and a material the cook declares, `_ps2/blobshadow`: a darken by the image's alpha, faded by the
   vertex alpha, in every job that cooks entity meshes.
-- **PS2:** each view takes the nearest 16 drawn game characters within 1,536 units (not the view weapon, not in a
-  mirror's view, not faded out), finds the floor under each with `FastWorldTrace` (kept while it stands still) and
-  writes a quad on it into the decals' buffer, drawn in the darken phase under the decals' depth nudge; it fades as
-  its owner rises off the floor. `ps2_shadows`: `0` none, `1` blobs (the default); `2` and `3` are not built yet and
-  draw blobs. The `MODELS` line counts them.
-- **Seen** (PCSX2, debug 128 MB, the mess hall): 2 to 6 blobs a view, the traces kept almost every frame (two new
-  ones took 20 µs); a soft shadow under each seated marine, hidden by their feet and chairs
-  (`docs/images/renderer-blob-shadows-sh1-ntsc.png`).
+- **PS2:** each view takes the nearest 16 drawn game characters within 1,536 units (bounds standing 32 units tall
+  from the origin: no heads or props; not the view weapon, not in a mirror's view, not faded out) and writes a flat
+  quad at each origin (an actor's feet) into the decals' buffer, drawn in the darken phase under the decals' depth
+  nudge. `ps2_shadows`: `0` none, `1` blobs (the default); `2` and `3` are not built yet and draw blobs. The
+  `MODELS` line counts them.
+- **No floor trace:** the first version traced `FastWorldTrace`, which walks only the BSP's structure: the start
+  room's grate floor stands over a deeper pit, and no character there had a blob (seen in a hand session).
+  `idRenderWorld::Trace` over the cooked triangles found the grate but took 4.8 ms of debug EE time a trace. Blobs
+  lie flat at the origin, without tilting on slopes or fading in the air.
+- **Seen** (PCSX2, debug 128 MB): the mess hall's seated marines get a soft shadow under their chairs, hidden by
+  their feet and the chair legs (`docs/images/renderer-blob-shadows-sh1-ntsc.png`); Marine HQ's marine gets one on
+  the grate floor.
 - **Gate:** the characters' walk captures its wound stop with `ps2_shadows 0` too and requires a blob counted and
-  at least 100 pixels darker, none brighter: 2 blobs and 846 pixels at `sentry_leader` (NTSC), 962 (PAL).
-- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail` and
-  `test-map-characters-retail` (with its blob check) pass on NTSC and PAL; release builds; `test-host` and the 499
-  script tests pass.
+  at least 100 pixels darker, none brighter.
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions) and `test-models-retail` pass on NTSC
+  and PAL with the traced version; with the origin, debug `test-map-characters-retail` passes on both (3 blobs at
+  `sentry_leader`'s stop, 2,301 pixels darker on NTSC, 2,655 on PAL, none brighter) and release builds; `test-host`
+  and the 499 script tests pass.
 
 ## The washroom mirror (VX4 OS0 and OS1, 2026-12-15)
 

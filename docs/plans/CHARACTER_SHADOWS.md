@@ -68,18 +68,21 @@ far from it; the frame log prices the trace and the packets.
   `_ps2/blobshadow` itself (`blend gl_zero, gl_one_minus_src_alpha`, `vertexColor`: a darken by the image's alpha,
   faded by the vertex alpha) whenever a job cooks entity meshes. mars_city1's D3TX gains one tiny texture.
 - **The runtime** (`world_models.cpp`): `CollectModels` takes each drawn game character (a skinned game entity on
-  the VU path, not the view weapon, not a subview's, not faded out) within 1,536 units as a candidate; after the
-  entities the nearest 16 each get a floor trace (`FastWorldTrace`, 16 up to 64 down, kept per entity while its
-  origin holds) and a quad on the floor's plane, its half-size 1.2 times the bounds' larger horizontal half-extent,
-  lifted 0.5 units, written into the decals' packet buffer under one identity transform with the decals' depth
-  nudge, drawn in the darken phase. It fades as its owner rises (gone at 48 units) and with a death fade.
-- **The trace's cost** (SH0): in the mess hall (debug, PCSX2) the traces are kept almost every frame; two new ones
-  took 20 µs. The plain origin was not needed.
+  the VU path whose bounds stand 32 units or more tall from within 16 of its origin, not the view weapon, not a
+  subview's, not faded out) within 1,536 units as a candidate; after the entities the nearest 16 each get a flat
+  quad at the origin (an actor's feet), its half-size 1.2 times the bounds' larger horizontal half-extent, lifted
+  0.5 units, written into the decals' packet buffer under one identity transform with the decals' depth nudge,
+  drawn in the darken phase, faded with a death fade. The bounds test keeps heads (entities of their own, their
+  origin at the neck) and hand-held props out.
+- **No floor trace** (SH0's question, settled the other way): `FastWorldTrace` walks only the BSP's structure and
+  missed the start room's grate floor, which stands over a deeper pit, so every character there had no blob;
+  `idRenderWorld::Trace` over the cooked triangles found it but took 4.8 ms of debug EE time a trace, too much for
+  characters that move. So a blob neither tilts on a slope nor fades as its owner leaves the floor.
 - **Seen** (`docs/images/renderer-blob-shadows-sh1-ntsc.png`, the mess hall's seated marines, off above on): a soft
   shadow under each, hidden by their feet and chairs where those stand, 55 % darker at its middle (about 80 %
   where two overlap).
-- **The gate:** the characters' walk adds a blob check at its wound stop (docs/testing/production.md): 2 blobs at
-  `sentry_leader`'s stop, 846 pixels darker, none brighter (NTSC).
+- **Start room** (section 0, a hand session): Marine HQ's marine gets its blob on the grate floor.
+- **The gate:** the characters' walk adds a blob check at its wound stop (docs/testing/production.md).
 
 ## 4. Planar shadows (SH2, later)
 

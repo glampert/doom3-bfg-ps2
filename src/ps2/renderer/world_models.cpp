@@ -545,8 +545,11 @@ static constexpr float kDecalPositionUnits = 256.0f;
 // Blob shadows (CHARACTER_SHADOWS.md, SH1): a soft dark disc on the floor under each character a view
 // draws, the nearest kMaxBlobShadows within kBlobRange of the eye, as a decal-like quad with the cook's
 // _ps2/blobshadow material (a darken by its image's alpha, faded by the vertex alpha) under the decals'
-// depth nudge. The floor comes from a trace of the cooked world's CPU copy, cached while the entity
-// stands still; the blob fades as its owner rises off the floor.
+// depth nudge. It lies flat at the entity's origin, which is an actor's feet: a trace of the cooked
+// world's triangles cost 4.8 ms of debug EE time (the BSP's alone misses grate floors), too much for
+// characters that move. An entity counts as a character when its bounds stand kBlobMinHeight tall from
+// within kBlobFootReach of its origin: a body, not its head (an entity of its own, its origin at the
+// neck) or a prop in its hands.
 // ------------------------------------------------------------------------------------------------
 
 static idCVar s_shadows("ps2_shadows", "1", CVAR_SYSTEM | CVAR_INTEGER, "character shadows: 0 none, 1 blob (2 planar, 3 stencil: not built yet)",
@@ -557,9 +560,8 @@ static constexpr u32 kMaxBlobCandidates = 64;
 static constexpr float kBlobRange = 1536.0f;
 static constexpr float kBlobSizeScale = 1.2f;
 static constexpr float kBlobLift = 0.5f;
-static constexpr float kBlobTraceUp = 16.0f;
-static constexpr float kBlobTraceDown = 64.0f;
-static constexpr float kBlobFadeHeight = 48.0f;
+static constexpr float kBlobMinHeight = 32.0f;
+static constexpr float kBlobFootReach = 16.0f;
 
 struct BlobCandidate
 {
@@ -567,24 +569,10 @@ struct BlobCandidate
     idVec3 origin;
     float radius;
     float fade;
-    int entity;
-    const idRenderWorldLocal * world;
-};
-
-// A floor trace kept per entity (direct mapped by its index) while its origin does not move.
-struct BlobFloor
-{
-    int entity = -1;
-    const idRenderWorldLocal * world = nullptr;
-    idVec3 origin;
-    idVec3 point;
-    idVec3 normal;
-    bool hit = false;
 };
 
 static BlobCandidate s_blobCandidates[kMaxBlobCandidates];
 static u32 s_blobCandidateCount = 0;
-static BlobFloor s_blobFloors[kMaxBlobCandidates];
 static const Level * s_blobLevel = nullptr;
 static u16 s_blobMaterial = kNoModelMaterial;
 static bool s_blobRungLogged = false;
@@ -626,49 +614,15 @@ static bool BlobsEnabled(const Level & level)
     return rung >= 1 && TexturesEnabled() && level.textures != nullptr && BlobMaterial(level) != kNoModelMaterial;
 }
 
-// The floor under 'candidate': the cached trace while it stands still, else a new one.
-static const BlobFloor & BlobFloorUnder(const BlobCandidate & candidate)
-{
-    BlobFloor & floor = s_blobFloors[static_cast<u32>(candidate.entity) % kMaxBlobCandidates];
-
-    if (floor.entity == candidate.entity && floor.world == candidate.world && floor.origin == candidate.origin)
-    {
-        return floor;
-    }
-
-    const u32 traceStart = gs::ReadCycles();
-    modelTrace_t trace = {};
-    const idVec3 up(0.0f, 0.0f, kBlobTraceUp);
-    const idVec3 down(0.0f, 0.0f, -kBlobTraceDown);
-    floor.hit = candidate.world->FastWorldTrace(trace, candidate.origin + up, candidate.origin + down);
-    floor.entity = candidate.entity;
-    floor.world = candidate.world;
-    floor.origin = candidate.origin;
-    floor.point = trace.point;
-    floor.normal = trace.normal;
-    s_stats.blobTraceCycles += gs::ReadCycles() - traceStart;
-    ++s_stats.blobTraces;
-    return floor;
-}
-
-// Writes one blob: a quad on the floor at 'floor' (along its normal, lifted kBlobLift), 'radius' to each
-// side, its darkness scaled by 'fade', under 'transform' (the world's: identity).
-static bool AddBlobShadow(SceneModels & models, u32 context, const Level & level, u16 transform, const BlobFloor & floor, float radius, float fade)
+// Writes one blob: a flat quad at 'feet' (lifted kBlobLift), 'radius' to each side, its darkness scaled by
+// 'fade', under 'transform' (the world's: identity).
+static bool AddBlobShadow(SceneModels & models, u32 context, const Level & level, u16 transform, const idVec3 & feet, float radius, float fade)
 {
     const u16 material = BlobMaterial(level);
     const u32 passes = PassCount(level.textures, material);
-    idVec3 normal = floor.normal;
-
-    if (normal.Normalize() < 0.5f || normal.z < 0.5f)
-    {
-        return false;
-    }
-
-    // A basis on the floor: any axis across the normal, then the third.
-    idVec3 across = idVec3(0.0f, 1.0f, 0.0f).Cross(normal);
-    across.Normalize();
-    const idVec3 along = normal.Cross(across);
-    const idVec3 centre = floor.point + normal * kBlobLift;
+    const idVec3 across(1.0f, 0.0f, 0.0f);
+    const idVec3 along(0.0f, 1.0f, 0.0f);
+    const idVec3 centre = feet + idVec3(0.0f, 0.0f, kBlobLift);
     float positions[4][3];
     float uvs[4][2];
     u8 colors[4][4];
@@ -2624,8 +2578,10 @@ void CollectModels(const Level & level, const viewDef_t & view)
         WriteColorBlock(models->colors + (context * kMaxModelTransforms + transform) * kModelColorQwords, color);
         s_stats.ambientProbed += ambient.corners != 0 ? 1U : 0U;
 
-        // A character's blob shadow: a game entity's skinned model, not the view weapon, not in a subview.
-        if (blobs && !subview && scene < 0 && !rigid && snapshot != nullptr && !parms.weaponDepthHack && fade > 0.0f && def->world != nullptr)
+        // A character's blob shadow: a game entity's skinned model standing on its origin (not a head or a
+        // prop), not the view weapon, not in a subview.
+        if (blobs && !subview && scene < 0 && !rigid && snapshot != nullptr && !parms.weaponDepthHack && fade > 0.0f &&
+            parms.bounds[1].z - parms.bounds[0].z >= kBlobMinHeight && idMath::Fabs(parms.bounds[0].z) <= kBlobFootReach)
         {
             const float distanceSquared = (parms.origin - view.renderView.vieworg).LengthSqr();
 
@@ -2637,7 +2593,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
             {
                 const idBounds & bounds = parms.bounds;
                 const float radius = math::Maxf(math::Maxf(-bounds[0].x, bounds[1].x), math::Maxf(-bounds[0].y, bounds[1].y)) * kBlobSizeScale;
-                s_blobCandidates[s_blobCandidateCount++] = { distanceSquared, parms.origin, radius, fade, def->index, def->world };
+                s_blobCandidates[s_blobCandidateCount++] = { distanceSquared, parms.origin, radius, fade };
             }
         }
 
@@ -2817,16 +2773,6 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 continue;
             }
 
-            const BlobFloor & floor = BlobFloorUnder(candidate);
-            const float height = candidate.origin.z - floor.point.z;
-            const float fade = candidate.fade * idMath::ClampFloat(0.0f, 1.0f, 1.0f - height / kBlobFadeHeight);
-
-            if (!floor.hit || fade <= 0.0f)
-            {
-                ++s_stats.blobsLeftOut;
-                continue;
-            }
-
             if (transform == kMaxModelTransforms)
             {
                 if (models->transformCount == kMaxModelTransforms)
@@ -2841,7 +2787,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 models->bounds[transform] = kUnbounded;
             }
 
-            if (AddBlobShadow(*models, context, level, static_cast<u16>(transform), floor, candidate.radius, fade))
+            if (AddBlobShadow(*models, context, level, static_cast<u16>(transform), candidate.origin, candidate.radius, candidate.fade))
             {
                 ++s_stats.blobs;
             }
