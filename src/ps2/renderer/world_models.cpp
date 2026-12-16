@@ -671,8 +671,12 @@ static void AddShadowRect(const viewDef_t & view, const idBounds & box, const ma
 
         idVec3 ndc;
         R_GlobalToNormalizedDeviceCoordinates(flat, ndc);
-        const int x = static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(width));
-        const int y = static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(height));
+        // A corner off the screen (a gib thrown past its edge) clamps onto it first: its box could not be
+        // inverted then, and a projection near the eye's plane cannot overflow the conversion.
+        const float sx = Min(Max((ndc.x * 0.5f + 0.5f) * static_cast<float>(width), 0.0f), static_cast<float>(width - 1));
+        const float sy = Min(Max((0.5f - ndc.y * 0.5f) * static_cast<float>(height), 0.0f), static_cast<float>(height - 1));
+        const int x = static_cast<int>(sx);
+        const int y = static_cast<int>(sy);
         const gs::PixelRect point2 = { Max(0, x - 2), Max(0, y - 2), Min(width - 1, x + 2), Min(height - 1, y + 2) };
 
         if (!any)
