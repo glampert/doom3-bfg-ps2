@@ -332,14 +332,25 @@ the one before, eased in and out where a key repeats its neighbour's position or
 player at the next pose before each game tick: on the floor under the eye, with no velocity and no
 teleport, so doors open at its touch, triggers fire, GUIs take its focus and mirrors show it; the view
 then takes the path's exact eye. With `capture`, every EVERYth tick's frame is captured quietly to
-`PREFIX_NNNNN.tga` at the package's root (`runtime::QueueCapture`). `stop` ends it, `status` logs it; the
-end logs `[D3BFG] PLAYERPATH done`. With `ps2_fixedTic 1` (one tick a frame) the frames are a video at
+`PREFIX_NNNNN.tga` at the package's root (`runtime::QueueCapture`). `at TICK COMMAND` (after `play`, in
+tick order) runs a console command when the path reaches TICK, in game time whatever the frame rate (a door
+triggered ahead of the walk). `stop` ends it, `status` logs it; the end logs `[D3BFG] PLAYERPATH done`. With `ps2_fixedTic 1` (one tick a frame) the frames are a video at
 game speed whatever each frame took: `src/tools/scripts/run_showcase.py` renders the showcase walk of
 `config/showcase_mars_city1.json` this way (128 MB debug build, one PCSX2 session per take, each
 loading its map section, `ps2_streamWait 1` so no frame draws a streaming fallback) and joins the takes
 with ffmpeg into `build/showcase/showcase.mp4`; `--preview N` captures every Nth tick to check a route's
 views, `--take NAME` renders only that take (the join takes the others' last renders), and a stop's
-`probe` commands run on the tick it is reached.
+`probe` commands run on the tick it is reached. `--live` plays the takes in real time (`ps2_fixedTic 0`)
+for PCSX2's own video capture instead: each take blanks the world (`ps2_world fill off`) and waits for a
+capture file to appear in PCSX2's videos folder (Tools, Start Video Capture, or F7, which the session binds
+along with a 3x upscale and the capture at that resolution, restoring the ini after), walks, blanks the world
+again and waits for the file to stop growing; the blank frames mark where each capture is trimmed before the
+takes join into `build/showcase/showcase_live.mp4`. A live take wants an optimized build of the debug tools,
+which `--build NAME` stages from `build/NAME`: release's optimizations and no assertions with
+`PS2_D3BFG_DEBUG` kept, built into its own folder by overrides alone:
+`make HEAP_ARENA_MB=128 OUTPUT_DIR=build/showcase-o2 CONFIG_DEFS="-DPS2_D3BFG_DEBUG=1 -DPS2_D3BFG_ASSERTS=0
+-DPS2_D3BFG_PROFILE=0 -DNDEBUG" 'ENGINE_COLD_CXX_SRC=$(ENGINE_SIZE_OPT_CXX_SRC)'` (about 22 fps over the
+showcase walk in PCSX2, against the 128 MB debug build's 15).
 
 The pad (and the debug keyboard) drive the player through id's usercmd generator
 (`neo/framework/UsercmdGen.cpp`, M3.4): each game frame it reads the pad's joystick events and the

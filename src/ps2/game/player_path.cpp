@@ -6,7 +6,9 @@
 // focus and mirrors show its body; no teleport (setviewpos's KillBox would gib a character on the way).
 // After the frame's ticks the view takes the path's exact pose, so steps never jolt it. Keyframes are
 // Hermite-interpolated with Catmull-Rom tangents over their times, zero at the ends and wherever a key
-// repeats its neighbour's value (a stop eases in and out). 'capture PREFIX EVERY' queues a quiet capture
+// repeats its neighbour's value (a stop eases in and out). 'at TICK COMMAND' runs a console command when
+// the path reaches a tick (a door triggered ahead of the walk), in game time whatever the frame rate.
+// 'capture PREFIX EVERY' queues a quiet capture
 // of every EVERYth tick's frame: with ps2_fixedTic 1 (one tick a frame) a video rendered frame by frame,
 // whatever each frame took.
 // This source code is released under the GNU GPL-3.0-or-later license.
@@ -68,6 +70,20 @@ static int s_captureEvery = 0;
 static int s_captures = 0;
 static int s_missed = 0;
 
+// Commands the path runs at its ticks ('at'), in tick order.
+static constexpr int kMaxCommands = 32;
+static constexpr int kCommandBytes = 96;
+
+struct PathCommand
+{
+    int tick;
+    char text[kCommandBytes];
+};
+
+static PathCommand s_commands[kMaxCommands];
+static int s_commandCount = 0;
+static int s_nextCommand = 0;
+
 PS2_COLD_FUNC void FreePath()
 {
     ps2::system::heap::Free(s_keys);
@@ -78,6 +94,8 @@ PS2_COLD_FUNC void FreePath()
     s_posed = false;
     s_capturePrefix[0] = '\0';
     s_captureEvery = 0;
+    s_commandCount = 0;
+    s_nextCommand = 0;
 }
 
 // A channel's tangent at 'index' in units a tick: zero at the path's ends and where the value repeats a
@@ -253,6 +271,26 @@ PS2_COLD_FUNC void PlayerPath(const idCmdArgs & args)
         return;
     }
 
+    // A command for the playing path at one of its ticks, after the last one given.
+    if (strcmp(verb, "at") == 0 && args.Argc() >= 4)
+    {
+        const int tick = atoi(args.Argv(2));
+        const char * const text = args.Args(3, -1);
+
+        if (s_keys == nullptr || s_commandCount == kMaxCommands || tick < s_tick || tick > s_total ||
+            (s_commandCount > 0 && tick < s_commands[s_commandCount - 1].tick) || strlen(text) + 2 > static_cast<size_t>(kCommandBytes)) [[unlikely]]
+        {
+            Log(LogLevel::Error, "[D3BFG] PLAYERPATH refused: at needs a playing path, a tick from now to its end after the last one given, "
+                "at most %d commands of %d characters\n", kMaxCommands, kCommandBytes - 2);
+            return;
+        }
+
+        PathCommand & command = s_commands[s_commandCount++];
+        command.tick = tick;
+        idStr::snPrintf(command.text, kCommandBytes, "%s\n", text);
+        return;
+    }
+
     if (strcmp(verb, "play") == 0 && (args.Argc() == 3 || args.Argc() == 6) &&
         (args.Argc() == 3 || strcmp(args.Argv(3), "capture") == 0))
     {
@@ -286,7 +324,7 @@ PS2_COLD_FUNC void PlayerPath(const idCmdArgs & args)
         return;
     }
 
-    Log(LogLevel::Error, "[D3BFG] PLAYERPATH refused: ps2_playerPath takes play FILE [capture PREFIX EVERY], stop or status\n");
+    Log(LogLevel::Error, "[D3BFG] PLAYERPATH refused: ps2_playerPath takes play FILE [capture PREFIX EVERY], at TICK COMMAND, stop or status\n");
 }
 
 } // namespace
@@ -330,6 +368,13 @@ void StepPlayerPath()
     player->SetViewAngles(s_angles);
     s_posed = true;
 
+    // Buffered: they run with the next frame's commands.
+    while (s_nextCommand < s_commandCount && s_commands[s_nextCommand].tick <= s_tick)
+    {
+        cmdSystem->BufferCommandText(CMD_EXEC_APPEND, s_commands[s_nextCommand].text);
+        ++s_nextCommand;
+    }
+
     if (s_captureEvery > 0 && s_tick % s_captureEvery == 0)
     {
         char name[64];
@@ -369,7 +414,7 @@ void PlacePlayerPathView()
 PS2_COLD_FUNC void InitPlayerPath()
 {
     cmdSystem->AddCommand("ps2_playerPath", PlayerPath, CMD_FL_SYSTEM,
-                          CMD_DESC("walk the player along keyframed eye poses, optionally capturing every Nth frame"));
+                          CMD_DESC("walk the player along keyframed eye poses, running commands at its ticks and optionally capturing every Nth frame"));
 }
 
 } // namespace ps2::game

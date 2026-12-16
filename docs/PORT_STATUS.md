@@ -8519,6 +8519,14 @@ the kitchen to the mess hall's arcade cabinet (`build/showcase/showcase.mp4`, 56
   mars_city1 disables the flashlight with the weapons: `ps2_models weapons` lifts it. The restroom is dark
   behind the player, so the mirror reflects black straight on; an angled pass shows the lit doorway and the
   character in it. The restroom's character stands just inside its doorway: the take passes beside him and cuts after the mirror.
+- **Live capture (2026-12-16):** `run_showcase.py --live` played the three takes in real time under PCSX2's own
+  video capture, at 3x upscale (`build/showcase/showcase_live.mp4`, 1920x1440, 62 s), from an optimized build of
+  the debug tools (debug features, release optimizations, no assertions; DEVELOPMENT.md). The frame log over
+  the control-room walk: 22 fps mean (45.6 ms a frame), 100-134 ms frames around Marine HQ's door 167, a third
+  of the frames past the 50 ms tick clamp (the walk's 32.4 s of game time took 39.9 s), about 40 texture
+  uploads a frame from the overflowing arena. The path's probes became `ps2_playerPath at TICK COMMAND`, run in
+  game time, and the briefing's wait part of the take's warm-up hold. That build needed `map_data.cpp`'s GUI
+  survey to read the heap's totals where no per-tag ledger exists (assertion builds keep them).
 - **The pass pool (fixed on the way):** a window pane in Marine HQ (`func_static_53002`, entity quads of
   `textures/glass/glass1`) drew only with the eye at it. Passes no area batch draws (GUIs, models' translucent
   surfaces, entity quads) take state blocks from a pool, one a pass for the frame's chain; the corridor's views

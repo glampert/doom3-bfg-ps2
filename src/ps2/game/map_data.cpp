@@ -603,16 +603,27 @@ PS2_COLD_FUNC void ReportGuis()
         }
     }
 
+    // The GUIs' tag's ledger where the heap keeps one (tracking builds), else the heap's totals: nothing
+    // else allocates while a GUI loads here.
+    const auto guiStats = []()
+    {
+#if PS2_D3BFG_ASSERTS
+        return ps2::system::heap::GetStats(TAG_OLD_UI);
+#else
+        return ps2::system::heap::GetTotalStats();
+#endif // PS2_D3BFG_ASSERTS
+    };
+
     size_t heapTotal = 0;
     int loadUs = 0;
     for (int i = 0; i < sources.Num(); ++i)
     {
-        const ps2::system::heap::Stats before = ps2::system::heap::GetStats(TAG_OLD_UI);
+        const ps2::system::heap::Stats before = guiStats();
         const int startUs = static_cast<int>(Sys_Microseconds());
         idUserInterface * const gui = uiManager->Alloc();
         gui->InitFromFile(sources[i]);
         const int us = static_cast<int>(Sys_Microseconds()) - startUs;
-        const ps2::system::heap::Stats after = ps2::system::heap::GetStats(TAG_OLD_UI);
+        const ps2::system::heap::Stats after = guiStats();
         uiManager->DeAlloc(gui);
         loadUs += us;
         const size_t bytes = after.requestedBytes - before.requestedBytes;
