@@ -295,9 +295,9 @@ def wound_commands(standard: str, place: dict | None) -> list:
             "g_stopTime 1", "wait 2", "set ps2_shadows 0", "wait 2", f"ps2_capture {blob_name(standard)}", "wait 1", "set ps2_shadows 2", "wait 2",
             f"ps2_capture {planar_name(standard)}", "wait 1", "ps2_models status",
             "ps2_world projector on", "wait 2", "ps2_world projector hold", "wait 2",
-            f"setviewpos {side[0]:.2f} {side[1]:.2f} {side[2]:.2f} {side_yaw:.2f}", "wait 3", "ps2_models lightshadows off", "wait 2",
-            f"ps2_capture {light_name(standard, 'off')}", "wait 1", "ps2_models lightshadows on", "wait 2", f"ps2_capture {light_name(standard, 'on')}",
-            "wait 1", "ps2_models status", "ps2_world projector off", here, "wait 3", "set ps2_shadows 1", "wait 2",
+            f"setviewpos {side[0]:.2f} {side[1]:.2f} {side[2]:.2f} {side_yaw:.2f}", "wait 3", "set ps2_lightShadows 0", "wait 2",
+            f"ps2_capture {light_name(standard, 'off')}", "wait 1", "set ps2_lightShadows 1", "wait 2", f"ps2_capture {light_name(standard, 'on')}",
+            "wait 1", "ps2_models status", "set ps2_lightShadows 0", "ps2_world projector off", here, "wait 3", "set ps2_shadows 1", "wait 2",
             f"ps2_capture {wound_name(standard, 'off')}", "wait 1",
             f"ps2_models wound {place['entity']} {WOUND_MATERIAL} {WOUND_SIZE}", f"wait {WOUND_FRAMES}", f"ps2_capture {wound_name(standard, 'on')}",
             "wait 1", "ps2_models status", "g_stopTime 0", "noclip", "wait 2"]

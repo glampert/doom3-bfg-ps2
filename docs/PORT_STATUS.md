@@ -7977,8 +7977,9 @@ points at it ([OFFSCREEN_RENDERING.md](plans/OFFSCREEN_RENDERING.md), "The flash
 
 ## Light shadows: projected lights cast planar shadows (SH2b, 2026-12-17)
 
-With `ps2_shadows 2`, characters the flashlight or another projected light reaches cast a planar shadow away from it
-that takes away that light alone ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md), "As built (SH2b)").
+With `ps2_lightShadows 1` (off by default: the flashlight's shadows were barely noticeable in play, so not worth the
+cost) characters the flashlight or another projected light reaches cast a planar shadow away from it that takes away
+that light alone ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md), "As built (SH2b)").
 
 - **PS2:** after the scene picks its lights (each light's place now kept, `SetProjectorOrigin`), the nearest 4
   characters in a light's volume get a transform flattening them onto the floor at their feet along the direction from
@@ -7991,7 +7992,7 @@ that takes away that light alone ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS
   run: 4,369 pixels brighter under a ceiling grid); they now draw last, image then diffuse a batch at a time, so
   shadows fall through grates but not on their bars. Depth ties along seams and silhouettes still let the last image
   win: 83 single pixels brightened in the mess hall, against 1,292 darkened.
-- **Debug:** `ps2_world projector hold` keeps the eye light where the camera is; `ps2_models lightshadows on|off`.
+- **Debug:** `ps2_world projector hold` keeps the eye light where the camera is; `ps2_lightShadows`.
 - **Seen:** `docs/images/renderer-light-shadows-sh2b-ntsc.png` (the walk's sentry stop, without and with).
 - **Gate:** the characters' walk holds the eye light at its wound stop, turns the camera 45 degrees round the
   character and captures with and without: a light shadow counted, at least 50 pixels darker, at most 256 brighter.

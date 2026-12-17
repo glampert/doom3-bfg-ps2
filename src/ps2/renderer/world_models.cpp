@@ -603,9 +603,10 @@ static PlanarShadows s_planar = {};
 // the middle casts none onto the floor).
 static constexpr float kMinLightRise = 0.15f;
 static LightShadows s_lightShadows = {};
-#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
-static bool s_lightShadowsEnabled = true;
-#endif
+// Off by default: the flashlight's, the light seen most, fall almost behind their casters from the eye, too little
+// to see for a second draw of each caster.
+static idCVar s_lightShadowsCvar("ps2_lightShadows", "0", CVAR_SYSTEM | CVAR_BOOL,
+                                 "characters cast shadows from projected lights (the flashlight, lamps, fireballs) where ps2_shadows draws any");
 
 static BlobCandidate s_blobCandidates[kMaxBlobCandidates];
 static u32 s_blobCandidateCount = 0;
@@ -3073,18 +3074,11 @@ void CollectLightShadows(const Level & level, const viewDef_t & view)
     const u32 context = renderer::DrawingContext() == gs::DrawContext::Ctx1 ? 1U : 0U;
 
     // The candidates are this pass's (CollectModels listed them, nearest first, into this frame's store).
-    if (s_shadows.GetInteger() < 2 || s_blobCandidateCount == 0 || models == nullptr || level.textures == nullptr || view.isSubview ||
+    if (!s_lightShadowsCvar.GetBool() || s_shadows.GetInteger() < 1 || s_blobCandidateCount == 0 || models == nullptr || level.textures == nullptr || view.isSubview ||
         models->packetFrame != renderer::FrameCount() || models->packetContext != context)
     {
         return;
     }
-
-#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
-    if (!s_lightShadowsEnabled)
-    {
-        return;
-    }
-#endif
 
     const u32 firstTransform = models->transformCount;
 
@@ -3135,11 +3129,6 @@ const LightShadows & ModelLightShadows()
 }
 
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
-void SetLightShadows(bool on)
-{
-    s_lightShadowsEnabled = on;
-}
-
 void SetLightGlows(bool on)
 {
     s_lightGlowsEnabled = on;

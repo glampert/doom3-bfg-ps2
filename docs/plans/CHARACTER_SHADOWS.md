@@ -123,7 +123,8 @@ A character's silhouette flattened onto the floor along a light's direction.
 
 ### As built (SH2b, 2026-12-17): light shadows
 
-- **What:** with `ps2_shadows 2`, characters a projected light reaches (the flashlight, a swinging lamp, a fireball's
+- **What:** with `ps2_lightShadows 1` (off by default since the user's look on 2026-12-17: the flashlight's, the light
+  seen most, are barely noticeable, so not worth their cost) and blobs or planar shadows on, characters a projected light reaches (the flashlight, a swinging lamp, a fireball's
   or a muzzle flash's light: any of the view's `kMaxProjectors`) cast a planar shadow away from it, which takes away
   that light alone, inside its beam and with its soft edge, instead of darkening the frame by a fixed amount.
 - **Listing** (`CollectLightShadows`, after the scene picks its lights; the scene gives each light's place,
@@ -144,7 +145,7 @@ A character's silhouette flattened onto the floor along a light's direction.
   (a seam, a silhouette's edge) the last image wins in the first walk: in the A/B below 83 of 1,375 changed pixels
   brightened, single pixels along a pillar's seam and a guard's outline.
 - **Debug:** `ps2_world projector hold` keeps the eye light where the camera is (a light at the eye hides its shadows
-  behind their casters); `ps2_models lightshadows on|off` for an A/B.
+  behind their casters); `ps2_lightShadows` for an A/B.
 - **Seen** (mess hall, a guard spawned in front of the held eye light, the camera moved aside): the guard's legs'
   shadow across the floor beside the table, 1,292 pixels darker. At the characters' walk's sentry stop
   (`docs/images/renderer-light-shadows-sh2b-ntsc.png`, without and with): the sentry's shadow stretched across the

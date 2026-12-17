@@ -292,7 +292,7 @@ cinematics skipped, the HUD hidden and the game's models on. About two minutes p
   more than 2 levels and none brighten (`verify_blob`). Between them `planar_on` with `ps2_shadows 2` (SH2): the stop's
   `MODELS` lines must count a planar shadow (`planar_shadows=`), and against `blob_off` at least 100 pixels darken, none
   brighten. Then the light shadows (SH2b): the debug eye light on and held at the stop (`ps2_world projector hold`), the
-  camera turned 45 degrees round the character, `light_off` with `ps2_models lightshadows off` and `light_on` with them:
+  camera turned 45 degrees round the character, `light_off` with `ps2_lightShadows 0` and `light_on` with `1` (then `0` again):
   the `MODELS` line must count one (`light_shadows=`), at least 50 pixels darken and at most 256 brighten (where two
   surfaces tie in depth, a seam or a silhouette, the light's image walk lets the last one's light win).
 - **`--lod auto|base|coarse`:** `ps2_world lod` (debug) for the run: `base` pins every area and model

@@ -235,7 +235,7 @@ coordinates; CLUTs; VRAM and mipmaps.
   the nearest 4 characters whose probes' light leans one way (D3WD v11's per-probe direction) draw their skinned
   batches again under a flattening transform into the frame's alpha alone (`gs::BeginShadowMask`, `ShadowState`), and
   `gs::EndShadowMask` darkens where the alpha's top bit is set (DATE), once per pixel; after the projector phases,
-  which leave their alpha behind (the mask clears it first). **Light shadows** (SH2b): a projector light reaching
+  which leave their alpha behind (the mask clears it first). **Light shadows** (SH2b, `ps2_lightShadows`, off by default): a projector light reaching
   characters draws its image into alpha for every batch with a base pass and no alpha test first, then their flattened
   batches writing alpha 0 (`gs::BeginLightShadow`), then their diffuse, then the alpha-tested ones a batch at a time
   (an image covers a grate's holes): keep the walks planned alike (`WalkTakes`, `PlanProjectorBatch`).

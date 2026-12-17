@@ -663,14 +663,6 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
         return;
     }
 
-    // The light shadows (CHARACTER_SHADOWS.md, SH2b) for a capture's A/B; ps2_shadows 2 still chooses them.
-    if (strcmp(verb, "lightshadows") == 0 && args.Argc() == 3 && (strcmp(args.Argv(2), "on") == 0 || strcmp(args.Argv(2), "off") == 0))
-    {
-        ps2::renderer::world::SetLightShadows(strcmp(args.Argv(2), "on") == 0);
-        Log(LogLevel::Info, "[D3BFG] MODELS lightshadows %s\n", args.Argv(2));
-        return;
-    }
-
     // A mirror's view's glows on the lights pointed at it (OFFSCREEN_RENDERING.md), for a capture's A/B.
     if (strcmp(verb, "lightglows") == 0 && args.Argc() == 3 && (strcmp(args.Argv(2), "on") == 0 || strcmp(args.Argv(2), "off") == 0))
     {

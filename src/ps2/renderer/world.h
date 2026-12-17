@@ -446,7 +446,7 @@ struct PlanarShadows
 
 const PlanarShadows & ModelPlanarShadows();
 
-// The coming pass's light shadows (CHARACTER_SHADOWS.md, SH2b, ps2_shadows 2): for each of the nearest
+// The coming pass's light shadows (CHARACTER_SHADOWS.md, SH2b, ps2_lightShadows 1, off by default): for each of the nearest
 // characters a projected light reaches (the flashlight, a swinging lamp, a fireball), its transform's
 // skinned draws again under 'shadow', flattening them onto the floor at its feet away from the light.
 // EndPass clears the light's alpha under them between its image and its diffuse, so they take away that
@@ -470,8 +470,6 @@ struct LightShadows
 void CollectLightShadows(const Level & level, const viewDef_t & view);
 const LightShadows & ModelLightShadows();
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
-// ps2_models lightshadows on|off: whether CollectLightShadows lists any (a capture's A/B).
-void SetLightShadows(bool on);
 // ps2_models lightglows on|off: whether a mirror's view draws its lights' glows (OFFSCREEN_RENDERING.md).
 void SetLightGlows(bool on);
 #endif

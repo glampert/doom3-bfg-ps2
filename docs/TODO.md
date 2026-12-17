@@ -75,7 +75,7 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 ### Shadows (R6)
 
 - [ ] Character shadows' rest ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md); blobs since SH1, planar since SH2):
-      soft edges; light shadows (SH2b) as a direction from the light to the caster's middle, not a point light's
+      soft edges; light shadows (SH2b, `ps2_lightShadows`, off: worth turning on only where lights other than the flashlight show them) as a direction from the light to the caster's middle, not a point light's
       projection, and none in a mirror's view (it draws no lights); `ps2_shadows 2` as the default once seen on a console; blobs and planar shadows lie flat at the feet
       (floating over ledges, no stairs) and blobs darken twice where they overlap; the stencil-like rung (SH3).
 - [ ] The flashlight's projected shadow texture (a 128x128 target, STQ projection) behind the Flashlight
