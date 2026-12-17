@@ -1419,7 +1419,8 @@ mapper): a `PSMT8` normal texture whose 256-entry CLUT is rebuilt per draw with
 `alpha = N_i·L`, written into the destination alpha, followed by `diffuse x Ad`. It is
 exact per pixel for one light direction per patch, so it fits rigid weapons, the flashlight
 ("headlight" case) and world patches under 128 units; it needs `PSMCT32`. It is a spike,
-not a default (section 19, R5).
+not a default (section 19, R5). Planned for weapons and characters (2026-12-17): in object space with one light
+transform per batch, [BUMP_MAPPING.md](BUMP_MAPPING.md).
 
 Built (2026-11-21): `BakeCavity` (`texture_pack.cpp`) with the key light (0.3, 0.3, 0.9) and one
 amplitude per map (1.0 for mars_city1, `textures.cavity` in the job), sampling the normal map

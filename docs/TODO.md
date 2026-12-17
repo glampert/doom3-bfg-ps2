@@ -51,7 +51,8 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       translucent ones) lit by the projector; destination-alpha ownership written down per pass
       sequence (10.3).
 - [ ] Fog and blend lights through the projective path (8.6).
-- [ ] Spike: CLUT-relight normal mapping on one brick quad (10.2); adopt or drop.
+- [ ] Bump mapping for the view weapon, then the nearest characters: steps BM0-BM5 of
+      [BUMP_MAPPING.md](plans/BUMP_MAPPING.md) (the relit palette in object space).
 - [ ] Gate: a moving light over a lightmapped floor; VU1 cost per vertex per light measured; scripted
       switches and a 60-frame fade in mars_city1 match the PC within the recorded tolerance (the fade
       monotonic in the captures).
