@@ -51,7 +51,8 @@ MESH_MAGIC = (ord("5") << 24) | (ord("D") << 16) | (ord("M") << 8) | 106
 ANIM_MAGIC = (ord("B") << 24) | (ord("M") << 16) | (ord("D") << 8) | 101
 MODEL_MAGIC = b"BRM\x6c"
 
-Vertex = namedtuple("Vertex", "position uv joints weights")
+# normal and tangent are idDrawVert's bytes (VERTEX_BYTE_TO_FLOAT; tangent[3] below 128 for a bitangent sign of -1).
+Vertex = namedtuple("Vertex", "position uv joints weights normal tangent")
 Mesh = namedtuple("Mesh", "material vertices indices")
 Model = namedtuple("Model", "names parents default_pose inverted meshes")
 AnimJoint = namedtuple("AnimJoint", "name parent bits first")
@@ -169,7 +170,7 @@ def parse_mesh(data: bytes) -> Model:
             record = reader.take(32)
             position = struct.unpack(">3f", record[:12])
             uv = (half_to_float(struct.unpack(">H", record[12:14])[0]), half_to_float(struct.unpack(">H", record[14:16])[0]))
-            vertices.append(Vertex(position, uv, tuple(record[24:28]), tuple(record[28:32])))
+            vertices.append(Vertex(position, uv, tuple(record[24:28]), tuple(record[28:32]), tuple(record[16:20]), tuple(record[20:24])))
         indices = struct.unpack(f">{index_count}H", reader.take(2 * index_count))
         reader.take(2 * index_count + 4 * mirrored + 8 * duplicates + 8 * edges + 4)
         meshes.append(Mesh(material, vertices, indices))

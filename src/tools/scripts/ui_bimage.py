@@ -144,18 +144,19 @@ def _alpha_palette(first, second):
     return [first, second] + [((5 - index) * first + index * second) // 5 for index in range(1, 5)] + [0, 255]
 
 
-def decode_level(data, level=0):
+def decode_level(data, level=0, raw=False):
     """Return (width, height, RGBA bytes) for one validated 2D DXT UI mip.
 
     Green-alpha restores white RGB and coverage in alpha. ChannelScale belongs to
     the referring SWF dictionary, not BIMAGE, and remains a separate cooking step.
-    Normal/YCoCg encodings fail explicitly rather than producing incorrect colors.
+    Normal/YCoCg encodings fail explicitly rather than producing incorrect colors,
+    unless 'raw' asks for the stored channels as they are (a DXT5 normal map's x in alpha, y in green).
     """
     info = inspect_bimage(data)
     if info["texture_type_id"] != 1:
         raise ValueError("unsupported BIMAGE decode: cube texture")
     image_format, color_format = info["format_id"], info["color_format_id"]
-    if color_format not in (CFM_DEFAULT, CFM_GREEN_ALPHA):
+    if not raw and color_format not in (CFM_DEFAULT, CFM_GREEN_ALPHA):
         raise ValueError("unsupported BIMAGE decode color format: " + info["color_format"])
     if image_format not in (FMT_DXT1, FMT_DXT5):
         raise ValueError("unsupported BIMAGE decode format: " + info["format"])
@@ -183,7 +184,7 @@ def decode_level(data, level=0):
                 red, green, blue, alpha = colors[(color_indices >> (2 * pixel)) & 3]
                 if alphas is not None:
                     alpha = alphas[(alpha_indices >> (3 * pixel)) & 7]
-                if color_format == CFM_GREEN_ALPHA:
+                if color_format == CFM_GREEN_ALPHA and not raw:
                     red, green, blue, alpha = 255, 255, 255, green
                 dest = (y * width + x) * 4
                 output[dest:dest + 4] = bytes((red, green, blue, alpha))

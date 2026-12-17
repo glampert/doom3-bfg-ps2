@@ -128,40 +128,163 @@ mesh cannot be baked as is. `arm2` is drawn by every view weapon, each mesh with
 The view pistol draws 44 skinned batches (1,312 vertices, 2,024 triangles): 18 of the gun's, 24 of the arms',
 and the two muzzle flashes.
 
-## 5. The design: the relit palette in object space, one light transform per batch
+## 5. BM0: the preview's measurements (2026-12-17)
+
+`src/tools/scripts/bump_preview.py` builds on the host what the cook would, for:
+
+- the view pistol and machine gun, `arm2` included;
+- the scientist head `h1`;
+- the player body `spplayer`.
+
+It reads the retail data and mars_city1's cook. Then it measures the errors and renders each mesh posed (about
+20 s; `--images DIR` writes the renders, `--json FILE` the numbers).
+
+**Each render shows six panels:**
+
+| | Left | Middle | Right |
+| --- | --- | --- | --- |
+| Top row | Today: flat ambient over the cavity bake | The palette, filtered as the GS filters it | The exact per-texel normal map |
+| Bottom row | The palette's normal error (grey 0°, red 30° and up) | The palette's light alone | The exact light alone |
+
+The weapons and the body are posed halfway through their fire and crouch-walk animations.
+
+![Pistol](../images/bump-bm0-pistol.png)
+![Machine gun](../images/bump-bm0-machinegun.png)
+![Scientist head h1](../images/bump-bm0-h1.png)
+![Player body spplayer](../images/bump-bm0-spplayer.png)
+
+### 5.1 What the first design missed, and the fixes
+
+1. **Fits alone fail on the arms.** The two arms' bind poses are not mirror images, so a rigid fit across a
+   bending batch left a mean error of 17° and a 99th percentile of 82°. A fitted transform chained through
+   other fits as well.
+   - **Fix:** layers. A batch whose fit's 90th percentile is over 10° goes to the next layer where it fits, or a
+     new one.
+   - A layer is another index texture over the same palette.
+   - Most materials need 1–2 layers. `arm2` needs 3 for the pistol alone, and 4 shared by the pistol and the
+     machine gun.
+2. **Batches holding both mirrored halves.** Where the halves meet (a face's nose and forehead), one batch held
+   both. Texels can hold only one side's normals, so the other side was lit mirrored.
+   - **Fix:** the cook splits a bumped batch by bitangent sign, 2–8 extra batches per material.
+3. **Texels no triangle covers.** Around the eyes, the UVs are squeezed under a texel.
+   - **Fix:** a batch also claims a one-texel border that nothing else covers.
+4. **Banding.** 256 entries over every direction the mesh faces left visible steps on smooth curves.
+   - **Fix:** error-diffused indices (Floyd–Steinberg). The GS's bilinear filter averages the lit values after
+     the lookup, so the steps blend.
+   - Each texel's error rises by about one degree, and the renders come out smooth.
+5. **The cavity bake cannot be divided out per entry.** The bake depends on the tangent-space normal, but an
+   entry groups texels by their object-space normal, across tangent frames. Some regions came out darker.
+   Clustering the cavity with the normal halved the error, but didn't remove it.
+   - **Fix:** a bumped material's diffuse is cooked without the bake, and the palette carries all the shading.
+6. **A known artifact:** where two UV islands touch, a pixel at the edge can read the other island's texel. This
+   shows as a one-texel line, as on the head's cheek.
+
+### 5.2 Numbers, with the fixes
+
+**Per material.** Errors are angles between normals.
+
+- **Fit residual:** where a batch's normals land on what its layer had claimed.
+- **Palette:** a claimed normal against its dithered entry.
+- **Tangent-space palette:** what the sample's palette would make of the same texels, for comparison.
+- **Texel error:** both of the above together, per texel.
+
+| Material | Size | Meshes | Layers (VRAM) | Batches (split, reflected) | Fit residual mean / p99 | Palette mean / p99 | Tangent-space palette mean / p99 | Texel error mean / p99 / max |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `models/characters/male_npc/marine/marine2` | 256 x 256 | spplayer | 1 (85 KB) | 7 (2, 4) | 1.5° / 11.1° | 4.3° / 12.3° | 1.8° / 4.2° | 4.5° / 14.8° / 38° |
+| `models/characters/male_npc/soldier/soldier` | 256 x 256 | spplayer | 2 (170 KB) | 28 (4, 15) | 0.8° / 9.1° | 5.1° / 11.8° | 2.2° / 5.3° | 5.2° / 12.4° / 75° |
+| `models/characters/player/arm2` | 256 x 256 | machinegun, pistol | 4 (320 KB) | 49 (4, 13) | 3.0° / 15.1° | 5.2° / 12.4° | 1.2° / 3.2° | 5.5° / 14.7° / 110° |
+| `models/characters/player/body` | 256 x 256 | spplayer | 2 (170 KB) | 54 (8, 28) | 0.6° / 5.3° | 5.1° / 11.6° | 2.1° / 5.1° | 5.2° / 11.9° / 70° |
+| `models/characters/scientist/head01/scihead01` | 256 x 256 | h1 | 1 (85 KB) | 8 (2, 6) | 0.3° / 2.1° | 4.4° / 12.9° | 1.3° / 3.8° | 4.3° / 12.8° / 42° |
+| `models/weapons/machinegun/machinegun` | 256 x 256 | machinegun | 2 (170 KB) | 18 (7, 5) | 1.9° / 27.3° | 3.5° / 11.3° | 1.9° / 5.4° | 3.6° / 12.1° / 47° |
+| `models/weapons/pistol/pistol` | 128 x 128 | pistol | 2 (32 KB) | 18 (7, 10) | 0.3° / 3.6° | 3.7° / 10.7° | 2.0° / 5.4° | 3.6° / 10.8° / 17° |
+
+**Over the animations**, each bumped vertex's normal turned by one rotation for its batch, against id's
+blended skinning:
+
+- **Light joint:** the batch's main joint, as designed.
+- **Batch average:** the batch's blended rotations averaged, for the same EE cost.
+- **Cut by joint:** the cook cutting batches so that each holds one joint's triangles.
+
+| Mesh | Anim | Light joint: mean / p99 / max | Batch average: mean / p99 / max | Cut by joint: mean / p99 / max |
+| --- | --- | --- | --- | --- |
+| pistol | idle | 0.1° / 1.9° / 4° | 0.1° / 1.2° / 3° | 0.0° / 0.8° / 4° |
+| pistol | fire1 | 1.6° / 28.3° / 50° | 1.4° / 16.7° / 34° | 0.6° / 13.6° / 37° |
+| machinegun | idle | 0.0° / 0.2° / 1° | 0.0° / 0.1° / 1° | 0.0° / 0.1° / 0° |
+| machinegun | fire4 | 0.0° / 0.8° / 2° | 0.0° / 0.5° / 2° | 0.0° / 0.4° / 1° |
+| spplayer | jog | 13.3° / 87.1° / 156° | 11.7° / 64.6° / 122° | 5.4° / 48.1° / 106° |
+| spplayer | crouch_walk | 19.4° / 123.1° / 176° | 16.8° / 95.1° / 179° | 8.0° / 56.9° / 117° |
+
+| Mesh | Bumped batches today | Cut by joint (estimate) |
+| --- | --- | --- |
+| pistol | 42 | 61 |
+| machinegun | 43 | 64 |
+| h1 | 8 | 25 |
+| spplayer | 89 | 131 |
+
+**Index-texture VRAM** (PSMT8 with mips, layers past the first trimmed to the page rows they use):
+
+| Drawn | VRAM |
+| --- | --- |
+| View pistol | 266 KB (pistol 32 KB, `arm2` 234 KB) |
+| View machine gun | 340 KB (machine gun 170 KB, `arm2` 170 KB) |
+| `spplayer` body with the `h1` head | 510 KB |
+
+### 5.3 Verdict
+
+- **View weapons: go.**
+  - Each texel is within 3.5–5.5° on average.
+  - The animations turn the normals by 1.6° at most on average. The fire animations' fingers reach 28–50° on a
+    few vertices.
+  - The cost is VRAM, 266–340 KB a weapon. The levers:
+    - no mips for the view weapon, which is always near (−25%);
+    - index textures at half the diffuse's size where the detail allows (−75%).
+- **Characters: not yet.**
+  - Deep bends defeat one rotation per batch: 13–19° on average, 87–123° at the 99th percentile in a jog and a
+    crouch walk.
+  - Batches cut by joint halve that (5–8°, still 48–57° at the 99th percentile), for 1.5 times the batches (3
+    times on a head).
+  - The index textures take about 0.5 MB per character type.
+  - Decide at BM3: half-size index textures and joint-cut batches, or DOT3 for the characters alone (section 7).
+- **The weapons do not need DOT3.**
+
+## 6. The design: the relit palette in object space, one light transform per batch
 
 A tangent-space palette needs one tangent frame per CLUT. A batch of 40 vertices around an arm spans 90° of
 curvature, so its lighting would come out faceted. An object-space palette bakes each texel's true direction,
 with the mesh's shape and the detail together. One light direction then lights the whole batch exactly, but
-for skinning. The mirroring found in section 4 is handled per batch.
+for skinning. The mirroring found in section 4 is handled per batch and by layers (section 5.1).
 
-### 5.1 Cook (per bumped material, over every mesh in the map's cook that draws it)
+### 6.1 Cook (per bumped material, over every mesh in the map's cook that draws it)
 
 1. **Decode the normal map.** The cook decodes it already for `BakeCavity`. Use it at the diffuse's cooked
    size.
 2. **Object-space normals.** Rasterise each triangle in UV space. Turn each texel's tangent-space normal into
    object space through the triangle's bind-pose tangent frame, interpolated from the mesh's vertex normals,
    tangents and bitangent signs.
-3. **A reference per texel.** The first claimant fills each texel, in the order of the largest batches first.
-4. **A transform per batch.** Every D3SK batch gets an orthogonal `M_b` (a Kabsch fit, reflections allowed)
-   that maps its own normals at its texels onto the reference's.
+3. **Split by sign.** The batcher splits a bumped batch whose triangles hold both bitangent signs.
+4. **Layers and a transform per batch.** The largest batches go first. Each batch takes the first layer
+   where an orthogonal `M_b` (a Kabsch fit, reflections allowed) maps its normals onto what the layer has
+   claimed, within 10° at the 90th percentile. The identity is tried first, since neighbours share seam texels.
+   Failing every layer, the batch opens a new one. It then claims the layer's free texels.
    - This covers mirrored halves (a reflection), repeated parts (a rotation) and other meshes' bind poses
      sharing the texture.
-   - The batch's fit residual (mean and worst angle) goes in the report.
-5. **The palette.** k-means with 256 entries over the reference normals, weighted by texel. Each entry keeps:
-   - its unit normal (s8 x 3);
-   - the mean of its texels' cavity factor (the `BakeCavity` term, u8);
-   - its texel count.
-6. **The index texture.** PSMT8 with mips. Each mip texel is the entry nearest the renormalised average of the
-   normals below it. The file holds no CLUT.
-7. **Formats:**
+   - The batch's fit residual and its layer go in the report.
+5. **The border.** After every batch is placed, each batch claims the free texels within one texel of its
+   triangles.
+6. **The palette.** Spherical k-means with 256 entries over all layers' claimed normals, stored as s8 x 3.
+7. **The index textures.** One PSMT8 per layer, with indices diffused Floyd–Steinberg over each layer's claimed
+   texels. Layers past the first are trimmed to the page rows they use. Mips hold the entry nearest each
+   level's renormalised average, with no mips for the view weapons. The files hold no CLUT.
+8. **The diffuse.** A bumped material's diffuse is cooked without the cavity bake.
+9. **Formats:**
    - **D3TX v11:** a pack flag for index textures and a table of their palettes, 1 KB each.
    - **D3SK v4:** `BatchRecord.pad` holds the batch's light joint (the palette slot with the largest weight
-     sum) and its `M_b` (an index into a new section of 3 x 3 matrices). An unbumped batch holds 0xFF.
-8. **The job:** a `bump` list of materials in `config/world_<map>.json` (the view weapons, `arm2`, then the
+     sum) and its fit (an index into a new section of 3 x 3 matrices, each with its layer). An unbumped batch
+     holds 0xFF.
+10. **The job:** a `bump` list of materials in `config/world_<map>.json` (the view weapons, `arm2`, then the
    characters).
 
-### 5.2 Run time
+### 6.2 Run time
 
 - **The cvar:** `ps2_bump`. 0 is off, 1 the view weapon, 2 the view weapon and the N nearest characters (N
   first 4, as the planar shadows).
@@ -169,12 +292,12 @@ for skinning. The mirroring found in section 4 is handled per batch.
   - `L` is `lean`'s unit direction.
   - `R_joint` is the rotation of the light joint's skinning matrix this frame.
   - `R_entity` is the entity's axis.
-- **The CLUT:** for entry `i`, `alpha_i = 128 · shade(n_i · L_ref) / cavity_i`, capped at 255.
+- **The CLUT:** for entry `i`, `alpha_i = 128 · shade(n_i · L_ref)`, capped at 255.
   - `shade(x) = (1 − s) + s · k · max(x, 0)`, where `s = |lean|`.
   - `k` makes the material's texel-weighted mean shade 1, so a model keeps today's mean brightness under its
     flat ambient. `k` is capped against degenerate lights.
-  - Dividing by the cavity factor undoes the bake in the diffuse. One diffuse then serves both bumped and
-    unbumped draws.
+  - The diffuse holds no bake, so the palette carries all the shading. The same material drawn unbumped
+    (`ps2_bump` 0, or a character past the N nearest) loses the bake's detail.
   - RGB is 0x80, and the CSM1 order applies.
   - Batches with the same material, light joint and `M_b` share a CLUT within a frame.
 - **The ring:** each drawing context has a ring of CLUT slots, 32 slots or 32 KB in the texture range at first.
@@ -183,7 +306,7 @@ for skinning. The mirroring found in section 4 is handled per batch.
   - `gs::SetPassBlend(Multiply)`, alpha writes masked.
   - Each bumped batch draws again through `DrawSkinnedBatch`, with the unlit 0x80 colour block.
   - Its state block holds:
-    - TEX0: the index texture, PSMT8, CBP its slot, CLD 1, TCC 1, MODULATE;
+    - TEX0: the batch's layer's index texture, PSMT8, CBP its slot, CLD 1, TCC 1, MODULATE;
     - TEX1: bilinear, with the diffuse's `K` moved by the two textures' size ratio;
     - CLAMP.
   - The view weapon's depth squeeze applies, as in its first pass (`UseMatrix`).
@@ -194,27 +317,28 @@ for skinning. The mirroring found in section 4 is handled per batch.
   - the `MODELS` line gains `bump_batches=` and `bump_cluts=`;
   - the frame log gains the CLUT builds' EE time and the uploaded qwords.
 
-### 5.3 Costs to measure
+### 6.3 Costs to measure
 
 | Cost | Estimate |
 | --- | --- |
 | VU1 | One more skinning run per bumped batch: the pistol's 42 bumped batches, about 1,300 vertices at 49 cycles each, about 0.2 ms |
 | EE | 256 entries per CLUT, at most one per batch, fewer when shared; worth moving to VU0 macro mode if C is slow |
 | GS | One more pass over the model's pixels; 1 KB per CLUT through the chain |
-| VRAM | The index texture, about twice a PSMT4 diffuse (the pistol's about 23 KB with mips, `arm2` about 88 KB); 32 KB of CLUT slots per context |
+| VRAM | Measured (section 5.2): 266 KB for the view pistol's index textures, 340 KB for the machine gun's, with mips; 32 KB of CLUT slots per context |
 | EE memory | 1 KB per bumped material's palette; a few matrices per skin |
 
-### 5.4 Known limits
+### 6.4 Known limits
 
-- **One light direction per batch.** A batch blending several joints (fingers, elbows) takes its light joint's
-  rotation. Step BM0 measures the error over the weapons' animations.
-- **Quantisation.** An object-space palette spreads its 256 entries over every direction the material faces, so
-  detail on smooth curves quantises more than a tangent-space palette's would. Step BM0 measures it.
+- **One light direction per batch.** A batch blending several joints takes its light joint's rotation. That is
+  fine for the weapons, and wrong at characters' deep bends (section 5.3).
+- **Quantisation.** An object-space palette spreads its 256 entries over every direction the material faces:
+  3.5–5° per texel against a tangent-space palette's 1–2°. The dithering hides the steps.
+- **Seams.** A one-texel line where two UV islands touch.
 - **One light.** The probes' dominant direction only. The flashlight's projector pass stays flat, and the light
   colour stays the colour block's.
 - **No bumped highlights** until BM5.
 
-## 6. Not chosen: DOT3 on the GS
+## 7. Not chosen: DOT3 on the GS
 
 DOT3 is more correct on skinned and curved meshes, but it needs things this renderer does not have room for:
 
@@ -223,25 +347,28 @@ DOT3 is more correct on skinned and curved meshes, but it needs things this rend
 - a 32-bit dot-product buffer, in a VRAM arena that is already full;
 - page-by-page channel shuffles.
 
-Revisit it if BM0's numbers fail: batch fit residuals or light-joint errors that show on bending skin, or
-quantisation banding on curved surfaces. Its two-pass form would be the first try, with the dot product kept
-in the frame's alpha for one light, as the paper allows.
+BM0 found the palette good enough for the view weapons. Characters' deep bends are where DOT3's per-vertex
+light would win (section 5.3), so revisit it for the characters at BM3. Its two-pass form would be the first
+try, with the dot product kept in the frame's alpha for one light, as the paper allows.
 
-## 7. Steps
+## 8. Steps
 
 Each step is asked for separately.
 
 | Step | Work | Acceptance |
 | --- | --- | --- |
-| BM0 | A host preview script over the pistol, `arm2`, the machine gun and one character's head and body: the palette's angular error (mean, 99th percentile), the batch fit residuals, the light joint against the true blend over the idle and fire animations; per-texel reference against palette renders under several lights | Numbers and images here; go or no-go for the palette (no-go means DOT3) |
-| BM1 | The cook: index textures, palettes, D3SK v4, D3TX v11, the job's `bump` list, report entries; `d3sk.py` and the D3TX readers; host tests | `world-cook` on mars_city1, `test-host`, the script tests |
+| BM0 (done, 2026-12-17) | `bump_preview.py` over the pistol, the machine gun, `arm2`, a head and a body: fits, palette, animation errors, renders | Section 5: go for the view weapons; characters decided at BM3 |
+| BM1 | The cook: split by sign, layered fits, the border, the dithered index textures, palettes, the unbaked diffuse, D3SK v4, D3TX v11, the job's `bump` list, report entries; `d3sk.py` and the D3TX readers; host tests that the cook's palette and errors match `bump_preview.py`'s | `world-cook` on mars_city1, `test-host`, the script tests |
 | BM2 | Run time for the view weapon: `ps2_bump`, the CLUT builder and ring, the bump phase, the plan, stats | PCSX2 captures with bump on and off, pistol and machine gun; `test-models-retail` and `test-map-characters-retail` pass; a hands-on session |
 | BM3 | Profile: PCSX2 instruction counts, then a console frame log | Choose N, the CLUT sharing and the ring size |
-| BM4 | The N nearest characters (heads and bodies), their index textures streamed like the D3TX's | A characters gate capture, the memory ledger |
+| BM4 | The N nearest characters (heads and bodies), batches cut by joint, their index textures streamed like the D3TX's, or DOT3 for them | A characters gate capture, the memory ledger |
 | BM5 (optional) | Highlights: k-means over normal and specular luminance together, CLUT RGB as `(N·H)^p` times the entry's specular, an add pass with the batch's half vector | Captures |
 
-## 8. Decisions to confirm
+## 9. Decisions to confirm
 
 - The first bumped materials: the view pistol, machine gun and `arm2`.
 - `ps2_bump` defaults to 1 in debug while BM2 is tested.
-- The bake stays in the diffuse, divided out per palette entry, rather than a second unbaked diffuse.
+- A bumped material's diffuse is cooked without the cavity bake (section 5.1). The view weapons then draw
+  without the bake when `ps2_bump` is 0.
+- The view weapons' index textures have no mips. The half-size index textures are tried at BM2 if VRAM is
+  short.
