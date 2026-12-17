@@ -295,6 +295,7 @@ struct ModelStats
     u32 blobsLeftOut;
     u32 planarShadows;
     u32 lightShadows;
+    u32 lightGlows;
     u32 decals;
     u32 decalBatches;
     u32 decalVertices;
@@ -471,6 +472,8 @@ const LightShadows & ModelLightShadows();
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
 // ps2_models lightshadows on|off: whether CollectLightShadows lists any (a capture's A/B).
 void SetLightShadows(bool on);
+// ps2_models lightglows on|off: whether a mirror's view draws its lights' glows (OFFSCREEN_RENDERING.md).
+void SetLightGlows(bool on);
 #endif
 
 // Whether projector 'slot' is set and its lit volume reaches the box; 'origin' takes the light's place.

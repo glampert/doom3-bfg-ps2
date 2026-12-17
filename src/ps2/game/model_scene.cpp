@@ -427,7 +427,7 @@ PS2_COLD_FUNC void Status()
         "pack_us=%u packet_bytes=%u peak_bytes=%u dropped=%u palette_qwords=%u depth_hacks=%u ambient_probed=%u ambient_fallbacks=%u game_entities=%u game_skins=%u translucent=%u sprites=%u clock=%d animated=%u anim_joints=%u anim_us=%u decode_us=%u convert_us=%u chain_us=%u anim_cache_bytes=%d vu0_joints=%d path=%s skipped_materials=%s "
         "decals=%u decal_batches=%u decal_vertices=%u decals_left_out=%u overlays=%u overlay_batches=%u overlays_left_out=%u "
         "overlay_builds=%u overlay_create_us=%u overlay_build_us=%u particles=%u particle_batches=%u particle_quads=%u particles_left_out=%u "
-        "particle_us=%u fading=%u faded_out=%u entity_quads=%u entity_quad_batches=%u entity_quads_left_out=%u blobs=%u blobs_left_out=%u planar_shadows=%u light_shadows=%u\n",
+        "particle_us=%u fading=%u faded_out=%u entity_quads=%u entity_quad_batches=%u entity_quads_left_out=%u blobs=%u blobs_left_out=%u planar_shadows=%u light_shadows=%u light_glows=%u\n",
         s_count, stats.entities, stats.surfaces, stats.skipped, stats.batches, stats.textured, stats.triangles, stats.vertices,
         stats.skinnedVertices, skinUs, packUs, stats.packetBytes, stats.peakPacketBytes, stats.dropped, stats.paletteQwords, stats.depthHacks, stats.ambientProbed, stats.ambientFallbacks, stats.gameEntities, stats.gameSkins, stats.translucent, stats.sprites, s_clock, anim.entities, anim.joints,
         Microseconds(anim.decodeCycles + anim.convertCycles + anim.chainCycles), Microseconds(anim.decodeCycles), Microseconds(anim.convertCycles),
@@ -436,7 +436,7 @@ PS2_COLD_FUNC void Status()
         stats.decalBatches, stats.decalVertices, stats.decalsLeftOut, stats.overlays, stats.overlayBatches, stats.overlaysLeftOut, stats.overlayBuilds,
         Microseconds(stats.overlayCreateCycles), Microseconds(stats.overlayBuildCycles), stats.particleSystems, stats.particleBatches, stats.particleQuads,
         stats.particlesLeftOut, Microseconds(stats.particleCycles), stats.fading, stats.fadedOut, stats.entityQuads, stats.entityQuadBatches,
-        stats.entityQuadsLeftOut, stats.blobs, stats.blobsLeftOut, stats.planarShadows, stats.lightShadows);
+        stats.entityQuadsLeftOut, stats.blobs, stats.blobsLeftOut, stats.planarShadows, stats.lightShadows, stats.lightGlows);
 }
 
 PS2_COLD_FUNC void Dump(const SceneEntity & entity)
@@ -668,6 +668,14 @@ PS2_COLD_FUNC void Models(const idCmdArgs & args)
     {
         ps2::renderer::world::SetLightShadows(strcmp(args.Argv(2), "on") == 0);
         Log(LogLevel::Info, "[D3BFG] MODELS lightshadows %s\n", args.Argv(2));
+        return;
+    }
+
+    // A mirror's view's glows on the lights pointed at it (OFFSCREEN_RENDERING.md), for a capture's A/B.
+    if (strcmp(verb, "lightglows") == 0 && args.Argc() == 3 && (strcmp(args.Argv(2), "on") == 0 || strcmp(args.Argv(2), "off") == 0))
+    {
+        ps2::renderer::world::SetLightGlows(strcmp(args.Argv(2), "on") == 0);
+        Log(LogLevel::Info, "[D3BFG] MODELS lightglows %s\n", args.Argv(2));
         return;
     }
 

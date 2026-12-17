@@ -79,6 +79,7 @@ ps2_models flashlight                         presses the flashlight's button (i
 ps2_models focus [KEY]                        the GUI the player looks at: entity, file, cursor, and with KEY a state value
 ps2_models wound NAME [MATERIAL [SIZE]]       a wound (id's overlay) on a game entity as a hit makes, without the damage
 ps2_models lightshadows on|off                whether projected lights' planar shadows draw (ps2_shadows 2; CHARACTER_SHADOWS.md SH2b)
+ps2_models lightglows on|off                  whether a mirror's view draws its lights' glows (OFFSCREEN_RENDERING.md)
 ```
 
 Joints come from id's code: the bind pose from the model's default pose, a frame from

@@ -136,6 +136,20 @@ of its pixels within 8 levels (one pixel's shift for the flip about pixel 319.5)
 build): the view's 244 batches drawn again (+246), +6,300 vertices, +47 KB of chain and +3.5 ms of EE view time
 a frame; the frame stays at two fields.
 
+### As built: the flashlight in a mirror (2026-12-17)
+
+A mirror's view draws no projected light, so the player's flashlight did not show in it at all. Now each projected
+(not point) light the player's view would draw (not baked, a projector material, shown in the mirror's view ID 0:
+the flashlight's world light, which the player's own view suppresses) gets a glow in the mirror's pass: a square
+of the cook's `_ps2/lightglow` (an additive generated radial image, `_ps2lightglow`, times the vertex colour), 12
+units to each side, facing the mirror's camera, 6 units toward it, in the decals' buffer with their depth nudge.
+Its colour is the light's (`shaderParms`) times the cosine between the light's direction and the way to the camera,
+to the fourth power; none under 0.05, at most 4 a view (`CollectModels`, `AddDecalQuad`, which the blob shadow
+now shares). The `MODELS` line counts them (`light_glows=`, the frame's mirror view's); `ps2_models lightglows
+on|off` turns them off for an A/B. Seen in the washroom (`docs/images/renderer-mirror-flashlight-glow-ntsc.png`,
+without and with): the flashlight on the reflected player's shoulder, 1,327 pixels brighter. The reflected room
+stays as dark as before: lighting it with the flashlight would mean projector phases in the mirror's pass too.
+
 ## 4. Screen copies and heat haze (OS2)
 
 `_currentRender` is the frame drawn so far. On the PS2 it becomes a bounded copy:

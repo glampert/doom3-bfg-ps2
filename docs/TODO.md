@@ -97,7 +97,8 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
       by batch once. id's cull by the bind pose's bounds misses an actor a cinematic carried away.
 - [ ] `_currentRender` heat haze (OS2, [OFFSCREEN_RENDERING.md](plans/OFFSCREEN_RENDERING.md); the washroom mirror draws
       since OS1); a gate for the mirror (section 1's washroom, the reflection against the reflected camera drawn
-      plainly); a mirror's view without projected lights, decals, particles and moved entities, and its
+      plainly); a mirror's view without projected lights (its lights' glows draw since 2026-12-17, the room they light
+      does not), decals, particles and moved entities, and its
       reflection's cost timed on a console; the portal sky as the cooked sky box; video
       materials as still frames (the UI cook's ffmpeg decode can serve the world cook). Five GUIs play a
       video and two mask through destination alpha (`gui/static`, `gui/mainmenu/star3`), which the GS

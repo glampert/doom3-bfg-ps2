@@ -555,6 +555,23 @@ static constexpr float kDecalPositionUnits = 256.0f;
 static idCVar s_shadows("ps2_shadows", "1", CVAR_SYSTEM | CVAR_INTEGER, "character shadows: 0 none, 1 blob (2 planar, 3 stencil: not built yet)",
                         0.0f, 3.0f);
 static constexpr const char * kBlobShadowMaterial = "_ps2/blobshadow";
+
+// A projected light's glow in a mirror's view (OFFSCREEN_RENDERING.md): the cook's _ps2/lightglow (an additive
+// radial image times the vertex colour), a square kGlowRadius to each side facing the camera, kGlowLift toward it,
+// its colour the light's times the cosine between the light's direction and the camera's to the fourth power
+// (none under kGlowMinWeight), at most kMaxLightGlows a view. A mirror's view draws no lights: this is where the
+// player sees their flashlight pointed at it.
+static constexpr const char * kLightGlowMaterial = "_ps2/lightglow";
+static constexpr float kGlowRadius = 12.0f;
+static constexpr float kGlowLift = 6.0f;
+static constexpr float kGlowMinWeight = 0.05f;
+static constexpr u32 kMaxLightGlows = 4;
+static const Level * s_glowLevel = nullptr;
+static u16 s_glowMaterial = 0;
+static u32 s_glowFrame = ~0U;
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+static bool s_lightGlowsEnabled = true;
+#endif
 static constexpr u32 kMaxBlobShadows = 16;
 static constexpr u32 kMaxBlobCandidates = 64;
 static constexpr float kBlobRange = 1536.0f;
@@ -616,6 +633,28 @@ static u16 BlobMaterial(const Level & level)
     }
 
     return s_blobMaterial;
+}
+
+// The level's light glow material (kNoModelMaterial when its cook has none), found once a level.
+static u16 GlowMaterial(const Level & level)
+{
+    if (s_glowLevel != &level)
+    {
+        s_glowLevel = &level;
+        s_glowMaterial = kNoModelMaterial;
+
+        for (u32 index = 0; index < level.sections.materialCount && level.textures != nullptr; ++index)
+        {
+            if (strcmp(level.sections.strings + level.sections.materials[index].nameOffset, kLightGlowMaterial) == 0 &&
+                PassCount(level.textures, index) != 0)
+            {
+                s_glowMaterial = static_cast<u16>(index);
+                break;
+            }
+        }
+    }
+
+    return s_glowMaterial;
 }
 
 // Whether the view draws blob shadows: ps2_shadows 1 or 2 (planar, which falls back to blobs) or a rung not
@@ -699,15 +738,13 @@ static void AddShadowRect(const viewDef_t & view, const idBounds & box, const ma
     }
 }
 
-// Writes one blob: a flat quad at 'feet' (lifted kBlobLift), 'radius' to each side, its darkness scaled by
-// 'fade', under 'transform' (the world's: identity).
-static bool AddBlobShadow(SceneModels & models, u32 context, const Level & level, u16 transform, const idVec3 & feet, float radius, float fade)
+// Writes a square of 'material' into the decals' buffer: 'centre', 'radius' along 'across' and 'along' to each
+// side, under 'transform' (the world's: identity), a list packet a pass. Each vertex takes the pass's colour
+// times 'tint' (its RGB the identity 0x80 unless 'tintColor': a darken reads only the alpha).
+static bool AddDecalQuad(SceneModels & models, u32 context, const Level & level, u16 material, u16 transform, const idVec3 & centre,
+                         const idVec3 & across, const idVec3 & along, float radius, const float (&tint)[4], bool tintColor)
 {
-    const u16 material = BlobMaterial(level);
     const u32 passes = PassCount(level.textures, material);
-    const idVec3 across(1.0f, 0.0f, 0.0f);
-    const idVec3 along(0.0f, 1.0f, 0.0f);
-    const idVec3 centre = feet + idVec3(0.0f, 0.0f, kBlobLift);
     float positions[4][3];
     float uvs[4][2];
     u8 colors[4][4];
@@ -749,12 +786,11 @@ static bool AddBlobShadow(SceneModels & models, u32 context, const Level & level
             return drawn;
         }
 
-        // The darken pass's colour is its alpha alone (the blend reads As), the blob's fade in it.
         for (u32 corner = 0; corner < 4; ++corner)
         {
             for (u32 channel = 0; channel < 4; ++channel)
             {
-                const float value = channel == 3 ? static_cast<float>(color[3]) * fade : static_cast<float>(kAlpha);
+                const float value = channel == 3 || tintColor ? static_cast<float>(color[channel]) * tint[channel] : static_cast<float>(kAlpha);
                 colors[corner][channel] = static_cast<u8>(math::Minf(value + 0.5f, 255.0f));
             }
         }
@@ -773,6 +809,15 @@ static bool AddBlobShadow(SceneModels & models, u32 context, const Level & level
     }
 
     return drawn;
+}
+
+// Writes one blob: a flat quad at 'feet' (lifted kBlobLift), 'radius' to each side, its darkness scaled by
+// 'fade' (the darken pass's colour is its alpha alone: the blend reads As), under 'transform'.
+static bool AddBlobShadow(SceneModels & models, u32 context, const Level & level, u16 transform, const idVec3 & feet, float radius, float fade)
+{
+    const float tint[4] = { 1.0f, 1.0f, 1.0f, fade };
+    return AddDecalQuad(models, context, level, BlobMaterial(level), transform, feet + idVec3(0.0f, 0.0f, kBlobLift), idVec3(1.0f, 0.0f, 0.0f),
+                        idVec3(0.0f, 1.0f, 0.0f), radius, tint, false);
 }
 static_assert(4U * ListPacketWords(MAX_DECAL_VERTS, MAX_DECAL_INDEXES) <= kDecalPacketBytes, "a decal batch outgrows the decal packets");
 
@@ -2261,8 +2306,11 @@ bool RigidModelCooked(const idRenderModel & model)
 void CollectModels(const Level & level, const viewDef_t & view)
 {
     const u32 peak = s_stats.peakPacketBytes;
+    const u32 glowsDrawn = s_stats.lightGlows;
     std::memset(static_cast<void *>(&s_stats), 0, sizeof(s_stats));
     s_stats.peakPacketBytes = peak;
+    // A frame's mirror view draws before its player's: the glows its pass drew stay counted through the frame.
+    s_stats.lightGlows = s_glowFrame == renderer::FrameCount() ? glowsDrawn : 0U;
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
     const ModelSkinning skinning = GetModelSkinning();
 #else
@@ -2915,6 +2963,58 @@ void CollectModels(const Level & level, const viewDef_t & view)
         }
     }
 
+    // A mirror's view: a glow on each projected light the player's view would draw (as the scene picks them:
+    // not baked, a projector material, shown in this view) that points back at its camera.
+    bool glows = subview && level.textures != nullptr && TexturesEnabled() && GlowMaterial(level) != kNoModelMaterial;
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+    glows = glows && s_lightGlowsEnabled;
+#endif
+
+    for (const viewLight_t * viewLight = glows ? view.viewLights : nullptr; viewLight != nullptr && s_stats.lightGlows < kMaxLightGlows;
+         viewLight = viewLight->next)
+    {
+        const idRenderLightLocal * const light = viewLight->lightDef;
+        const renderView_t & camera = view.renderView;
+
+        if (light == nullptr || light->parms.pointLight || light->parms.parallel || light->lightShader == nullptr ||
+            (light->parms.allowLightInViewID != 0 && light->parms.allowLightInViewID != camera.viewID) ||
+            (light->parms.suppressLightInViewID != 0 && light->parms.suppressLightInViewID == camera.viewID) ||
+            IsBakedLightDef(level, light->index) || !IsProjectorMaterial(level, light->lightShader->GetName()))
+        {
+            continue;
+        }
+
+        idVec3 toward = light->parms.target * light->parms.axis;
+        idVec3 toCamera = camera.vieworg - light->parms.origin;
+
+        if (toward.Normalize() <= 0.0f || toCamera.Normalize() <= 0.0f)
+        {
+            continue;
+        }
+
+        const float facing = Max(toward * toCamera, 0.0f);
+        const float weight = facing * facing * facing * facing;
+        const float * const parms = light->parms.shaderParms;
+        const float tint[4] = { parms[SHADERPARM_RED] * weight, parms[SHADERPARM_GREEN] * weight, parms[SHADERPARM_BLUE] * weight, 1.0f };
+
+        if (weight < kGlowMinWeight || Max(tint[0], Max(tint[1], tint[2])) <= 0.0f || !Begin() || models->transformCount == kMaxModelTransforms)
+        {
+            continue;
+        }
+
+        const u32 transform = models->transformCount++;
+        models->transforms[transform] = {{ { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 1.0f } }};
+        models->depths[transform] = { 1.0f, 0.0f, kDecalDepthBias };
+        models->bounds[transform] = kUnbounded;
+
+        if (AddDecalQuad(*models, context, level, GlowMaterial(level), static_cast<u16>(transform), light->parms.origin + toCamera * kGlowLift,
+                         camera.viewaxis[1], camera.viewaxis[2], kGlowRadius, tint, true))
+        {
+            ++s_stats.lightGlows;
+            s_glowFrame = renderer::FrameCount();
+        }
+    }
+
     if (models == nullptr)
     {
         return;
@@ -3038,6 +3138,11 @@ const LightShadows & ModelLightShadows()
 void SetLightShadows(bool on)
 {
     s_lightShadowsEnabled = on;
+}
+
+void SetLightGlows(bool on)
+{
+    s_lightGlowsEnabled = on;
 }
 #endif
 

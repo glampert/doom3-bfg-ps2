@@ -7957,6 +7957,24 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## The flashlight in a mirror (2026-12-17)
+
+A mirror's view draws no lights, so the player's flashlight did not show in the washroom mirror. Each projected light
+the player's view would draw now gets a glow quad in the mirror's pass, facing its camera, as bright as the light
+points at it ([OFFSCREEN_RENDERING.md](plans/OFFSCREEN_RENDERING.md), "The flashlight in a mirror").
+
+- **Cook:** a generated radial image (`_ps2lightglow`) and an additive material (`_ps2/lightglow`) beside the blob
+  shadow's, in every job that cooks entity meshes.
+- **PS2:** the mirror's model listing writes a quad per light into the decals' buffer (`AddDecalQuad`, which the
+  blob shadow now shares): the light's colour times its direction's cosine with the way to the camera, to the fourth
+  power. `MODELS` counts them (`light_glows=`); debug `ps2_models lightglows on|off`.
+- **Seen** (PCSX2, debug 128 MB, the washroom facing the mirror, flashlight on,
+  `docs/images/renderer-mirror-flashlight-glow-ntsc.png`): the glow on the reflected player's shoulder, 1 drawn, 1,327
+  pixels brighter. The reflected room stays unlit by the flashlight. No gate draws the mirror yet (`docs/TODO.md`).
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail` and
+  `test-map-characters-retail` pass on NTSC and PAL with the new cook; release builds; `test-host` and the script tests
+  pass.
+
 ## Light shadows: projected lights cast planar shadows (SH2b, 2026-12-17)
 
 With `ps2_shadows 2`, characters the flashlight or another projected light reaches cast a planar shadow away from it

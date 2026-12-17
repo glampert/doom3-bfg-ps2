@@ -225,7 +225,8 @@ coordinates; CLUTs; VRAM and mipmaps.
   count on across a frame's passes, texture state blocks are stamped with a chain serial (never a per-pass counter),
   and a view picks its lights from its own `viewLights`, since a view inside another moves `tr.viewCount` on. A
   mirror (`SS_SUBVIEW`, found at load, `ps2_subviews`) draws its reflection first under an oblique near plane on its
-  plane, with the guard band narrowed to the screen; then its depth with the sky's and its multiply over it.
+  plane, with the guard band narrowed to the screen; then its depth with the sky's and its multiply over it. It draws
+  no lights: each projected light pointed at its camera (the flashlight) gets a glow quad of the cook's `_ps2/lightglow`.
 - **Blob shadows** (2026-12-15, [CHARACTER_SHADOWS.md](../../docs/plans/CHARACTER_SHADOWS.md), `ps2_shadows`): the nearest 16
   drawn characters each get a flat decal-like quad of the cook's `_ps2/blobshadow` (an intrinsic image, as
   `_quadratic`) at their origin, written into the decals' buffer after the entities under one identity transform

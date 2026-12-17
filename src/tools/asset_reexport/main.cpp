@@ -2549,9 +2549,33 @@ static bool ColouredImage(ResourceCatalog & catalog, const std::string & name)
 // R_QuadraticImage): 32 by 4, a quadratic falloff across from the middle, which its flares sample along s
 // (0.5 bright, 0 dark). The PS2's _ps2blobshadow (CHARACTER_SHADOWS.md, SH1): 32 by 32, white, its alpha
 // a blob shadow's darkness, 0.55 x (1 - r^2)^2 from the middle (r 1 at the rim, 0 past it, the outer texels
-// clear so clamping adds nothing). False for any other name.
+// clear so clamping adds nothing). The PS2's _ps2lightglow (a light's glow in a mirror's view,
+// OFFSCREEN_RENDERING.md): 32 by 32, opaque, its colour (1 - r^2)^2 from the middle, black at the rim and past it.
+// False for any other name.
 static bool QuadraticImage(const std::string & name, RgbaImage & pixels)
 {
+    if (name == "_ps2lightglow")
+    {
+        static constexpr int kSize = 32;
+        static constexpr float kRadius = kSize / 2 - 1.0f;
+        pixels.Allocate(kSize, kSize);
+
+        for (int y = 0; y < kSize; ++y)
+        {
+            for (int x = 0; x < kSize; ++x)
+            {
+                const float dx = (static_cast<float>(x) - (kSize / 2 - 0.5f)) / kRadius;
+                const float dy = (static_cast<float>(y) - (kSize / 2 - 0.5f)) / kRadius;
+                const float fall = std::max(0.0f, 1.0f - (dx * dx + dy * dy));
+                std::uint8_t * texel = pixels.At(x, y);
+                texel[0] = texel[1] = texel[2] = static_cast<std::uint8_t>(std::lround(fall * fall * 255.0f));
+                texel[3] = 255;
+            }
+        }
+
+        return true;
+    }
+
     if (name == "_ps2blobshadow")
     {
         static constexpr int kSize = 32;
@@ -4395,6 +4419,20 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
         if (std::find(policy.extraMaterials.begin(), policy.extraMaterials.end(), kBlobShadow) == policy.extraMaterials.end())
         {
             policy.extraMaterials.push_back(kBlobShadow);
+        }
+
+        // A projected light's glow where a mirror's view sees it pointed back (the player's flashlight): an additive
+        // radial image times the vertex colour. The PS2's renderer finds it by this name too.
+        static constexpr const char * kLightGlow = "_ps2/lightglow";
+
+        if (!ScanMaterials(std::string(kLightGlow) + " { translucent { blend add map _ps2lightglow vertexColor clamp } }\n", declared, blobError))
+        {
+            return Fail(std::string(kLightGlow) + ": " + blobError);
+        }
+
+        if (std::find(policy.extraMaterials.begin(), policy.extraMaterials.end(), kLightGlow) == policy.extraMaterials.end())
+        {
+            policy.extraMaterials.push_back(kLightGlow);
         }
 
         // A debug job's extra classes (extra_classes: monsters to spawn in a map that places none) walk with
