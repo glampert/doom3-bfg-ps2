@@ -14,6 +14,7 @@
 #include "ps2/system/log.h"
 
 #include <idlib/precompiled.h> // memTag_t for the store
+#include <gs_gp.h>
 #include <kernel.h>
 
 #include <algorithm>
@@ -35,6 +36,11 @@ static u32 s_handleCount = 0;
 static ModelSkinning s_skinning = ModelSkinning::Cpu;
 static SceneModels * s_models = nullptr;
 static bool s_allocationFailed = false;
+// Each transform's bump light (SetModelBumpLight): a direction in its entity's axes and a strength.
+static float s_bumpLights[kMaxModelTransforms][4] = {};
+// The bump phase's CLUT uploads, kMaxBumpCluts a drawing context (BumpClutBuffer).
+static qword_t * s_bumpCluts = nullptr;
+static bool s_bumpClutsFailed = false;
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
 static bool s_packingFailed = false;
 #endif
@@ -307,15 +313,24 @@ PS2_COLD_FUNC void FreeModels()
     s_packingFailed = false;
 #endif
 
-    if (s_models == nullptr)
+    if (s_models == nullptr && s_bumpCluts == nullptr)
     {
         return;
     }
 
-    // A chain in flight may still read the packets and colour blocks.
+    // A chain in flight may still read the packets, colour blocks and bump CLUTs.
     if (dma::IsInitialized())
     {
         dma::WaitIdle();
+    }
+
+    system::heap::Free(s_bumpCluts);
+    s_bumpCluts = nullptr;
+    s_bumpClutsFailed = false;
+
+    if (s_models == nullptr)
+    {
+        return;
     }
 
     if (s_models->packets != nullptr)
@@ -355,6 +370,81 @@ const void * ModelColorBlock(u32 index)
 {
     PS2_AssertMsg(s_models != nullptr && index < s_models->transformCount, "a model transform outside the pass's");
     return s_models->colors + (s_models->packetContext * kMaxModelTransforms + index) * kModelColorQwords;
+}
+
+qword_t * BumpClutBuffer(u32 context)
+{
+    PS2_AssertMsg(context < 2U, "a bump CLUT buffer outside the drawing contexts");
+
+    if (s_bumpCluts == nullptr && !s_bumpClutsFailed)
+    {
+        s_bumpCluts = static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kLayerClutQwords * kMaxBumpCluts * 2U, TAG_RENDER, 64));
+
+        if (s_bumpCluts == nullptr) [[unlikely]]
+        {
+            s_bumpClutsFailed = true;
+            Log(LogLevel::Warning, "[D3BFG] no memory for the bump CLUTs: bumped batches draw flat\n");
+        }
+    }
+
+    return s_bumpCluts != nullptr ? s_bumpCluts + kLayerClutQwords * kMaxBumpCluts * context : nullptr;
+}
+
+void SetModelBumpLight(u32 index, const float (&light)[4])
+{
+    PS2_AssertMsg(index < kMaxModelTransforms, "a bump light outside the transforms");
+    std::copy(light, light + 4, s_bumpLights[index]);
+}
+
+void WriteBumpClut(const ModelDraw & draw, qword_t * out)
+{
+    PS2_AssertMsg(draw.bumpFit != nullptr && draw.bumpPalette != nullptr && draw.record != nullptr && draw.joints != nullptr,
+                  "a bump CLUT for a batch without a relit palette");
+
+    // The light in the batch's bind pose (its light joint's rotation, rows of jointsInverted, transposed),
+    // then in its layer's space through its fit (row-major), over the entries' scale of 127.
+    const float * const light = s_bumpLights[draw.transform];
+    const float * const joint = draw.joints + 12U * draw.palette[draw.record->pad & skin::kBatchLightSlotMask];
+    float bind[3];
+
+    for (u32 column = 0; column < 3; ++column)
+    {
+        bind[column] = joint[column] * light[0] + joint[4U + column] * light[1] + joint[8U + column] * light[2];
+    }
+
+    const float * const m = draw.bumpFit->matrix;
+    const float scale = 1.0f / 127.0f;
+    const float lx = (m[0] * bind[0] + m[1] * bind[1] + m[2] * bind[2]) * scale;
+    const float ly = (m[3] * bind[0] + m[4] * bind[1] + m[5] * bind[2]) * scale;
+    const float lz = (m[6] * bind[0] + m[7] * bind[1] + m[8] * bind[2]) * scale;
+    const float flat = (1.0f - light[3]) * 128.0f;
+    const float lit = light[3] * kBumpGain * 128.0f;
+
+    // TRXPOS, TRXREG and TRXDIR for the 16x16 PSMCT32 CLUT at its blocks, then the entries (WriteLayerClut).
+    out[0].dw[0] = GIF_SET_TAG(3, 0, 0, 0, GIF_FLG_PACKED, 1);
+    out[0].dw[1] = GIF_REG_AD;
+    out[1].dw[0] = GS_SET_TRXPOS(0, 0, 0, 0, 0);
+    out[1].dw[1] = GS_REG_TRXPOS;
+    out[2].dw[0] = GS_SET_TRXREG(16, 16);
+    out[2].dw[1] = GS_REG_TRXREG;
+    out[3].dw[0] = GS_SET_TRXDIR(0);
+    out[3].dw[1] = GS_REG_TRXDIR;
+    out[4].dw[0] = GIF_SET_TAG(64, 1, 0, 0, GIF_FLG_IMAGE, 0);
+    out[4].dw[1] = 0;
+    u32 * const entries = static_cast<u32 *>(static_cast<void *>(out + 5));
+
+    // Each position's entry in CSM1's order: each 32-entry group's middle runs of 8 swapped.
+    for (u32 position = 0; position < skin::kBumpPaletteEntries; ++position)
+    {
+        const u32 index = (position & ~0x18U) | ((position & 0x08U) << 1) | ((position & 0x10U) >> 1);
+        const s8 * const normal = draw.bumpPalette[index].normal;
+        const float facing = math::Maxf(static_cast<float>(normal[0]) * lx + static_cast<float>(normal[1]) * ly + static_cast<float>(normal[2]) * lz, 0.0f);
+        const float alpha = flat + lit * facing + 0.5f;
+        const u32 value = alpha >= 255.0f ? 255U : static_cast<u32>(alpha);
+        entries[position] = 0x00808080U | (value << 24);
+    }
+
+    SyncDCache(out, out + kLayerClutQwords);
 }
 
 } // namespace ps2::renderer::world

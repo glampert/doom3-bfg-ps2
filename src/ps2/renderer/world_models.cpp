@@ -10,6 +10,7 @@
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
+#include "ps2/fnv.h"
 #include "ps2/math/math.h"
 #include "ps2/renderer/dma.h"
 #include "ps2/renderer/pipeline_wait.h"
@@ -294,7 +295,7 @@ void AddSurface(Packer & packer, SceneModels & models, const srfTriangles_t & tr
 // Lists the cooked batches of the D3SK surface that cooks mesh 'mesh' for the VU path, with the
 // entity's skinning matrices; false when the skin has no such surface.
 bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, const float * joints, u16 transform, u16 material, bool textured,
-                       bool passes, bool eyeball)
+                       bool passes, bool eyeball, const Textures * bumpTextures = nullptr)
 {
     const skin::Sections & sections = skin.sections;
     const skin::SurfaceRecord * surface = nullptr;
@@ -312,6 +313,28 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
     if (surface == nullptr || (eyeball && (surface->flags & skin::kSurfaceEyeball) == 0))
     {
         return false;
+    }
+
+    // A bumped surface whose index textures the map's D3TX holds: its record, its fits and palette.
+    const skin::BumpSurfaceRecord * bump = nullptr;
+    const skin::BumpEntry * bumpPalette = nullptr;
+    u32 bumpFirst = ~0U;
+    u32 bumpLayers = 0;
+
+    if (bumpTextures != nullptr && (surface->flags & skin::kSurfaceBumped) != 0)
+    {
+        for (u32 index = 0; index < sections.bumpSurfaceCount; ++index)
+        {
+            if (sections.surfaces + sections.bumpSurfaces[index].surface == surface)
+            {
+                bump = &sections.bumpSurfaces[index];
+                bumpPalette = sections.bumpPalettes + skin::kBumpPaletteEntries * index;
+                break;
+            }
+        }
+
+        bumpFirst = bump != nullptr ? BumpTextures(bumpTextures, skin.meshHash, static_cast<u32>(mesh), bumpLayers) : ~0U;
+        bump = bumpFirst != ~0U && bumpLayers == bump->layers ? bump : nullptr;
     }
 
     for (u32 index = surface->firstBatch; index < surface->firstBatch + surface->batchCount; ++index)
@@ -341,6 +364,16 @@ bool AddSkinnedSurface(SceneModels & models, const SceneSkin & skin, int mesh, c
                                              false,
                                              0,
                                              false };
+
+        if (bump != nullptr)
+        {
+            ModelDraw & draw = models.draws[models.drawCount - 1U];
+            draw.bumpFit = &sections.bumpFits[bump->firstFit + (index - surface->firstBatch)];
+            draw.bumpTexture = bumpFirst + draw.bumpFit->layer;
+            draw.bumpPalette = bumpPalette;
+            ++s_stats.bumpBatches;
+        }
+
         ++s_stats.batches;
         s_stats.textured += textured ? 1U : 0U;
         s_stats.triangles += batch.entryCount / 3U;
@@ -607,6 +640,54 @@ static LightShadows s_lightShadows = {};
 // to see for a second draw of each caster.
 static idCVar s_lightShadowsCvar("ps2_lightShadows", "0", CVAR_SYSTEM | CVAR_BOOL,
                                  "characters cast shadows from projected lights (the flashlight, lamps, fireballs) where ps2_shadows draws any");
+
+// ------------------------------------------------------------------------------------------------
+// Bump mapping (docs/plans/BUMP_MAPPING.md, BM2): the view weapon's bumped batches draw again, the frame
+// multiplied by the alpha of a CLUT relit per batch: each palette entry's normal against the entity's
+// light turned into its layer's space (WriteBumpClut, world_batch.cpp). The light is the probes' lean, or from
+// straight above without one; s grows with how much the probes' lights agree.
+// ------------------------------------------------------------------------------------------------
+
+#if PS2_D3BFG_DEBUG
+static constexpr const char * kBumpDefault = "1";
+#else
+static constexpr const char * kBumpDefault = "0";
+#endif
+static idCVar s_bump("ps2_bump", kBumpDefault, CVAR_SYSTEM | CVAR_INTEGER, "bump mapping: 0 off, 1 the view weapon (2 the nearest characters: not built yet)",
+                     0.0f, 2.0f);
+static constexpr float kBumpMinLean = 0.05f;
+static constexpr float kBumpBaseStrength = 0.35f;
+static constexpr float kBumpLeanStrength = 0.5f;
+
+// The last pass that listed bumped batches, and how many: the MODELS line keeps them for a frame after, since
+// a redraw between frames (a console command's) lists the models again without the player's view weapon.
+static u32 s_bumpListedFrame = ~0U;
+static u32 s_bumpListed = 0;
+
+// The bump light of transform 'transform': the probes' lean in the entity's axes (id's R_GlobalVectorToLocal).
+static void SetBumpLight(u32 transform, const float (&lean)[3], const idMat3 & axis)
+{
+    const idVec3 world(lean[0], lean[1], lean[2]);
+    const float length = world.Length();
+    const idVec3 direction = length > kBumpMinLean ? world / length : idVec3(0.0f, 0.0f, 1.0f);
+    const float light[4] = { direction * axis[0], direction * axis[1], direction * axis[2],
+                             kBumpBaseStrength + kBumpLeanStrength * math::Minf(length, 1.0f) };
+    SetModelBumpLight(transform, light);
+}
+
+// FNV-1a of a model's name, lowercase, as the cook keys a D3TX bump record (BumpMeshHash).
+static u32 MeshHash(const char * name)
+{
+    u32 hash = kFnv1a32Basis;
+
+    for (const char * c = name; *c != '\0'; ++c)
+    {
+        const char lower = *c >= 'A' && *c <= 'Z' ? static_cast<char>(*c - 'A' + 'a') : *c;
+        hash = Fnv1a32Byte(hash, static_cast<u8>(lower));
+    }
+
+    return hash;
+}
 
 static BlobCandidate s_blobCandidates[kMaxBlobCandidates];
 static u32 s_blobCandidateCount = 0;
@@ -2055,6 +2136,7 @@ const SceneSkin * GameSkin(const idRenderModel & model)
     SyncDCache(storage, static_cast<u8 *>(storage) + length);
     entry.file = storage;
     entry.skin.colors = entry.colors;
+    entry.skin.meshHash = MeshHash(model.Name());
     entry.refused = false;
     ++s_gameSkinsLoaded;
     Log(LogLevel::Info, "[D3BFG] MODELS skin %s surfaces=%u batches=%u bytes=%d\n", path.c_str(), static_cast<u32>(entry.skin.sections.surfaceCount),
@@ -2312,6 +2394,8 @@ void CollectModels(const Level & level, const viewDef_t & view)
     s_stats.peakPacketBytes = peak;
     // A frame's mirror view draws before its player's: the glows its pass drew stay counted through the frame.
     s_stats.lightGlows = s_glowFrame == renderer::FrameCount() ? glowsDrawn : 0U;
+    s_stats.bumpBatches = s_bumpListedFrame != ~0U && renderer::FrameCount() - s_bumpListedFrame <= 1U ? s_bumpListed : 0U;
+    const u32 bumpStart = s_stats.bumpBatches;
 #if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
     const ModelSkinning skinning = GetModelSkinning();
 #else
@@ -2722,6 +2806,7 @@ void CollectModels(const Level & level, const viewDef_t & view)
         const Ambient ambient = AmbientLight(level, area, point);
         const u32 color[4] = { ambient.rgb[0], ambient.rgb[1], ambient.rgb[2], fading ? static_cast<u32>(fade * static_cast<float>(kAlpha) + 0.5f) : kAlpha };
         WriteColorBlock(models->colors + (context * kMaxModelTransforms + transform) * kModelColorQwords, color);
+        SetBumpLight(transform, ambient.lean, parms.axis);
         s_stats.ambientProbed += ambient.corners != 0 ? 1U : 0U;
 
         // A character's blob shadow: a game entity's skinned model standing on its origin (not a head or a
@@ -2869,8 +2954,12 @@ void CollectModels(const Level & level, const viewDef_t & view)
                 // A rigid model's cooked meshes are its surfaces in order.
                 const u32 firstDraw = models->drawCount;
 
+                // The view weapon's bumped surfaces (ps2_bump), in the player's own view: their relit palettes.
+                const bool bumped = s_bump.GetInteger() >= 1 && parms.weaponDepthHack && !subview && scene < 0 && textured && !translucent &&
+                                    TexturesEnabled();
+
                 if (!AddSkinnedSurface(*models, *skin, rigid ? index : surface->id, joints, static_cast<u16>(transform), drawMaterial, textured,
-                                       translucent, eyeball))
+                                       translucent, eyeball, bumped ? level.textures : nullptr))
                 {
                     SkipSurface(*material);
                 }
@@ -3054,6 +3143,13 @@ void CollectModels(const Level & level, const viewDef_t & view)
 
     s_stats.packetBytes = models->packetBytes - start;
     s_stats.peakPacketBytes = s_stats.packetBytes > s_stats.peakPacketBytes ? s_stats.packetBytes : s_stats.peakPacketBytes;
+
+    if (s_stats.bumpBatches != bumpStart)
+    {
+        s_stats.bumpBatches -= bumpStart;
+        s_bumpListed = s_stats.bumpBatches;
+        s_bumpListedFrame = renderer::FrameCount();
+    }
 }
 
 const ModelStats & LastModelStats()

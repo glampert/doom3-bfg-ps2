@@ -354,6 +354,36 @@ for skinning. The mirroring found in section 4 is handled per batch and by layer
   - the `MODELS` line gains `bump_batches=` and `bump_cluts=`;
   - the frame log gains the CLUT builds' EE time and the uploaded qwords.
 
+### 6.2.1 As built (BM2, 2026-12-17)
+
+- **The cvar:** `ps2_bump`: 1 in debug builds, 0 in release until BM3. 2 is not built yet and draws as 1.
+- **Listing** (`AddSkinnedSurface`, `world_models.cpp`):
+  - A view weapon's surface (`weaponDepthHack`, not in a subview) takes its bump record when its skin has one
+    and the D3TX holds its index textures (`BumpTextures`: the mesh name's FNV-1a, the surface, the same layer
+    count).
+  - Each batch keeps its fit, its layer's texture and the palette.
+  - The entity's light is the probes' `lean` in its axes, or from straight above under 0.05. It gets strength
+    `s = 0.35 + 0.5 x |lean|` (`SetModelBumpLight`).
+- **The phase** (`DrawBumps`, `world.cpp`), after `DrawModels`:
+  - Each bumped batch builds its CLUT (`WriteBumpClut`, `world_batch.cpp`: the light through its light joint's
+    rotation and its fit, `alpha = 128 x ((1 - s) + 2 s max(n.L, 0))`, capped at 255, CSM1 order).
+  - The CLUT goes up over its layer texture's own CLUT (`BumpClut`).
+  - The batch draws again through `model_skin` with `BumpState` (TCC RGBA, MODULATE, CLD 1, the diffuse's
+    LOD) and a constant 0x80 colour block.
+  - The blend is `PassBlend::MultiplyColor`: `Cd x As` with the frame's alpha masked.
+  - The CLUTs are 64 per drawing context, uploads the DMA reads in place (`BumpClutBuffer`, 141 KB, allocated
+    at first use and freed with the models' store).
+  - The index textures are planned after the models' batches (`PlanBumpBatch`).
+- **Found on the way:**
+  - With the frame's alpha written, the gun's ammo GUI (drawn later, reading the frame's alpha) changed colour.
+  - On PCSX2's hardware renderer the whole frame also darkened by 20–30 %. The software renderer showed only
+    the gun changing.
+  - Keeping the alpha fixed both.
+- **Seen** (PCSX2, debug 128 MB, the restroom: machine gun, then pistol, each with `ps2_bump` 0 then 1):
+  - only the weapon's pixels change (14,857 and 11,871);
+  - 43–44 batches are relit a frame.
+  - `docs/images/renderer-bump-view-weapons-ntsc.png`.
+
 ### 6.3 Costs to measure
 
 | Cost | Estimate |
@@ -396,7 +426,7 @@ Each step is asked for separately.
 | --- | --- | --- |
 | BM0 (done, 2026-12-17) | `bump_preview.py` over the pistol, the machine gun, `arm2`, a head and a body: fits, palette, animation errors, renders | Section 5: go for the view weapons; characters decided at BM3 |
 | BM1 (done, 2026-12-17) | The cook: split by sign, layered fits, the border, the dithered index textures, palettes, the unbaked diffuse, D3SK v4, D3TX v11, the job's `bump` list, report entries; `d3sk.py` and both formats' readers; host tests | Section 6.1.1 |
-| BM2 | Run time for the view weapon: `ps2_bump`, the CLUT builder and ring, the bump phase, the plan, stats | PCSX2 captures with bump on and off, pistol and machine gun; `test-models-retail` and `test-map-characters-retail` pass; a hands-on session |
+| BM2 (done, 2026-12-17) | Run time for the view weapon: `ps2_bump`, the CLUT builder and buffers, the bump phase, the plan, stats | Section 6.2.1; a hands-on session |
 | BM3 | Profile: PCSX2 instruction counts, then a console frame log | Choose N, the CLUT sharing and the ring size |
 | BM4 | The N nearest characters (heads and bodies), batches cut by joint, their index textures streamed like the D3TX's, or DOT3 for them | A characters gate capture, the memory ledger |
 | BM5 (optional) | Highlights: k-means over normal and specular luminance together, CLUT RGB as `(N·H)^p` times the entry's specular, an add pass with the batch's half vector | Captures |

@@ -1220,11 +1220,12 @@ void SetPassBlend(dma::DisplayList & list, DrawContext context, PassBlend blend,
     // vertex alpha 0x80 leaves it as it is). Darken: (0 - Cd) x As + Cd, a channel's with the frame's
     // others masked (FBMSK, the 32-bit pixel's bytes). Alpha: (Cs - Cd) x As + Cd.
     const bool darken = blend == PassBlend::Darken || blend == PassBlend::DarkenRed || blend == PassBlend::DarkenGreen || blend == PassBlend::DarkenBlue;
-    const bool multiply =
-        blend == PassBlend::Multiply || blend == PassBlend::MultiplyRed || blend == PassBlend::MultiplyGreen || blend == PassBlend::MultiplyBlue;
+    const bool multiply = blend == PassBlend::Multiply || blend == PassBlend::MultiplyRed || blend == PassBlend::MultiplyGreen ||
+                          blend == PassBlend::MultiplyBlue || blend == PassBlend::MultiplyColor;
     const u32 mask = blend == PassBlend::DarkenRed || blend == PassBlend::MultiplyRed       ? 0xFFFFFF00U
                      : blend == PassBlend::DarkenGreen || blend == PassBlend::MultiplyGreen ? 0xFFFF00FFU
                      : blend == PassBlend::DarkenBlue || blend == PassBlend::MultiplyBlue   ? 0xFF00FFFFU
+                     : blend == PassBlend::MultiplyColor                                    ? 0xFF000000U
                                                                                             : 0U;
     const u64 alpha = blend == PassBlend::Add      ? GS_SET_ALPHA(0, 2, 2, 1, 0x80)
                       : multiply                     ? GS_SET_ALPHA(1, 2, 0, 2, 0)

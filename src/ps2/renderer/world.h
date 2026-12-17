@@ -230,6 +230,11 @@ struct ModelDraw
     // An opaque batch of a dying entity (its time of death in parm7), drawn blended in the alpha phase
     // with its entity's colour block, whose alpha is how much of the body is left (DeathFade).
     bool fading = false;
+    // A bumped batch (docs/plans/BUMP_MAPPING.md): its layer's index texture (D3TX; ~0U for none), its
+    // fit and its surface's palette. The bump phase draws it again, multiplied by its relit CLUT.
+    u32 bumpTexture = ~0U;
+    const skin::BumpFitRecord * bumpFit = nullptr;
+    const skin::BumpEntry * bumpPalette = nullptr;
 };
 
 // The paths a scene model draws through.
@@ -248,6 +253,7 @@ struct SceneSkin
 {
     skin::Sections sections;
     const u32 * colors;
+    u32 meshHash; // FNV-1a of the model's lowercase name, as a D3TX bump record keys it
 };
 
 // The last pass's models: the path, entities drawn, surfaces packed and left out (their materials'
@@ -296,6 +302,8 @@ struct ModelStats
     u32 planarShadows;
     u32 lightShadows;
     u32 lightGlows;
+    // Bumped batches listed (the view weapon's, ps2_bump).
+    u32 bumpBatches;
     u32 decals;
     u32 decalBatches;
     u32 decalVertices;
@@ -486,6 +494,26 @@ const ModelBounds & ModelTransformBounds(u32 index);
 
 // The colour block of transform 'index''s entity for the coming pass (its ambient light).
 const void * ModelColorBlock(u32 index);
+
+// Bump mapping (docs/plans/BUMP_MAPPING.md): transform 'index''s light for the coming pass, a unit
+// direction toward it in its entity's axes (xyz) and its strength s (w): an entry facing it at x takes
+// shade (1 - s) + s x kBumpGain x max(x, 0).
+static constexpr float kBumpGain = 2.0f;
+void SetModelBumpLight(u32 index, const float (&light)[4]);
+
+// The relit CLUT upload of bumped batch 'draw' (kLayerClutQwords, as WriteLayerClut lays one out): its
+// entity's light turned into its layer's space by its light joint and fit, each entry's alpha its shade
+// (0x80 = 1.0), in CSM1's order. Written back from the data cache.
+void WriteBumpClut(const ModelDraw & draw, qword_t * out);
+
+// The CLUTs the last pass's bump phase uploaded (its bumped batches drawn).
+u32 LastBumpCluts();
+
+// The bump phase's CLUT uploads for drawing context 'context' (0 or 1), kMaxBumpCluts of
+// kLayerClutQwords each, which the DMA reads in place: allocated at the first call (null, logged once,
+// without memory) and freed with the models' store (FreeModels).
+static constexpr u32 kMaxBumpCluts = 64;
+qword_t * BumpClutBuffer(u32 context);
 
 // The ambient light an entity takes from the world's probes (D3WD v10, ENTITY_RENDERING.md E6): the
 // probes of 'area' around 'point', blended trilinearly over the corners that have one, each with its

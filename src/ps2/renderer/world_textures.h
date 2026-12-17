@@ -169,6 +169,24 @@ void PlanProjectorBatch(Textures * textures, u32 material, u32 projector, bool t
 // cannot be (not loaded yet, textures and lightmaps both off).
 const void * ProjectorState(Textures * textures, dma::DisplayList & list, u32 projector);
 
+// Bumped surfaces (docs/plans/BUMP_MAPPING.md, BM2): the first of the index textures of D3SK surface
+// 'surface' (its md5 mesh index) of the mesh whose lowercase name hashes to 'meshHash', and their count
+// ('layers'); ~0U when the package bumps none.
+u32 BumpTextures(const Textures * textures, u32 meshHash, u32 surface, u32 & layers);
+
+// Plans a bump pass's batch drawing index texture 'texture' (one AdvanceBatch, before its BumpState),
+// after the models' batches. The texture is read with the drawn areas'.
+void PlanBumpBatch(Textures * textures, u32 texture);
+
+// The state of a bumped batch's relit draw: index texture 'texture' made resident first, at the LOD of
+// 'material' (the diffuse it shares UVs and size with), TCC RGBA and MODULATE, its own CLUT (CLD 1), the
+// tags blending. Null when it cannot be drawn (not loaded, the arena cannot hold it, textures off).
+const void * BumpState(Textures * textures, dma::DisplayList & list, u32 texture, u32 material);
+
+// A resident index texture's CLUT block (after its BumpState), which each batch's relit CLUT is
+// uploaded over before it draws.
+bool BumpClut(const Textures * textures, u32 texture, u32 & block);
+
 // Writes a colour block (kPageStateBlockQwords, in PageState's place) whose colour every vertex of its
 // batch takes: a skinned model batch's ambient light (model_skin.vusl). The caller writes it back from
 // the data cache before the DMA reads it.

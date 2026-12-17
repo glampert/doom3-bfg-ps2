@@ -569,6 +569,113 @@ static void DrawModels(dma::DisplayList & list, const Level & level, const void 
     }
 }
 
+// The bump phase's CLUT count for LastBumpCluts, and its colour block: every vertex 0x80, so the
+// texture's alpha (the relit CLUT's) reaches the blend unscaled.
+static u32 s_bumpClutsDrawn = 0;
+// LastBumpCluts: the last pass that drew bumped batches, kept for a frame after (a redraw between frames lists
+// no view weapon).
+static u32 s_bumpClutsKept = 0;
+static u32 s_bumpClutsFrame = ~0U;
+alignas(64) static qword_t s_bumpColor[4];
+static bool s_bumpColorWritten = false;
+
+// Whether a model batch draws in the bump phase (BeginPass plans exactly these, in order).
+static bool BumpDraw(const ModelDraw & draw)
+{
+    return draw.bumpTexture != ~0U && !draw.passes && !draw.fading && draw.joints != nullptr && draw.material != kNoModelMaterial;
+}
+
+// The bumped batches (docs/plans/BUMP_MAPPING.md, BM2), after the opaque models: each draws again through
+// model_skin under its entity's matrix, its relit CLUT (WriteBumpClut) uploaded over its layer's index
+// texture's own first, the frame's colour multiplied by the texture's alpha (Cd x As) and its alpha kept (a
+// GUI drawn after reads it; PCSX2's hardware renderer darkened the whole frame when it was written), depth
+// tested GEQUAL on the same vertices and unwritten. A batch past kMaxBumpCluts, or whose index texture is not resident, keeps
+// its flat light.
+static void DrawBumps(dma::DisplayList & list, const Level & level, gs::DrawContext context)
+{
+    s_bumpClutsDrawn = 0;
+    u32 count = 0;
+    const ModelDraw * const draws = ModelDraws(count);
+    qword_t * cluts = nullptr;
+    bool started = false;
+
+    for (u32 index = 0; index < count; ++index)
+    {
+        const ModelDraw & draw = draws[index];
+
+        if (!BumpDraw(draw))
+        {
+            continue;
+        }
+
+        AdvanceBatch(s_passTextures);
+        const void * const state = BumpState(s_passTextures, list, draw.bumpTexture, draw.material);
+        u32 block = 0;
+
+        if (state == nullptr || !BumpClut(s_passTextures, draw.bumpTexture, block) || s_bumpClutsDrawn == kMaxBumpCluts)
+        {
+            continue;
+        }
+
+        if (cluts == nullptr)
+        {
+            cluts = BumpClutBuffer(context == gs::DrawContext::Ctx1 ? 1U : 0U);
+
+            if (cluts == nullptr)
+            {
+                continue;
+            }
+        }
+
+        if (!started)
+        {
+            if (!s_bumpColorWritten)
+            {
+                const u32 white[4] = { 0x80, 0x80, 0x80, 0x80 };
+                WriteColorBlock(s_bumpColor, white);
+                SyncDCache(s_bumpColor, s_bumpColor + 4);
+                s_bumpColorWritten = true;
+            }
+
+            gs::SetPassBlend(list, context, gs::PassBlend::MultiplyColor, false);
+            list.SetProgram(vu::Program::ModelSkin);
+            started = true;
+        }
+
+        qword_t * const clut = cluts + kLayerClutQwords * s_bumpClutsDrawn++;
+        WriteBumpClut(draw, clut);
+        list.UploadImage(clut, kLayerClutQwords, block);
+        UseMatrix(list, level, kModelMatrix + draw.transform);
+        const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+        qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, s_bumpColor, kPageStateBlockQwords, nullptr,
+                                                  draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords);
+
+        for (u32 slot = 0; slot < draw.paletteCount; ++slot)
+        {
+            CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[slot]);
+            palette += vu::kSkinPaletteJointQwords;
+        }
+
+#if PS2_D3BFG_FRAME_LOG
+        ++s_drawStats.batches;
+        ++s_drawStats.passBatches;
+        s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
+    }
+
+    if (started)
+    {
+        list.SetProgram(vu::Program::WorldLightmapped);
+        gs::SetPassBlend(list, context, gs::PassBlend::Add, true);
+    }
+
+    if (s_bumpClutsDrawn != 0)
+    {
+        s_bumpClutsKept = s_bumpClutsDrawn;
+        s_bumpClutsFrame = renderer::FrameCount();
+    }
+}
+
 // The models' translucent surfaces (eyes, hair, lenses) in 'phase': each batch again per pass of its
 // material in the phase, in the plan's order (BeginPass), under its entity's matrix through model_skin;
 // a lit diffuse takes the entity's ambient block. Depth tested, unwritten, as the areas' passes. A
@@ -1202,6 +1309,15 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
         }
     }
 
+    // Then the bump phase's index textures (DrawBumps).
+    for (u32 index = 0; index < modelCount; ++index)
+    {
+        if (BumpDraw(models[index]))
+        {
+            PlanBumpBatch(level.textures, models[index].bumpTexture);
+        }
+    }
+
     // Then the layer phase's batches, in their order.
     const u32 layerCount = LayersDrawn(level) ? level.lights->orderCount : 0U;
 
@@ -1594,8 +1710,9 @@ void EndPass()
         }
     }
 
-    // Then the scene's models.
+    // Then the scene's models, and the bumped ones again relit.
     DrawModels(list, level, unlit);
+    DrawBumps(list, level, renderer::DrawingContext());
 
     // Then the switchable lights' layers. A layer batch lit through a page draws twice: its lightmap
     // pass writes the page's intensity, through the layer's ramp at its level (uploaded over the page's
@@ -2055,6 +2172,11 @@ void EndPass()
 
     EndTextures(s_passTextures);
     s_lastStats = GetTextureStats(s_passTextures);
+}
+
+u32 LastBumpCluts()
+{
+    return s_bumpClutsFrame != ~0U && renderer::FrameCount() - s_bumpClutsFrame <= 1U ? s_bumpClutsKept : 0U;
 }
 
 const DrawStats & GetDrawStats()

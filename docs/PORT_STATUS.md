@@ -7957,6 +7957,38 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Bump mapping: the view weapon relit by its palette (BM2, 2026-12-17)
+
+With `ps2_bump 1` (the debug default; 0 in release until a console frame log) the view weapon's bumped surfaces
+draw again after the opaque models, multiplied by a CLUT relit for each batch
+([BUMP_MAPPING.md](plans/BUMP_MAPPING.md), "As built (BM2)").
+
+- **Listing:**
+  - A view weapon's surface with a bump record in its skin, whose index textures the D3TX holds, keeps per
+    batch its fit, its layer's texture and the palette.
+  - The entity's light is the probes' lean in its axes.
+- **Draw:**
+  - Each batch's CLUT is built on the EE: the light through its light joint and fit, 256 entries.
+  - It goes up over its index texture's own CLUT.
+  - The batch draws again through `model_skin` with `Cd x As`, the frame's alpha kept (`PassBlend::MultiplyColor`).
+  - The CLUTs come from 64 per drawing context (141 KB), allocated at first use.
+- **Found on the way:**
+  - Writing the frame's alpha changed the colour of the gun's ammo GUI, which reads it.
+  - It also darkened the whole frame by 20–30 % on PCSX2's hardware renderer only (the software renderer
+    changed the gun alone). Masking the alpha fixed both.
+  - A scripted session showed the chainsaw: `give all` switches to it after a select.
+- **Seen** (PCSX2, debug 128 MB, restroom):
+  - with the machine gun and the pistol, only the weapon's pixels change between `ps2_bump` 0 and 1 (14,857 and
+    11,871);
+  - 43–44 batches are relit a frame;
+  - `MODELS` gains `bump_batches=` and `bump_cluts=`;
+  - `docs/images/renderer-bump-view-weapons-ntsc.png`.
+- **Acceptance:**
+  - Debug `test-models-retail` and `test-map-characters-retail` pass on NTSC.
+  - The debug, release, 128 MB and game test images build.
+  - The core test image does not link, on symbols older than this (`ModelPlanarShadows`, `ModelLightShadows`,
+    `idMaterial::EvaluateRegisters`).
+
 ## Bump mapping cook: relit palettes for the view weapons (BM1, 2026-12-17)
 
 The world cook bakes each bumped surface's relit palette and index textures

@@ -265,7 +265,8 @@ void LimitFill(dma::DisplayList & list, bool limited);
 // How the world pass's blended batches in 'context' mix with the frame: their colour added (the
 // state BeginDepthPass leaves), the frame multiplied by their alpha (Cd x As) or darkened by it
 // (Cd - Cd x As), each also in one channel alone with the frame's others masked (a coloured image's
-// passes), or the two mixed by it. Between batches of a depth pass: the pending batch starts and a VIF FLUSH waits for it. Depth
+// passes), the multiply with the frame's alpha kept (a bump pass's: its CLUT's alpha is light, which a GUI
+// drawn after must not read as the frame's), or the two mixed by it. Between batches of a depth pass: the pending batch starts and a VIF FLUSH waits for it. Depth
 // stays tested GEQUAL and, past an opaque material's passes, is no longer written. EndDepthPass
 // ends both.
 enum class PassBlend : u8
@@ -275,6 +276,7 @@ enum class PassBlend : u8
     MultiplyRed,
     MultiplyGreen,
     MultiplyBlue,
+    MultiplyColor,
     Darken,
     DarkenRed,
     DarkenGreen,

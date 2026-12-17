@@ -514,6 +514,11 @@ struct Textures
     qword_t * pageBlocks;
     // The projected light's state block (ProjectorState): one light a pass.
     MaterialState projectorState;
+    // Bump index textures (BumpState): each one's slot in 'bumpStates' and 'bumpBlocks' (kNoBlockSlot
+    // for every other texture), null without any.
+    u16 * bumpSlots;
+    MaterialState * bumpStates;
+    qword_t * bumpBlocks;
     Range * free;
     u32 freeCount;
     // The coming pass's plan: the textures it draws in first-use order, and a scratch copy of the
@@ -736,6 +741,9 @@ PS2_COLD_FUNC static bool BuildAreaLists(Textures & textures, const Sections & s
 
 PS2_COLD_FUNC static void FreeTables(Textures * textures)
 {
+    system::heap::Free(textures->bumpBlocks);
+    system::heap::Free(textures->bumpStates);
+    system::heap::Free(textures->bumpSlots);
     system::heap::Free(textures->movedBlocks);
     system::heap::Free(textures->nextUse);
     system::heap::Free(textures->nextAt);
@@ -918,7 +926,38 @@ PS2_COLD_FUNC Textures * OpenTextures(const char * path, const char * name, cons
         textures->nextUse = static_cast<u32 *>(system::heap::TryAlloc(sizeof(u32) * textureCount, TAG_RENDER));
         textures->movedBlocks =
             static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * kMovedBlocks, TAG_RENDER, 64));
-        error = textures->images == nullptr || textures->slots == nullptr || textures->blockSlots == nullptr || textures->states == nullptr ||
+
+        // A state block per context for each bump index texture (BumpState).
+        u32 bumpTextures = 0;
+
+        for (u32 index = 0; index < textureCount; ++index)
+        {
+            bumpTextures += pack.textures[index].flags == tex::kPackFlagBumpIndex ? 1U : 0U;
+        }
+
+        bool bumpMemory = true;
+
+        if (bumpTextures != 0)
+        {
+            textures->bumpSlots = static_cast<u16 *>(system::heap::TryAlloc(sizeof(u16) * textureCount, TAG_RENDER));
+            textures->bumpStates = static_cast<MaterialState *>(system::heap::TryAlloc(sizeof(MaterialState) * bumpTextures, TAG_RENDER));
+            textures->bumpBlocks =
+                static_cast<qword_t *>(system::heap::TryAlloc(sizeof(qword_t) * kStateStrideQwords * 2U * bumpTextures, TAG_RENDER, 64));
+            bumpMemory = textures->bumpSlots != nullptr && textures->bumpStates != nullptr && textures->bumpBlocks != nullptr;
+
+            for (u32 index = 0, slot = 0; bumpMemory && index < textureCount; ++index)
+            {
+                const bool bump = pack.textures[index].flags == tex::kPackFlagBumpIndex;
+                textures->bumpSlots[index] = bump ? static_cast<u16>(slot) : kNoBlockSlot;
+
+                if (bump)
+                {
+                    textures->bumpStates[slot++] = {};
+                }
+            }
+        }
+
+        error = !bumpMemory || textures->images == nullptr || textures->slots == nullptr || textures->blockSlots == nullptr || textures->states == nullptr ||
                         textures->blocks == nullptr ||
                         textures->free == nullptr || textures->pageStates == nullptr || textures->pageBlocks == nullptr ||
                         textures->passes == nullptr || textures->passSlots == nullptr || textures->passStates == nullptr ||
@@ -2505,6 +2544,109 @@ const void * ProjectorState(Textures * textures, dma::DisplayList & list, u32 pr
                         {
                             WritePage(target, s_context, tex0, 2U);
                         });
+}
+
+u32 BumpTextures(const Textures * textures, u32 meshHash, u32 surface, u32 & layers)
+{
+    if (textures == nullptr)
+    {
+        return kNoUse;
+    }
+
+    // Ascending by mesh, then surface: a binary search.
+    const tex::Pack & pack = textures->pack;
+    u32 low = 0;
+    u32 high = pack.bumpCount;
+
+    while (low < high)
+    {
+        const u32 middle = (low + high) / 2U;
+        const tex::PackBump & bump = pack.bumps[middle];
+
+        if (bump.meshHash < meshHash || (bump.meshHash == meshHash && bump.surface < surface))
+        {
+            low = middle + 1U;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+
+    if (low == pack.bumpCount || pack.bumps[low].meshHash != meshHash || pack.bumps[low].surface != surface)
+    {
+        return kNoUse;
+    }
+
+    layers = pack.bumps[low].layers;
+    return pack.bumps[low].firstTexture;
+}
+
+void PlanBumpBatch(Textures * textures, u32 texture)
+{
+    if (textures == nullptr || texture >= textures->pack.textureCount)
+    {
+        return;
+    }
+
+    // An index texture is in no area's list: it is read with the drawn areas' (Stream).
+    if (textures->slots[texture].plannedFrame != textures->planFrame && textures->guiTextureCount < kMaxGuiTextures)
+    {
+        textures->guiTextures[textures->guiTextureCount++] = static_cast<u16>(texture);
+    }
+
+    PlanTexture(*textures, texture);
+
+    if (textures->useCount + 2U <= textures->useCapacity)
+    {
+        textures->uses[textures->useCount++] = texture;
+        textures->uses[textures->useCount++] = kNoUse;
+    }
+}
+
+const void * BumpState(Textures * textures, dma::DisplayList & list, u32 texture, u32 material)
+{
+    if (textures == nullptr || !s_textured || textures->bumpSlots == nullptr || texture >= textures->pack.textureCount ||
+        textures->bumpSlots[texture] == kNoBlockSlot)
+    {
+        return nullptr;
+    }
+
+    PS2_AssertMsg(material < textures->pack.materialCount, "bumped batch's material outside the texture package");
+    Slot & slot = textures->slots[texture];
+
+    // Until its read lands the batch keeps its flat light: a missing bump is no texture the pass missed.
+    if (!slot.resident && (!slot.loaded || textures->arenaBlocks == 0 || !MakeResident(*textures, list, texture)))
+    {
+        return nullptr;
+    }
+
+    slot.lastFrame = textures->frame;
+    const int context = s_context == gs::DrawContext::Ctx1 ? 1 : 0;
+    const u32 bumpSlot = textures->bumpSlots[texture];
+    qword_t * const block = textures->bumpBlocks + (bumpSlot * 2U + static_cast<u32>(context)) * kStateStrideQwords;
+    const tex::Image & image = textures->images[texture];
+    const float density = textures->pack.materials[material].uvDensityLog2;
+
+    // The cooked TEX0 is TCC RGBA, MODULATE, CLD 1 on its own CLUT: the relit CLUT goes over that.
+    return CurrentBlock(*textures, textures->bumpStates[bumpSlot], context, block, slot.generation, textures->focalVersion, [&](qword_t * target)
+                        {
+                            WriteState(target, s_context, true, tex::RelocateTex0(image.tex0, slot.base), Tex1(image, density, textures->focalLog2),
+                                       tex::RelocateMiptbp(image.miptbp1, slot.base), tex::RelocateMiptbp(image.miptbp2, slot.base), image.clamp,
+                                       TestState(0), true);
+                        });
+}
+
+bool BumpClut(const Textures * textures, u32 texture, u32 & block)
+{
+    if (textures == nullptr || texture >= textures->pack.textureCount || !textures->slots[texture].resident)
+    {
+        return false;
+    }
+
+    // TEX0's CBP, bits 37-50, after the slot's relocation.
+    block = static_cast<u32>((tex::RelocateTex0(textures->images[texture].tex0, textures->slots[texture].base) >> 37) & 0x3FFFU);
+    return true;
 }
 
 const void * PageState(Textures * textures, dma::DisplayList & list, u32 page)

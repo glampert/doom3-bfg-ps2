@@ -239,6 +239,11 @@ coordinates; CLUTs; VRAM and mipmaps.
   characters draws its image into alpha for every batch with a base pass and no alpha test first, then their flattened
   batches writing alpha 0 (`gs::BeginLightShadow`), then their diffuse, then the alpha-tested ones a batch at a time
   (an image covers a grate's holes): keep the walks planned alike (`WalkTakes`, `PlanProjectorBatch`).
+- **Bump mapping** (2026-12-17, [BUMP_MAPPING.md](../../docs/plans/BUMP_MAPPING.md), `ps2_bump`): the view weapon's bumped
+  batches (D3SK v4, their index textures in the D3TX v11) draw again after the opaque models. Each batch's relit CLUT is
+  uploaded over its layer texture's own (CLD 1 loads it with the draw), then the frame's colour is multiplied by its
+  alpha with the frame's alpha masked (`PassBlend::MultiplyColor`): a GUI drawn after reads that alpha, and PCSX2's
+  hardware renderer darkened the whole frame while it was written. Keep `PlanBumpBatch` in step with `DrawBumps`.
 - **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of
