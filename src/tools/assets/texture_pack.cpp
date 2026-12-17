@@ -13,6 +13,7 @@
 #include "assets/material.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -81,6 +82,13 @@ static bool Fail(std::string & error, const std::string & message)
 // Cooking
 // ------------------------------------------------------------------------------------------------
 
+int CookedExtent(int side, const TexturePolicy & policy)
+{
+    const int scaled = FloorPowerOfTwo(std::max(1, static_cast<int>(side * policy.scale)));
+    const int floor = std::min(FloorPowerOfTwo(side), policy.minExtent);
+    return std::min(policy.maxExtent, std::max(scaled, floor));
+}
+
 bool CookTexture(const RgbaImage & source, const TexturePolicy & policy, GstxUsage usage, CookedTexture & output, std::string & error)
 {
     if (source.width < 1 || source.height < 1 || policy.scale <= 0.0 || policy.scale > 1.0 || policy.minExtent < 1 ||
@@ -89,14 +97,8 @@ bool CookTexture(const RgbaImage & source, const TexturePolicy & policy, GstxUsa
         return Fail(error, "invalid texture or policy");
     }
 
-    const auto extent = [&policy](int side)
-    {
-        const int scaled = FloorPowerOfTwo(std::max(1, static_cast<int>(side * policy.scale)));
-        const int floor = std::min(FloorPowerOfTwo(side), policy.minExtent);
-        return std::min(policy.maxExtent, std::max(scaled, floor));
-    };
-    const int width = extent(source.width);
-    const int height = extent(source.height);
+    const int width = CookedExtent(source.width, policy);
+    const int height = CookedExtent(source.height, policy);
     int levelCount = 1;
 
     while (levelCount < kGstxV2MaxLevels && (std::min(width, height) >> levelCount) >= policy.minMipExtent)
@@ -185,6 +187,7 @@ struct D3txCounts
     std::size_t nodes = 0;
     std::size_t values = 0;
     std::size_t skies = 0;
+    std::size_t bumps = 0;
 };
 
 static std::size_t PassesAt(const D3txCounts & counts)
@@ -217,9 +220,14 @@ static std::size_t SkiesAt(const D3txCounts & counts)
     return ValuesAt(counts) + kD3txValueRecordBytes * counts.values;
 }
 
-static std::size_t TablesEnd(const D3txCounts & counts)
+static std::size_t BumpsAt(const D3txCounts & counts)
 {
     return SkiesAt(counts) + kD3txSkyRecordBytes * counts.skies;
+}
+
+static std::size_t TablesEnd(const D3txCounts & counts)
+{
+    return BumpsAt(counts) + kD3txBumpRecordBytes * counts.bumps;
 }
 
 static std::uint32_t FloatBits(float value)
@@ -246,7 +254,7 @@ static bool CookedOp(std::uint8_t op)
 
 static bool ValidPass(const D3txPass & pass, const TexturePack & pack, std::string & reason)
 {
-    if (pass.texture >= pack.textures.size() || (pack.textureFlags[pass.texture] & (kD3txFlagLightmap | kD3txFlagProjector)) != 0)
+    if (pass.texture >= pack.textures.size() || (pack.textureFlags[pass.texture] & (kD3txFlagLightmap | kD3txFlagProjector | kD3txFlagBumpIndex)) != 0)
     {
         reason = "names a missing texture, a lightmap or a light's image";
         return false;
@@ -493,6 +501,47 @@ bool CookProjectorImage(const RgbaImage & source, int maxExtent, GstxV2Image & o
     return CookLightmapPage(size, texels, output, error);
 }
 
+bool CookBumpIndexImage(int width, int height, const std::vector<std::vector<std::uint8_t> > & levels, GstxV2Image & output,
+                        std::string & error)
+{
+    if (levels.empty() || width < 1 || height < 1 || width > static_cast<int>(kGstxV2MaxExtent) || height > static_cast<int>(kGstxV2MaxExtent))
+    {
+        error = "bad bump index texture size";
+        return false;
+    }
+
+    GstxV2Image image;
+    image.width = width;
+    image.height = height;
+    image.psm = GsPsm::T8;
+    image.usage = GstxUsage::Diffuse;
+
+    for (std::size_t level = 0; level < levels.size(); ++level)
+    {
+        const std::size_t texels = static_cast<std::size_t>(std::max(1, width >> level)) * static_cast<std::size_t>(std::max(1, height >> level));
+
+        if (levels[level].size() != texels)
+        {
+            error = "bump index texture level " + std::to_string(level) + " is not its size";
+            return false;
+        }
+
+        image.levels.emplace_back(levels[level].begin(), levels[level].end());
+    }
+
+    // A flat light (RGB and alpha the GS's 1.0): drawn with its own CLUT, the texture changes nothing.
+    image.palette.assign(256, 0x80808080U);
+    output = std::move(image);
+    return true;
+}
+
+std::uint32_t BumpMeshHash(const std::string & mesh)
+{
+    std::string lower = mesh;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+    return Fnv1a32({ reinterpret_cast<const std::uint8_t *>(lower.data()), lower.size() });
+}
+
 bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std::string & error)
 {
     const std::size_t materials = pack.materialTextures.size();
@@ -509,9 +558,9 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
     {
         for (const std::uint32_t face : sky.faces)
         {
-            if (face >= pack.textures.size() || (pack.textureFlags[face] & (kD3txFlagLightmap | kD3txFlagProjector)) != 0)
+            if (face >= pack.textures.size() || (pack.textureFlags[face] & (kD3txFlagLightmap | kD3txFlagProjector | kD3txFlagBumpIndex)) != 0)
             {
-                return Fail(error, "D3TX sky names a missing texture, a lightmap or a light's image");
+                return Fail(error, "D3TX sky names a missing texture, a lightmap, a light's image or a bump index texture");
             }
         }
     }
@@ -528,9 +577,9 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
         }
 
         if (texture != kD3txNoTexture && texture != kD3txHidden && texture != kD3txSky &&
-            (texture >= pack.textures.size() || (pack.textureFlags[texture] & kD3txFlagLightmap) != 0))
+            (texture >= pack.textures.size() || (pack.textureFlags[texture] & (kD3txFlagLightmap | kD3txFlagBumpIndex)) != 0))
         {
-            return Fail(error, "D3TX material names a missing texture or a lightmap");
+            return Fail(error, "D3TX material names a missing texture, a lightmap or a bump index texture");
         }
 
         // A light material names its image alone: no passes draw over it and nothing tests its alpha.
@@ -570,6 +619,29 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
         }
     }
 
+    if (pack.bumps.size() > kD3txMaxBumps)
+    {
+        return Fail(error, "D3TX has too many bump records");
+    }
+
+    for (std::size_t index = 0; index < pack.bumps.size(); ++index)
+    {
+        const D3txBump & bump = pack.bumps[index];
+        bool valid = bump.layers >= 1 && bump.layers <= kD3txMaxBumpLayers && bump.firstTexture < pack.textures.size() &&
+                     bump.layers <= pack.textures.size() - bump.firstTexture;
+
+        for (std::uint32_t layer = 0; valid && layer < bump.layers; ++layer)
+        {
+            valid = pack.textureFlags[bump.firstTexture + layer] == kD3txFlagBumpIndex;
+        }
+
+        if (!valid || (index > 0 && (pack.bumps[index - 1].meshHash > bump.meshHash ||
+                                     (pack.bumps[index - 1].meshHash == bump.meshHash && pack.bumps[index - 1].surface >= bump.surface))))
+        {
+            return Fail(error, "D3TX bump " + std::to_string(index) + " names textures out of range, not index textures, or out of order");
+        }
+    }
+
     for (std::size_t index = 0; index < pack.passes.size(); ++index)
     {
         std::string reason;
@@ -594,11 +666,13 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
         const std::uint32_t flags = pack.textureFlags[index];
         error.clear();
 
-        // Lightmap pages and lights' images are Light8 images, alone in their flags.
+        // Lightmap pages and lights' images are Light8 images, alone in their flags; bump index textures PSMT8.
         const bool light8 = flags == kD3txFlagLightmap || flags == kD3txFlagProjector;
+        const bool bump = flags == kD3txFlagBumpIndex;
 
-        if ((flags & ~(kD3txFlagAlphaTest | kD3txFlagLightmap | kD3txFlagProjector)) != 0 || !ReadGstxV2(pack.textures[index], texture, error) ||
-            light8 != (texture.usage == GstxUsage::Lightmap) || (!light8 && flags != 0 && flags != kD3txFlagAlphaTest))
+        if ((flags & ~(kD3txFlagAlphaTest | kD3txFlagLightmap | kD3txFlagProjector | kD3txFlagBumpIndex)) != 0 ||
+            !ReadGstxV2(pack.textures[index], texture, error) || light8 != (texture.usage == GstxUsage::Lightmap) ||
+            (bump && texture.psm != GsPsm::T8) || (!light8 && !bump && flags != 0 && flags != kD3txFlagAlphaTest))
         {
             return Fail(error, "D3TX texture " + std::to_string(index) + ": " + (error.empty() ? "flags disagree with the texture" : error));
         }
@@ -612,6 +686,7 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
     counts.nodes = pack.nodes.size();
     counts.values = pack.tableValues.size();
     counts.skies = pack.skies.size();
+    counts.bumps = pack.bumps.size();
     std::vector<std::uint32_t> order = pack.fileOrder;
 
     if (order.empty())
@@ -668,6 +743,7 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
     WriteLe32(bytes + 40, static_cast<std::uint32_t>(counts.nodes));
     WriteLe32(bytes + 44, static_cast<std::uint32_t>(counts.values));
     WriteLe32(bytes + 48, static_cast<std::uint32_t>(counts.skies));
+    WriteLe32(bytes + 52, static_cast<std::uint32_t>(counts.bumps));
 
     for (std::size_t index = 0; index < materials; ++index)
     {
@@ -748,6 +824,16 @@ bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std
         std::memcpy(record + 24, sky.color.data(), 4);
     }
 
+    for (std::size_t index = 0; index < pack.bumps.size(); ++index)
+    {
+        const D3txBump & bump = pack.bumps[index];
+        std::uint8_t * record = bytes + BumpsAt(counts) + kD3txBumpRecordBytes * index;
+        WriteLe32(record, bump.meshHash);
+        WriteLe32(record + 4, bump.surface);
+        WriteLe32(record + 8, bump.firstTexture);
+        WriteLe32(record + 12, bump.layers);
+    }
+
     WriteLe32(bytes + 24, Fnv1a32({ bytes, TablesEnd(counts) }));
     return true;
 }
@@ -757,7 +843,7 @@ bool ReadD3tx(std::span<const std::uint8_t> bytes, TexturePack & output, std::st
     if (bytes.size() < kD3txHeaderBytes || ReadLe32(bytes.data()) != kD3txMagic || ReadLe16(bytes.data() + 4) != kD3txVersion ||
         ReadLe16(bytes.data() + 6) != kD3txHeaderBytes || ReadLe32(bytes.data() + 28) != kD3txConverterVersion)
     {
-        return Fail(error, "not a D3TX v6 file of this converter");
+        return Fail(error, "not a D3TX v11 file of this converter");
     }
 
     D3txCounts counts;
@@ -768,9 +854,11 @@ bool ReadD3tx(std::span<const std::uint8_t> bytes, TexturePack & output, std::st
     counts.nodes = ReadLe32(bytes.data() + 40);
     counts.values = ReadLe32(bytes.data() + 44);
     counts.skies = ReadLe32(bytes.data() + 48);
+    counts.bumps = ReadLe32(bytes.data() + 52);
 
     if (counts.materials > kD3txMaxMaterials || counts.textures > kD3txMaxTextures || counts.pages > kD3txMaxPages ||
         counts.passes > kD3txMaxPasses || counts.nodes > kD3txMaxNodes || counts.values > kD3txMaxValues || counts.skies > kD3txMaxSkies ||
+        counts.bumps > kD3txMaxBumps ||
         ReadLe32(bytes.data() + 20) != bytes.size() || TablesEnd(counts) > bytes.size())
     {
         return Fail(error, "D3TX sizes out of range");
@@ -893,6 +981,12 @@ bool ReadD3tx(std::span<const std::uint8_t> bytes, TexturePack & output, std::st
 
         std::memcpy(sky.color.data(), record + 24, 4);
         pack.skies.push_back(sky);
+    }
+
+    for (std::size_t index = 0; index < counts.bumps; ++index)
+    {
+        const std::uint8_t * record = bytes.data() + BumpsAt(counts) + kD3txBumpRecordBytes * index;
+        pack.bumps.push_back({ ReadLe32(record), ReadLe32(record + 4), ReadLe32(record + 8), ReadLe32(record + 12) });
     }
 
     // Canonical: the writer rebuilds exactly these bytes, padding and order included.

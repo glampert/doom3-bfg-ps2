@@ -91,21 +91,83 @@ struct alignas(16) Block
     std::uint8_t bytes[16];
 };
 
+static constexpr Md5BatchCaps kCaps = { skin::kMaxBatchVertices, skin::kMaxPaletteJoints, kMaxBatchTriangles };
+
+// The mesh's batches; a bumped mesh's cut apart by its triangles' bitangent sign (the first corner's),
+// the positive ones first, each plan's triangles still the mesh's.
+bool PlanBatches(const Md5Mesh & mesh, bool bySign, std::vector<Md5BatchPlan> & plans)
+{
+    plans.clear();
+
+    if (!bySign)
+    {
+        return BuildMd5Batches(mesh, kCaps, true, plans);
+    }
+
+    for (const float sign : { 1.0f, -1.0f })
+    {
+        Md5Mesh half;
+        half.material = mesh.material;
+        half.vertices = mesh.vertices;
+        std::vector<std::uint32_t> kept;
+
+        for (std::size_t triangle = 0; triangle < mesh.indices.size() / 3; ++triangle)
+        {
+            if (mesh.vertices[mesh.indices[3 * triangle]].bitangentSign == sign)
+            {
+                kept.push_back(static_cast<std::uint32_t>(triangle));
+                half.indices.insert(half.indices.end(), mesh.indices.begin() + static_cast<std::ptrdiff_t>(3 * triangle),
+                                    mesh.indices.begin() + static_cast<std::ptrdiff_t>(3 * triangle + 3));
+            }
+        }
+
+        if (kept.empty())
+        {
+            continue;
+        }
+
+        std::vector<Md5BatchPlan> halfPlans;
+
+        if (!BuildMd5Batches(half, kCaps, true, halfPlans))
+        {
+            return false;
+        }
+
+        for (Md5BatchPlan & plan : halfPlans)
+        {
+            for (std::uint32_t & triangle : plan.triangles)
+            {
+                triangle = kept[triangle];
+            }
+
+            plans.push_back(std::move(plan));
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
-bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStats & stats, std::string & error)
+bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStats & stats, std::string & error, std::span<const BumpSource> bumps,
+              std::vector<SkinBump> * bakes)
 {
     stats = SkinStats();
     file.clear();
     error.clear();
 
-    if (model.jointNames.empty() || model.jointNames.size() > skin::kMaxJoints || model.meshes.empty())
+    if (model.jointNames.empty() || model.jointNames.size() > skin::kMaxJoints || model.meshes.empty() ||
+        (!bumps.empty() && bumps.size() != model.meshes.size()))
     {
-        error = "no joints, more than a byte can name, or no meshes";
+        error = "no joints, more than a byte can name, no meshes, or bump sources not one per mesh";
         return false;
     }
 
     std::vector<std::uint8_t> strings;
+    std::vector<skin::BumpSurfaceRecord> bumpSurfaces;
+    std::vector<skin::BumpFitRecord> bumpFits;
+    std::vector<skin::BumpEntry> bumpPalettes;
+    std::vector<std::vector<Md5BatchPlan> > surfacePlans;
     std::vector<skin::SurfaceRecord> surfaces;
     std::vector<skin::BatchRecord> batches;
     std::vector<std::uint8_t> palette;
@@ -128,18 +190,54 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
         }
 
         std::vector<Md5BatchPlan> plans;
+        const bool bumped = !bumps.empty() && bumps[meshIndex].normal != nullptr;
 
-        if (!BuildMd5Batches(mesh, { skin::kMaxBatchVertices, skin::kMaxPaletteJoints, kMaxBatchTriangles }, true, plans))
+        if (!PlanBatches(mesh, bumped, plans))
         {
             error = "mesh " + std::to_string(meshIndex) + " (" + mesh.material + ") has a triangle needing more than " +
                     std::to_string(skin::kMaxPaletteJoints) + " joints";
             return false;
         }
 
+        // A bumped surface's bake: its record, a fit per batch and its palette, and the bake for the D3TX.
+        BumpBake bake;
+
+        if (bumped)
+        {
+            if (!BakeBump(mesh, plans, bumps[meshIndex], bake, error))
+            {
+                error = "mesh " + std::to_string(meshIndex) + " (" + mesh.material + "): " + error;
+                return false;
+            }
+
+            skin::BumpSurfaceRecord record = {};
+            record.surface = static_cast<std::uint32_t>(surfaces.size());
+            record.firstFit = static_cast<std::uint32_t>(bumpFits.size());
+            record.layers = static_cast<std::uint16_t>(bake.layers.size());
+            record.width = static_cast<std::uint16_t>(bake.width);
+            record.height = static_cast<std::uint16_t>(bake.height);
+            bumpSurfaces.push_back(record);
+
+            for (std::size_t batch = 0; batch < plans.size(); ++batch)
+            {
+                skin::BumpFitRecord fit = {};
+                std::copy(bake.fits[batch].begin(), bake.fits[batch].end(), fit.matrix);
+                fit.layer = bake.fitLayers[batch];
+                bumpFits.push_back(fit);
+            }
+
+            for (const std::array<std::int8_t, 3> & entry : bake.palette)
+            {
+                bumpPalettes.push_back({ { entry[0], entry[1], entry[2] }, 0 });
+            }
+
+            ++stats.bumpedSurfaces;
+        }
+
         skin::SurfaceRecord surface = {};
         surface.materialOffset = static_cast<std::uint32_t>(strings.size());
         surface.mesh = static_cast<std::uint16_t>(meshIndex);
-        surface.flags = mesh.eyeball ? skin::kSurfaceEyeball : 0U;
+        surface.flags = static_cast<std::uint16_t>((mesh.eyeball ? skin::kSurfaceEyeball : 0U) | (bumped ? skin::kSurfaceBumped : 0U));
         surface.firstBatch = static_cast<std::uint32_t>(batches.size());
         surface.batchCount = static_cast<std::uint32_t>(plans.size());
         strings.insert(strings.end(), mesh.material.begin(), mesh.material.end());
@@ -148,8 +246,9 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
         stats.vertices += mesh.vertices.size();
         stats.triangles += mesh.indices.size() / 3;
 
-        for (const Md5BatchPlan & plan : plans)
+        for (std::size_t planIndex = 0; planIndex < plans.size(); ++planIndex)
         {
+            const Md5BatchPlan & plan = plans[planIndex];
             const std::size_t count = plan.vertices.size();
             const std::size_t entries = 3 * plan.triangles.size();
             const std::uint32_t entryQwords = static_cast<std::uint32_t>((entries + 3) / 4);
@@ -183,6 +282,7 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
             record.vertexCount = static_cast<std::uint8_t>(count);
             record.paletteCount = static_cast<std::uint8_t>(plan.joints.size());
             record.entryCount = static_cast<std::uint16_t>(entries);
+            record.pad = bumped ? static_cast<std::uint16_t>(skin::kBatchBumped | bake.lightSlots[planIndex]) : std::uint16_t(0);
             record.firstPalette = static_cast<std::uint32_t>(palette.size());
             record.firstVertex = static_cast<std::uint32_t>(vertexNumbers.size());
             vertexNumbers.insert(vertexNumbers.end(), plan.vertices.begin(), plan.vertices.end());
@@ -300,6 +400,13 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
             stats.batchedVertices += count;
             stats.paletteJoints += plan.joints.size();
         }
+
+        surfacePlans.push_back(std::move(plans));
+
+        if (bumped && bakes != nullptr)
+        {
+            bakes->push_back({ static_cast<std::uint32_t>(meshIndex), std::move(bake) });
+        }
     }
 
     // Header, directory, then the sections: strings, surfaces, batches and palette 16-byte aligned,
@@ -319,10 +426,19 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
         sections[5].push_back(static_cast<std::uint8_t>(number >> 8));
     }
 
+    sections[6].resize(bumpSurfaces.size() * sizeof(skin::BumpSurfaceRecord));
+    std::memcpy(sections[6].data(), bumpSurfaces.data(), sections[6].size());
+    sections[7].resize(bumpFits.size() * sizeof(skin::BumpFitRecord));
+    std::memcpy(sections[7].data(), bumpFits.data(), sections[7].size());
+    sections[8].resize(bumpPalettes.size() * sizeof(skin::BumpEntry));
+    std::memcpy(sections[8].data(), bumpPalettes.data(), sections[8].size());
+
     const std::uint32_t counts[skin::kSectionCount] = { static_cast<std::uint32_t>(strings.size()), static_cast<std::uint32_t>(surfaces.size()),
                                                         static_cast<std::uint32_t>(batches.size()), static_cast<std::uint32_t>(palette.size()),
                                                         static_cast<std::uint32_t>(packets.size() / 16),
-                                                        static_cast<std::uint32_t>(vertexNumbers.size()) };
+                                                        static_cast<std::uint32_t>(vertexNumbers.size()),
+                                                        static_cast<std::uint32_t>(bumpSurfaces.size()), static_cast<std::uint32_t>(bumpFits.size()),
+                                                        static_cast<std::uint32_t>(bumpSurfaces.size()) };
     std::uint32_t offsets[skin::kSectionCount] = {};
     std::size_t end = skin::kDirectoryBytes;
 
@@ -375,13 +491,11 @@ bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStat
 
     std::size_t batchIndex = 0;
 
-    for (const skin::SurfaceRecord & surface : surfaces)
+    for (std::size_t surfaceIndex = 0; surfaceIndex < surfaces.size(); ++surfaceIndex)
     {
-        const Md5Mesh & mesh = model.meshes[surface.mesh];
-        std::vector<Md5BatchPlan> plans;
-        BuildMd5Batches(mesh, { skin::kMaxBatchVertices, skin::kMaxPaletteJoints, kMaxBatchTriangles }, true, plans);
+        const Md5Mesh & mesh = model.meshes[surfaces[surfaceIndex].mesh];
 
-        for (const Md5BatchPlan & plan : plans)
+        for (const Md5BatchPlan & plan : surfacePlans[surfaceIndex])
         {
             const SkinBatch & batch = read[batchIndex++];
 

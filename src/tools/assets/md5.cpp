@@ -300,7 +300,16 @@ bool Mesh(Reader & reader, std::size_t jointCount, Md5Mesh & mesh)
             vertex.uv[0] = HalfToFloat(static_cast<std::uint16_t>((bytes[12] << 8) | bytes[13]));
             vertex.uv[1] = HalfToFloat(static_cast<std::uint16_t>((bytes[14] << 8) | bytes[15]));
 
-            // Normal (16-19) and tangent (20-23) are not kept; colour carries the joints, color2 the weights.
+            // Normal (16-19) and tangent (20-23, its fourth byte the bitangent's sign), then colour carries
+            // the joints, color2 the weights.
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                vertex.normal[axis] = static_cast<float>(bytes[16 + axis]) * (2.0f / 255.0f) - 1.0f;
+                vertex.tangent[axis] = static_cast<float>(bytes[20 + axis]) * (2.0f / 255.0f) - 1.0f;
+            }
+
+            vertex.bitangentSign = bytes[23] < 128 ? -1.0f : 1.0f;
+
             for (std::size_t slot = 0; slot < 4; ++slot)
             {
                 vertex.joints[slot] = bytes[24 + slot];

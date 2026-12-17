@@ -24,6 +24,18 @@
   "material_tint": 0.0,
   "entity_meshes": true,
   "extra_classes": ["monster_demon_imp", "monster_zsec_pistol"],
+  "bump": {
+    "meshes": [
+      "models/md5/weapons/pistol_view/viewpistol.md5mesh",
+      "models/md5/weapons/machinegun_view/viewmachinegun.md5mesh"
+    ],
+    "materials": [
+      "models/weapons/pistol/pistol",
+      "models/weapons/machinegun/machinegun",
+      "models/characters/player/arm2"
+    ],
+    "mips": false
+  },
   "textures": {
     "material_containers": [
       "_common.resources",

@@ -21,10 +21,12 @@ namespace ps2::renderer::skin
 //
 // Header (32 bytes): u32 magic 'D3SK', version, converter version, file bytes, the model's joint
 // count, surfaces, batches, palette entries. Directory: per section (strings, surfaces, batches,
-// palette, packets, vertex numbers) its offset, bytes, record count and FNV-1a, 16 bytes each. The
-// vertex numbers (v3) give each batch vertex's index in id's surface (deformInfo's output vertices,
-// which an overlay's vertexNum names), u16 each, the batches' in order. Sections start
-// 16-byte aligned, the packets 64-byte aligned (the DMA REFs them in place); zero bytes pad.
+// palette, packets, vertex numbers, bump surfaces, bump fits, bump palettes) its offset, bytes, record
+// count and FNV-1a, 16 bytes each. The vertex numbers (v3) give each batch vertex's index in id's
+// surface (deformInfo's output vertices, which an overlay's vertexNum names), u16 each, the batches'
+// in order. The bump sections (v4, docs/plans/BUMP_MAPPING.md) hold each bumped surface's relit
+// palette: its record, a fit per batch and 256 entries. Sections start 16-byte aligned, the packets
+// 64-byte aligned (the DMA REFs them in place); zero bytes pad.
 //
 // A batch in its VU1 input half (qwords relative to TOPS):
 //   0-1        header: position offset (xyz), entry qwords (int); position scale, UV scale, UV offset
@@ -36,10 +38,10 @@ namespace ps2::renderer::skin
 //   then       the palette, written by the EE per draw: kPaletteJointQwords a joint, the rows of
 //              its skinning matrix (the entity's joint x the inverted default pose, idJointMat)
 static constexpr std::uint32_t kMagic = 0x4B533344; // 'D3SK'
-static constexpr std::uint32_t kVersion = 3;
-static constexpr std::uint32_t kConverterVersion = 1;
+static constexpr std::uint32_t kVersion = 4;
+static constexpr std::uint32_t kConverterVersion = 2;
 static constexpr std::uint32_t kHeaderBytes = 32;
-static constexpr std::uint32_t kSectionCount = 6;
+static constexpr std::uint32_t kSectionCount = 9;
 static constexpr std::uint32_t kDirectoryBytes = kHeaderBytes + kSectionCount * 16U;
 static constexpr std::uint32_t kPacketAlignment = 64;
 static constexpr std::uint32_t kMaxFileBytes = 4U * 1024U * 1024U;
@@ -53,6 +55,9 @@ static constexpr std::uint32_t kHeaderQwords = world::kHeaderQwords;
 static constexpr std::uint32_t kVertexQwords = world::kVertexQwords;
 static constexpr std::uint32_t kBatchQwords = world::kBatchQwords;
 static constexpr std::uint32_t kEntryAdc = world::kEntryAdc;
+static constexpr std::uint32_t kBumpPaletteEntries = 256;
+static constexpr std::uint32_t kMaxBumpLayers = 16;
+static constexpr std::uint32_t kMaxBumpExtent = 512;
 
 enum class Section : std::uint32_t
 {
@@ -61,12 +66,21 @@ enum class Section : std::uint32_t
     Batches,
     Palette,
     Packets,
-    VertexNumbers
+    VertexNumbers,
+    BumpSurfaces,
+    BumpFits,
+    BumpPalettes
 };
 
 // A surface's flags: its UVs are id's eyeball deform's, baked at the bind pose (its material's
 // 'deform eyeBall' draws it as it is).
 static constexpr std::uint16_t kSurfaceEyeball = 1;
+// A surface drawn with a relit palette: it has a bump record, and its batches' fits.
+static constexpr std::uint16_t kSurfaceBumped = 2;
+// A bumped surface's batch: its record's 'pad' holds this flag and its light slot, the palette slot of
+// the joint whose rotation turns the light for the whole batch.
+static constexpr std::uint16_t kBatchBumped = 0x8000;
+static constexpr std::uint16_t kBatchLightSlotMask = 0x000F;
 
 // Records exactly as the file holds them (little-endian, like the EE).
 struct SurfaceRecord
@@ -85,7 +99,7 @@ struct BatchRecord
     std::uint8_t vertexCount;
     std::uint8_t paletteCount;
     std::uint16_t entryCount;
-    std::uint16_t pad;
+    std::uint16_t pad;          // 0, or a bumped surface's: kBatchBumped | its light slot
     std::uint32_t firstPalette; // into the palette: the model joints of its slots
     float positionOffset[3];
     float positionScale;
@@ -94,8 +108,36 @@ struct BatchRecord
     std::uint32_t firstVertex; // into the vertex numbers: id's index of each of its vertices
 };
 
+// A bumped surface: its fits (one per batch, from 'firstFit', in its batches' order), its layers (each
+// a D3TX index texture of 'width' x 'height' texels), its palette the same index in the palettes.
+struct BumpSurfaceRecord
+{
+    std::uint32_t surface; // the surface record's index, ascending
+    std::uint32_t firstFit;
+    std::uint16_t layers;
+    std::uint16_t width;
+    std::uint16_t height;
+    std::uint16_t pad;
+};
+
+// A batch's fit: the orthogonal matrix (row-major, reflections allowed) that takes its bind-pose normals
+// onto its layer's, which the light goes through backwards: L_layer = matrix x L_bind.
+struct BumpFitRecord
+{
+    float matrix[9];
+    std::uint32_t layer;
+};
+
+// A palette entry: the unit normal it stands for, times 127 (x, y, z), then 0.
+struct BumpEntry
+{
+    std::int8_t normal[3];
+    std::uint8_t pad;
+};
+
 static_assert(sizeof(SurfaceRecord) == 16, "D3SK surface record layout");
 static_assert(sizeof(BatchRecord) == 48, "D3SK batch record layout");
+static_assert(sizeof(BumpSurfaceRecord) == 16 && sizeof(BumpFitRecord) == 40 && sizeof(BumpEntry) == 4, "D3SK bump record layout");
 
 // The qword address of a batch's palette in its input half: after the header, its entries and its
 // vertices.
@@ -127,6 +169,11 @@ struct Sections
     const std::uint8_t * packets = nullptr;
     const std::uint16_t * vertexNumbers = nullptr;
     std::uint32_t vertexNumberCount = 0;
+    const BumpSurfaceRecord * bumpSurfaces = nullptr;
+    std::uint32_t bumpSurfaceCount = 0;
+    const BumpFitRecord * bumpFits = nullptr;
+    std::uint32_t bumpFitCount = 0;
+    const BumpEntry * bumpPalettes = nullptr; // kBumpPaletteEntries per bump surface
 };
 
 // Validates 'file' (16-byte aligned, 'bytes' long) whole: header, directory, checksums, records, and

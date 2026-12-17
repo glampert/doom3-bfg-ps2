@@ -363,7 +363,8 @@ PS2_COLD_FUNC static const char * ValidatePass(const Pack & pack, const PackPass
                        ((pass.flags & kPackPassFadeAlpha) == 0 || pass.blend == kPackBlendDarken) &&
                        ((pass.flags & kPackPassChannelMask) == 0 || ((pass.blend == kPackBlendDarken || pass.blend == kPackBlendMultiply) && (pass.flags & kPackPassFadeAlpha) == 0)) && deform != (kPackPassSprite | kPackPassTube);
 
-    if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & kPackFlagsLight8) != 0 || !blend || !flags ||
+    if (pass.reserved != 0 || pass.texture >= pack.textureCount || (pack.textures[pass.texture].flags & (kPackFlagsLight8 | kPackFlagBumpIndex)) != 0 ||
+        !blend || !flags ||
         pass.nodeCount > kPackMaxNodesPerPass || static_cast<std::uint32_t>(pass.firstNode) + pass.nodeCount > pack.nodeCount) [[unlikely]]
     {
         return "D3TX pass record out of range";
@@ -449,10 +450,11 @@ static bool ReadPackHeader(const std::uint8_t * file, std::uint32_t fileBytes, P
     pack.nodeCount = Word(file + 40);
     pack.valueCount = Word(file + 44);
     pack.skyCount = Word(file + 48);
+    pack.bumpCount = Word(file + 52);
 
     if (pack.materialCount > kPackMaxMaterials || pack.textureCount > kPackMaxTextures || pack.pageCount > kPackMaxPages ||
         pack.passCount > kPackMaxPasses || pack.nodeCount > kPackMaxNodes || pack.valueCount > kPackMaxValues ||
-        pack.skyCount > kPackMaxSkies) [[unlikely]]
+        pack.skyCount > kPackMaxSkies || pack.bumpCount > kPackMaxBumps) [[unlikely]]
     {
         return false;
     }
@@ -460,7 +462,7 @@ static bool ReadPackHeader(const std::uint8_t * file, std::uint32_t fileBytes, P
     // Node records are 12 bytes: the values and the sky after them stay 4-byte aligned.
     tablesEnd = kPackHeaderBytes + kPackMaterialBytes * pack.materialCount + kPackPassBytes * pack.passCount +
                 kPackTextureBytes * pack.textureCount + kPackPageBytes * pack.pageCount + kPackNodeBytes * pack.nodeCount +
-                kPackValueBytes * pack.valueCount + kPackSkyBytes * pack.skyCount;
+                kPackValueBytes * pack.valueCount + kPackSkyBytes * pack.skyCount + kPackBumpBytes * pack.bumpCount;
     return tablesEnd <= fileBytes;
 }
 
@@ -483,7 +485,7 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
 
     if (tablesBytes < kPackHeaderBytes || !ReadPackHeader(file, fileBytes, pack, tablesEnd)) [[unlikely]]
     {
-        return "not a D3TX v4 file of this converter";
+        return "not a D3TX v11 file of this converter";
     }
 
     if (tablesEnd > tablesBytes) [[unlikely]]
@@ -498,6 +500,7 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
     const std::uint32_t nodesAt = pagesAt + kPackPageBytes * pack.pageCount;
     const std::uint32_t valuesAt = nodesAt + kPackNodeBytes * pack.nodeCount;
     const std::uint32_t skiesAt = valuesAt + kPackValueBytes * pack.valueCount;
+    const std::uint32_t bumpsAt = skiesAt + kPackSkyBytes * pack.skyCount;
 
     std::uint32_t hash = Fnv1a32(file, 24);
     hash = Fnv1a32("\0\0\0\0", 4, hash);
@@ -515,6 +518,7 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
     pack.nodes = static_cast<const PackNode *>(static_cast<const void *>(file + nodesAt));
     pack.values = static_cast<const float *>(static_cast<const void *>(file + valuesAt));
     pack.sky = pack.skyCount != 0 ? static_cast<const PackSky *>(static_cast<const void *>(file + skiesAt)) : nullptr;
+    pack.bumps = static_cast<const PackBump *>(static_cast<const void *>(file + bumpsAt));
 
     for (std::uint32_t index = 0; index < pack.textureCount; ++index)
     {
@@ -523,9 +527,9 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         // A streaming loader allocates a record's bytes before reading them: bound them by an image's.
         if (texture.offset < tablesEnd || (texture.offset & (kPackAlignment - 1U)) != 0 || texture.bytes < kImageHeaderBytes ||
             texture.bytes > kImageMaxFileBytes || texture.bytes > bytes ||
-            texture.offset > bytes - texture.bytes || (texture.flags & ~(kPackFlagAlphaTest | kPackFlagsLight8)) != 0 ||
+            texture.offset > bytes - texture.bytes || (texture.flags & ~(kPackFlagAlphaTest | kPackFlagsLight8 | kPackFlagBumpIndex)) != 0 ||
             ((texture.flags & kPackFlagsLight8) != 0 && texture.flags != kPackFlagLightmap && texture.flags != kPackFlagProjector) ||
-            texture.reserved != 0) [[unlikely]]
+            ((texture.flags & kPackFlagBumpIndex) != 0 && texture.flags != kPackFlagBumpIndex) || texture.reserved != 0) [[unlikely]]
         {
             return "D3TX texture record out of range";
         }
@@ -537,7 +541,8 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         {
             const std::uint32_t texture = pack.sky->faces[face];
 
-            if (texture >= pack.textureCount || (pack.textures[texture].flags & kPackFlagsLight8) != 0 || pack.sky->reserved != 0) [[unlikely]]
+            if (texture >= pack.textureCount || (pack.textures[texture].flags & (kPackFlagsLight8 | kPackFlagBumpIndex)) != 0 ||
+                pack.sky->reserved != 0) [[unlikely]]
             {
                 return "D3TX sky record out of range";
             }
@@ -551,7 +556,7 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         const bool sky = material.texture == kPackSky;
         const bool projector = textured && material.texture < pack.textureCount && pack.textures[material.texture].flags == kPackFlagProjector;
 
-        if ((textured && (material.texture >= pack.textureCount || (pack.textures[material.texture].flags & kPackFlagLightmap) != 0)) ||
+        if ((textured && (material.texture >= pack.textureCount || (pack.textures[material.texture].flags & (kPackFlagLightmap | kPackFlagBumpIndex)) != 0)) ||
             (projector && (material.passCount != 0 || material.alphaRef != 0)) ||
             (sky && (pack.sky == nullptr || material.alphaRef != 0)) ||
             !(material.uvDensityLog2 >= -64.0f && material.uvDensityLog2 <= 64.0f) || material.alphaRef > kPackMaxAlphaRef ||
@@ -597,6 +602,29 @@ PS2_COLD_FUNC const char * ValidatePackTables(const std::uint8_t * file, std::ui
         }
     }
 
+    for (std::uint32_t index = 0; index < pack.bumpCount; ++index)
+    {
+        const PackBump & bump = pack.bumps[index];
+        bool valid = bump.layers >= 1 && bump.layers <= kPackMaxBumpLayers && bump.firstTexture < pack.textureCount &&
+                     bump.layers <= pack.textureCount - bump.firstTexture;
+
+        for (std::uint32_t layer = 0; valid && layer < bump.layers; ++layer)
+        {
+            valid = pack.textures[bump.firstTexture + layer].flags == kPackFlagBumpIndex;
+        }
+
+        if (index > 0)
+        {
+            const PackBump & previous = pack.bumps[index - 1];
+            valid = valid && (previous.meshHash < bump.meshHash || (previous.meshHash == bump.meshHash && previous.surface < bump.surface));
+        }
+
+        if (!valid) [[unlikely]]
+        {
+            return "D3TX bump record out of range";
+        }
+    }
+
     output = pack;
     return nullptr;
 }
@@ -611,7 +639,8 @@ PS2_COLD_FUNC const char * ValidatePackTexture(const Pack & pack, std::uint32_t 
     const PackTexture & texture = pack.textures[index];
     const char * error = ValidateImage(file, texture.bytes, output);
 
-    if (error == nullptr && ((texture.flags & kPackFlagsLight8) != 0) != (output.usage == ImageUsage::Lightmap)) [[unlikely]]
+    if (error == nullptr && (((texture.flags & kPackFlagsLight8) != 0) != (output.usage == ImageUsage::Lightmap) ||
+                             ((texture.flags & kPackFlagBumpIndex) != 0 && output.psm != kPsmT8))) [[unlikely]]
     {
         error = "D3TX texture flags disagree with its usage";
     }

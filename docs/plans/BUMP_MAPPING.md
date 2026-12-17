@@ -284,6 +284,43 @@ for skinning. The mirroring found in section 4 is handled per batch and by layer
 10. **The job:** a `bump` list of materials in `config/world_<map>.json` (the view weapons, `arm2`, then the
    characters).
 
+### 6.1.1 As built (BM1, 2026-12-17)
+
+- **The job:** `bump` in the world job, with `meshes` and `materials`, lowercase, and `mips` (false).
+  - A surface is bumped when both lists name it.
+  - mars_city1's job names the view pistol and machine gun, with `pistol`, `machinegun` and `arm2`.
+- **The bake:** `src/tools/assets/bump.{h,cpp}` (`BakeBump`), called by `CookSkin` for each bumped surface.
+  - Its numbers agree with `bump_preview.py`'s within a tenth of a degree on the weapons.
+- **Batching:** a bumped surface's triangles are batched one bitangent sign at a time (`PlanBatches`, `skin.cpp`).
+  The view pistol goes from 44 batches to 45, the machine gun from 48 to 49.
+- **D3SK v4** (`skin_format.h`): three sections more:
+  - bump surfaces: the surface, its first fit, its layers, and the index textures' size;
+  - fits: a 3 x 3 orthogonal matrix and a layer, one per batch;
+  - palettes: 256 s8 normals.
+
+  A bumped batch's `pad` holds `kBatchBumped` and its light slot, and the surface carries `kSurfaceBumped`.
+- **D3TX v11** (`texture_pack.h`, `texture_format.h`):
+  - The header grows to 56 bytes, with a bump count.
+  - Each bump record holds the mesh name's FNV-1a, the surface, the first index texture and the layers,
+    ascending.
+  - An index texture is flagged `kD3txFlagBumpIndex`: PSMT8, its own CLUT a flat light, named by no material,
+    pass or sky.
+- **The diffuse:** a bumped surface's material is cooked without the cavity bake (`arm2` with it, so every view
+  weapon's arms lose the bake, bumped or not).
+- **Reports:**
+  - the skins report gives each bumped surface's size, layers, batches, reflections and errors;
+  - the textures report lists the bump records and `bump_vram_bytes`.
+- **mars_city1:**
+
+  | Surface | Batches | Layers | Index textures |
+  | --- | --- | --- | --- |
+  | Pistol | 18 | 2 | 34 KB |
+  | Machine gun | 19 | 2 | 133 KB |
+  | `arm2` | 25 per weapon | 3 | 200 KB per weapon |
+
+  With no mips, the view pistol takes 234 KB and the machine gun 333 KB. The D3TX grows by 582 KB, all of it
+  streamed.
+
 ### 6.2 Run time
 
 - **The cvar:** `ps2_bump`. 0 is off, 1 the view weapon, 2 the view weapon and the N nearest characters (N
@@ -358,7 +395,7 @@ Each step is asked for separately.
 | Step | Work | Acceptance |
 | --- | --- | --- |
 | BM0 (done, 2026-12-17) | `bump_preview.py` over the pistol, the machine gun, `arm2`, a head and a body: fits, palette, animation errors, renders | Section 5: go for the view weapons; characters decided at BM3 |
-| BM1 | The cook: split by sign, layered fits, the border, the dithered index textures, palettes, the unbaked diffuse, D3SK v4, D3TX v11, the job's `bump` list, report entries; `d3sk.py` and the D3TX readers; host tests that the cook's palette and errors match `bump_preview.py`'s | `world-cook` on mars_city1, `test-host`, the script tests |
+| BM1 (done, 2026-12-17) | The cook: split by sign, layered fits, the border, the dithered index textures, palettes, the unbaked diffuse, D3SK v4, D3TX v11, the job's `bump` list, report entries; `d3sk.py` and both formats' readers; host tests | Section 6.1.1 |
 | BM2 | Run time for the view weapon: `ps2_bump`, the CLUT builder and ring, the bump phase, the plan, stats | PCSX2 captures with bump on and off, pistol and machine gun; `test-models-retail` and `test-map-characters-retail` pass; a hands-on session |
 | BM3 | Profile: PCSX2 instruction counts, then a console frame log | Choose N, the CLUT sharing and the ring size |
 | BM4 | The N nearest characters (heads and bodies), batches cut by joint, their index textures streamed like the D3TX's, or DOT3 for them | A characters gate capture, the memory ledger |

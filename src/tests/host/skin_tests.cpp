@@ -2,7 +2,8 @@
 // File: skin_tests.cpp
 // Brief: Cook synthetic md5 meshes into D3SK skinned meshes and hold them to the original: every
 // triangle once, the caps of a VU1 input half, every vertex skinned by random joints within the
-// quantization of id's skin, and the target's reader refusing tampered files.
+// quantization of id's skin, the target's reader refusing tampered files, and a mirrored surface's
+// relit palette (BUMP_MAPPING.md, BM1): one layer, its mirrored half reflected onto the other.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
 
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstddef>
@@ -476,6 +478,163 @@ bool VertexNumbers()
     return passed;
 }
 
+// Two flat 64-unit squares side by side sharing one UV square, the left one mirrored (its tangent along
+// -x, bitangent sign -1), under one joint, the normal map rippling: its batches split by sign, and the
+// bake keeps one layer, every fit of the half that came second a reflection across x.
+bool Bump()
+{
+    Md5Model model;
+    model.jointNames = { "origin" };
+    model.parents = { -1 };
+    Md5Mesh mesh;
+    mesh.material = "textures/test/mirrored";
+    static constexpr int kSteps = 8;
+
+    for (const float side : { 1.0f, -1.0f })
+    {
+        const std::uint16_t first = static_cast<std::uint16_t>(mesh.vertices.size());
+
+        for (int y = 0; y <= kSteps; ++y)
+        {
+            for (int x = 0; x <= kSteps; ++x)
+            {
+                Md5Vertex vertex;
+                vertex.position = { side * 8.0f * static_cast<float>(x), 8.0f * static_cast<float>(y), 0.0f };
+                vertex.uv = { static_cast<float>(x) / kSteps, static_cast<float>(y) / kSteps };
+                vertex.weights = { 255, 0, 0, 0 };
+                vertex.normal = { 0.0f, 0.0f, 1.0f };
+                vertex.tangent = { side, 0.0f, 0.0f };
+                vertex.bitangentSign = side;
+                mesh.vertices.push_back(vertex);
+            }
+        }
+
+        for (int y = 0; y < kSteps; ++y)
+        {
+            for (int x = 0; x < kSteps; ++x)
+            {
+                const auto at = [first](int cx, int cy)
+                {
+                    return static_cast<std::uint16_t>(first + cy * (kSteps + 1) + cx);
+                };
+
+                for (const std::uint16_t index : { at(x, y), at(x + 1, y), at(x, y + 1), at(x, y + 1), at(x + 1, y), at(x + 1, y + 1) })
+                {
+                    mesh.indices.push_back(index);
+                }
+            }
+        }
+    }
+
+    model.meshes.push_back(mesh);
+
+    // A tangent-space normal map of ripples along both axes, decoded as DecodeBimage gives one.
+    RgbaImage normal;
+    normal.Allocate(64, 64);
+
+    for (int y = 0; y < 64; ++y)
+    {
+        for (int x = 0; x < 64; ++x)
+        {
+            const float nx = 0.4f * std::sin(6.2831853f * static_cast<float>(x) / 16.0f);
+            const float ny = 0.3f * std::cos(6.2831853f * static_cast<float>(y) / 16.0f);
+            const float length = std::sqrt(nx * nx + ny * ny + 1.0f);
+            std::uint8_t * texel = normal.At(x, y);
+            texel[0] = static_cast<std::uint8_t>(std::lround((nx / length * 0.5f + 0.5f) * 255.0f));
+            texel[1] = static_cast<std::uint8_t>(std::lround((ny / length * 0.5f + 0.5f) * 255.0f));
+            texel[2] = static_cast<std::uint8_t>(std::lround((1.0f / length * 0.5f + 0.5f) * 255.0f));
+            texel[3] = 255;
+        }
+    }
+
+    const BumpSource sources[] = { { &normal, 64, 64, true } };
+    std::vector<std::uint8_t> file;
+    SkinStats stats;
+    std::string error;
+    std::vector<SkinBump> bakes;
+    bool passed = Check(CookSkin(model, file, stats, error, sources, &bakes), "a mirrored bumped surface cooks") &&
+                  Check(stats.bumpedSurfaces == 1 && bakes.size() == 1 && bakes[0].mesh == 0, "its bake comes back");
+
+    if (!passed)
+    {
+        return false;
+    }
+
+    const BumpBake & bake = bakes[0].bake;
+    struct alignas(16) Qword
+    {
+        std::uint8_t bytes[16];
+    };
+
+    std::unique_ptr<Qword[]> copy(new Qword[(file.size() + 15) / 16]);
+    std::memcpy(copy.get(), file.data(), file.size());
+    skin::Sections sections;
+    passed = Check(skin::Validate(static_cast<const std::uint8_t *>(static_cast<const void *>(copy.get())), static_cast<std::uint32_t>(file.size()),
+                                  sections) == nullptr,
+                   "the target takes a bumped skin") &&
+             Check(sections.bumpSurfaceCount == 1 && sections.bumpFitCount == sections.batchCount && (sections.surfaces[0].flags & skin::kSurfaceBumped) != 0,
+                   "a bump record and a fit per batch");
+
+    // Each batch one side: its triangles' first corners share a bitangent sign.
+    for (std::uint32_t index = 0; passed && index < sections.batchCount; ++index)
+    {
+        const skin::BatchRecord & batch = sections.batches[index];
+        const std::uint16_t * numbers = sections.vertexNumbers + batch.firstVertex;
+        bool left = false;
+        bool right = false;
+
+        for (std::uint32_t vertex = 0; vertex < batch.vertexCount; ++vertex)
+        {
+            (mesh.vertices[numbers[vertex]].bitangentSign > 0.0f ? right : left) = true;
+        }
+
+        passed = Check(!(left && right) && (batch.pad & skin::kBatchBumped) != 0 && (batch.pad & skin::kBatchLightSlotMask) < batch.paletteCount,
+                       "a bumped batch holds one side and names its light slot");
+    }
+
+    // One layer; the half that claimed second reflected across x onto the first.
+    std::size_t reflections = 0;
+
+    for (std::uint32_t index = 0; index < sections.bumpFitCount; ++index)
+    {
+        const float * m = sections.bumpFits[index].matrix;
+        const float det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        reflections += det < 0.0f && std::fabs(m[0] + 1.0f) < 0.05f && std::fabs(m[4] - 1.0f) < 0.05f && std::fabs(m[8] - 1.0f) < 0.05f ? 1U : 0U;
+        passed = passed && Check(std::fabs(std::fabs(det) - 1.0f) < 0.01f && sections.bumpFits[index].layer == 0, "every fit is orthogonal, on layer 0");
+    }
+
+    std::size_t leftBatches = 0;
+
+    for (std::uint32_t index = 0; index < sections.batchCount; ++index)
+    {
+        leftBatches += mesh.vertices[sections.vertexNumbers[sections.batches[index].firstVertex]].bitangentSign < 0.0f ? 1U : 0U;
+    }
+
+    passed = passed && Check(bake.layers.size() == 1 && sections.bumpSurfaces[0].layers == 1 && bake.layers[0].size() == 4,
+                             "one layer, with mips down to 8") &&
+             Check(reflections == std::min(leftBatches, sections.batchCount - leftBatches) && reflections > 0, "the second half reflects onto the first") &&
+             Check(bake.stats.texelMean < 3.0f && bake.stats.texelP99 < 10.0f && bake.stats.fitP99 < 1.0f, "the palette holds the ripples");
+
+    // Entries are unit normals; a bumped surface's batches all have fits; a tampered fit is refused.
+    for (std::uint32_t entry = 0; passed && entry < skin::kBumpPaletteEntries; ++entry)
+    {
+        const skin::BumpEntry & e = sections.bumpPalettes[entry];
+        const float length = std::sqrt(static_cast<float>(e.normal[0] * e.normal[0] + e.normal[1] * e.normal[1] + e.normal[2] * e.normal[2]));
+        passed = Check(std::fabs(length - 127.0f) < 2.0f && e.pad == 0, "palette entries are unit normals");
+    }
+
+    std::vector<std::uint8_t> tampered = file;
+    const std::uint32_t fitsAt = ReadLe32(file.data() + skin::kHeaderBytes + 16U * static_cast<std::uint32_t>(skin::Section::BumpFits));
+    WriteLe32(tampered.data() + fitsAt, std::bit_cast<std::uint32_t>(2.0f));
+    const std::uint8_t * const entry = tampered.data() + skin::kHeaderBytes + 16U * static_cast<std::uint32_t>(skin::Section::BumpFits);
+    const std::uint32_t fitsBytes = ReadLe32(entry + 4);
+    WriteLe32(tampered.data() + skin::kHeaderBytes + 16U * static_cast<std::uint32_t>(skin::Section::BumpFits) + 12U,
+              Fnv1a32({ tampered.data() + fitsAt, fitsBytes }));
+    std::vector<SkinBatch> batches;
+    passed = passed && Check(!ReadSkin(tampered, batches, error), "a fit out of range is refused");
+    return passed;
+}
+
 } // namespace
 
 int main()
@@ -484,7 +643,8 @@ int main()
     // and one with many joints for palettes past one batch's.
     if (!CookedMatchesOriginal(Tube(6, 8, 3, 20.0f, 1.0f), 20.0f, 1.0f, "a small tube") ||
         !CookedMatchesOriginal(Tube(40, 16, 8, 24.0f, 40.0f), 24.0f, 40.0f, "a long tiled tube") ||
-        !CookedMatchesOriginal(Tube(60, 10, 40, 6.0f, 4.0f), 6.0f, 4.0f, "a tube of many joints") || !Refusals() || !Eyeball() || !VertexNumbers())
+        !CookedMatchesOriginal(Tube(60, 10, 40, 6.0f, 4.0f), 6.0f, 4.0f, "a tube of many joints") || !Refusals() || !Eyeball() || !VertexNumbers() ||
+        !Bump())
     {
         return 1;
     }

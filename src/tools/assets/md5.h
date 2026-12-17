@@ -32,14 +32,18 @@ struct Md5JointQuat
 // id's idJointMat: three rows of a 3x4 matrix, the translation in each row's last float.
 using Md5JointMat = std::array<float, 12>;
 
-// One skinned vertex: id's idDrawVert less the normal and tangent (no shading reads them yet).
-// 'joints' are model joint indices and 'weights' bytes summing to 255, heaviest first.
+// One skinned vertex: id's idDrawVert. 'joints' are model joint indices and 'weights' bytes summing to
+// 255, heaviest first. The normal and tangent are id's bytes decoded (VERTEX_BYTE_TO_FLOAT, not
+// renormalised) and the bitangent's sign (GetBiTangentSign): the bump cook's tangent frames.
 struct Md5Vertex
 {
     std::array<float, 3> position = {};
     std::array<float, 2> uv = {};
     std::array<std::uint8_t, 4> joints = {};
     std::array<std::uint8_t, 4> weights = {};
+    std::array<float, 3> normal = {};
+    std::array<float, 3> tangent = {};
+    float bitangentSign = 1.0f;
 };
 
 struct Md5Mesh

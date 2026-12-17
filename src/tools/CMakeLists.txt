@@ -91,6 +91,7 @@ add_library(assets STATIC
     assets/aas_cook.cpp
     assets/anim.cpp
     assets/bimage.cpp
+    assets/bump.cpp
     assets/collision_file.cpp
     assets/entity_defs.cpp
     assets/glyph_set.cpp

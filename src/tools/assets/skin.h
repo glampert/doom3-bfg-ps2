@@ -8,10 +8,12 @@
 
 #pragma once
 
+#include "assets/bump.h"
 #include "assets/md5.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -33,12 +35,24 @@ struct SkinStats
     float positionError = 0.0f;
     float uvError = 0.0f;
     float weightError = 0.0f;
+    std::size_t bumpedSurfaces = 0;
+};
+
+// A bumped surface's bake (bump.h): its md5 mesh index and what the D3TX's index textures need.
+struct SkinBump
+{
+    std::uint32_t mesh = 0;
+    BumpBake bake;
 };
 
 // Cooks 'model' into 'file' (a whole D3SK, validated by the target's reader before it returns), every
-// surface whose triangles fit the batch caps. Fails on a triangle needing more joints than a palette
-// holds, a model with more joints than bytes can name, or a file the reader refuses.
-bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStats & stats, std::string & error);
+// surface whose triangles fit the batch caps. 'bumps', when not empty, holds a source per md5 mesh:
+// a mesh whose source has a normal map is batched apart by bitangent sign and baked (BakeBump), its
+// palette and fits written to the file and its bake appended to 'bakes'. Fails on a triangle needing
+// more joints than a palette holds, a model with more joints than bytes can name, a bake that fails, or
+// a file the reader refuses.
+bool CookSkin(const Md5Model & model, std::vector<std::uint8_t> & file, SkinStats & stats, std::string & error,
+              std::span<const BumpSource> bumps = {}, std::vector<SkinBump> * bakes = nullptr);
 
 // One batch of a cooked file read back: its surface, the model joints of its palette, its vertices
 // dequantized (positions, UVs, the four model joints and weights, the fourth 1 less the others) and its

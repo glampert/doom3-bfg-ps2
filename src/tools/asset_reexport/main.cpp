@@ -773,6 +773,82 @@ static bool FullResolutionImage(const WorldTextureJob & job, const std::string &
     return false;
 }
 
+// The surfaces drawn with a relit palette (docs/plans/BUMP_MAPPING.md): a mesh's surface whose material
+// both lists name, lowercase. 'mips' gives their index textures mips (the view weapons, always near,
+// have none).
+struct WorldBumpJob
+{
+    std::set<std::string> meshes;
+    std::set<std::string> materials;
+    bool mips = false;
+};
+
+// A bumped surface's bake, for the D3TX's index textures and its report.
+struct CookedBump
+{
+    std::string mesh;
+    std::uint32_t surface = 0;
+    std::string material;
+    BumpBake bake;
+};
+
+static bool ParseBumpJob(const JsonValue * value, WorldBumpJob & output)
+{
+    output = WorldBumpJob();
+
+    if (value == nullptr)
+    {
+        return true;
+    }
+
+    if (value->type != JsonValue::Type::Object)
+    {
+        return Fail("bump must be an object");
+    }
+
+    for (const std::string & key : value->keys)
+    {
+        if (key != "meshes" && key != "materials" && key != "mips")
+        {
+            return Fail("unknown bump field: " + key);
+        }
+    }
+
+    for (const char * key : { "meshes", "materials" })
+    {
+        const JsonValue * list = value->Find(key);
+
+        if (list == nullptr || list->type != JsonValue::Type::Array || list->items.empty())
+        {
+            return Fail(std::string("bump.") + key + " must be a non-empty array of names");
+        }
+
+        for (const JsonValue & item : list->items)
+        {
+            if (item.type != JsonValue::Type::String || item.text.empty())
+            {
+                return Fail(std::string("bump.") + key + " must be a non-empty array of names");
+            }
+
+            std::string name = item.text;
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+            (std::string_view(key) == "meshes" ? output.meshes : output.materials).insert(name);
+        }
+    }
+
+    if (const JsonValue * mips = value->Find("mips"))
+    {
+        if (mips->type != JsonValue::Type::Boolean)
+        {
+            return Fail("bump.mips must be true or false");
+        }
+
+        output.mips = mips->boolean;
+    }
+
+    return true;
+}
+
 static bool ParseTextureJob(const JsonValue & value, WorldTextureJob & output)
 {
     if (value.type != JsonValue::Type::Object)
@@ -1074,7 +1150,7 @@ static bool ParseWorldJob(const JsonValue & root, std::string & map, std::vector
         if (key != "version" && key != "map" && key != "containers" && key != "shading" && key != "default_color" &&
             key != "material_tint" && key != "materials" && key != "textures" && key != "lighting" && key != "sections" && key != "proc" &&
             key != "extra_materials" && key != "models" && key != "entity_meshes" && key != "projected_lights" &&
-            key != "dynamic_lights" && key != "extra_classes")
+            key != "dynamic_lights" && key != "extra_classes" && key != "bump")
         {
             return Fail("unknown world job field: " + key);
         }
@@ -1866,6 +1942,7 @@ static bool CookExtraClassFiles(ResourceCatalog & catalog, const EntityDefs & de
 static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEntity> & entities, const EntityDefs & defs,
                              const std::map<std::string, MaterialInfo> & declared, const std::map<std::string, Skin> & skinDecls,
                              std::vector<std::string> & extraMaterials, std::map<std::string, std::array<double, 2> > & totals,
+                             const WorldTextureJob & textureJob, const WorldBumpJob & bumpJob, std::vector<CookedBump> & bumps,
                              const fs::path & output, const std::string & stem)
 {
     ModelDefs models;
@@ -1998,9 +2075,71 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
             }
         }
 
-        if (!CookSkin(model, file, stats, error))
+        // The job's bumped surfaces: each its normal map and its index textures' size (its diffuse's cooked size).
+        std::vector<RgbaImage> normals(model.meshes.size());
+        std::vector<BumpSource> sources;
+
+        if (bumpJob.meshes.count(Lowercase(mesh)) != 0)
+        {
+            sources.resize(model.meshes.size());
+
+            for (std::size_t surface = 0; surface < model.meshes.size(); ++surface)
+            {
+                const std::string material = Lowercase(model.meshes[surface].material);
+                const auto found = declared.find(material);
+
+                if (bumpJob.materials.count(material) == 0 || found == declared.end() || found->second.diffuse.empty() || found->second.bump.empty())
+                {
+                    continue;
+                }
+
+                const std::string diffuseName = GeneratedImageName(found->second.diffuse, kTextureUsageDiffuse);
+                const std::string bumpName = GeneratedImageName(found->second.bump, kTextureUsageBump);
+                std::vector<std::uint8_t> imageBytes;
+                RgbaImage diffuse;
+
+                if (!catalog.Read(bumpName, imageBytes, error) || !DecodeBimage(imageBytes, 0, normals[surface], error) ||
+                    !catalog.Read(diffuseName, imageBytes, error) || !DecodeBimage(imageBytes, 0, diffuse, error))
+                {
+                    return Fail(mesh + " " + material + " (bump): " + error);
+                }
+
+                TexturePolicy policy = textureJob.policy;
+
+                if (FullResolutionImage(textureJob, diffuseName))
+                {
+                    policy.scale = 1.0;
+                }
+
+                sources[surface] = { &normals[surface], CookedExtent(diffuse.width, policy), CookedExtent(diffuse.height, policy), bumpJob.mips };
+            }
+        }
+
+        std::vector<SkinBump> bakes;
+
+        if (!CookSkin(model, file, stats, error, sources, &bakes))
         {
             return Fail(name + ": " + error);
+        }
+
+        std::string bumpReport;
+
+        for (SkinBump & bake : bakes)
+        {
+            const BumpStats & bumpStats = bake.bake.stats;
+            const auto Number = [](float value)
+            {
+                return ::Number(static_cast<double>(value));
+            };
+            bumpReport += std::string(bumpReport.empty() ? "" : ", ") + "{ \"surface\": " + std::to_string(bake.mesh) + ", \"material\": " +
+                          JsonString(Lowercase(model.meshes[bake.mesh].material)) + ", \"size\": [" + std::to_string(bake.bake.width) + ", " +
+                          std::to_string(bake.bake.height) + "], \"layers\": " + std::to_string(bake.bake.layers.size()) + ", \"levels\": " +
+                          std::to_string(bake.bake.layers.front().size()) + ", \"batches\": " + std::to_string(bake.bake.fits.size()) +
+                          ", \"reflected\": " + std::to_string(bumpStats.reflected) + ", \"texels\": " + std::to_string(bumpStats.texels) +
+                          ", \"fit\": [" + Number(bumpStats.fitMean) + ", " + Number(bumpStats.fitP99) + "], \"palette\": [" +
+                          Number(bumpStats.paletteMean) + ", " + Number(bumpStats.paletteP99) + "], \"texel_error\": [" + Number(bumpStats.texelMean) +
+                          ", " + Number(bumpStats.texelP99) + ", " + Number(bumpStats.texelMax) + "] }";
+            bumps.push_back({ Lowercase(mesh), bake.mesh, Lowercase(model.meshes[bake.mesh].material), std::move(bake.bake) });
         }
 
         for (const Md5Mesh & surface : model.meshes)
@@ -2038,7 +2177,8 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
 
         report += std::string(cooked == 0 ? "" : ",") + "\n    { \"mesh\": " + JsonString(mesh) + ", \"surfaces\": " + std::to_string(stats.surfaces) +
                   ", \"batches\": " + std::to_string(stats.batches) + ", \"vertices\": " + std::to_string(stats.vertices) + ", \"triangles\": " +
-                  std::to_string(stats.triangles) + ", \"file_bytes\": " + std::to_string(stats.fileBytes) + " }";
+                  std::to_string(stats.triangles) + ", \"file_bytes\": " + std::to_string(stats.fileBytes) +
+                  (bumpReport.empty() ? std::string() : ", \"bump\": [" + bumpReport + "]") + " }";
         ++cooked;
         totalBytes += stats.fileBytes;
         totalVertices += stats.vertices;
@@ -2627,8 +2767,17 @@ static bool QuadraticImage(const std::string & name, RgbaImage & pixels)
 static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::string, MaterialInfo> & declared, const MaterialTables & tables,
                               const WorldTextureJob & job, const World & world, const std::vector<float> & density,
                               const std::vector<LightmapPage> & pages, const std::set<std::string> & projectedLights,
-                              const std::set<std::string> & entityMaterials, const fs::path & output, const std::string & stem, const fs::path & previews)
+                              const std::set<std::string> & entityMaterials, const std::vector<CookedBump> & bumps, const fs::path & output,
+                              const std::string & stem, const fs::path & previews)
 {
+    // A bumped surface's material keeps its diffuse unbaked: its palette carries all the shading.
+    std::set<std::string> bumpedMaterials;
+
+    for (const CookedBump & bump : bumps)
+    {
+        bumpedMaterials.insert(bump.material);
+    }
+
     const std::vector<std::string> & materials = world.materials;
     const std::vector<ShaderParms> & parms = world.materialParms;
     std::string error;
@@ -2988,7 +3137,9 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
             const MaterialInfo & info = found->second;
             plan = PlanMaterialPasses(info, parms[materialIndex], tables);
             const std::string image = GeneratedImageName(info.diffuse, kTextureUsageDiffuse);
-            const std::string bump = info.bump.empty() || job.cavity.amplitude <= 0.0f ? std::string() : GeneratedImageName(info.bump, kTextureUsageBump);
+            const std::string bump = info.bump.empty() || job.cavity.amplitude <= 0.0f || bumpedMaterials.count(Lowercase(material)) != 0
+                                         ? std::string()
+                                         : GeneratedImageName(info.bump, kTextureUsageBump);
             const std::string key = image + (info.alphaTest ? "#alphatest" : "") + (bump.empty() ? "" : "#cavity:" + bump);
 
             const auto prepare = [&](RgbaImage & pixels, bool & hasCoverage, RgbaImage & reference)
@@ -3261,6 +3412,58 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
         }
     }
 
+    // The bumped surfaces' index textures, a texture per layer, and the bump table (by mesh, then surface).
+    std::vector<const CookedBump *> sortedBumps;
+
+    for (const CookedBump & bump : bumps)
+    {
+        sortedBumps.push_back(&bump);
+    }
+
+    std::sort(sortedBumps.begin(), sortedBumps.end(), [](const CookedBump * a, const CookedBump * b)
+              {
+                  const std::uint32_t ha = BumpMeshHash(a->mesh);
+                  const std::uint32_t hb = BumpMeshHash(b->mesh);
+                  return ha != hb ? ha < hb : a->surface < b->surface;
+              });
+
+    std::string bumpReport;
+    std::size_t bumpBytes = 0;
+
+    for (const CookedBump * bump : sortedBumps)
+    {
+        D3txBump record;
+        record.meshHash = BumpMeshHash(bump->mesh);
+        record.surface = bump->surface;
+        record.firstTexture = static_cast<std::uint32_t>(pack.textures.size());
+        record.layers = static_cast<std::uint32_t>(bump->bake.layers.size());
+        std::size_t blocks = 0;
+
+        for (const std::vector<std::vector<std::uint8_t> > & levels : bump->bake.layers)
+        {
+            GstxV2Image image;
+            std::vector<std::uint8_t> encoded;
+            GstxV2Texture checked;
+
+            if (!CookBumpIndexImage(bump->bake.width, bump->bake.height, levels, image, error) || !WriteGstxV2(image, encoded, error) ||
+                !ReadGstxV2(encoded, checked, error))
+            {
+                return Fail(bump->mesh + " " + bump->material + " (bump index): " + error);
+            }
+
+            pack.textures.push_back(std::move(encoded));
+            pack.textureFlags.push_back(kD3txFlagBumpIndex);
+            blocks += checked.blocks;
+        }
+
+        pack.bumps.push_back(record);
+        bumpBytes += blocks * kGsBlockBytes;
+        bumpReport += std::string(bumpReport.empty() ? "" : ",") + "\n    { \"mesh\": " + JsonString(bump->mesh) + ", \"surface\": " +
+                      std::to_string(bump->surface) + ", \"material\": " + JsonString(bump->material) + ", \"first_texture\": " +
+                      std::to_string(record.firstTexture) + ", \"layers\": " + std::to_string(record.layers) + ", \"vram_bytes\": " +
+                      std::to_string(blocks * kGsBlockBytes) + " }";
+    }
+
     std::vector<std::uint8_t> file;
     TexturePack check;
     pack.fileOrder = StreamingOrder(pack, world);
@@ -3397,14 +3600,17 @@ static bool CookWorldTextures(ResourceCatalog & catalog, const std::map<std::str
                                std::to_string(pages.size()) + ",\n  \"lightmap_vram_bytes\": " + std::to_string(pageBytes) + ",\n  \"file_bytes\": " +
                                std::to_string(file.size()) + ",\n  \"sky\": " + skyReport + ",\n  \"sky_materials\": " +
                                std::to_string(skyMaterials) + ",\n  \"sky_notes\": [" + skyNotes + "],\n  \"projected_lights\": [" + projectorReport +
-                               "\n  ],\n  \"projector_vram_bytes\": " + std::to_string(projectorBytes) + ",\n  \"texture_list\": [" + textureReport +
+                               "\n  ],\n  \"projector_vram_bytes\": " + std::to_string(projectorBytes) + ",\n  \"bumps\": [" + bumpReport +
+                               "\n  ],\n  \"bump_vram_bytes\": " + std::to_string(bumpBytes) + ",\n  \"texture_list\": [" + textureReport +
                                "\n  ],\n  \"material_passes\": [" + passReport + "\n  ],\n  \"untextured\": [" + untextured + "\n  ]\n}\n";
     std::cout << stem << ".d3tx: " << pack.textures.size() << " textures for " << textured << " of " << materials.size() << " materials ("
               << cavities << " with cavity, " << skyMaterials << " showing the sky" << (pack.skies.empty() ? "" : " box") << "), "
               << pack.passes.size() << " passes (" << dynamicPasses << " driven by time, " << translucentPasses << " for " << translucentDrawn
               << " translucent materials), " << vramBytes
               << " bytes of VRAM, " << pages.size() << " lightmap pages (" << pageBytes << " bytes), " << (projectorBytes == 0 ? "" : "projected lights (")
-              << (projectorBytes == 0 ? "" : std::to_string(projectorBytes) + " bytes), ") << file.size() << " bytes\n";
+              << (projectorBytes == 0 ? "" : std::to_string(projectorBytes) + " bytes), ")
+              << (bumpBytes == 0 ? "" : std::to_string(pack.bumps.size()) + " bumped surfaces (" + std::to_string(bumpBytes) + " bytes of index textures), ")
+              << file.size() << " bytes\n";
     return WriteFile(output / (stem + ".textures.json"), report.data(), report.size());
 }
 
@@ -4384,7 +4590,16 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
                   << " bytes\n";
     }
 
-    // The md5 meshes the game's entities draw, and their materials and the game's decals in the D3TX.
+    // The md5 meshes the game's entities draw, and their materials and the game's decals in the D3TX; the
+    // job's bumped surfaces among them.
+    WorldBumpJob bumpJob;
+    std::vector<CookedBump> cookedBumps;
+
+    if (!ParseBumpJob(root.Find("bump"), bumpJob))
+    {
+        return false;
+    }
+
     std::size_t decalMaterials = 0;
     ParticleMaterials particleMaterials;
 
@@ -4461,7 +4676,8 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
             }
         }
 
-        if (!CookEntityMeshes(materialCatalog, walked, defs, declared, skins, policy.extraMaterials, modelTotals, output, stem))
+        if (!CookEntityMeshes(materialCatalog, walked, defs, declared, skins, policy.extraMaterials, modelTotals, textures, bumpJob, cookedBumps, output,
+                              stem))
         {
             return false;
         }
@@ -4712,8 +4928,7 @@ static bool CookWorldFile(const fs::path & data, const fs::path & jobPath, const
 
     return !textures.enabled ||
            CookWorldTextures(materialCatalog, declared, tables, textures, world, MaterialUvDensity(proc, world.materials, modelTotals), pages, projectedLights,
-                             entityMaterials,
-                             output, stem, previews);
+                             entityMaterials, cookedBumps, output, stem, previews);
 }
 
 // Reads 'name' from the job's containers, or below --data when it lists none.

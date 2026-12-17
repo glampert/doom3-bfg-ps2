@@ -1335,6 +1335,84 @@ static bool Projectors()
 
 } // namespace
 
+// A bumped surface's index textures (BUMP_MAPPING.md, BM1): named by a bump record alone, PSMT8, their
+// records in order; both readers agree, and a record naming another kind of texture, out of order or of
+// no layers, and a material naming an index texture, are refused.
+static bool Bumps()
+{
+    TexturePolicy policy;
+    CookedTexture diffuse;
+    std::vector<std::uint8_t> diffuseFile;
+    std::string error;
+    bool passed = CookTexture(Noise(32, 32, true), policy, GstxUsage::Diffuse, diffuse, error) && WriteGstxV2(diffuse.image, diffuseFile, error);
+    std::vector<std::vector<std::uint8_t> > indexFiles;
+
+    for (std::uint8_t layer = 0; layer < 3; ++layer)
+    {
+        std::vector<std::vector<std::uint8_t> > levels = { std::vector<std::uint8_t>(64U * 32U, layer), std::vector<std::uint8_t>(32U * 16U, layer) };
+        GstxV2Image image;
+        std::vector<std::uint8_t> file;
+        GstxV2Texture texture;
+        passed = passed && CookBumpIndexImage(64, 32, levels, image, error) && image.psm == GsPsm::T8 && image.palette.size() == 256 &&
+                 image.palette[7] == 0x80808080U && WriteGstxV2(image, file, error) && ReadGstxV2(file, texture, error);
+        indexFiles.push_back(file);
+    }
+
+    std::vector<std::vector<std::uint8_t> > wrongLevels = { std::vector<std::uint8_t>(10U) };
+    GstxV2Image wrong;
+    passed = passed && !CookBumpIndexImage(64, 32, wrongLevels, wrong, error);
+
+    TexturePack pack;
+    pack.materialsHash = MaterialNamesHash({ "models/weapons/a" });
+    pack.materialTextures = { 0 };
+    pack.materialUvDensity = { -6.0f };
+    pack.materialAlphaRef = { 0 };
+    pack.materialFirstPass = { 0 };
+    pack.materialPassCount = { 0 };
+    pack.textures = { diffuseFile, indexFiles[0], indexFiles[1], indexFiles[2] };
+    pack.textureFlags = { 0, kD3txFlagBumpIndex, kD3txFlagBumpIndex, kD3txFlagBumpIndex };
+    const std::uint32_t pistol = BumpMeshHash("models/md5/weapons/pistol_view/viewpistol.md5mesh");
+    passed = passed && pistol == BumpMeshHash("Models/MD5/Weapons/Pistol_View/ViewPistol.md5mesh");
+    pack.bumps = { { pistol, 0, 1, 2 }, { pistol, 3, 3, 1 } };
+    std::vector<std::uint8_t> file;
+    TexturePack read;
+    passed = passed && WriteD3tx(pack, file, error) && ReadD3tx(file, read, error) && read.bumps == pack.bumps && read.textureFlags == pack.textureFlags;
+    ps2::renderer::tex::Pack target{};
+    ps2::renderer::tex::Image images[4]{};
+    std::memcpy(s_aligned, file.data(), file.size());
+    passed = passed && ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(file.size()), target, images, 4) == nullptr &&
+             target.bumpCount == 2 && target.bumps[1].meshHash == pistol && target.bumps[1].surface == 3 && target.bumps[1].firstTexture == 3 &&
+             target.bumps[0].layers == 2 && images[2].psm == ps2::renderer::tex::kPsmT8;
+
+    // A record on the diffuse, past the textures, of no layers, or out of order; a material on an index texture.
+    TexturePack onDiffuse = pack;
+    onDiffuse.bumps[0].firstTexture = 0;
+    TexturePack past = pack;
+    past.bumps[1].layers = 2;
+    TexturePack empty = pack;
+    empty.bumps[0].layers = 0;
+    TexturePack disordered = pack;
+    std::swap(disordered.bumps[0], disordered.bumps[1]);
+    TexturePack materialOnIndex = pack;
+    materialOnIndex.materialTextures[0] = 1;
+    passed = passed && !WriteD3tx(onDiffuse, file, error) && !WriteD3tx(past, file, error) && !WriteD3tx(empty, file, error) &&
+             !WriteD3tx(disordered, file, error) && !WriteD3tx(materialOnIndex, file, error);
+
+    // The target refuses a record on the diffuse when the cook's checks are bypassed.
+    if (WriteD3tx(pack, file, error))
+    {
+        const std::size_t bumpsAt = kD3txHeaderBytes + kD3txMaterialRecordBytes + 4 * kD3txTextureRecordBytes;
+        std::vector<std::uint8_t> bad = file;
+        WriteLe32(bad.data() + bumpsAt + 8, 0);
+        WriteLe32(bad.data() + 24, 0);
+        WriteLe32(bad.data() + 24, Fnv1a32({ bad.data(), bumpsAt + 2 * kD3txBumpRecordBytes }));
+        std::memcpy(s_aligned, bad.data(), bad.size());
+        passed = passed && ps2::renderer::tex::ValidatePack(s_aligned, static_cast<std::uint32_t>(bad.size()), target, images, 4) != nullptr;
+    }
+
+    return Check(passed, "D3TX bump records and index textures round trip and refuse corruption");
+}
+
 int main()
 {
     bool passed = TimeSplittersSwizzle();
@@ -1356,6 +1434,7 @@ int main()
     passed = TextureMatrices() && passed;
     passed = Cavity() && passed;
     passed = Projectors() && passed;
+    passed = Bumps() && passed;
 
     if (!passed)
     {

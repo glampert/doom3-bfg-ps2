@@ -17,7 +17,8 @@ namespace ps2::renderer::skin
 namespace
 {
 
-static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, sizeof(SurfaceRecord), sizeof(BatchRecord), 1, 0, 2 };
+static constexpr std::uint32_t kRecordBytes[kSectionCount] = { 0, sizeof(SurfaceRecord), sizeof(BatchRecord), 1, 0, 2, sizeof(BumpSurfaceRecord),
+                                                                sizeof(BumpFitRecord), kBumpPaletteEntries * sizeof(BumpEntry) };
 static constexpr std::uint32_t kPacketsSection = static_cast<std::uint32_t>(Section::Packets);
 
 std::uint32_t Word(const std::uint8_t * bytes)
@@ -223,7 +224,7 @@ const char * CheckRecords(Sections & s)
     {
         const SurfaceRecord & surface = s.surfaces[index];
 
-        if (surface.materialOffset >= s.stringBytes || (surface.flags & ~kSurfaceEyeball) != 0 || surface.firstBatch != nextBatch ||
+        if (surface.materialOffset >= s.stringBytes || (surface.flags & ~(kSurfaceEyeball | kSurfaceBumped)) != 0 || surface.firstBatch != nextBatch ||
             surface.batchCount == 0 || surface.batchCount > s.batchCount - surface.firstBatch) [[unlikely]]
         {
             return "surface batches out of order";
@@ -237,15 +238,84 @@ const char * CheckRecords(Sections & s)
         return "batches no surface holds";
     }
 
+    // The bump records: one per bumped surface, ascending, each with a fit per batch in order.
+    std::uint32_t nextFit = 0;
+    std::uint32_t bumpIndex = 0;
+
+    for (std::uint32_t index = 0; index < s.surfaceCount; ++index)
+    {
+        const SurfaceRecord & surface = s.surfaces[index];
+
+        if ((surface.flags & kSurfaceBumped) == 0)
+        {
+            continue;
+        }
+
+        const BumpSurfaceRecord * bump = bumpIndex < s.bumpSurfaceCount ? &s.bumpSurfaces[bumpIndex] : nullptr;
+
+        if (bump == nullptr || bump->surface != index || bump->firstFit != nextFit || bump->layers == 0 || bump->layers > kMaxBumpLayers ||
+            bump->width == 0 || bump->width > kMaxBumpExtent || bump->height == 0 || bump->height > kMaxBumpExtent || bump->pad != 0 ||
+            surface.batchCount > s.bumpFitCount - nextFit) [[unlikely]]
+        {
+            return "bump surface record out of range";
+        }
+
+        for (std::uint32_t fit = nextFit; fit < nextFit + surface.batchCount; ++fit)
+        {
+            const BumpFitRecord & record = s.bumpFits[fit];
+            bool valid = record.layer < bump->layers;
+
+            for (std::uint32_t entry = 0; entry < 9U; ++entry)
+            {
+                valid = valid && Finite(record.matrix[entry]) && record.matrix[entry] >= -1.01f && record.matrix[entry] <= 1.01f;
+            }
+
+            if (!valid) [[unlikely]]
+            {
+                return "bump fit out of range";
+            }
+        }
+
+        const BumpEntry * palette = s.bumpPalettes + kBumpPaletteEntries * bumpIndex;
+
+        for (std::uint32_t entry = 0; entry < kBumpPaletteEntries; ++entry)
+        {
+            if (palette[entry].pad != 0) [[unlikely]]
+            {
+                return "bump palette entry out of range";
+            }
+        }
+
+        nextFit += surface.batchCount;
+        ++bumpIndex;
+    }
+
+    if (bumpIndex != s.bumpSurfaceCount || nextFit != s.bumpFitCount) [[unlikely]]
+    {
+        return "bump records no surface holds";
+    }
+
     std::uint32_t nextPacket = 0;
     std::uint32_t nextVertex = 0;
+    std::uint32_t surfaceIndex = 0;
 
     for (std::uint32_t index = 0; index < s.batchCount; ++index)
     {
         const BatchRecord & batch = s.batches[index];
 
+        while (index >= s.surfaces[surfaceIndex].firstBatch + s.surfaces[surfaceIndex].batchCount)
+        {
+            ++surfaceIndex;
+        }
+
+        // A bumped surface's batch names its light slot; any other has no bump bits.
+        const bool bumped = (s.surfaces[surfaceIndex].flags & kSurfaceBumped) != 0;
+        const bool padValid = bumped ? (batch.pad & ~(kBatchBumped | kBatchLightSlotMask)) == 0 && (batch.pad & kBatchBumped) != 0 &&
+                                           (batch.pad & kBatchLightSlotMask) < batch.paletteCount
+                                     : batch.pad == 0;
+
         if (batch.packetOffset != nextPacket || batch.packetQwords == 0 || 16U * batch.packetQwords > s.packetBytes - batch.packetOffset ||
-            batch.firstPalette > s.paletteCount || batch.paletteCount > s.paletteCount - batch.firstPalette || batch.pad != 0 ||
+            batch.firstPalette > s.paletteCount || batch.paletteCount > s.paletteCount - batch.firstPalette || !padValid ||
             batch.firstVertex != nextVertex || batch.vertexCount > s.vertexNumberCount - batch.firstVertex) [[unlikely]]
         {
             return "batch record out of range";
@@ -282,7 +352,7 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
 
     if (Word(file) != kMagic || Word(file + 4) != kVersion || Word(file + 8) != kConverterVersion || Word(file + 12) != bytes) [[unlikely]]
     {
-        return "not a version 3 skin file of this size";
+        return "not a version 4 skin file of this size";
     }
 
     Sections s;
@@ -313,7 +383,8 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
             return "skin section out of range";
         }
 
-        const std::uint32_t expected[kSectionCount] = { size, s.surfaceCount, s.batchCount, s.paletteCount, size / 16U, size / 2U };
+        // The bump sections' counts are their own (the palettes', the bump surfaces': checked below).
+        const std::uint32_t expected[kSectionCount] = { size, s.surfaceCount, s.batchCount, s.paletteCount, size / 16U, size / 2U, count, count, count };
 
         if (count != expected[index] || (kRecordBytes[index] != 0 && size != count * kRecordBytes[index]) ||
             (index == kPacketsSection && size % 16U != 0)) [[unlikely]]
@@ -356,6 +427,16 @@ PS2_COLD_FUNC const char * Validate(const std::uint8_t * file, std::uint32_t byt
     s.packetBytes = sizes[4];
     s.vertexNumbers = Records<std::uint16_t>(sections[5]);
     s.vertexNumberCount = sizes[5] / 2U;
+    s.bumpSurfaces = Records<BumpSurfaceRecord>(sections[6]);
+    s.bumpSurfaceCount = sizes[6] / sizeof(BumpSurfaceRecord);
+    s.bumpFits = Records<BumpFitRecord>(sections[7]);
+    s.bumpFitCount = sizes[7] / sizeof(BumpFitRecord);
+    s.bumpPalettes = Records<BumpEntry>(sections[8]);
+
+    if (sizes[8] != s.bumpSurfaceCount * kBumpPaletteEntries * sizeof(BumpEntry)) [[unlikely]]
+    {
+        return "bump palettes disagree with the bump surfaces";
+    }
 
     if (const char * error = CheckRecords(s)) [[unlikely]]
     {

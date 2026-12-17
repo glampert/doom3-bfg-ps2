@@ -7957,6 +7957,46 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Bump mapping cook: relit palettes for the view weapons (BM1, 2026-12-17)
+
+The world cook bakes each bumped surface's relit palette and index textures
+([BUMP_MAPPING.md](plans/BUMP_MAPPING.md), "As built (BM1)"). Nothing draws them yet (BM2).
+
+- **Job:** the world job's `bump` (`meshes`, `materials`, `mips`). mars_city1's names the view pistol and
+  machine gun, with `pistol`, `machinegun` and `arm2`.
+- **Cook:**
+  - `assets/bump.{h,cpp}` (`BakeBump`) is `bump_preview.py`'s design in C++:
+    - object-space normals through the bind-pose tangent frames, at the diffuse's cooked size;
+    - layered orthogonal fits per batch, and a one-texel border;
+    - 256 spherical k-means entries, Floyd-Steinberg indices, mips on request.
+  - A bumped surface is batched one bitangent sign at a time.
+  - A bumped material's diffuse is cooked without the cavity bake (every view weapon's arms included).
+- **Formats:**
+  - D3SK v4 adds bump surfaces, fits (a matrix and layer per batch) and palettes, and a bumped batch's light
+    slot in its `pad`.
+  - D3TX v11 adds a 56-byte header with a bump count, and bump records by mesh name hash and surface.
+  - Index textures are `kD3txFlagBumpIndex` PSMT8, named by no material, pass or sky. Both readers check them.
+- **mars_city1:**
+
+  | Surface | Batches | Layers | Index textures | Texel error (mean / p99) |
+  | --- | --- | --- | --- | --- |
+  | Pistol | 18 | 2 | 34 KB | 3.6° / 11.0° |
+  | Machine gun | 19 | 2 | 133 KB | 3.6° / 12.1° |
+  | `arm2` | 25 per weapon | 3 | 200 KB per weapon | 5.1–5.2° / 12.7° |
+
+  These match the preview. With no mips, the view pistol takes 234 KB and the machine gun 333 KB. The pistol
+  draws 45 batches (44 before) and the machine gun 49 (48). The D3TX is 13.5 MB (13.0).
+- **Tests:**
+  - `skin_tests`: a mirrored, rippled surface keeps one layer, its second half reflected; its batches hold one
+    side each; a tampered fit is refused.
+  - `texture_format_tests`: bump records round trip through both readers, and misnamed, disordered or empty
+    ones are refused.
+- **Acceptance:**
+  - `world-cook-retail`, `world-cook-models` and `skin-cook-models` cook.
+  - `test-host` and the script tests pass.
+  - Debug, release and 128 MB builds pass.
+  - Debug `test-models-retail` and `test-map-characters-retail` pass on NTSC with the new formats.
+
 ## The flashlight in a mirror (2026-12-17)
 
 A mirror's view draws no lights, so the player's flashlight did not show in the washroom mirror. Each projected light

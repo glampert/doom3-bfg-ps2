@@ -3,7 +3,7 @@
 // Brief: Cook a level's world textures into GSTX v2 images (power-of-two levels, box-filtered mips,
 // PSMT4 where its palette is good enough, PSMT8 otherwise, the bump map baked in as cavity shading)
 // and pack them with the map's Light8 lightmap pages, each material's passes and its sky's six faces
-// into D3TX v8, the map's texture package, indexed by the D3WD's material order and its batches'
+// into D3TX v11, the map's texture package, indexed by the D3WD's material order and its batches'
 // lightmap pages.
 // This source code is released under the GNU GPL-3.0-or-later license.
 // ================================================================================================
@@ -24,16 +24,16 @@
 namespace assets
 {
 
-// Little-endian. A 52-byte header, the material, pass, texture, lightmap page, expression node,
-// table value and sky tables, then the GSTX v2 files, each 64-byte aligned with zero padding (the
+// Little-endian. A 56-byte header, the material, pass, texture, lightmap page, expression node,
+// table value, sky and bump tables, then the GSTX v2 files, each 64-byte aligned with zero padding (the
 // DMA arena's alignment), in the order a streaming target reads them (TexturePack::fileOrder), which
 // need not be their index order. Canonical like D3WD.
 //
-// Header:    u32 magic 'D3TX', u16 version 8, u16 header bytes 52, u32 material count, u32 texture
+// Header:    u32 magic 'D3TX', u16 version 11, u16 header bytes 56, u32 material count, u32 texture
 //            count, u32 FNV-1a of the world's material names (each with its NUL, the D3WD Strings
 //            section), u32 file bytes, u32 FNV-1a of header and tables with this field read as zero,
 //            u32 converter version, u32 lightmap page count, u32 pass count, u32 expression node
-//            count, u32 table value count, u32 sky count (0 or 1).
+//            count, u32 table value count, u32 sky count (0 or 1), u32 bump count.
 // Materials: 16 bytes each: u32 the base pass's texture, 0xFFFFFFFF (drawn untextured),
 //            0xFFFFFFFE (no base pass: translucent, drawn by its passes alone) or 0xFFFFFFFD (a sky: drawn into depth alone, the sky box behind it
 //            showing through; needs the sky); f32 log2 of the material's UV units per world unit over the map's
@@ -58,7 +58,9 @@ namespace assets
 // Textures:  16 bytes each: u32 offset, u32 bytes, u32 flags (bit 0 alpha-tested, bit 1 a lightmap
 //            page: GSTX usage Lightmap, which no material names; bit 2 a projected light's image: GSTX
 //            usage Lightmap too, its intensity in the CLUT's alpha with a black border, named only by
-//            a light material, which has no passes and no alpha test), u32 0.
+//            a light material, which has no passes and no alpha test; bit 3 a bumped surface's index
+//            texture: PSMT8, its indices a D3SK surface's palette entries, named only by a bump
+//            record, its own CLUT a flat light), u32 0.
 // Pages:     4 bytes each: u32 the lightmap texture of D3WD batch page N.
 // Nodes:     12 bytes each, idMaterial's register ops with every input but time folded in by the cook
 //            (the material's parms, zero globals and sound; a deform pass keeps its parms, which the
@@ -71,10 +73,14 @@ namespace assets
 // Sky:       32 bytes: u32 x 6 the textures of the sky box's faces in GL's cube order (+X, -X, +Y,
 //            -Y, +Z, -Z in id's world axes, each face's S and T as GL's cube map lookup takes them),
 //            u8 x 4 the RGBA colour they draw with (0x80 = 1.0), u32 0.
+// Bumps:     16 bytes each, ascending by mesh then surface: u32 FNV-1a of the md5 mesh's name
+//            (lowercase, as an entity's model names it), u32 the D3SK surface's md5 mesh index, u32
+//            its first index texture, u32 its layers (that many textures from the first, each a layer
+//            of the surface's batches, docs/plans/BUMP_MAPPING.md).
 static constexpr std::uint32_t kD3txMagic = 0x58543344;
-static constexpr std::uint16_t kD3txVersion = 10;
-static constexpr std::uint32_t kD3txConverterVersion = 9;
-static constexpr std::size_t kD3txHeaderBytes = 52;
+static constexpr std::uint16_t kD3txVersion = 11;
+static constexpr std::uint32_t kD3txConverterVersion = 10;
+static constexpr std::size_t kD3txHeaderBytes = 56;
 static constexpr std::size_t kD3txMaterialRecordBytes = 16;
 static constexpr std::size_t kD3txPassRecordBytes = 40;
 static constexpr std::size_t kD3txTextureRecordBytes = 16;
@@ -82,6 +88,7 @@ static constexpr std::size_t kD3txPageRecordBytes = 4;
 static constexpr std::size_t kD3txNodeRecordBytes = 12;
 static constexpr std::size_t kD3txValueRecordBytes = 4;
 static constexpr std::size_t kD3txSkyRecordBytes = 32;
+static constexpr std::size_t kD3txBumpRecordBytes = 16;
 static constexpr std::size_t kD3txAlignment = 64;
 static constexpr std::uint32_t kD3txNoTexture = 0xFFFFFFFFU;
 static constexpr std::uint32_t kD3txHidden = 0xFFFFFFFEU;
@@ -91,6 +98,9 @@ static constexpr std::size_t kD3txSkyFaces = 6;
 static constexpr std::uint32_t kD3txFlagAlphaTest = 1U;
 static constexpr std::uint32_t kD3txFlagLightmap = 2U;
 static constexpr std::uint32_t kD3txFlagProjector = 4U;
+static constexpr std::uint32_t kD3txFlagBumpIndex = 8U;
+static constexpr std::uint32_t kD3txMaxBumps = 1024;
+static constexpr std::uint32_t kD3txMaxBumpLayers = 16;
 static constexpr std::uint32_t kD3txMaxPages = 256;
 static constexpr std::uint32_t kD3txMaxMaterials = 4096;
 static constexpr std::uint32_t kD3txMaxTextures = 4096;
@@ -148,6 +158,17 @@ struct D3txPass
     bool operator==(const D3txPass &) const = default;
 };
 
+// A bumped surface's index textures: one per layer, from 'firstTexture' on.
+struct D3txBump
+{
+    std::uint32_t meshHash = 0;
+    std::uint32_t surface = 0;
+    std::uint32_t firstTexture = 0;
+    std::uint32_t layers = 0;
+
+    bool operator==(const D3txBump &) const = default;
+};
+
 // The sky box: its faces' textures and the colour they draw with.
 struct D3txSky
 {
@@ -183,6 +204,9 @@ struct CookedTexture
     int sourceHeight = 0;
 };
 
+// Level 0's side for a source side of 'side' under 'policy' (what CookTexture gives it).
+int CookedExtent(int side, const TexturePolicy & policy);
+
 // 'source' straight RGBA; opaque textures have alpha 255 everywhere. The cooked image repeats on both axes.
 bool CookTexture(const RgbaImage & source, const TexturePolicy & policy, GstxUsage usage, CookedTexture & output, std::string & error);
 
@@ -206,6 +230,8 @@ struct TexturePack
     std::vector<float> tableValues;
     // At most kD3txMaxSkies; the materials marked kD3txSky draw it.
     std::vector<D3txSky> skies;
+    // Ascending by mesh hash then surface.
+    std::vector<D3txBump> bumps;
     // The textures in the order their files follow the tables (a permutation of their indices), or
     // empty for index order. The target streams them one at a time, so the textures a view and its
     // neighbours read lie together.
@@ -236,6 +262,14 @@ bool CookLightmapPage(int size, const std::vector<std::uint8_t> & texels, GstxV2
 // to a square power of two of at most 'maxExtent' (the source's larger side rounded down, at least
 // 16), its outermost texels black so a clamped lookup outside the image draws no light.
 bool CookProjectorImage(const RgbaImage & source, int maxExtent, GstxV2Image & output, std::string & error);
+
+// A bumped surface's index texture for one layer: its levels' palette indices (level n a quarter of
+// the one before), PSMT8 repeating, its CLUT a flat light (every entry 0x80, the GS's 1.0).
+bool CookBumpIndexImage(int width, int height, const std::vector<std::vector<std::uint8_t> > & levels, GstxV2Image & output,
+                        std::string & error);
+
+// The FNV-1a of a mesh name as a bump record keys it.
+std::uint32_t BumpMeshHash(const std::string & mesh);
 
 // Validates every texture (ReadGstxV2) and index, then encodes.
 bool WriteD3tx(const TexturePack & pack, std::vector<std::uint8_t> & output, std::string & error);

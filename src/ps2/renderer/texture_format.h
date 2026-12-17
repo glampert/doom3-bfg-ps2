@@ -64,13 +64,13 @@ struct Image
 // checked only in assertion builds (corrupt texels cannot hang the GIF; every tag is checked).
 PS2_COLD_FUNC const char * ValidateImage(const std::uint8_t * file, std::uint32_t bytes, Image & output);
 
-// A map's texture package (D3TX v9, src/tools/assets/texture_pack.h), validated in place: the
-// material, pass, texture, lightmap page, expression node, table value and sky tables, then each
-// texture validated as an Image. 64-byte aligned like the D3WD.
+// A map's texture package (D3TX v11, src/tools/assets/texture_pack.h), validated in place: the
+// material, pass, texture, lightmap page, expression node, table value, sky and bump tables, then
+// each texture validated as an Image. 64-byte aligned like the D3WD.
 static constexpr std::uint32_t kPackMagic = 0x58543344;
-static constexpr std::uint32_t kPackVersion = 10;
-static constexpr std::uint32_t kPackConverterVersion = 9;
-static constexpr std::uint32_t kPackHeaderBytes = 52;
+static constexpr std::uint32_t kPackVersion = 11;
+static constexpr std::uint32_t kPackConverterVersion = 10;
+static constexpr std::uint32_t kPackHeaderBytes = 56;
 static constexpr std::uint32_t kPackMaterialBytes = 16;
 static constexpr std::uint32_t kPackPassBytes = 40;
 static constexpr std::uint32_t kPackTextureBytes = 16;
@@ -78,6 +78,9 @@ static constexpr std::uint32_t kPackPageBytes = 4;
 static constexpr std::uint32_t kPackNodeBytes = 12;
 static constexpr std::uint32_t kPackValueBytes = 4;
 static constexpr std::uint32_t kPackSkyBytes = 32;
+static constexpr std::uint32_t kPackBumpBytes = 16;
+static constexpr std::uint32_t kPackMaxBumps = 1024;
+static constexpr std::uint32_t kPackMaxBumpLayers = 16;
 static constexpr std::uint32_t kPackMaxSkies = 1;
 static constexpr std::uint32_t kPackSkyFaces = 6;
 static constexpr std::uint32_t kPackAlignment = 64;
@@ -101,6 +104,8 @@ static constexpr std::uint32_t kPackFlagLightmap = 2U;
 // A projected light's image: usage Lightmap too, its intensity in the CLUT's alpha and a black border,
 // named only by its light material, which has no passes and no alpha test.
 static constexpr std::uint32_t kPackFlagProjector = 4U;
+// A bumped surface's index texture (docs/plans/BUMP_MAPPING.md): PSMT8, named only by a bump record.
+static constexpr std::uint32_t kPackFlagBumpIndex = 8U;
 // Either Light8 kind, which no pass or sky draws.
 static constexpr std::uint32_t kPackFlagsLight8 = kPackFlagLightmap | kPackFlagProjector;
 static constexpr std::uint32_t kPackMaxPages = 256;
@@ -217,8 +222,19 @@ struct PackSky
     std::uint32_t reserved;
 };
 
+// A bumped surface's index textures, one per layer from 'firstTexture': the D3SK surface 'surface' (its
+// md5 mesh index) of the mesh whose lowercase name hashes (FNV-1a) to 'meshHash'. Ascending by mesh, then
+// surface.
+struct PackBump
+{
+    std::uint32_t meshHash;
+    std::uint32_t surface;
+    std::uint32_t firstTexture;
+    std::uint32_t layers;
+};
+
 static_assert(sizeof(PackMaterial) == kPackMaterialBytes && sizeof(PackPass) == kPackPassBytes && sizeof(PackTexture) == kPackTextureBytes &&
-              sizeof(PackNode) == kPackNodeBytes && sizeof(PackSky) == kPackSkyBytes);
+              sizeof(PackNode) == kPackNodeBytes && sizeof(PackSky) == kPackSkyBytes && sizeof(PackBump) == kPackBumpBytes);
 
 struct Pack
 {
@@ -230,6 +246,7 @@ struct Pack
     std::uint32_t nodeCount;
     std::uint32_t valueCount;
     std::uint32_t skyCount;
+    std::uint32_t bumpCount;
     const PackMaterial * materials;
     const PackPass * passes;
     const PackTexture * textures;
@@ -237,6 +254,7 @@ struct Pack
     const PackNode * nodes;
     const float * values;
     const PackSky * sky; // null without one
+    const PackBump * bumps;
 };
 
 // Evaluates a validated pass's nodes at 'time' (seconds) into 'registers' (its nodeCount of them),
