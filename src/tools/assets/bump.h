@@ -33,13 +33,17 @@ static constexpr std::size_t kBumpMaxLayers = 16;
 
 // What a surface's bake reads: its normal map in tangent space, decoded as DecodeBimage gives a DXT5
 // normal map (RGB 0..255 for -1..1), and the index textures' size (its diffuse's cooked size). Mips
-// stop before a level's smaller side drops under 8; without them, one level.
+// stop before a level's smaller side drops under 8; without them, one level. 'strength' scales the
+// normals' slopes (tangent x and y) before anything else reads them, 0 flat; 'dither' false gives each
+// texel its nearest entry (fine detail, as skin pores, shows error diffusion as dots up close).
 struct BumpSource
 {
     const RgbaImage * normal = nullptr;
     int width = 0;
     int height = 0;
     bool mips = false;
+    bool dither = true;
+    float strength = 1.0f;
 };
 
 // Angles in degrees: the fits' residuals over the texels a batch shared with its layer, a claimed

@@ -278,7 +278,7 @@ struct Layer
 
 // The tangent-space normal map at the index texture's texel centres: BakeCavity's sampling (bilinear,
 // wrapping, the normal map's texel centres at the texel's centre), renormalised.
-std::vector<Vec3> SampleNormals(const RgbaImage & normal, int width, int height)
+std::vector<Vec3> SampleNormals(const RgbaImage & normal, int width, int height, double strength)
 {
     std::vector<Vec3> grid(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
 
@@ -307,6 +307,9 @@ std::vector<Vec3> SampleNormals(const RgbaImage & normal, int width, int height)
                 }
             }
 
+            n = Normalize(n);
+            n[0] *= strength;
+            n[1] *= strength;
             grid[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)] = Normalize(n);
         }
     }
@@ -597,8 +600,8 @@ std::vector<Vec3> SphericalKmeans(const std::vector<Vec3> & points)
 
 // Floyd-Steinberg over a layer's claimed texels in raster order: what a texel's entry misses goes to
 // its unvisited claimed neighbours, so the GS's bilinear filter, averaging four texels' light, sees
-// finer steps than the palette's.
-std::vector<std::uint8_t> DitherLayer(const Layer & layer, const std::vector<Vec3> & entries, int width, int height)
+// finer steps than the palette's. Without 'dither', each texel's nearest entry.
+std::vector<std::uint8_t> DitherLayer(const Layer & layer, const std::vector<Vec3> & entries, int width, int height, bool dither)
 {
     std::vector<std::uint8_t> indices(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0);
     std::vector<Vec3> target = layer.reference;
@@ -619,6 +622,12 @@ std::vector<std::uint8_t> DitherLayer(const Layer & layer, const std::vector<Vec
             const Vec3 wanted = Normalize(target[texel]);
             const std::size_t entry = Nearest(entries, wanted);
             indices[texel] = static_cast<std::uint8_t>(entry);
+
+            if (!dither)
+            {
+                continue;
+            }
+
             const Vec3 error = Add(wanted, Scale(entries[entry], -1.0));
 
             for (std::size_t tap = 0; tap < kTaps.size(); ++tap)
@@ -653,14 +662,14 @@ bool BakeBump(const Md5Mesh & mesh, std::span<const Md5BatchPlan> plans, const B
     const int height = source.height;
 
     if (source.normal == nullptr || source.normal->width < 1 || source.normal->height < 1 || width < 1 || height < 1 || width > 512 ||
-        height > 512 || plans.empty())
+        height > 512 || plans.empty() || !(source.strength >= 0.0f && source.strength <= 1.0f))
     {
         error = "bad bump source";
         return false;
     }
 
     const std::size_t texelCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    const std::vector<Vec3> local = SampleNormals(*source.normal, width, height);
+    const std::vector<Vec3> local = SampleNormals(*source.normal, width, height, static_cast<double>(source.strength));
     std::vector<BatchTexels> core;
     std::vector<BatchTexels> border;
 
@@ -784,7 +793,7 @@ bool BakeBump(const Md5Mesh & mesh, std::span<const Md5BatchPlan> plans, const B
     for (const Layer & layer : layers)
     {
         std::vector<std::vector<std::uint8_t> > image;
-        image.push_back(DitherLayer(layer, entries, width, height));
+        image.push_back(DitherLayer(layer, entries, width, height, source.dither));
 
         for (int level = 1; level < levels; ++level)
         {

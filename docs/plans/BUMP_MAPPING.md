@@ -289,6 +289,9 @@ for skinning. The mirroring found in section 4 is handled per batch and by layer
 - **The job:** `bump` in the world job, with `meshes` and `materials`, lowercase, and `mips` (false).
   - A surface is bumped when both lists name it.
   - mars_city1's job names the view pistol and machine gun, with `pistol`, `machinegun` and `arm2`.
+  - `material_settings` (2026-12-17) gives a listed material its own bake: `dither` (true; false gives each texel
+    its nearest entry) and `strength` (1; scales the normals' slopes before the palette, 0 flat). `arm2` takes
+    `dither: false, strength: 0.5`, an attempt at the dotted hands below; the skins report records both.
 - **The bake:** `src/tools/assets/bump.{h,cpp}` (`BakeBump`), called by `CookSkin` for each bumped surface.
   - Its numbers agree with `bump_preview.py`'s within a tenth of a degree on the weapons.
 - **Batching:** a bumped surface's triangles are batched one bitangent sign at a time (`PlanBatches`, `skin.cpp`).
@@ -404,6 +407,13 @@ for skinning. The mirroring found in section 4 is handled per batch and by layer
 - **One light.** The probes' dominant direction only. The flashlight's projector pass stays flat, and the light
   colour stays the colour block's.
 - **No bumped highlights** until BM5.
+- **The hands look dotted up close** (2026-12-17, open): the view arms (`arm2`, 256 x 256 from a 512 x 1024
+  source) show a dotted pattern in the reload animation. Neither dithering (off for `arm2`, half strength) nor the
+  normal map's sampling (the cooked grid's neighbours differ by 2.5° on average, point sampling against a box
+  filter by 0.5°) explains it. Left to check: texels lit through another batch's fit (1 % of the arm's texels err
+  by more than 9°, the worst by 65°) and the arm's 16-colour diffuse without its cavity bake. `ps2_bump 0` against
+  1 in the reload tells them apart. Fixes then: a palette per layer and a stricter fit limit, or a PSMT8 diffuse
+  for the arm; else the arm leaves the job's materials.
 
 ## 7. Not chosen: DOT3 on the GS
 

@@ -54,6 +54,10 @@ Section numbers like (8.4) point into [RENDERING_ARCHITECTURE.md](plans/RENDERIN
 - [ ] Bump mapping for the nearest characters, and its profile: steps BM3-BM5 of
       [BUMP_MAPPING.md](plans/BUMP_MAPPING.md) (the view pistol and machine gun draw relit since BM2, `ps2_bump`,
       off in release until a console frame log; characters' deep bends undecided).
+- [ ] The view hands look dotted with bump on (BUMP_MAPPING.md 6.4, "The hands look dotted up close"): find the
+      cause with `ps2_bump 0`/`1` in the reload animation, then fix it or take `arm2` out of the bump job.
+- [ ] The machine gun's ammo display changes colour with `ps2_bump 1` (its cyan ring reddish, the panel's blue
+      57 to 47 in a capture): the relit panel under the GUI or the bump pass's blend; check.
 - [ ] The core test image (`make build-core`) does not link: `world.cpp` calls `ModelPlanarShadows` and
       `ModelLightShadows` (`world_models.cpp`, not in the core images), and `ui/draw.cpp` calls
       `idMaterial::EvaluateRegisters`.

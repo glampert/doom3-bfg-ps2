@@ -773,6 +773,13 @@ static bool FullResolutionImage(const WorldTextureJob & job, const std::string &
     return false;
 }
 
+// A bumped material's own bake settings (BumpSource's): the job's 'material_settings' by name.
+struct BumpMaterialSettings
+{
+    bool dither = true;
+    float strength = 1.0f;
+};
+
 // The surfaces drawn with a relit palette (docs/plans/BUMP_MAPPING.md): a mesh's surface whose material
 // both lists name, lowercase. 'mips' gives their index textures mips (the view weapons, always near,
 // have none).
@@ -780,6 +787,7 @@ struct WorldBumpJob
 {
     std::set<std::string> meshes;
     std::set<std::string> materials;
+    std::map<std::string, BumpMaterialSettings> settings;
     bool mips = false;
 };
 
@@ -808,7 +816,7 @@ static bool ParseBumpJob(const JsonValue * value, WorldBumpJob & output)
 
     for (const std::string & key : value->keys)
     {
-        if (key != "meshes" && key != "materials" && key != "mips")
+        if (key != "meshes" && key != "materials" && key != "material_settings" && key != "mips")
         {
             return Fail("unknown bump field: " + key);
         }
@@ -844,6 +852,56 @@ static bool ParseBumpJob(const JsonValue * value, WorldBumpJob & output)
         }
 
         output.mips = mips->boolean;
+    }
+
+    // { "<material>": { "dither": false, "strength": 0.5 } }, each a material the list names.
+    if (const JsonValue * settings = value->Find("material_settings"))
+    {
+        if (settings->type != JsonValue::Type::Object)
+        {
+            return Fail("bump.material_settings must map material names to settings");
+        }
+
+        for (std::size_t index = 0; index < settings->keys.size(); ++index)
+        {
+            std::string name = settings->keys[index];
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+            const JsonValue & entry = settings->items[index];
+
+            if (output.materials.count(name) == 0 || entry.type != JsonValue::Type::Object)
+            {
+                return Fail("bump.material_settings: " + settings->keys[index] + " is not an object for a listed material");
+            }
+
+            for (const std::string & key : entry.keys)
+            {
+                if (key != "dither" && key != "strength")
+                {
+                    return Fail("unknown bump.material_settings field: " + key);
+                }
+            }
+
+            BumpMaterialSettings & material = output.settings[name];
+
+            if (const JsonValue * dither = entry.Find("dither"))
+            {
+                if (dither->type != JsonValue::Type::Boolean)
+                {
+                    return Fail("bump.material_settings dither must be true or false");
+                }
+
+                material.dither = dither->boolean;
+            }
+
+            double strength = 1.0;
+
+            if (!GetNumber(entry, "strength", 0.0, 1.0, strength))
+            {
+                return false;
+            }
+
+            material.strength = static_cast<float>(strength);
+        }
     }
 
     return true;
@@ -2111,7 +2169,15 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
                     policy.scale = 1.0;
                 }
 
-                sources[surface] = { &normals[surface], CookedExtent(diffuse.width, policy), CookedExtent(diffuse.height, policy), bumpJob.mips };
+                const auto settings = bumpJob.settings.find(material);
+                const BumpMaterialSettings materialSettings = settings != bumpJob.settings.end() ? settings->second : BumpMaterialSettings();
+                BumpSource & source = sources[surface];
+                source.normal = &normals[surface];
+                source.width = CookedExtent(diffuse.width, policy);
+                source.height = CookedExtent(diffuse.height, policy);
+                source.mips = bumpJob.mips;
+                source.dither = materialSettings.dither;
+                source.strength = materialSettings.strength;
             }
         }
 
@@ -2138,7 +2204,8 @@ static bool CookEntityMeshes(ResourceCatalog & catalog, const std::vector<MapEnt
                           ", \"reflected\": " + std::to_string(bumpStats.reflected) + ", \"texels\": " + std::to_string(bumpStats.texels) +
                           ", \"fit\": [" + Number(bumpStats.fitMean) + ", " + Number(bumpStats.fitP99) + "], \"palette\": [" +
                           Number(bumpStats.paletteMean) + ", " + Number(bumpStats.paletteP99) + "], \"texel_error\": [" + Number(bumpStats.texelMean) +
-                          ", " + Number(bumpStats.texelP99) + ", " + Number(bumpStats.texelMax) + "] }";
+                          ", " + Number(bumpStats.texelP99) + ", " + Number(bumpStats.texelMax) + "], \"dither\": " +
+                          (sources[bake.mesh].dither ? "true" : "false") + ", \"strength\": " + Number(sources[bake.mesh].strength) + " }";
             bumps.push_back({ Lowercase(mesh), bake.mesh, Lowercase(model.meshes[bake.mesh].material), std::move(bake.bake) });
         }
 

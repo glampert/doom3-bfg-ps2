@@ -34,6 +34,9 @@
       "models/weapons/machinegun/machinegun",
       "models/characters/player/arm2"
     ],
+    "material_settings": {
+      "models/characters/player/arm2": { "dither": false, "strength": 0.5 }
+    },
     "mips": false
   },
   "textures": {
