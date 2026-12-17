@@ -78,6 +78,7 @@ ps2_models weapons [WEAPON]                   clears the map's no_Weapons, enabl
 ps2_models flashlight                         presses the flashlight's button (impulse 16): on after weapons, off again
 ps2_models focus [KEY]                        the GUI the player looks at: entity, file, cursor, and with KEY a state value
 ps2_models wound NAME [MATERIAL [SIZE]]       a wound (id's overlay) on a game entity as a hit makes, without the damage
+ps2_models lightshadows on|off                whether projected lights' planar shadows draw (ps2_shadows 2; CHARACTER_SHADOWS.md SH2b)
 ```
 
 Joints come from id's code: the bind pose from the model's default pose, a frame from

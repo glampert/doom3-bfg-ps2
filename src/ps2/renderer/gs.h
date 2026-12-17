@@ -249,6 +249,10 @@ void ClearDepthRect(dma::DisplayList & list, DrawContext context, const PixelRec
 // frame by 'darkness' (0 to 1) where that bit is set (DATE), once however many triangles marked a pixel, and
 // gives back BeginDepthPass's frame, depth, test and blend. Each after a VIF FLUSH, like the depth pass.
 void BeginShadowMask(dma::DisplayList & list, DrawContext context, const PixelRect & rect);
+// A light shadow's clear (CHARACTER_SHADOWS.md, SH2b), inside a layer phase: this context's draws write
+// the frame's alpha alone until EndLightShadow gives the colour back.
+void BeginLightShadow(dma::DisplayList & list, DrawContext context);
+void EndLightShadow(dma::DisplayList & list, DrawContext context);
 void EndShadowMask(dma::DisplayList & list, DrawContext context, const PixelRect & rect, float darkness);
 
 #if PS2_D3BFG_GPU_SAMPLER

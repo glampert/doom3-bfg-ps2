@@ -2661,6 +2661,13 @@ bool HasBasePass(const Textures * textures, u32 material)
     return texture != tex::kPackHidden && texture != tex::kPackSky;
 }
 
+bool AlphaTested(const Textures * textures, u32 material)
+{
+    PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount, "material outside the texture package");
+    const u32 texture = textures->pack.materials[material].texture;
+    return texture < textures->pack.textureCount && (textures->pack.textures[texture].flags & tex::kPackFlagAlphaTest) != 0;
+}
+
 bool BaseTextured(const Textures * textures, u32 material)
 {
     PS2_AssertMsg(textures != nullptr && material < textures->pack.materialCount, "material outside the texture package");

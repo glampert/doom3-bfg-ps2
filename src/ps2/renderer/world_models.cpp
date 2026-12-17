@@ -581,6 +581,15 @@ static constexpr float kMinPlanarLean = 0.2f;
 static constexpr float kMinPlanarRise = 0.5f;
 static PlanarShadows s_planar = {};
 
+// Light shadows (SH2b): the direction from the light to the caster's middle, tilted up to kMinLightRise
+// (a shadow at most about six and a half times its caster's height long; a light level with or below
+// the middle casts none onto the floor).
+static constexpr float kMinLightRise = 0.15f;
+static LightShadows s_lightShadows = {};
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+static bool s_lightShadowsEnabled = true;
+#endif
+
 static BlobCandidate s_blobCandidates[kMaxBlobCandidates];
 static u32 s_blobCandidateCount = 0;
 static const Level * s_blobLevel = nullptr;
@@ -633,17 +642,17 @@ static math::Mat4 FlattenMatrix(const idVec3 & toward, float height)
     return {{ { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { -x, -y, 0.0f, 0.0f }, { x * height, y * height, height, 1.0f } }};
 }
 
-// The direction toward a candidate's light: its lean, tilted up to kMinPlanarRise.
-static idVec3 PlanarDirection(const idVec3 & lean)
+// The direction toward a light: 'lean' normalized, tilted up to 'minRise'.
+static idVec3 PlanarDirection(const idVec3 & lean, float minRise = kMinPlanarRise)
 {
     idVec3 toward = lean;
     toward.Normalize();
 
-    if (toward.z < kMinPlanarRise)
+    if (toward.z < minRise)
     {
         const float across = idMath::Sqrt(toward.x * toward.x + toward.y * toward.y);
-        const float keep = idMath::Sqrt(1.0f - kMinPlanarRise * kMinPlanarRise);
-        toward = across > 1.0e-4f ? idVec3(toward.x / across * keep, toward.y / across * keep, kMinPlanarRise) : idVec3(0.0f, 0.0f, 1.0f);
+        const float keep = idMath::Sqrt(1.0f - minRise * minRise);
+        toward = across > 1.0e-4f ? idVec3(toward.x / across * keep, toward.y / across * keep, minRise) : idVec3(0.0f, 0.0f, 1.0f);
     }
 
     return toward;
@@ -2955,5 +2964,81 @@ const PlanarShadows & ModelPlanarShadows()
 {
     return s_planar;
 }
+
+void CollectLightShadows(const Level & level, const viewDef_t & view)
+{
+    s_lightShadows.count = 0;
+    s_stats.lightShadows = 0;
+    SceneModels * const models = CurrentSceneModels();
+    const u32 context = renderer::DrawingContext() == gs::DrawContext::Ctx1 ? 1U : 0U;
+
+    // The candidates are this pass's (CollectModels listed them, nearest first, into this frame's store).
+    if (s_shadows.GetInteger() < 2 || s_blobCandidateCount == 0 || models == nullptr || level.textures == nullptr || view.isSubview ||
+        models->packetFrame != renderer::FrameCount() || models->packetContext != context)
+    {
+        return;
+    }
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+    if (!s_lightShadowsEnabled)
+    {
+        return;
+    }
+#endif
+
+    const u32 firstTransform = models->transformCount;
+
+    for (u32 slot = 0; slot < kMaxProjectors && s_lightShadows.count < kMaxLightShadows; ++slot)
+    {
+        for (u32 index = 0; index < s_blobCandidateCount && index < kMaxBlobShadows && s_lightShadows.count < kMaxLightShadows; ++index)
+        {
+            const BlobCandidate & candidate = s_blobCandidates[index];
+            const float min[3] = { candidate.box[0].x, candidate.box[0].y, candidate.box[0].z };
+            const float max[3] = { candidate.box[1].x, candidate.box[1].y, candidate.box[1].z };
+            float origin[3] = {};
+
+            if (!ProjectorReaches(slot, min, max, origin) || models->transformCount == kMaxModelTransforms)
+            {
+                continue;
+            }
+
+            const idVec3 toward = idVec3(origin[0], origin[1], origin[2]) - candidate.box.GetCenter();
+
+            if (toward.z <= 0.0f)
+            {
+                continue;
+            }
+
+            const u32 shadow = models->transformCount++;
+            const math::Mat4 flatten = FlattenMatrix(PlanarDirection(toward, kMinLightRise), candidate.origin.z + kBlobLift);
+            models->transforms[shadow] = models->transforms[candidate.transform] * flatten;
+            models->depths[shadow] = { 1.0f, 0.0f, kDecalDepthBias };
+            models->bounds[shadow] = kUnbounded;
+            // Its draws write the colour block's alpha (0: no light) into the frame's.
+            static constexpr u32 kClear[4] = { 0, 0, 0, 0 };
+            WriteColorBlock(models->colors + (context * kMaxModelTransforms + shadow) * kModelColorQwords, kClear);
+            s_lightShadows.shadows[s_lightShadows.count++] = { static_cast<u16>(candidate.transform), static_cast<u16>(shadow), slot };
+            ++s_stats.lightShadows;
+        }
+    }
+
+    if (models->transformCount != firstTransform)
+    {
+        qword_t * const colors = models->colors + context * kMaxModelTransforms * kModelColorQwords;
+        SyncDCache(colors + firstTransform * kModelColorQwords, colors + models->transformCount * kModelColorQwords);
+    }
+}
+
+const LightShadows & ModelLightShadows()
+{
+    return s_lightShadows;
+}
+
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+void SetLightShadows(bool on)
+{
+    s_lightShadowsEnabled = on;
+}
+#endif
 
 } // namespace ps2::renderer::world

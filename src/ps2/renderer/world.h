@@ -294,6 +294,7 @@ struct ModelStats
     u32 blobs;
     u32 blobsLeftOut;
     u32 planarShadows;
+    u32 lightShadows;
     u32 decals;
     u32 decalBatches;
     u32 decalVertices;
@@ -443,6 +444,37 @@ struct PlanarShadows
 };
 
 const PlanarShadows & ModelPlanarShadows();
+
+// The coming pass's light shadows (CHARACTER_SHADOWS.md, SH2b, ps2_shadows 2): for each of the nearest
+// characters a projected light reaches (the flashlight, a swinging lamp, a fireball), its transform's
+// skinned draws again under 'shadow', flattening them onto the floor at its feet away from the light.
+// EndPass clears the light's alpha under them between its image and its diffuse, so they take away that
+// light alone, inside its beam.
+static constexpr u32 kMaxLightShadows = 4;
+
+struct LightShadow
+{
+    u16 source; // the character's transform (its draws)
+    u16 shadow; // the flattening one
+    u32 slot;   // the projector's (SetProjector)
+};
+
+struct LightShadows
+{
+    u32 count;
+    LightShadow shadows[kMaxLightShadows];
+};
+
+// Lists them for the view's projectors, after CollectModels and the scene's SetProjector calls.
+void CollectLightShadows(const Level & level, const viewDef_t & view);
+const LightShadows & ModelLightShadows();
+#if PS2_D3BFG_DEBUG || PS2_D3BFG_TESTS
+// ps2_models lightshadows on|off: whether CollectLightShadows lists any (a capture's A/B).
+void SetLightShadows(bool on);
+#endif
+
+// Whether projector 'slot' is set and its lit volume reaches the box; 'origin' takes the light's place.
+bool ProjectorReaches(u32 slot, const float (&min)[3], const float (&max)[3], float (&origin)[3]);
 
 // The coming pass's model batches and their transforms (row vectors, model to world) with their
 // entities' depth hacks, for EndPass.
@@ -677,6 +709,9 @@ static constexpr u32 kProjectorBatchBudget = 384;
 // projector ends the list at 'slot' (0: no light). Kept until replaced; the scene sets them every view.
 // Drawn only into 32-bit draw buffers, textured or lightmapped.
 void SetProjector(u32 slot, const vu::Projector * projector, const u8 (&color)[4], const char * material);
+
+// Light 'slot''s place in the world, which its light shadows point away from (set after SetProjector).
+void SetProjectorOrigin(u32 slot, const float (&origin)[3]);
 
 // Whether 'material' (a light's shader name, lowercase) is one of the level's projected lights' (the
 // D3TX's projector textures; at most sixteen a level).

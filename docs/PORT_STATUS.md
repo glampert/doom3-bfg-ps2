@@ -7957,6 +7957,30 @@ the vertices). 35.7 ms for four characters is more than an NTSC frame; the VU1 p
 only the joint palettes. PCSX2 models no cache and charges roughly per instruction, so a console run
 would price it for real.
 
+## Light shadows: projected lights cast planar shadows (SH2b, 2026-12-17)
+
+With `ps2_shadows 2`, characters the flashlight or another projected light reaches cast a planar shadow away from it
+that takes away that light alone ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md), "As built (SH2b)").
+
+- **PS2:** after the scene picks its lights (each light's place now kept, `SetProjectorOrigin`), the nearest 4
+  characters in a light's volume get a transform flattening them onto the floor at their feet along the direction from
+  the light to their middle (tilted up to z 0.15). That light's projector phase then draws its image into the frame's
+  alpha for every batch with a base pass, draws the casters' batches again under those transforms writing alpha 0, and
+  only then adds every batch's diffuse; both walks are planned. Lights without shadows draw as before.
+- **Found on the way:** the image walk first drew translucent batches too (no base pass, so the old interleaved draw
+  skipped them): their image landed over the floor behind them, and 1,805 pixels brightened in the A/B. It now draws
+  only what the diffuse walk will. Alpha-tested batches did the same through their holes (the characters' walk's first
+  run: 4,369 pixels brighter under a ceiling grid); they now draw last, image then diffuse a batch at a time, so
+  shadows fall through grates but not on their bars. Depth ties along seams and silhouettes still let the last image
+  win: 83 single pixels brightened in the mess hall, against 1,292 darkened.
+- **Debug:** `ps2_world projector hold` keeps the eye light where the camera is; `ps2_models lightshadows on|off`.
+- **Seen:** `docs/images/renderer-light-shadows-sh2b-ntsc.png` (the walk's sentry stop, without and with).
+- **Gate:** the characters' walk holds the eye light at its wound stop, turns the camera 45 degrees round the
+  character and captures with and without: a light shadow counted, at least 50 pixels darker, at most 256 brighter.
+- **Acceptance:** debug `test-world-retail`, `test-map-retail` (both sessions), `test-models-retail` and
+  `test-map-characters-retail` pass on NTSC and PAL; release builds; `test-host` and the script tests pass. At the walk's
+  `sentry_leader` stop, 2 light shadows darkened 7,193 pixels on NTSC and 8,209 on PAL, none brightened.
+
 ## Planar shadows under characters (SH2, 2026-12-16)
 
 `ps2_shadows 2` gives the nearest characters a planar shadow ([CHARACTER_SHADOWS.md](plans/CHARACTER_SHADOWS.md),

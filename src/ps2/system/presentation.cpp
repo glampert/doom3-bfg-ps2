@@ -1103,9 +1103,16 @@ PS2_COLD_FUNC void World(const idCmdArgs & args)
             return;
         }
 
+        if (strcmp(args.Argv(2), "hold") == 0)
+        {
+            ps2::renderer::scene::HoldEyeProjector();
+            ps2::Log(ps2::LogLevel::Info, "[D3BFG] WORLD projector held\n");
+            return;
+        }
+
         if (!on && strcmp(args.Argv(2), "off") != 0) [[unlikely]]
         {
-            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world projector needs on, off or status\n");
+            ps2::Log(ps2::LogLevel::Error, "[D3BFG] WORLD refused: ps2_world projector needs on, off, hold or status\n");
             return;
         }
 

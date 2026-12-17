@@ -234,7 +234,10 @@ coordinates; CLUTs; VRAM and mipmaps.
   the nearest 4 characters whose probes' light leans one way (D3WD v11's per-probe direction) draw their skinned
   batches again under a flattening transform into the frame's alpha alone (`gs::BeginShadowMask`, `ShadowState`), and
   `gs::EndShadowMask` darkens where the alpha's top bit is set (DATE), once per pixel; after the projector phases,
-  which leave their alpha behind (the mask clears it first).
+  which leave their alpha behind (the mask clears it first). **Light shadows** (SH2b): a projector light reaching
+  characters draws its image into alpha for every batch with a base pass and no alpha test first, then their flattened
+  batches writing alpha 0 (`gs::BeginLightShadow`), then their diffuse, then the alpha-tested ones a batch at a time
+  (an image covers a grate's holes): keep the walks planned alike (`WalkTakes`, `PlanProjectorBatch`).
 - **In-world GUIs** (2026-12-06, R7 G2): the game binds each entity's cooked GUI records
   (`BindEntityGuis`); a view redraws its GUIs in reach (`world::CollectGuis`, before the pass) inside
   `ui::BeginWorldGui`, where the render system's 2D calls record GUI-space triangles instead of

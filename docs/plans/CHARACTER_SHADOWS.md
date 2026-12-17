@@ -121,6 +121,37 @@ A character's silhouette flattened onto the floor along a light's direction.
 - **The gate:** the characters' walk captures its wound stop with `ps2_shadows 2` too: a planar shadow counted, at
   least 100 pixels darker than with none, none brighter.
 
+### As built (SH2b, 2026-12-17): light shadows
+
+- **What:** with `ps2_shadows 2`, characters a projected light reaches (the flashlight, a swinging lamp, a fireball's
+  or a muzzle flash's light: any of the view's `kMaxProjectors`) cast a planar shadow away from it, which takes away
+  that light alone, inside its beam and with its soft edge, instead of darkening the frame by a fixed amount.
+- **Listing** (`CollectLightShadows`, after the scene picks its lights; the scene gives each light's place,
+  `SetProjectorOrigin`): for each light, best first, the nearest blob candidates whose box its lit volume reaches
+  (`ProjectorReaches`), at most 4 in a view (`kMaxLightShadows`). The direction is from the light to the caster's
+  middle, tilted up to z 0.15 (a shadow at most about six and a half times its caster's height long); a light level
+  with or below the middle casts none. A point light's exact flattening is projective, and the vertices above a
+  flashlight held at eye height would pass through w = 0; one direction a caster keeps the matrix affine. The
+  flattening transform is SH2's, its colour block alpha 0.
+- **Drawing:** a light with shadows splits its projector phase into walks, planned alike (`PlanProjectorBatch` without
+  the diffuse, then with): its image into the frame's alpha for every batch with a base pass (a translucent surface's
+  would land over the floor behind it), then its casters' batches again under their flattening transforms writing
+  alpha 0 (`gs::BeginLightShadow`/`EndLightShadow`: this context writes alpha alone), then every batch's diffuse
+  weighted by that alpha. Alpha-tested batches (grates) draw last, image then diffuse a batch at a time as before
+  (`WalkTakes`): an image covers its quad's holes too, and in the first walk it lit the surface seen through them (the
+  characters' walk's first run brightened 4,369 pixels under a ceiling grid). Shadows therefore fall on the floor seen
+  through a grate, not on its bars. A light without shadows draws as before, a batch at a time. Where two surfaces tie in depth
+  (a seam, a silhouette's edge) the last image wins in the first walk: in the A/B below 83 of 1,375 changed pixels
+  brightened, single pixels along a pillar's seam and a guard's outline.
+- **Debug:** `ps2_world projector hold` keeps the eye light where the camera is (a light at the eye hides its shadows
+  behind their casters); `ps2_models lightshadows on|off` for an A/B.
+- **Seen** (mess hall, a guard spawned in front of the held eye light, the camera moved aside): the guard's legs'
+  shadow across the floor beside the table, 1,292 pixels darker. At the characters' walk's sentry stop
+  (`docs/images/renderer-light-shadows-sh2b-ntsc.png`, without and with): the sentry's shadow stretched across the
+  floor away from the light, a marine's fainter behind it. The player's flashlight is mounted close to the eye,
+  so as on PC its shadows show as slivers beside their casters; other lights' show more.
+- **Not drawn:** in a mirror's view (no lights there), or under lights over `kProjectorBatchBudget`.
+
 ## 5. The stencil-like rung (SH3, later)
 
 RENDERING_ARCHITECTURE.md 9.2's counting stencil in a scratch colour buffer, for at most two lights, with
@@ -134,6 +165,7 @@ volumes built on VU1 from silhouette data the cook would have to keep. It needs 
 | **SH0** (done) | Checks: the trace's cost in PCSX2 for 16 characters; where the cook can add a generated texture; the characters `CollectModels` sees in each section | A plan note with the numbers |
 | **SH1** (done) | The blob shadow and `ps2_shadows` | Captures with and without; the characters' walk checks the darkening; frame-log cost; debug map and characters gates |
 | **SH2** (done) | Planar shadows | Captures; the characters' walk checks the darkening; debug gates |
+| **SH2b** (done) | Planar shadows from projected lights | The characters' walk's A/B under a held eye light; debug gates |
 | **SH3** | The stencil-like rung | After a console frame budget |
 
 ## 7. Decisions to confirm

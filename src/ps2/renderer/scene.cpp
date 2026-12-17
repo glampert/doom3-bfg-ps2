@@ -41,6 +41,10 @@ static constexpr int kMinMirrorPixels = 2000;
 #if PS2_D3BFG_DEBUG
 static const char * s_eyeProjector = nullptr;
 static u32 s_eyeProjectorCount = 1;
+// ps2_world projector hold: the eye light stays where the camera was (its shadows then show from aside).
+static bool s_eyeHoldPending = false;
+static bool s_eyeHeld = false;
+static renderView_t s_eyeHeldView = {};
 static bool s_dynamicLights = true;
 
 // SetDebugSubview's camera and rectangle.
@@ -215,11 +219,21 @@ static void ApplyProjectors(const world::Level & level, const viewDef_t & view)
 #if PS2_D3BFG_DEBUG
     if (s_eyeProjector != nullptr)
     {
-        const vu::Projector projector = EyeProjector(camera);
+        if (s_eyeHoldPending)
+        {
+            s_eyeHoldPending = false;
+            s_eyeHeld = true;
+            s_eyeHeldView = camera;
+        }
+
+        const renderView_t & light = s_eyeHeld ? s_eyeHeldView : camera;
+        const vu::Projector projector = EyeProjector(light);
+        const float origin[3] = { light.vieworg.x, light.vieworg.y, light.vieworg.z };
 
         for (u32 slot = 0; slot < s_eyeProjectorCount; ++slot)
         {
             world::SetProjector(slot, &projector, kWhite, s_eyeProjector);
+            world::SetProjectorOrigin(slot, origin);
         }
 
         if (s_eyeProjectorCount < world::kMaxProjectors)
@@ -309,6 +323,9 @@ static void ApplyProjectors(const world::Level & level, const viewDef_t & view)
         const LightLook & look = chosen[slot].look;
         const vu::Projector projector = LightProjector(*chosen[slot].light, look.hasMatrix ? look.matrix : nullptr);
         world::SetProjector(slot, &projector, color, chosen[slot].light->lightShader->GetName());
+        const idVec3 & place = chosen[slot].light->parms.origin;
+        const float origin[3] = { place.x, place.y, place.z };
+        world::SetProjectorOrigin(slot, origin);
     }
 
     if (count < world::kMaxProjectors)
@@ -841,6 +858,8 @@ void RenderView(const viewDef_t & view)
             ApplyProjectors(*level, view);
         }
 
+        // The characters those lights reach cast their light shadows (none in a subview: it has no lights).
+        world::CollectLightShadows(*level, view);
         world::SetPassMirror(mirror.mirror != 0);
 
         // World surfaces are time group 0 (renderEntity_t::timeGroup), in milliseconds.
@@ -1174,12 +1193,19 @@ PS2_COLD_FUNC void SetEyeProjector(const char * material, unsigned count)
     PS2_AssertMsg(count >= 1 && count <= world::kMaxProjectors, "eye projector count out of range");
     s_eyeProjector = material;
     s_eyeProjectorCount = count;
+    s_eyeHeld = false;
+    s_eyeHoldPending = false;
 
     if (material == nullptr)
     {
         static constexpr u8 kWhite[4] = {0x80, 0x80, 0x80, 0x80};
         world::SetProjector(0, nullptr, kWhite, nullptr);
     }
+}
+
+PS2_COLD_FUNC void HoldEyeProjector()
+{
+    s_eyeHoldPending = true;
 }
 #endif // PS2_D3BFG_DEBUG
 

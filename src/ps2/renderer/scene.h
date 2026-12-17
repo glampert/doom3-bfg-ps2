@@ -106,6 +106,8 @@ PS2_COLD_FUNC void LogGuiPlaces(const idRenderWorld & world);
 // light drawn in that many phases, to measure what a light costs); off (null) leaves the projector to
 // the game.
 PS2_COLD_FUNC void SetEyeProjector(const char * material, unsigned count = 1);
+// Keeps the eye light where the next view's camera is, until SetEyeProjector (ps2_world projector hold).
+PS2_COLD_FUNC void HoldEyeProjector();
 
 // Logs every light def of 'world' the projector could draw (PROJLIGHT: not baked, its shader one of the
 // level's projector materials): shader, whether a point light, origin, the views it is allowed in and

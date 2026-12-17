@@ -167,6 +167,7 @@ struct ProjectorLight
     const Level * level;
     u32 material;
     bool overBudget; // left out of this pass by the plan (kProjectorBatchBudget)
+    float origin[3]; // the light's place (SetProjectorOrigin), where its shadows point away from
 };
 
 alignas(16) static ProjectorLight s_projectors[kMaxProjectors] = {};
@@ -283,6 +284,40 @@ static bool InProjector(const ModelDraw & draw, const ProjectorLight & light)
 
     const ModelBounds & bounds = ModelTransformBounds(draw.transform);
     return InProjector(bounds.min, bounds.max, light);
+}
+
+// Whether projector 'slot' has light shadows this pass (CHARACTER_SHADOWS.md, SH2b): its phase then draws
+// its image for every batch first, clears it under the shadows, then adds every batch's diffuse.
+static bool HasLightShadows(u32 slot)
+{
+    const LightShadows & shadows = ModelLightShadows();
+
+    for (u32 index = 0; index < shadows.count; ++index)
+    {
+        if (shadows.shadows[index].slot == slot)
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// The walks of a light's projector phase. With light shadows: 0 draws the image of every batch without an alpha
+// test, the shadows then clear it, 1 adds their diffuse, and 2 draws the alpha-tested ones' image and diffuse a batch
+// at a time (an alpha-tested surface's image covers its holes, and would light the surface seen through them).
+// Without: 3, every batch so. Whether 'walk' takes a batch of 'material'.
+static constexpr u32 kWalkEveryBatch = 3;
+
+static bool WalkTakes(const Textures * textures, u32 walk, u32 material)
+{
+    if (walk == kWalkEveryBatch)
+    {
+        return true;
+    }
+
+    const bool tested = s_texturesEnabled && textures != nullptr && AlphaTested(textures, material);
+    return tested == (walk == 2);
 }
 
 // The projector phase draws when a light is set, its material is a projected light's in this level,
@@ -1225,21 +1260,29 @@ void BeginPass(const Level & level, const math::Mat4 & viewProjection, float tim
 
         projectorBatches += batches;
 
-        for (u32 index = 0; index < s_passCount; ++index)
-        {
-            const BatchRecord & batch = sections.batches[level.passOrder[index]];
+        // A light with shadows walks its batches three times (WalkTakes): the first plans its image alone.
+        const bool shadowed = HasLightShadows(slot);
 
-            if (InProjector(batch, light))
+        for (u32 walk = shadowed ? 0U : kWalkEveryBatch; walk < (shadowed ? kWalkEveryBatch : kWalkEveryBatch + 1U); ++walk)
+        {
+            const bool textured = walk != 0 && s_texturesEnabled;
+
+            for (u32 index = 0; index < s_passCount; ++index)
             {
-                PlanProjectorBatch(level.textures, batch.material, projector, s_texturesEnabled);
+                const BatchRecord & batch = sections.batches[level.passOrder[index]];
+
+                if (InProjector(batch, light) && WalkTakes(level.textures, walk, batch.material))
+                {
+                    PlanProjectorBatch(level.textures, batch.material, projector, textured);
+                }
             }
-        }
 
-        for (u32 index = 0; index < modelCount; ++index)
-        {
-            if (InProjector(models[index], light))
+            for (u32 index = 0; index < modelCount; ++index)
             {
-                PlanProjectorBatch(level.textures, models[index].material, projector, s_texturesEnabled);
+                if (InProjector(models[index], light) && WalkTakes(level.textures, walk, models[index].material))
+                {
+                    PlanProjectorBatch(level.textures, models[index].material, projector, textured);
+                }
             }
         }
     }
@@ -1652,8 +1695,6 @@ void EndPass()
         ++s_drawStats.projectorLights;
 #endif
         s_projectorFirst = s_projectorFirst != nullptr ? s_projectorFirst : projected.name;
-        UseMatrix(list, level, kViewMatrix);
-        list.SetProjector(projected.projector);
         gs::BeginLayerPhase(list, context);
 
         // Only this context's block: the chain in flight may read the other's.
@@ -1661,116 +1702,219 @@ void EndPass()
         WriteColorBlock(color, projected.words);
         SyncDCache(color, color + 4);
 
-        for (u32 index = 0; index < s_passCount; ++index)
+        // A light with shadows (SH2b) walks its batches three times, as planned (WalkTakes): the image into the
+        // frame's alpha, then (after the shadows clear it) the diffuse, then the alpha-tested batches; any other
+        // light draws both a batch at a time.
+        const bool shadowed = HasLightShadows(slot);
+        const u32 lastWalk = shadowed ? 2U : kWalkEveryBatch;
+
+        for (u32 walk = shadowed ? 0U : kWalkEveryBatch; walk <= lastWalk; ++walk)
         {
-            const BatchRecord & batch = sections.batches[level.passOrder[index]];
+            const bool image = walk != 1;
+            const bool diffuse = walk != 0;
+            UseMatrix(list, level, kViewMatrix);
+            list.SetProjector(projected.projector);
 
-            // Planned alike: a batch outside the light takes no step of the plan.
-            if (!InProjector(batch, projected))
+            for (u32 index = 0; index < s_passCount; ++index)
             {
-                ++s_projectorCulled;
-                continue;
-            }
+                const BatchRecord & batch = sections.batches[level.passOrder[index]];
 
-            AdvanceBatch(s_passTextures);
-
-            if (IsSky(s_passTextures, batch.material))
-            {
-                continue;
-            }
-
-            const void * const state = BatchState(s_passTextures, list, batch.material);
-            const void * const light = state != nullptr ? ProjectorState(s_passTextures, list, projector) : nullptr;
-            const u8 * const packet = BatchPacket(level.packets, batch);
-
-            if (light == nullptr || packet == nullptr)
-            {
-                continue;
-            }
-
-            list.DrawBatch(packet, batch.packetQwords, SkyDepthState(), kBatchStateBlockQwords, light, kPageStateBlockQwords);
-            list.DrawBatch(packet, batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, BlendedTags(state),
-                           kTagBlockQwords);
-            CountBatch(batch, false, true);
-            ++s_projectorDrawn;
-#if PS2_D3BFG_FRAME_LOG
-            ++s_drawStats.projectorBatches;
-#endif
-        }
-
-        // Then the skinned models, as model_skin's projector mode draws them: under each entity's
-        // matrix, with the light's rows times the entity's transform.
-        u32 modelCount = 0;
-        const ModelDraw * const models = ModelDraws(modelCount);
-        bool program = false;
-        u32 transform = ~0U;
-
-        for (u32 index = 0; index < modelCount; ++index)
-        {
-            const ModelDraw & draw = models[index];
-
-            if (!InProjector(draw, projected))
-            {
-                s_projectorModelsCulled += ProjectorModel(draw) ? 1U : 0U;
-                continue;
-            }
-
-            AdvanceBatch(s_passTextures);
-            const void * const state = BatchState(s_passTextures, list, draw.material);
-            const void * const light = state != nullptr ? ProjectorState(s_passTextures, list, projector) : nullptr;
-
-            if (light == nullptr)
-            {
-                continue;
-            }
-
-            if (!program)
-            {
-                list.SetProgram(vu::Program::ModelSkin);
-                program = true;
-            }
-
-            UseMatrix(list, level, kModelMatrix + draw.transform);
-
-            if (draw.transform != transform)
-            {
-                transform = draw.transform;
-                alignas(16) math::Mat4 rows;
-                CopyQwords<4>(&rows, &projected.projector.rows);
-                alignas(16) const math::Mat4 entityRows = ModelTransform(draw.transform) * rows;
-                alignas(16) vu::Projector entity = projected.projector;
-                CopyQwords<4>(&entity.rows, &entityRows);
-                list.SetProjector(entity);
-            }
-
-            const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
-
-            for (u32 pass = 0; pass < 2; ++pass)
-            {
-                qword_t * palette =
-                    pass == 0 ? list.DrawSkinnedBatch(draw.packet, draw.qwords, SkyDepthState(), kBatchStateBlockQwords, light, kPageStateBlockQwords, nullptr,
-                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords, nullptr, ProjectorTags(),
-                                                      kTagBlockQwords)
-                              : list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, nullptr,
-                                                      draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords, nullptr, BlendedTags(state),
-                                                      kTagBlockQwords);
-
-                for (u32 jointSlot = 0; jointSlot < draw.paletteCount; ++jointSlot)
+                // Planned alike: a batch outside the light takes no step of the plan.
+                if (!InProjector(batch, projected))
                 {
-                    CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[jointSlot]);
-                    palette += vu::kSkinPaletteJointQwords;
+                    s_projectorCulled += walk == lastWalk ? 1U : 0U;
+                    continue;
+                }
+
+                if (!WalkTakes(s_passTextures, walk, batch.material))
+                {
+                    continue;
+                }
+
+                AdvanceBatch(s_passTextures);
+
+                if (IsSky(s_passTextures, batch.material))
+                {
+                    continue;
+                }
+
+                // The image walk plans no diffuse: it asks for none, and draws only batches with a base pass (a
+                // translucent surface's image would land over the surface behind it).
+                if (!diffuse && s_texturesEnabled && s_passTextures != nullptr && !HasBasePass(s_passTextures, batch.material))
+                {
+                    continue;
+                }
+
+                const void * const state = diffuse ? BatchState(s_passTextures, list, batch.material) : nullptr;
+                const void * const light = state != nullptr || !diffuse ? ProjectorState(s_passTextures, list, projector) : nullptr;
+                const u8 * const packet = BatchPacket(level.packets, batch);
+
+                if (light == nullptr || packet == nullptr)
+                {
+                    continue;
+                }
+
+                if (image)
+                {
+                    list.DrawBatch(packet, batch.packetQwords, SkyDepthState(), kBatchStateBlockQwords, light, kPageStateBlockQwords);
+                }
+
+                if (!diffuse)
+                {
+                    continue;
+                }
+
+                list.DrawBatch(packet, batch.packetQwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, BlendedTags(state),
+                               kTagBlockQwords);
+                CountBatch(batch, false, true);
+                ++s_projectorDrawn;
+#if PS2_D3BFG_FRAME_LOG
+                ++s_drawStats.projectorBatches;
+#endif
+            }
+
+            // Then the skinned models, as model_skin's projector mode draws them: under each entity's
+            // matrix, with the light's rows times the entity's transform.
+            u32 modelCount = 0;
+            const ModelDraw * const models = ModelDraws(modelCount);
+            bool program = false;
+            u32 transform = ~0U;
+
+            for (u32 index = 0; index < modelCount; ++index)
+            {
+                const ModelDraw & draw = models[index];
+
+                if (!InProjector(draw, projected))
+                {
+                    s_projectorModelsCulled += walk == lastWalk && ProjectorModel(draw) ? 1U : 0U;
+                    continue;
+                }
+
+                if (!WalkTakes(s_passTextures, walk, draw.material))
+                {
+                    continue;
+                }
+
+                AdvanceBatch(s_passTextures);
+
+                if (!diffuse && s_texturesEnabled && s_passTextures != nullptr && !HasBasePass(s_passTextures, draw.material))
+                {
+                    continue;
+                }
+
+                const void * const state = diffuse ? BatchState(s_passTextures, list, draw.material) : nullptr;
+                const void * const light = state != nullptr || !diffuse ? ProjectorState(s_passTextures, list, projector) : nullptr;
+
+                if (light == nullptr)
+                {
+                    continue;
+                }
+
+                if (!program)
+                {
+                    list.SetProgram(vu::Program::ModelSkin);
+                    program = true;
+                }
+
+                UseMatrix(list, level, kModelMatrix + draw.transform);
+
+                if (image && draw.transform != transform)
+                {
+                    transform = draw.transform;
+                    alignas(16) math::Mat4 rows;
+                    CopyQwords<4>(&rows, &projected.projector.rows);
+                    alignas(16) const math::Mat4 entityRows = ModelTransform(draw.transform) * rows;
+                    alignas(16) vu::Projector entity = projected.projector;
+                    CopyQwords<4>(&entity.rows, &entityRows);
+                    list.SetProjector(entity);
+                }
+
+                const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+
+                for (u32 pass = image ? 0U : 1U; pass < (diffuse ? 2U : 1U); ++pass)
+                {
+                    qword_t * palette =
+                        pass == 0 ? list.DrawSkinnedBatch(draw.packet, draw.qwords, SkyDepthState(), kBatchStateBlockQwords, light, kPageStateBlockQwords, nullptr,
+                                                          draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords, nullptr, ProjectorTags(),
+                                                          kTagBlockQwords)
+                                  : list.DrawSkinnedBatch(draw.packet, draw.qwords, state, kBatchStateBlockQwords, color, kPageStateBlockQwords, nullptr,
+                                                          draw.colorAddress, draw.vertexCount, draw.paletteAddress, paletteQwords, nullptr, BlendedTags(state),
+                                                          kTagBlockQwords);
+
+                    for (u32 jointSlot = 0; jointSlot < draw.paletteCount; ++jointSlot)
+                    {
+                        CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[jointSlot]);
+                        palette += vu::kSkinPaletteJointQwords;
+                    }
+                }
+
+                if (diffuse)
+                {
+                    ++s_projectorModels;
+#if PS2_D3BFG_FRAME_LOG
+                    ++s_drawStats.projectorBatches;
+#endif
                 }
             }
 
-            ++s_projectorModels;
-#if PS2_D3BFG_FRAME_LOG
-            ++s_drawStats.projectorBatches;
-#endif
-        }
+            // After the image walk: each shadowed character's batches again under its flattening transform,
+            // writing alpha 0 (its colour block's) where they land on the floor, depth tested and nudged.
+            if (walk == 0)
+            {
+                const LightShadows & shadows = ModelLightShadows();
+                gs::BeginLightShadow(list, context);
 
-        if (program)
-        {
-            list.SetProgram(vu::Program::WorldLightmapped);
+                if (!program)
+                {
+                    list.SetProgram(vu::Program::ModelSkin);
+                    program = true;
+                }
+
+                for (u32 shadow = 0; shadow < shadows.count; ++shadow)
+                {
+                    const LightShadow & entry = shadows.shadows[shadow];
+
+                    if (entry.slot != slot)
+                    {
+                        continue;
+                    }
+
+                    UseMatrix(list, level, kModelMatrix + entry.shadow);
+
+                    for (u32 index = 0; index < modelCount; ++index)
+                    {
+                        const ModelDraw & draw = models[index];
+
+                        if (draw.transform != entry.source || !ProjectorModel(draw))
+                        {
+                            continue;
+                        }
+
+                        const u32 paletteQwords = vu::kSkinPaletteJointQwords * draw.paletteCount;
+                        qword_t * palette = list.DrawSkinnedBatch(draw.packet, draw.qwords, ShadowState(), kBatchStateBlockQwords,
+                                                                  ModelColorBlock(entry.shadow), kPageStateBlockQwords, nullptr, draw.colorAddress,
+                                                                  draw.vertexCount, draw.paletteAddress, paletteQwords, nullptr);
+
+                        for (u32 jointSlot = 0; jointSlot < draw.paletteCount; ++jointSlot)
+                        {
+                            CopyQwords<vu::kSkinPaletteJointQwords>(palette, draw.joints + 12U * draw.palette[jointSlot]);
+                            palette += vu::kSkinPaletteJointQwords;
+                        }
+
+#if PS2_D3BFG_FRAME_LOG
+                        ++s_drawStats.batches;
+                        s_drawStats.packetQwords += draw.qwords;
+#endif // PS2_D3BFG_FRAME_LOG
+                    }
+                }
+
+                gs::EndLightShadow(list, context);
+            }
+
+            if (program)
+            {
+                list.SetProgram(vu::Program::WorldLightmapped);
+            }
         }
 
         gs::EndLayerPhase(list, context);
@@ -2037,6 +2181,31 @@ void SetProjector(u32 slot, const vu::Projector * projector, const u8 (&color)[4
     {
         light.words[channel] = color[channel];
     }
+}
+
+void SetProjectorOrigin(u32 slot, const float (&origin)[3])
+{
+    PS2_AssertMsg(slot < kMaxProjectors, "projector slot out of range");
+
+    for (u32 axis = 0; axis < 3; ++axis)
+    {
+        s_projectors[slot].origin[axis] = origin[axis];
+    }
+}
+
+bool ProjectorReaches(u32 slot, const float (&min)[3], const float (&max)[3], float (&origin)[3])
+{
+    if (slot >= s_projectorCount || !InProjector(min, max, s_projectors[slot]))
+    {
+        return false;
+    }
+
+    for (u32 axis = 0; axis < 3; ++axis)
+    {
+        origin[axis] = s_projectors[slot].origin[axis];
+    }
+
+    return true;
 }
 
 void Draw(const Level & level, const math::Mat4 & viewProjection, float time)

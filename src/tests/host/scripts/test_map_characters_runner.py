@@ -29,12 +29,12 @@ def place(name: str, x: float, y: float, cls: str = "idAI", hidden: int = 0, pos
 
 
 def models(game: int = 1, textured: int = 10, dropped: int = 0, sprites: int = 0, overlays: int = 0, left_out: int = 0, blobs: int = 1,
-           planar: int = 0) -> str:
+           planar: int = 0, light: int = 0) -> str:
     values = {field: 0 for field in runner.MODELS_FIELDS}
     values.update({"game_entities": game, "textured": textured, "batches": textured, "dropped": dropped, "sprites": sprites})
     return ("[D3BFG] MODELS " + " ".join(f"{field}={values[field]}" for field in runner.MODELS_FIELDS) + " path=vu skipped_materials=- "
             f"decals=0 decal_batches=0 decal_vertices=0 decals_left_out=0 overlays={overlays} overlay_batches={3 * overlays} "
-            f"overlays_left_out={left_out} overlay_builds=0 overlay_create_us=0 overlay_build_us=0 blobs={blobs} blobs_left_out=0 planar_shadows={planar}\n")
+            f"overlays_left_out={left_out} overlay_builds=0 overlay_create_us=0 overlay_build_us=0 blobs={blobs} blobs_left_out=0 planar_shadows={planar} light_shadows={light}\n")
 
 
 def traces(count: int, blocked: int = 0) -> str:
@@ -43,7 +43,7 @@ def traces(count: int, blocked: int = 0) -> str:
 
 
 def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str | None = None, blocked: int = 0, flash: int | None = None,
-         wound: int | None = 1, blobs: int = 1, planar: int = 2) -> str:
+         wound: int | None = 1, blobs: int = 1, planar: int = 2, light: int = 1) -> str:
     log = f"{IDENTITY}_ready\n" + "".join(place(name, 100.0 * index, 0.0) for index, name in enumerate(names))
     log += place("chair", 50.0, 0.0, cls="idAnimated") + place("hidden_one", 900.0, 0.0, hidden=1)
     if flash is not None:
@@ -64,7 +64,7 @@ def walk(names: list, still: tuple = (), skip: str | None = None, undrawn: str |
     wounded = runner.wound_stop(log, IDENTITY)
     if wound is not None and wounded is not None:
         name = wounded["entity"]
-        log += f"[   4.0] wound {name} \n" + models(blobs=0, planar=planar)
+        log += f"[   4.0] wound {name} \n" + models(blobs=0, planar=planar) + models(blobs=0, planar=planar, light=light)
         log += f"[D3BFG] MODELS wound {name} at=0,0,136 size=20 time=6000\n" + models(overlays=wound, blobs=blobs)
     return log + MEMORY
 
@@ -140,6 +140,45 @@ class CharacterWalkTests(unittest.TestCase):
         passed, reason, _ = runner.classify(walk(["a", "b"], planar=0), IDENTITY, "ntsc")
         self.assertFalse(passed)
         self.assertIn("no planar shadow", reason)
+
+    def test_light_shadow_must_draw(self):
+        passed, reason, details = runner.classify(walk(["a", "b"]), IDENTITY, "ntsc")
+        self.assertTrue(passed, reason)
+        self.assertEqual(details["wound"]["light"], 1)
+        passed, reason, _ = runner.classify(walk(["a", "b"], light=0), IDENTITY, "ntsc")
+        self.assertFalse(passed)
+        self.assertIn("no light shadow", reason)
+
+    def test_light_shadow_captures_allow_a_few_edge_pixels(self):
+        width, height = 64, 48
+        floor = (100, 100, 100)
+        for brighter, message in ((10, None), (runner.LIGHT_MAX_BRIGHTER + 1, "brightened")):
+            with self.subTest(brighter=brighter), tempfile.TemporaryDirectory() as directory:
+                off = bytes(floor) * (width * height)
+                on = bytearray(off)
+                for index in range(width * height):
+                    at = 3 * index
+                    change = -30 if index < 600 else 30 if index < 600 + brighter else 0
+                    for channel in range(3):
+                        on[at + channel] = floor[channel] + change
+                Path(directory, runner.light_name("ntsc", "off")).write_bytes(tga(width, height, off))
+                Path(directory, runner.light_name("ntsc", "on")).write_bytes(tga(width, height, bytes(on)))
+                if message is None:
+                    result = runner.verify_darkening(Path(directory) / runner.light_name("ntsc", "off"), Path(directory) / runner.light_name("ntsc", "on"),
+                                                     runner.LIGHT_MIN_PIXELS, "light shadows", runner.LIGHT_MAX_BRIGHTER)
+                    self.assertEqual(result, {"darker": 600, "brighter": 10})
+                else:
+                    with self.assertRaisesRegex(ValueError, message):
+                        runner.verify_darkening(Path(directory) / runner.light_name("ntsc", "off"), Path(directory) / runner.light_name("ntsc", "on"),
+                                                runner.LIGHT_MIN_PIXELS, "light shadows", runner.LIGHT_MAX_BRIGHTER)
+
+    def test_aside_turns_round_the_character(self):
+        place = {"mins": (-10.0, -10.0, 0.0), "maxs": (10.0, 10.0, 72.0)}
+        eye, yaw = runner.aside(place, (100.0, 0.0, 60.0))
+        self.assertAlmostEqual(eye[0], 100.0 * runner.math.cos(runner.math.radians(45.0)), places=3)
+        self.assertAlmostEqual(eye[1], 100.0 * runner.math.sin(runner.math.radians(45.0)), places=3)
+        self.assertAlmostEqual(eye[2], 60.0)
+        self.assertAlmostEqual(yaw, 225.0, places=3)
 
     def test_blob_captures_must_only_darken(self):
         width, height = 64, 48

@@ -202,6 +202,9 @@ static constexpr u32 kGuiPassSlots = 128;
 // Whether 'material' has a base pass a GUI batch draws (an opaque material's texture, or none).
 bool HasBasePass(const Textures * textures, u32 material);
 
+// Whether 'material''s base pass alpha-tests its texture.
+bool AlphaTested(const Textures * textures, u32 material);
+
 // Whether 'material''s base pass draws a texture (not none, hidden or the sky).
 bool BaseTextured(const Textures * textures, u32 material);
 

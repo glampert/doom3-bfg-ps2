@@ -1168,6 +1168,28 @@ void EndShadowMask(dma::DisplayList & list, DrawContext context, const PixelRect
     list.EndDirect(writer);
 }
 
+void BeginLightShadow(dma::DisplayList & list, DrawContext context)
+{
+    PS2_AssertMsg(s_initialized, "a light shadow before GS initialization");
+
+    list.EndBatches();
+    list.FlushPaths();
+    GifWriter writer = list.BeginDirect(2);
+    writer.SetRegister(ContextReg(GS_REG_FRAME, context), FrameState(context, 0x00FFFFFFU));
+    list.EndDirect(writer);
+}
+
+void EndLightShadow(dma::DisplayList & list, DrawContext context)
+{
+    PS2_AssertMsg(s_initialized, "a light shadow before GS initialization");
+
+    list.EndBatches();
+    list.FlushPaths();
+    GifWriter writer = list.BeginDirect(2);
+    writer.SetRegister(ContextReg(GS_REG_FRAME, context), FrameState(context, 0));
+    list.EndDirect(writer);
+}
+
 #if PS2_D3BFG_GPU_SAMPLER
 void LimitFill(dma::DisplayList & list, bool limited)
 {

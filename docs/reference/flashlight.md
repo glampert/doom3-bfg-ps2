@@ -150,8 +150,8 @@ The view weapon is one of them; its depth hack changes only its window depth.
 
 ## Testing and debugging
 
-- **Debug commands.** `ps2_world projector on|off|status`: the flashlight's image projected from the
-  eye along the view in its frustum, in place of the game's lights (`on N` draws it in N phases, to
+- **Debug commands.** `ps2_world projector on|off|hold|status`: the flashlight's image projected from the
+  eye along the view in its frustum (`hold` keeps it where the camera is, to see its light shadows from aside), in place of the game's lights (`on N` draws it in N phases, to
   measure what a light costs on the frame log's `proj_lights` and `proj_batches`); `status` logs a `PROJECTOR` line
   (the light, area and model batches drawn and culled, the lights drawn and those the batch budget left
   out) and every projected light def
